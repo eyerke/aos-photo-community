@@ -1,10 +1,11 @@
+import { useLibraryPlace } from "../lib/library.ts"
 import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
 import { PhotoCritique } from "../components/PhotoCritique.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
 import { ProofSheet } from "../edit/ProofSheet.tsx"
 import * as Slider from "@radix-ui/react-slider"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 
 import { ColorGradingPanel } from "../components/ColorGradingPanel.tsx"
@@ -179,6 +180,8 @@ function EditWorkspace() {
   const healPast = useRef<CropRecipe["spots"][]>([])
   const [splitPlace, setSplitPlace] = useState<FitPlacement | null>(null)
   const activeId = frameId || frames?.[0]?.id
+  const activeIndex = useMemo(() => frames?.findIndex(f => f.id === activeId) ?? -1, [frames, activeId])
+  useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex)
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
   const primaryId = activeId && selected.includes(activeId) ? activeId : selected[0]
   const faceReady = !!(prediction && faceBoxes.length && tool === "adjust" &&
@@ -1115,7 +1118,7 @@ function EditWorkspace() {
             <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
           </div>
           <span className="min-w-0 flex-1 truncate text-center text-xs text-[var(--muted)]" data-testid="selection-count">
-            {selected.length > 1 ? selected.length+" selected" : frames?.find(f=>f.id===activeId)?.filename}
+            {selected.length > 1 ? selected.length+" selected" : frames?.[activeIndex]?.filename}
           </span>
           <div className="studio-actions">
             <button aria-label="Editing panel" aria-expanded={panelOpen} aria-controls="develop-inspector"

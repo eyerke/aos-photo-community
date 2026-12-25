@@ -1,3 +1,4 @@
+import { useLibraryPlace } from "../lib/library.ts"
 import { ArrowRight, Check, ChevronLeft, ChevronRight, FlagOff, PanelRight, Star, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -1152,6 +1153,9 @@ function ReviewSession() {
 
   const index = Math.max(0, frames.findIndex((frame) => frame.id === frameId))
   const frame = frames[index]
+  const libraryIndex = queue ? allFrames.indexOf(frame) : index
+  const resumeReview = useMemo(() => review && {...review, autoAdvance}, [review, autoAdvance])
+  useLibraryPlace(shootId, frame?.id === frameId ? frameId : undefined, "loupe", libraryIndex, resumeReview)
   const faceBox = chosenFace && chosenFace.id === frameId ? chosenFace.box : frame ? firstFaceBox(frame) : null
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
 
