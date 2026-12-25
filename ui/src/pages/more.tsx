@@ -1,237 +1,18 @@
+import { JobProgress } from "../components/JobProgress.tsx"
+import { ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import { ProvidersTab } from "../components/PhotoCritique.tsx"
-import { useCallback, useEffect, useState, type ReactNode } from "react"
-import { Link, useNavigate, useParams } from "react-router-dom"
+import { useEffect, useState, type ReactNode } from "react"
+import { useNavigate, useParams } from "react-router-dom"
 
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { Button } from "../components/ui/button.tsx"
 import { Input } from "../components/ui/input.tsx"
 import { copy } from "../copy.ts"
-import { api, previewUrl, type Shoot, type Frame } from "../lib/api.ts"
+import { api, ApiError, waitJob, type Job, previewUrl, type Shoot, type Frame } from "../lib/api.ts"
 import { ExportPresetsSection } from "./export-dialog.tsx"
 import { formatBytes } from "../lib/format.ts"
 
-type LightingGroup = {
-  id: string
-  kind: string
-  count: number
-  frames: { id: string; filename?: string; width?: number | null; height?: number | null }[]
-  exposure_spread: number
-  temperature_spread: number
-  tint_spread: number
-}
-
-type Consistency = {
-  band_compliance_pct: number
-  consistency_score: number
-  cross_shoot_drift: number
-  brightness_spread: number
-  slider_spread: Record<string, number>
-  outliers: string[]
-  skin_note: string
-  neutral_note: string
-  empty?: string
-  can_undo?: boolean
-  groups?: LightingGroup[]
-  d01: { status: string; formula: string; note: string }
-}
-
-export function ConsistencyPage() {
-  const { shootId = "" } = useParams()
-  const [report, setReport] = useState<Consistency | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [exposureBlend, setExposureBlend] = useState(55)
-  const [wbBlend, setWbBlend] = useState(55)
-  const [busy, setBusy] = useState(false)
-
-  const load = useCallback(() => {
-    api<Consistency>(`/shoots/${shootId}/consistency`)
-      .then(setReport)
-      .catch(() => setError(copy["E-CON-01"]))
-  }, [shootId])
-
-  useEffect(load, [load])
-
-  async function matchGroup(groupId: string, referenceId?: string) {
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await api<{ count: number }>(`/shoots/${shootId}/lighting-groups/${encodeURIComponent(groupId)}/match`, {
-        method: "POST",
-        body: JSON.stringify({ reference_id: referenceId }),
-      })
-      setNotice(result.count ? `Matched lighting on ${result.count} photo${result.count === 1 ? "" : "s"}.` : "This group already matches.")
-      load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-CON-01"])
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function smoothGroup(groupId: string) {
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await api<{ count: number }>(`/shoots/${shootId}/lighting-groups/${encodeURIComponent(groupId)}/smooth`, {
-        method: "POST",
-        body: JSON.stringify({ exposure: exposureBlend / 100, white_balance: wbBlend / 100 }),
-      })
-      setNotice(result.count ? `Smoothed ${result.count} photo${result.count === 1 ? "" : "s"} in this lighting group.` : "This group has one photo.")
-      load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-CON-01"])
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function undoGroup() {
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await api<{ restored: number }>(`/shoots/${shootId}/lighting-groups/undo`, { method: "POST" })
-      setNotice(result.restored ? "Lighting-group sliders restored." : "Nothing to undo.")
-      load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-CON-01"])
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  if (error && !report) return <p className="p-6 text-[var(--bad)]">{error}</p>
-  if (!report) return <div className="m-6 h-40 animate-pulse rounded bg-[var(--raised)]" />
-  if (report.empty) return <p className="p-6" data-testid="consistency-empty">{copy["EM-CON-01"]}</p>
-
-  const comparable = report.groups?.some(group=>group.count>1)
-  const spread = report.slider_spread || {}
-  const bars: [string,number][] = Object.entries(spread).map(([key,v])=>[key.replace("2012",""),v])
-  const wbRows: [string, number][] = [
-    ["Temperature", spread.Temperature ?? 0],
-    ["Tint", spread.Tint ?? 0],
-  ]
-  return (
-    <div className="mx-auto h-full max-w-5xl overflow-auto px-4 py-6 md:px-8" data-testid="consistency">
-      <h1 className="text-2xl font-medium">Consistency</h1>
-      <p className="mt-2 max-w-2xl text-[13px] text-[var(--muted)]">Review brightness and color across similar frames.</p>
-      {error && <p className="mt-2 text-[13px] text-[var(--bad)]" role="alert">{error}</p>}
-      {notice && <p className="mt-2 text-[13px] text-[var(--warn)]" data-testid="consistency-notice">{notice}</p>}
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <Metric label="In range" value={`${report.band_compliance_pct.toFixed(1)}%`} />
-        <Metric label="Drift from style" value={`${report.cross_shoot_drift.toFixed(2)} EV`} />
-        <Metric label="Consistency" value={!comparable || report.consistency_score == null ? "—" : String(report.consistency_score)} hint={comparable ? "Out of 100" : "No shared lighting groups"} testId="d01-score" />
-      </div>
-      <section className="mt-8" data-testid="lighting-groups">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-[15px] font-medium">Lighting groups</h2>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">{comparable ? "Match the first photo or smooth differences across the group." : "Each photo is in its own group. Select one to edit it."}</p>
-          </div>
-          {report.can_undo && <Button size="sm" data-testid="lighting-undo" disabled={busy || !report.can_undo} onClick={() => void undoGroup()}>
-            Undo
-          </Button>}
-        </div>
-        {report.groups?.some(g=>g.count>1) && <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label className="block text-[12px] text-[var(--muted)]">
-            <span className="flex justify-between"><span>Exposure smoothing</span><span className="num">{exposureBlend}%</span></span>
-            <input data-testid="exposure-smooth" className="mt-1 w-full" type="range" min={0} max={100} value={exposureBlend} onChange={(event) => setExposureBlend(Number(event.target.value))} />
-          </label>
-          <label className="block text-[12px] text-[var(--muted)]">
-            <span className="flex justify-between"><span>White balance smoothing</span><span className="num">{wbBlend}%</span></span>
-            <input data-testid="wb-smooth" className="mt-1 w-full" type="range" min={0} max={100} value={wbBlend} onChange={(event) => setWbBlend(Number(event.target.value))} />
-          </label>
-        </div>}
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {(report.groups || []).map((group) => (
-            <article key={group.id} className="rounded-lg border border-[var(--line)] p-3" data-testid="lighting-group">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-[13px] font-medium">{group.kind === "burst" ? "Burst" : "Scene"} {group.id}</h3>
-                <p className="num text-[11px] text-[var(--faint)]">
-                  {group.count === 1 ? "1 photo" : `${group.count} photos · ${group.exposure_spread} EV · ${group.temperature_spread} K`}
-                </p>
-              </div>
-              <div className="mt-3 flex gap-2 overflow-x-auto pb-1" data-testid="lighting-strip">
-                {group.frames.map((frame) => (
-                  <Link to={`/shoots/${shootId}/edit/${frame.id}`} key={frame.id} className="w-32 shrink-0" data-testid="lighting-thumb">
-                    <PhotoThumb src={previewUrl(frame.id)} alt="" />
-                    <p className="mt-1 truncate text-[10px] text-[var(--faint)]">{frame.filename}</p>
-                  </Link>
-                ))}
-              </div>
-              {group.count>1 && <div className="mt-3 flex flex-wrap gap-1.5">
-                <Button size="sm" data-testid="match-lighting" disabled={busy || group.count < 2} onClick={() => void matchGroup(group.id, group.frames[0]?.id)}>
-                  Match first photo
-                </Button>
-                <Button size="sm" data-testid="apply-lighting" disabled={busy || group.count < 2} onClick={() => void smoothGroup(group.id)}>
-                  Smooth group
-                </Button>
-              </div>}
-            </article>
-          ))}
-        </div>
-      </section>
-      {report.outliers.length > 0 && <section className="my-6">
-        <h2 className="mb-3 text-sm">Outside your style range · {report.outliers.length}</h2>
-        <div className="flex gap-2 overflow-x-auto">{report.outliers.map(id=><Link className="w-32 shrink-0" key={id} to={`/shoots/${shootId}/edit/${id}`}>
-          <PhotoThumb src={previewUrl(id)} alt="Review in Edit"/>
-        </Link>)}</div>
-      </section>}
-      <details className="studio-disclosure mt-8"><summary>Detailed measurements</summary>
-      <div className="mt-6 grid gap-4 md:grid-cols-2" data-testid="consistency-charts">
-        <Chart
-          title="White balance spread"
-          rows={wbRows}
-          note={`${report.neutral_note} Based on your white balance settings.`}
-        />
-        <div className="rounded-lg border border-[var(--line)] p-4" data-testid="chart-skin">
-          <h2 className="text-[13px] font-medium">Skin tone spread</h2>
-          <p className="mt-3 text-[13px] text-[var(--muted)]">{report.skin_note}</p>
-        </div>
-        <Chart
-          title="Brightness spread"
-          rows={[["Exposure", report.brightness_spread]]}
-          note="Standard deviation of Exposure, in stops."
-        />
-        <Chart title="Slider spread" rows={bars} />
-      </div>
-      </details>
-    </div>
-  )
-}
-
-function Metric({ label, value, hint, testId }: { label: string; value: string; hint?: string; testId?: string }) {
-  return (
-    <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-4" data-testid={testId}>
-      <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--faint)]">{label}</div>
-      <div className="num mt-1 text-2xl">{value}</div>
-      {hint && <div className="text-[11px] text-[var(--faint)]">{hint}</div>}
-    </div>
-  )
-}
-
-function Chart({ title, rows, note }: { title: string; rows: [string, number][]; note?: string }) {
-  const max = Math.max(1, ...rows.map(([, value]) => value))
-  return (
-    <div className="rounded-lg border border-[var(--line)] p-4" data-testid={`chart-${title.toLowerCase().replace(/\s+/g, "-")}`}>
-      <h2 className="text-[13px] font-medium">{title}</h2>
-      {note && <p className="mt-2 text-[12px] text-[var(--muted)]">{note}</p>}
-      <div className="mt-3 space-y-2">
-        {rows.map(([name, value]) => (
-          <div key={name}>
-            <div className="flex justify-between text-[12px] text-[var(--muted)]">
-              <span>{name}</span>
-              <span className="num">{value}</span>
-            </div>
-            <div className="mt-1 h-1.5 rounded bg-[var(--line)]">
-              <div className="h-full rounded bg-[var(--accent)]" style={{ width: `${(value / max) * 100}%` }} />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
+export { ConsistencyPage } from "./consistency.tsx"
 
 type Preset = {
   id: string
@@ -262,6 +43,37 @@ type PersonalStyle = {
   note: string
 }
 
+function CompareLooks({photo, options}: {photo:string; options:Preset[]}) {
+  const [left,setLeft] = useState(options[0].id)
+  const [right,setRight] = useState(options[1].id)
+  const [split,setSplit] = useState(50)
+  const a = options.find(item=>item.id===left) ?? options[0]
+  const b = options.find(item=>item.id===right && item.id!==a.id) ?? options.find(item=>item.id!==a.id)!
+  const swap = () => {setLeft(b.id);setRight(a.id)}
+  const pick = (first:boolean) => <select className="studio-input" aria-label={first?"Left preset":"Right preset"}
+    value={first?a.id:b.id} onChange={event=>{
+      const value = event.target.value
+      if(value===(first?b.id:a.id)) swap()
+      else if(first) setLeft(value)
+      else setRight(value)
+    }}>
+    {options.map(p=><option key={p.id} value={p.id}>{p.display_name}</option>)}
+  </select>
+  const preview = (p:Preset) => <PhotoThumb eager src={`/engine/frames/${photo}/looks/${p.id}?v=${p.version}`} alt={p.display_name}/>
+  return <section className="look-compare" aria-label="Compare presets">
+    <div>{pick(true)}<Button size="sm" aria-label="Swap presets" onClick={swap}><ArrowLeftRight size={15}/></Button>{pick(false)}</div>
+    <div className="look-wipe" onDoubleClick={()=>setSplit(50)}>
+      {preview(b)}
+      <div style={{clipPath:`inset(0 ${100-split}% 0 0)`}}>{preview(a)}</div>
+      <span style={{left:split+"%"}}><ChevronsLeftRight size={19}/></span>
+      <input aria-label="Preset comparison divider" aria-valuetext={split+"% "+a.display_name} type="range" value={split} min={0} max={100} onChange={event=>setSplit(+event.target.value)}/>
+    </div>
+    <p>Drag or use the arrow keys to compare. Double-click to center.</p>
+  </section>
+}
+
+const trainingKey = "aos-personal-training"
+
 export function StylesPage() {
   const navigate = useNavigate()
   const [cover, setCover] = useState("")
@@ -273,6 +85,13 @@ export function StylesPage() {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const [compare,setCompare] = useState(false)
+  const [training,setTraining] = useState(()=>sessionStorage.getItem(trainingKey))
+  const [progress,setProgress] = useState<Job>()
+  const [paused,setPaused] = useState(false)
+  const [deleting,setDeleting] = useState("")
+  const [loadFailed,setLoadFailed] = useState(false)
 
   function load() {
     void api<{shoots:Shoot[]}>("/shoots").then(async ({shoots}) => {
@@ -289,7 +108,7 @@ export function StylesPage() {
       }
       setCover(current => current || options[0]?.id || "")
     }).catch(()=>undefined)
-    void api<{ presets: Preset[] }>("/presets").then((payload) => setPresets(payload.presets))
+    void api<{ presets: Preset[] }>("/presets").then(payload => {setPresets(payload.presets);setLoadFailed(false)}).catch(()=>setLoadFailed(true))
     void api<PersonalStyle>("/personal-style").then(setProfile).catch(() => undefined)
   }
   useEffect(load, [])
@@ -357,19 +176,39 @@ export function StylesPage() {
     }
   }
 
+  // Leaving the page stops the poll. Returning attaches to the same job.
+  useEffect(()=>{
+    if (!training || paused) return
+    const controller = new AbortController()
+    const {signal} = controller
+    function finish() {
+      sessionStorage.removeItem(trainingKey)
+      setTraining(null)
+      setProgress(undefined)
+    }
+    void waitJob(training,job=>{if(!signal.aborted) setProgress(job)},signal).then(()=>{
+      if(signal.aborted) return
+      finish()
+      setMessage("Personal profile trained on this Mac.")
+      void api<PersonalStyle>("/personal-style").then(setProfile).catch(()=>setError("Reload to check the active profile."))
+    }).catch(err=>{
+      if(signal.aborted) return
+      if(err instanceof ApiError && (err.code==="E-JOB" || err.status===404)) {
+        finish()
+        setError(err.message)
+      } else setPaused(true)
+    })
+    return ()=>controller.abort()
+  },[training,paused])
+
   async function trainProfile() {
     setBusy(true)
     setError(null)
+    setMessage(null)
     try {
-      const created = await api<{ job_id: string }>("/personal-style/train", { method: "POST", body: JSON.stringify({ path: folder }) })
-      for (let i = 0; i < 180; i += 1) {
-        const job = await api<{ status: string; error?: string | null }>(`/jobs/${created.job_id}`)
-        if (job.status === "done") break
-        if (job.status === "error") throw new Error(job.error || "Training did not finish.")
-        await new Promise((resolve) => setTimeout(resolve, 400))
-      }
-      setMessage("Personal profile trained on this Mac.")
-      load()
+      const created = await api<{ job_id: string }>("/personal-style/train", { method: "POST", body: JSON.stringify({ path: folder.trim() }) })
+      sessionStorage.setItem(trainingKey,created.job_id)
+      setTraining(created.job_id)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Training needs raw files with Lightroom .xmp sidecars.")
     } finally {
@@ -398,12 +237,15 @@ export function StylesPage() {
             {examples.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>}
+        {cover && active.length>1 && <Button aria-pressed={compare} onClick={()=>setCompare(!compare)}><ChevronsLeftRight size={15}/>{compare?"Show grid":"Compare"}</Button>}
         <Button onClick={() => navigate("/onboarding")}>Create a style</Button>
       </div>
       <p className="mt-2 max-w-2xl text-[13px] text-[var(--muted)]">{cover ? "Base looks on your photo, before AI adjustments." : "Choose a starting look or train a style from your own edits."}</p>
       {error && <p className="mt-3 text-[13px] text-[var(--bad)]" role="alert">{error}</p>}
       {message && <p className="mt-3 text-[13px] text-[var(--good)]" data-testid="preset-page-message">{message}</p>}
+      {loadFailed && <p role="alert">Couldn’t read presets. <Button onClick={load}>Retry</Button></p>}
       {active.length === 0 && presets && <p className="mt-6">{copy["EM-PRS-01"]}</p>}
+      {compare && cover && active.length>1 ? <CompareLooks photo={cover} options={[...starters,...builtin,...custom]}/> :
       <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-3" data-testid="starter-presets">
         {[...starters,...builtin].map(preset=><button key={preset.id} data-testid="style-card" data-starter={preset.id}
           className="min-w-0 text-left text-[13px] font-medium hover:text-[var(--accent-tint)]"
@@ -411,7 +253,7 @@ export function StylesPage() {
           {cover && <PhotoThumb className="look-cover" src={`/engine/frames/${cover}/looks/${preset.id}?v=${preset.version}`}/>}
           <span className="block truncate rounded-md py-2">{preset.display_name}</span>
         </button>)}
-      </div>
+      </div>}
       <details className="studio-disclosure mt-7"><summary>Custom presets {custom.length ? "· "+custom.length : ""}</summary>
       <section className="mt-8" data-testid="custom-presets">
         <h2 className="text-[13px] font-medium">Custom presets</h2>
@@ -440,15 +282,20 @@ export function StylesPage() {
           {custom.map((preset) => (
             <li key={preset.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-2" data-testid="custom-preset-row">
               <button className="text-left text-[13px]" onClick={() => navigate(`/styles/${preset.id}`)}>{preset.display_name}</button>
-              <span className="flex gap-2">
+              <span className="flex flex-wrap gap-2">
                 <Button size="sm" data-testid="export-preset-json" onClick={() => void exportJson(preset)}>Export JSON</Button>
-                <Button size="sm" data-testid="delete-custom-preset" onClick={() => void removeCustom(preset)}>Delete</Button>
+                {deleting===preset.id ? <>
+                  <Button size="sm" onClick={()=>setDeleting("")}>Cancel</Button>
+                  <Button size="sm" variant="danger" onClick={()=>{setDeleting("");void removeCustom(preset)}}>Confirm delete</Button>
+                </> : <Button size="sm" data-testid="delete-custom-preset" onClick={()=>setDeleting(preset.id)}>Delete</Button>}
               </span>
             </li>
           ))}
         </ul>
       </section>
       </details>
+      {training && <div className="my-3">{paused ? <p role="alert">Training status unavailable. <Button onClick={()=>setPaused(false)}>Reconnect</Button></p> :
+        progress ? <JobProgress job={progress}/> : <p role="status">Checking training progress…</p>}</div>}
       <details className="studio-disclosure"><summary>Personal AI profile</summary>
       <section className="mt-3" data-testid="personal-ai-profile">
         <h2 className="text-[15px] font-medium">Train on this device</h2>
@@ -460,13 +307,13 @@ export function StylesPage() {
         </p>
         <Input className="mt-3" data-testid="personal-style-path" value={folder} placeholder="Folder of raws and .xmp sidecars" onChange={(event) => setFolder(event.target.value)} />
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button data-testid="train-personal-profile" disabled={busy || !folder.trim()} onClick={() => void trainProfile()}>
-            {busy ? "Training…" : "Train on this Mac"}
+          <Button data-testid="train-personal-profile" disabled={busy || !!training || !folder.trim()} onClick={() => void trainProfile()}>
+            {training ? "Training…" : "Train on this Mac"}
           </Button>
-          <Button data-testid="use-shipped-profile" variant={profile?.active !== "personal" ? "primary" : "outline"} onClick={() => void switchProfile("shipped")}>
+          <Button data-testid="use-shipped-profile" disabled={!!training || busy} variant={profile?.active !== "personal" ? "primary" : "outline"} onClick={() => void switchProfile("shipped")}>
             Use shipped profile
           </Button>
-          <Button data-testid="use-personal-profile" variant={profile?.active === "personal" ? "primary" : "outline"} disabled={!profile?.personal_ready} onClick={() => void switchProfile("personal")}>
+          <Button data-testid="use-personal-profile" variant={profile?.active === "personal" ? "primary" : "outline"} disabled={!!training || busy || !profile?.personal_ready} onClick={() => void switchProfile("personal")}>
             Use personal profile
           </Button>
         </div>
@@ -636,44 +483,64 @@ export function SettingsPage() {
   const [storageError, setStorageError] = useState("")
   const [cleared, setCleared] = useState<string | null>(null)
 
+  const [failed,setFailed] = useState(false)
+  const [attempt,retry] = useState(0)
+  const [saving,setSaving] = useState(false)
+  const [saveError,setSaveError] = useState(false)
   useEffect(() => {
-    void api<typeof info>("/settings").then(setInfo)
-  }, [])
+    const request = new AbortController()
+    api<NonNullable<typeof info>>("/settings", {signal:request.signal,cache:"no-store"})
+      .then(value=>{if (!request.signal.aborted) setInfo(value)})
+      .catch(()=>{if (!request.signal.aborted) setFailed(true)})
+    return ()=>request.abort()
+  }, [attempt])
 
-  const tabs = ["General", "Storage", "Privacy", "Providers", "About"] as const
+  const tabs = [["General",SlidersHorizontal],["Storage",HardDrive],["Privacy",ShieldCheck],["Providers",KeyRound],["About",Info]] as const
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 md:px-8">
-      <h1 className="text-[28px] font-semibold leading-9">Settings & Privacy</h1>
-      <div className="mt-4 flex flex-wrap gap-1 border-b border-[var(--line)]">
-        {tabs.map((item) => (
-          <button key={item} className={`px-3 py-2 text-[13px] ${tab === item ? "border-b-2 border-[var(--accent)] text-[var(--ink)]" : "text-[var(--muted)]"}`} onClick={() => setTab(item)}>
-            {item}
-          </button>
+    <div className="prefs">
+      <h1>Settings & Privacy</h1>
+      <div className="prefs-grid">
+      <nav aria-label="Settings sections">
+        {tabs.map(([item,Icon]) => (
+          <button key={item} aria-pressed={tab===item} onClick={()=>{
+            setTab(item)
+            if(!clearing) setConfirm(null)
+          }}><Icon size={16}/>{item}</button>
         ))}
-      </div>
-      {tab === "General" && (
-        <div className="mt-4 max-w-xl space-y-2 text-[13px] text-[var(--muted)]">
-          <h2 className="text-[15px] font-medium text-[var(--ink)]">Editing</h2>
-          <p>Import, culling and editing run locally. Export photos as JPEG or TIFF, or save XMP sidecars for Lightroom.</p>
-          <label className="mt-4 flex items-center gap-2 text-[var(--ink)]">
-            <input
-              data-testid="blinkfix-enabled"
-              type="checkbox"
-              checked={Boolean(info?.blinkfix_enabled)}
-              onChange={(event) => {
+      </nav>
+      <section aria-label={tab} className="prefs-body">
+      {failed && <div role="alert">Couldn’t read local settings. <Button size="sm" onClick={()=>{setFailed(false);retry(n=>n+1)}}>Retry</Button></div>}
+      {!failed && !info && tab!=="Privacy" && tab!=="Providers" && <p role="status">Reading settings…</p>}
+      {tab === "General" && info && (
+        <div className="space-y-3">
+          <h2>Editing</h2>
+          <p>Import, cull and edit locally. Export JPEGs, TIFFs or Lightroom sidecars.</p>
+          <label className="prefs-toggle">
+            <span><strong>Fix Blink from burst</strong>Use open eyes from another photo in the same burst. The original stays unchanged.</span>
+            <input data-testid="blinkfix-enabled" type="checkbox" disabled={saving}
+              checked={Boolean(info.blinkfix_enabled)}
+              onChange={async event => {
                 const enabled = event.target.checked
-                void api("/settings", { method: "PUT", body: JSON.stringify({ blinkfix_enabled: enabled }) }).then(() => {
-                  setInfo((current) => (current ? { ...current, blinkfix_enabled: enabled } : current))
-                })
+                setSaving(true)
+                setSaveError(false)
+                try {
+                  const result = await api<{blinkfix_enabled:boolean}>("/settings", {method:"PUT",body:JSON.stringify({blinkfix_enabled:enabled})})
+                  setInfo(current => current && {...current,blinkfix_enabled:result.blinkfix_enabled})
+                } catch {setSaveError(true)}
+                finally {setSaving(false)}
               }}
             />
-            Fix Blink from burst
           </label>
-          <p>Use open eyes from another photo in the burst. The original stays unchanged.</p>
+          {saving && <p role="status">Saving…</p>}
+          {saveError && <p role="alert">Couldn’t save the blink setting. Try again.</p>}
+          <button className="prefs-summary" onClick={()=>setTab("Storage")}><HardDrive size={18}/>
+            <span><strong>Local storage</strong>{formatBytes(info.preview_cache_bytes ?? 0)} in working files and previews</span>
+            <span>Manage</span>
+          </button>
         </div>
       )}
       {tab === "Storage" && info && (
-        <div className="mt-4 space-y-3 text-[13px]">
+        <div className="space-y-3 text-[13px]">
           <div className="rounded-xl border border-[var(--line)] p-5">
             <h2 className="text-sm font-medium">Local storage</h2>
             <p className="num mt-2 text-2xl">{info.free_bytes == null ? "—" : formatBytes(info.free_bytes)} available</p>
@@ -684,14 +551,15 @@ export function SettingsPage() {
             <div className="flex justify-between gap-2"><span>RAW working files</span><span className="num">{formatBytes(info.linear_cache_bytes ?? 0)}</span></div>
             <div className="mt-2 flex justify-between gap-2"><span>Thumbnails and edit previews</span><span className="num">{formatBytes(Math.max(0, info.preview_cache_bytes - (info.linear_cache_bytes ?? 0)))}</span></div>
           </div>
-          <p className="text-[var(--muted)]">Free up space without removing previews. AOS rebuilds working files when the originals are connected.</p>
+          <p className="text-[var(--muted)]">Clear working files to keep previews available. Clearing the entire cache also removes previews. Reconnect originals to rebuild them.</p>
           {!confirm ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" disabled={!info.linear_cache_bytes} onClick={() => setConfirm("linear")}>Clear working files</Button>
-              <Button variant="ghost" onClick={() => setConfirm("all")}>Clear preview cache</Button>
+              <Button variant="primary" disabled={clearing || !info.linear_cache_bytes} onClick={() => setConfirm("linear")}>Clear working files</Button>
+              <Button variant="ghost" disabled={clearing || !info.preview_cache_bytes} onClick={() => setConfirm("all")}>Clear preview cache</Button>
             </div>
           ) : (
             <div className="rounded border border-[var(--line)] p-3">
+              <strong>Recover up to {formatBytes(confirm === "linear" ? info.linear_cache_bytes ?? 0 : info.preview_cache_bytes)}</strong>
               <p>{confirm === "linear"
                 ? "Clear RAW working files? Your previews, edits, originals and exports stay in place."
                 : "Clear all working files and previews? You may need to reconnect the originals to see photos again."}</p>
@@ -704,7 +572,8 @@ export function SettingsPage() {
                     const result = await api<{ removed: number; freed_bytes: number }>(confirm === "linear" ? "/cache/clear?linear_only=true" : "/cache/clear", { method: "POST" })
                     setCleared(`Cleared ${formatBytes(result.freed_bytes)} from ${result.removed} files.`)
                     setConfirm(null)
-                    setInfo(await api<typeof info>("/settings"))
+                    setInfo(null)
+                    retry(n=>n+1)
                   } catch (err) {
                     setStorageError(err instanceof Error ? err.message : "Could not update storage.")
                   } finally {
@@ -716,13 +585,16 @@ export function SettingsPage() {
             </div>
           )}
           {storageError && <p role="alert" className="text-[var(--bad)]">{storageError}</p>}
-          {cleared && <p role="status" className="text-[var(--good)]">{cleared}</p>}
+
         </div>
       )}
+      {tab === "Storage" && cleared && <p role="status" className="mt-3 text-[var(--good)]">{cleared}</p>}
       {tab === "Privacy" && (
         <div className="mt-4 max-w-xl space-y-2" data-testid="privacy">
+          <h2>Photo privacy</h2>
           <p className="text-[15px]">{copy["P-PRIV-01"]}</p>
           <p className="text-[13px] text-[var(--muted)]">{copy["P-PRIV-01b"]}</p>
+          <button className="prefs-summary" onClick={()=>setTab("Providers")}><KeyRound size={18}/><span><strong>Optional photo critique</strong>Review a single preview before you share it.</span><span>Providers</span></button>
         </div>
       )}
       {tab === "Providers" && <ProvidersTab />}
@@ -738,6 +610,8 @@ export function SettingsPage() {
 
         </dl>
       )}
+      </section>
+      </div>
     </div>
   )
 }

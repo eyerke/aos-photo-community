@@ -1,0 +1,112 @@
+import { expect, test, type Page } from "@playwright/test"
+
+test.beforeEach(() => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Use a disposable edited library with a burst")
+})
+
+async function fits(page:Page) {
+  for (const width of [320,390,768,1024,1440]) {
+    await page.setViewportSize({width,height:800})
+    const over = await page.locator(".light-page,.prefs,[data-testid=presets-page],body").evaluateAll(nodes=>nodes.some(el=>el.scrollWidth>el.clientWidth+1))
+    expect(over,"Page overflow at "+width).toBe(false)
+  }
+}
+
+test("compare rendered frames, change the reference, match and undo", async ({page})=>{
+  const t = (id:string)=>page.getByTestId(id)
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const shoot = shoots.find((s:{status:string})=>s.status==="edited")
+  const base = "/shoots/"+shoot.id
+  const report = await (await page.request.get("/engine"+base+"/consistency")).json()
+  const group = report.groups.find((g:{count:number})=>g.count>1)
+  const [a,b] = group.frames
+  async function values(id:string) {
+    const detail = await (await page.request.get("/engine/frames/"+id)).json()
+    return detail.prediction.sliders.filter((s:{name:string})=>["Exposure2012","Tint","Temperature"].includes(s.name)).map((s:{value:number})=>s.value)
+  }
+  const original = await values(a.id)
+  const reference = await values(b.id)
+  await page.goto(base+"/consistency")
+  const photos = t("lighting-thumb").locator("img")
+  await expect(photos.first()).toHaveAttribute("src",/render\?which=after/)
+  await expect(t("lighting-thumb").locator('[data-thumb-status="ready"]')).toHaveCount(2)
+  await fits(page)
+  const search = page.getByRole("searchbox")
+  await search.fill("no-such-group")
+  await page.getByText("Clear filters").click()
+  await page.getByRole("button",{name:"Before",exact:true}).click()
+  await expect(photos.last()).toHaveAttribute("src",/render\?which=before/)
+  await t("swap-reference").click()
+  await expect(photos.first()).toHaveAttribute("src",new RegExp(b.id+"/render"))
+  await t("match-lighting").click()
+  await expect(t("consistency-notice")).toContainText("Matched",{timeout:40000})
+  await expect(photos.first()).toHaveAttribute("src",/render\?which=after&rev=1/)
+  expect(await values(a.id)).toEqual(reference)
+  expect(await values(b.id)).toEqual(reference)
+  await t("lighting-undo").click()
+  await expect(t("consistency-notice")).toContainText("Restored",{timeout:40000})
+  expect(await values(a.id)).toEqual(original)
+  await t("exposure-smooth").press("Home")
+  await t("wb-smooth").press("Home")
+  await expect(t("apply-lighting")).toBeDisabled()
+})
+
+test("settings recover from read and save failures and require cache confirmation", async ({page})=>{
+  let fail = true, clears = 0
+  await page.route("**/engine/settings",route=>fail || route.request().method()==="PUT" ?
+    route.fulfill({status:503,json:{detail:"Offline"}}) : route.continue())
+  await page.route("**/engine/cache/clear*", route=>{
+    clears++
+    return route.fulfill({json:{removed:1,freed_bytes:1200}})
+  })
+  await page.goto("/settings")
+  await expect(page.getByRole("alert")).toContainText("Couldn’t read")
+  fail = false
+  await page.getByText("Retry",{exact:true}).click()
+  const toggle = page.getByTestId("blinkfix-enabled")
+  await expect(toggle).toBeVisible()
+  const initial = await toggle.isChecked()
+  await toggle.click()
+  await expect(page.getByRole("alert")).toContainText("Couldn’t save")
+  expect(await toggle.isChecked()).toBe(initial)
+  await page.getByText("Manage",{exact:true}).click()
+  await page.getByText("Clear preview cache",{exact:true}).click()
+  await expect(page.getByText(/Recover up to/)).toBeVisible()
+  await page.getByText("Cancel",{exact:true}).click()
+  expect(clears).toBe(0)
+  for (const name of ["Storage","Providers","Privacy","About","General"]) {
+    await page.getByRole("navigation",{name:"Settings sections"}).getByText(name).click()
+    await fits(page)
+  }
+})
+
+test("preset comparison and training resume without duplicate jobs",async ({page})=>{
+  let starts=0, status="running"
+  await page.route("**/engine/personal-style/train",route=>{
+    starts++
+    return route.fulfill({json:{job_id:"training-test"}})
+  })
+  await page.route("**/engine/jobs/training-test",route=>route.fulfill({
+    json:{status,progress:.35,message:"Reading training pairs"},
+  }))
+  await page.goto("/styles")
+  await page.getByRole("button",{name:"Compare",exact:true}).click()
+  const compare = page.getByRole("region",{name:"Compare presets"})
+  await expect(compare.locator('[data-thumb-status="ready"]')).toHaveCount(2)
+  const left = await page.getByLabel("Left preset").inputValue()
+  await page.getByLabel("Swap presets").click()
+  await expect(page.getByLabel("Right preset")).toHaveValue(left)
+  await page.getByLabel("Preset comparison divider").press("ArrowRight")
+  await expect(page.getByLabel("Preset comparison divider")).toHaveValue("51")
+  await fits(page)
+  await page.locator("summary").filter({hasText:"Personal AI profile"}).click()
+  await page.getByTestId("personal-style-path").fill("fixture")
+  await page.getByTestId("train-personal-profile").click()
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow","35")
+  await page.reload()
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow","35")
+  await expect(page.getByTestId("preset-page-message")).toHaveCount(0)
+  status="done"
+  await expect(page.getByTestId("preset-page-message")).toContainText("trained")
+  expect(starts).toBe(1)
+})

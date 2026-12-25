@@ -14,6 +14,7 @@ import "./styles/review.css"
 import "./styles/library.css"
 import "./styles/import.css"
 import "./styles/adjustments.css"
+import "./styles/studio.css"
 import { installRangeFill } from "./lib/range-fill.ts"
 
 installRangeFill()

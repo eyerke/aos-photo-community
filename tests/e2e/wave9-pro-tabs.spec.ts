@@ -264,6 +264,7 @@ test("wave9 remaining pro tabs stay pixel-perfect", async ({ page }) => {
   }
 
   await page.goto("/styles")
+  await page.locator("summary").filter({hasText:"Custom presets"}).click()
   await page.getByTestId("custom-look-name").fill("Wave9 Look")
   await page.getByTestId("save-custom-preset").click()
   await expect(page.getByTestId("custom-preset-row").filter({ hasText: "Wave9 Look" })).toBeVisible()
@@ -271,6 +272,7 @@ test("wave9 remaining pro tabs stay pixel-perfect", async ({ page }) => {
   await page.getByTestId("custom-preset-row").filter({ hasText: "Wave9 Look" }).getByTestId("export-preset-json").click()
   await download
   await page.getByTestId("custom-preset-row").filter({ hasText: "Wave9 Look" }).getByTestId("delete-custom-preset").click()
+  await page.getByRole("button", {name:"Confirm delete"}).click()
   await expect(page.getByTestId("custom-preset-row").filter({ hasText: "Wave9 Look" })).toHaveCount(0)
 
   const failures = all.filter((row) => row.aspectError > 0.005 || !row.contained)

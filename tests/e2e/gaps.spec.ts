@@ -97,8 +97,8 @@ test("consistency charts use measure notes", async ({ page }) => {
     await page.getByRole("link", { name: "Consistency" }).click()
   }
   await expect(page.getByTestId("d01-score")).toContainText("D-01")
-  await expect(page.getByTestId("chart-white-balance-spread")).toContainText("No neutral areas found.")
-  await expect(page.getByTestId("chart-skin")).toContainText("No faces in this scene.")
+  await expect(page.getByTestId("chart-white-balance-spread")).toContainText("Based on slider settings.")
+  await expect(page.getByTestId("chart-skin")).toContainText("Skin tone variation hasn’t been measured.")
   await expect(page.getByTestId("chart-brightness-spread")).toContainText("Brightness spread")
   await expect(page.getByTestId("chart-slider-spread")).toContainText("Slider spread")
   await expect(page.getByText("In range")).toBeVisible()
