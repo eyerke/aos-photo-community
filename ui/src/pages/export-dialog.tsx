@@ -6,7 +6,7 @@ import { Modal } from "../components/ui/dialog.tsx"
 import { CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd } from "lucide-react"
 import { SocialFraming, type Framing } from "./social-framing.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
-import { api, previewUrl, type Frame } from "../lib/api.ts"
+import { api, ApiError, previewUrl, type Frame } from "../lib/api.ts"
 
 export type ExportPreset = {
   id: string
@@ -77,7 +77,7 @@ function previewFilename(
 ) {
   const chosen = template || "{original}"
   const seq = Math.max(0, vars.seq)
-  let stem = chosen.replace(/\{seq(?::0?(\d+)d)?\}/g, (_all, width) => (width ? String(seq).padStart(Number(width), "0") : String(seq)))
+  let stem = chosen.replace(/\{seq(?::0?(\d+)d)?\}/g, (_all, width) => (width ? String(seq).padStart(Math.min(12, Number(width)), "0") : String(seq)))
   const original = vars.original.replace(/\.[^.]+$/, "")
   const values: Record<string, string> = {
     "{original}": safeToken(original),
@@ -152,6 +152,7 @@ export function ExportDialog({
   open,
   shootId,
   frameIds,
+  frames,
   onOpenChange,
   onExported,
   onError,
@@ -159,6 +160,7 @@ export function ExportDialog({
   open: boolean
   shootId: string
   frameIds: string[]
+  frames: Frame[]
   onOpenChange: (open: boolean) => void
   onExported: (file: string, skipped: number) => void
   onError: (message: string) => void
@@ -184,16 +186,32 @@ export function ExportDialog({
   const [job, setJob] = useState<DeliveryJob | null>(null)
   const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [sample, setSample] = useState({ original: "IMG_0001.ARW", shoot: "Shoot", date: "20261024", rating: 0 })
+  const [shoot, setShoot] = useState<{name: string; shot_at?: string | null}>()
+  const [reconnecting, setReconnecting] = useState(false)
+  const storageKey = useMemo(() => "delivery:" + shootId + ":" + [...frameIds].sort().join(","), [shootId, frameIds])
+  const [disconnected, setDisconnected] = useState(() => {
+    try { return sessionStorage.getItem(storageKey) }
+    catch { return null }
+  })
   const [customName, setCustomName] = useState("")
-  const frameKey = frameIds.join(",")
+  const frameKey = useMemo(() => frameIds.join(","), [frameIds])
+  const photos = useMemo(() => {
+    const ids = new Set(frameIds)
+    return frames.filter(frame => ids.has(frame.id))
+  }, [frames, frameIds])
+  const sample = {
+    original: photos[0]?.filename ?? "",
+    shoot: shoot?.name || "Shoot",
+    date: shoot?.shot_at?.slice(0, 10).replace(/-/g, "") || "undated",
+    rating: photos[0]?.rating ?? 0,
+  }
   const [previous, setPrevious] = useState<{job_id: string; remaining: number} | null>(null)
   const [stopping, setStopping] = useState(false)
   const invalidSize = resizeMode !== "none" && (!Number.isFinite(Number(resizeValue)) ||
     Number(resizeValue) <= 0 || (resizeMode !== "percent" && !Number.isInteger(Number(resizeValue))))
 
   useEffect(() => {
-    if (!open) return
+    if (!open || disconnected || busy || job) return
     let active = true
     const ids = new Set(frameKey.split(","))
     void api<{job_id: string; remaining: number; frame_ids: string[]}>(`/shoots/${shootId}/export/unfinished`)
@@ -203,44 +221,40 @@ export function ExportDialog({
         }
       }).catch(() => undefined)
     return () => { active = false }
-  }, [open, shootId, frameKey])
+  }, [open, shootId, frameKey, disconnected, busy, job])
 
   useEffect(() => {
     if (!open) return
-    api<{ builtin: ExportPreset[]; custom: ExportPreset[] }>("/export/delivery/presets")
-      .then((payload) => {
-        setBuiltin(payload.builtin || [])
-        setCustom(payload.custom || [])
-      })
-      .catch((err: Error) => setLoadError(err.message || "Export presets did not load."))
+    const request = new AbortController()
+    const signal = request.signal
     void Promise.all([
-      api<{ name?: string; shot_at?: string | null }>(`/shoots/${shootId}`),
-      api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`),
-    ])
-      .then(([shoot, payload]) => {
-        const ids = new Set(frameKey.split(","))
-        const frame = (payload.frames || []).find((item) => ids.has(item.id)) || payload.frames?.[0]
-        const date = String(shoot.shot_at || frame?.captured_at || "").slice(0, 10).replace(/-/g, "") || "undated"
-        setSample({
-          original: frame?.filename || "IMG_0001.ARW",
-          shoot: shoot.name || "Shoot",
-          date,
-          rating: frame?.rating || 0,
-        })
-      })
-      .catch(() => undefined)
-  }, [open, shootId, frameKey])
+      api<{ builtin: ExportPreset[]; custom: ExportPreset[] }>("/export/delivery/presets", {signal}),
+      api<{name: string; shot_at?: string | null}>(`/shoots/${shootId}`, {signal}),
+    ]).then(([payload, metadata]) => {
+      if (signal.aborted) return
+      setBuiltin(payload.builtin || [])
+      setCustom(payload.custom || [])
+      setShoot(metadata)
+    }).catch((err: Error) => {
+      if (!signal.aborted) setLoadError(err.message || "Export settings did not load.")
+    })
+    return () => request.abort()
+  }, [open, shootId])
 
-  const chosen = [...builtin, ...custom].filter((item) => selected.includes(item.id))
+  const chosen = selected.flatMap(id => [...builtin, ...custom].filter(item => item.id === id))
   const social = chosen.some(item => item.aspect === "4:5")
   const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
   const includeGallery = canGallery && gallery
-  const preview = useMemo(() => {
-    const preset = chosen[0]?.id || selected[0] || "print"
-    const ext = chosen[0]?.format === "tiff" ? ".tif" : chosen[0]?.format === "xmp" ? ".xmp" : ".jpg"
-    const suffix = !includeGallery && selected.length === 1 && !template.includes("{preset}") ? "_"+preset : ""
-    return `${previewFilename(template, { ...sample, seq: 1, preset })}${suffix}${ext}`
-  }, [template, sample, chosen, selected, includeGallery])
+  const invalidWidth = Array.from(template.matchAll(/\{seq:(\d+)d\}/g)).some(m => Number(m[1]) > 12)
+  const examples = chosen.map(item => {
+    const preset = item.id
+    const ext = item.format === "tiff" ? ".tif" : item.format === "xmp" ? ".xmp" : ".jpg"
+    const folder = chosen.length > 1 ? safeToken(preset) + "/" : ""
+    const suffix = !includeGallery && chosen.length === 1 && !template.includes("{preset}") ? "_" + safeToken(preset) : ""
+    const name = previewFilename(template, { ...sample, seq: 1, preset }) + suffix
+    return folder + name + ext + (item.xmp && ext !== ".xmp" ? " + XMP" : "")
+  })
+  const fileCount = photos.length * chosen.reduce((n, item) => n + (item.xmp && item.format !== "xmp" ? 2 : 1), 0)
 
   function togglePreset(id: string) {
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
@@ -281,13 +295,66 @@ export function ExportDialog({
   }
 
   async function poll(id: string) {
+    let failures = 0
     while (true) {
-      const next = await api<DeliveryJob>(`/export/delivery/jobs/${id}`)
-      setJob(next)
-      if (next.status === "done" || next.status === "cancelled" || next.status === "error") return next
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      try {
+        const next = await api<DeliveryJob>(`/export/delivery/jobs/${id}`, {signal: AbortSignal.timeout(15000)})
+        if (!next?.status) throw new Error("Missing export status")
+        failures = 0
+        setReconnecting(false)
+        setJob(next)
+        if (["done", "cancelled", "error"].includes(next.status)) return next
+        await new Promise(resolve => setTimeout(resolve, 300))
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) throw err
+        if (++failures > 3) throw err
+        setReconnecting(true)
+        await new Promise(resolve => setTimeout(resolve, 500 * 2 ** (failures - 1)))
+      }
     }
+  }
 
+  function remember(id: string | null) {
+    try {
+      if (id) sessionStorage.setItem(storageKey, id)
+      else sessionStorage.removeItem(storageKey)
+    } catch { /* Private browsing may disable storage. Polling still works. */ }
+  }
+
+  async function track(id: string) {
+    remember(id)
+    setJobId(id)
+    setPrevious(null)
+    setDisconnected(null)
+    setBusy(true)
+    setLoadError(null)
+    try {
+      const done = await poll(id)
+      remember(null)
+      if (done.status === "cancelled") {
+        setLoadError(`Cancelled. ${done.file_count} ${done.file_count === 1 ? "file" : "files"} written before stopping.`)
+        return
+      }
+      if (done.status === "error" || !done.file_count) {
+        const message = done.status === "error" ? done.message || "Export failed." : "No files written. Check the skipped photos below."
+        setLoadError(message)
+        onError(message)
+        return
+      }
+      const file = done.file_count === 1 ? done.result?.files?.[0] : done.output_folder
+      onExported(file || done.output_folder, done.result?.skipped?.length ?? 0)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        remember(null)
+        setJob(null)
+        setLoadError("This export is no longer available. Check the output folder before exporting again.")
+      } else {
+        setDisconnected(id)
+      }
+    } finally {
+      setReconnecting(false)
+      setBusy(false)
+    }
   }
 
   async function confirm(resume?: string) {
@@ -333,20 +400,7 @@ export function ExportDialog({
           watermark,
         }),
       })
-      setJobId(started.job_id)
-      const done = await poll(started.job_id)
-      if (done.status === "cancelled") {
-        setLoadError(`Cancelled. ${done.file_count} ${done.file_count === 1 ? "file" : "files"} written before stopping.`)
-        return
-      }
-      if (done.status === "error" || !done.file_count) {
-        const message = done.status === "error" ? done.message || "Export failed." : "No files written. Check the skipped photos below."
-        setLoadError(message)
-        onError(message)
-        return
-      }
-      const file = done.file_count === 1 ? done.result?.files?.[0] : done.output_folder
-      onExported(file || done.output_folder, done.result?.skipped?.length ?? 0)
+      await track(started.job_id)
     } catch (err) {
       const message = err instanceof Error ? err.message : "Export failed."
       setLoadError(message)
@@ -375,12 +429,12 @@ export function ExportDialog({
     <Modal
       open={open}
       onOpenChange={value => { if (!busy) onOpenChange(value) }}
-      title={finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
+      title={disconnected ? "Check export status" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
       xl={!finished}
       wide={finished}
       testId="export-dialog"
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className={`flex flex-wrap items-center justify-between gap-2 ${finished ? "delivery-receipt-actions" : ""}`}>
           <div className="min-w-0 flex-1" data-testid="export-progress">
             {finished && <Button variant="ghost" size="sm" onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
             {!finished && (busy || job) && (
@@ -407,7 +461,8 @@ export function ExportDialog({
             ) : (
               <Button onClick={() => onOpenChange(false)}>{job ? "Close" : "Cancel"}</Button>
             )}
-            {!busy && job && remaining > 0 ? (
+            {disconnected ? <Button variant="primary" onClick={() => void track(disconnected)}>Check status</Button>
+            : !busy && job && remaining > 0 ? (
               <Button variant="primary" data-testid="export-resume" onClick={() => void confirm(job.job_id)}>
                 {job.status === "cancelled" ? "Resume" : "Retry"} {remaining}
               </Button>
@@ -420,14 +475,14 @@ export function ExportDialog({
                 void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })
                   .catch(() => setLoadError("Finder couldn't open this folder. Check the folder location below."))
               }}><FolderOpen size={16} aria-hidden />Open in Finder</Button>}
-            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
-              {busy ? "Exporting…" : `Export ${frameIds.length}`}
+            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
+              {busy ? "Exporting…" : chosen.length > 1 ? `Export ${fileCount} files` : `Export ${frameIds.length}`}
             </Button>}
           </div>
         </div>
       }
     >
-      {!busy && !job && previous && <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-[var(--hover)] p-3 text-xs">
+      {!disconnected && !busy && !job && previous && <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-[var(--hover)] p-3 text-xs">
         <span>{previous.remaining} unfinished from your last export</span>
         <Button size="sm" data-testid="export-restore" onClick={() => void confirm(previous.job_id)}>Resume previous export</Button>
       </div>}
@@ -437,7 +492,8 @@ export function ExportDialog({
         <ul className="max-h-28 overflow-y-auto">{job.result.skipped.map((skip, index) =>
           <li key={index}>{skip.filename || skip.frame_id} · {skip.preset} · {skip.error}</li>)}</ul>
       </details>}
-      {!busy && job && remaining > 0 ? <div className="py-4 text-sm text-[var(--muted)]">
+      {disconnected ? <p role="alert" className="py-4">Your export may still be running. Check its progress without starting another copy.</p>
+        : !busy && job && remaining > 0 ? <div className="py-4 text-sm text-[var(--muted)]">
         <p>Continue with the same settings and numbering. Completed files stay in place.</p>
         <p className="mt-2 select-all break-all text-xs">{job.output_folder}</p>
         <Button className="mt-4" size="sm" onClick={() => { setJob(null); setLoadError(null) }}>Start a new export</Button>
@@ -447,10 +503,19 @@ export function ExportDialog({
             <PhotoThumb key={id} src={previewUrl(id)} className="h-full min-w-0 flex-1" />
           )}</div>
           <h3>{sample.shoot}</h3>
-          <p>{stopping ? "Finishing the current file…" : "Keep this window open. Completed files stay in place if you cancel."}</p>
+          <p>{reconnecting ? "Reconnecting to your export…" : stopping ? "Finishing the current file…" : "Keep this window open. Completed files stay in place if you cancel."}</p>
         </div>
       ) : <fieldset>
-      <p className="text-[12px] text-[var(--muted)]">{frameIds.length} {frameIds.length === 1 ? "photo" : "photos"} · {selected.length} {selected.length === 1 ? "preset" : "presets"}</p>
+      <div className="delivery-selection">
+        <div className="delivery-samples">{photos.slice(0, 4).map(photo =>
+          <PhotoThumb key={photo.id} src={previewUrl(photo.id)} className="size-full" />
+        )}</div>
+        <div className="min-w-0">
+          <strong className="block truncate">{photos.length === 1 ? sample.original : sample.shoot}</strong>
+          <div aria-live="polite" data-testid="delivery-count">{photos.length} {photos.length === 1 ? "photo" : "photos"} · {fileCount} {fileCount === 1 ? "file" : "files"}{includeGallery ? " + gallery" : ""}</div>
+        </div>
+      </div>
+      {photos.length !== frameIds.length && <p role="alert">Some photos are unavailable. Reopen the shoot and check your selection.</p>}
       <div className="delivery-layout mt-4 grid gap-6 md:grid-cols-2">
         <section>
           <h3 className="text-[12px] font-medium text-[var(--ink)]">Presets</h3>
@@ -509,13 +574,25 @@ export function ExportDialog({
               <span>{canGallery ? "Save Gallery.html and the JPEGs together in a new folder. No upload." : "Choose one JPEG preset without sidecars to include a gallery."}</span>
             </span>
           </label>
-          <label className="block text-[12px] text-[var(--faint)]">
-            File name
-            <Input data-testid="export-template" className="mt-1 h-8" value={template} onChange={(event) => setTemplate(event.target.value)} />
-          </label>
-          <p className="truncate text-[12px] text-[var(--accent-tint)]" data-testid="export-filename-preview">
-            {selected.length ? preview : "Choose a preset"}
-          </p>
+          <div className="delivery-naming">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="delivery-name">File name</label>
+              <select aria-label="Naming pattern" value="" onChange={e => setTemplate(e.target.value)}>
+                <option value="" disabled>Patterns</option>
+                <option value="{original}">Original name</option>
+                <option value="{shoot}_{seq:04d}">Shoot + number</option>
+                <option value="{date}_{original}">Date + original</option>
+                <option value="{original}_{rating}">Original + rating</option>
+                <option value="{shoot}_{seq:04d}_{preset}">Shoot + number + preset</option>
+              </select>
+            </div>
+            <Input id="delivery-name" aria-invalid={invalidWidth} maxLength={180} data-testid="export-template" className="mt-1 h-8" value={template} onChange={event => setTemplate(event.target.value)} />
+            {invalidWidth ? <p role="alert">Use up to 12 digits for the sequence number.</p> :
+              <div data-testid="export-filename-preview">
+                {!shoot ? "Loading…" : !examples.length ? "Choose a preset" : examples.map((example, i) =>
+                  <div key={chosen[i].id} title={example}>{example}</div>)}
+              </div>}
+          </div>
           <details className="studio-disclosure"><summary>Size & sharpening{resizeMode !== "none" || sharpen !== "Preset" ? " · Custom" : ""}</summary>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-[12px] text-[var(--faint)]">

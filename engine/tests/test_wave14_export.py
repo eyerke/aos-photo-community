@@ -314,6 +314,8 @@ def test_delivery_routes_presets_preview_and_job(data_root, tmp_path: Path, monk
         json={"template": "{shoot}_{seq:04d}_{rating}", "shoot": "Wave14", "seq": 2, "rating": 4, "original": frames[0]["filename"]},
     )
     assert preview.json()["filename"] == "Wave14_0002_4.jpg"
+    invalid = client.post("/export/delivery/preview-name", headers=TOKEN, json={"template": "{seq:999999999d}"})
+    assert invalid.status_code == 400
     started = client.post(
         f"/shoots/{shoot_id}/export/delivery",
         headers=TOKEN,
@@ -493,3 +495,10 @@ def test_portable_gallery_isolated_and_escaped(data_root, tmp_path):
         assert "&lt;script&gt;" in page and "<script>alert" not in page
         assert str(engine.root) not in page and frames[0]["path"] not in page
         assert 'src="a7iii-dsc0009.jpg"' in page
+
+
+def test_sequence_width_has_a_safe_limit():
+    fields = dict(original="test.jpg", shoot="Day", seq=12, date="20261024")
+    assert export_stem("{seq:012d}", **fields) == "000000000012"
+    with pytest.raises(ValueError, match="12 digits"):
+        export_stem("{seq:999999999d}", **fields)

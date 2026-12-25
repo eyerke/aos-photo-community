@@ -285,3 +285,32 @@
   .develop-layout .studio-actions {margin-left:auto}
   .face-compare {padding:6px;gap:4px}
 }
+
+/* Delivery preview stays compact even for a full shoot. */
+.delivery-selection {display:flex;align-items:center;gap:12px;font-size:12px;line-height:1.6}
+.delivery-selection strong {color:var(--ink);font-size:13px;font-weight:500}
+.delivery-samples {display:flex;gap:4px}
+.delivery-samples .photo-thumb {width:42px;height:46px;border-radius:4px;background:var(--base)}
+.delivery-naming {min-width:0;font-size:12px}
+.delivery-naming select {width:86px;max-width:52%;color:var(--accent-tint);cursor:pointer;padding:4px;background:transparent}
+.delivery-naming [data-testid="export-filename-preview"] {color:var(--accent-tint);margin-top:6px;overflow-wrap:anywhere}
+.delivery-naming [role="alert"] {color:var(--warn)}
+.delivery-layout>section {min-width:0}
+.delivery-layout label:has(input[type="checkbox"]:enabled):hover {border-color:var(--accent-tint)}
+.delivery-layout label:has(input[type="checkbox"]:checked) {background:color-mix(in srgb,var(--accent-tint) 8%,transparent);border-color:var(--accent-tint)}
+.delivery-layout label:has(input:focus-visible) {outline:2px solid var(--accent-tint);outline-offset:1px}
+[data-testid="export-dialog"] fieldset {min-inline-size:0}
+@media(max-width:540px) {
+  .delivery-samples .photo-thumb {width:34px;height:38px}
+  .delivery-samples .photo-thumb:nth-child(n+3) {display:none}
+  .delivery-layout {gap:14px}
+  [data-testid="export-dialog"] .delivery-gallery {padding:10px}
+  [data-testid="export-dialog"] [data-testid="export-progress"]:empty {display:none}
+  [data-testid="export-dialog"]>div:last-child>div {justify-content:flex-end}
+}
+@media(max-width:540px) {
+  .delivery-receipt-actions {display:grid;grid-template-columns:1fr 1fr}
+  .delivery-receipt-actions>div:last-child {display:contents}
+  .delivery-receipt-actions button {width:100%;padding-inline:4px;font-size:11px}
+  .delivery-receipt-actions button:nth-last-child(1):nth-child(2) {grid-column:span 2}
+}

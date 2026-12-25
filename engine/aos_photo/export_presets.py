@@ -167,6 +167,8 @@ def export_stem(
 
     def seq_replace(match: re.Match[str]) -> str:
         width = int(match.group(1) or 0)
+        if width > 12:
+            raise ValueError("Use up to 12 digits for the sequence number.")
         return f"{seq_n:0{width}d}" if width else str(seq_n)
 
     stem = _SEQ.sub(seq_replace, chosen)

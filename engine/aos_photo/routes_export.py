@@ -86,16 +86,19 @@ def name_preview(
     _authorized(request, authorization, access_token)
     body = body or {}
     suffix = str(body.get("suffix") or ".jpg")
-    name = preview_name(
-        str(body.get("template") or "{original}"),
-        original=str(body.get("original") or "IMG_0001.ARW"),
-        shoot=str(body.get("shoot") or "Shoot"),
-        seq=int(body.get("seq") or 1),
-        date=str(body.get("date") or "20261024"),
-        rating=body.get("rating") if body.get("rating") is not None else 0,
-        preset=str(body.get("preset") or "print"),
-        suffix=suffix,
-    )
+    try:
+        name = preview_name(
+            str(body.get("template") or "{original}"),
+            original=str(body.get("original") or "IMG_0001.ARW"),
+            shoot=str(body.get("shoot") or "Shoot"),
+            seq=int(body.get("seq") or 1),
+            date=str(body.get("date") or "20261024"),
+            rating=body.get("rating") if body.get("rating") is not None else 0,
+            preset=str(body.get("preset") or "print"),
+            suffix=suffix,
+        )
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(400, detail={"code": "E-EXP", "message": "Use a valid sequence number with up to 12 digits."}) from exc
     return {"filename": name, "template": body.get("template") or "{original}"}
 
 

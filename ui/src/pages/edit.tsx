@@ -1779,6 +1779,7 @@ function EditWorkspace() {
         open={exportOpen}
         shootId={shootId}
         frameIds={delivery}
+        frames={frames ?? []}
         onOpenChange={setExportOpen}
         onExported={(file, skipped) => {
           setError(null)
