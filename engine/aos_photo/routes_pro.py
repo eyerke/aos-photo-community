@@ -7,6 +7,7 @@ directory.
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -242,14 +243,21 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
 
 
 def _burst_frames(engine, shoot_id: str, frame_id: str | None, frame_ids: list[str] | None) -> list[dict]:
+    if frame_ids is not None:
+        if (not isinstance(frame_ids, list) or not 1 <= len(frame_ids) <= 4
+                or not all(isinstance(fid, str) and fid for fid in frame_ids)
+                or len(set(frame_ids)) != len(frame_ids)):
+            raise HTTPException(400, detail="Choose up to four distinct photos.")
+        chosen = [engine.get_frame(fid) for fid in frame_ids]
+        if any(not f or f["shoot_id"] != shoot_id for f in chosen):
+            raise HTTPException(409, detail="This selection has changed. Reopen survey.")
+        return chosen
     frames = engine.list_frames(shoot_id)
     if not frames:
         return []
     by_id = {frame["id"]: frame for frame in frames}
-    if frame_ids:
-        chosen = [by_id[fid] for fid in frame_ids if fid in by_id]
-        if chosen:
-            return chosen
+    if frame_id and frame_id not in by_id:
+        raise HTTPException(409, detail="This photo is no longer in the shoot.")
     hero = by_id.get(frame_id or "") or frames[0]
     group = hero.get("group_id")
     if group:
@@ -292,10 +300,14 @@ def _survey_row(engine, frame: dict) -> dict:
     }
 
 
-def _undo_path(engine, shoot_id: str) -> Path:
-    folder = Path(engine.root) / "burst-undo"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"{shoot_id}.json"
+_DECISION = "pick, user_pick, rating, user_rating, locked_manual"
+
+
+def _decision(conn, shoot_id, frame_id):
+    row = conn.execute(f"SELECT {_DECISION} FROM frames WHERE id=? AND shoot_id=?", (frame_id, shoot_id)).fetchone()
+    if not row:
+        raise HTTPException(409, detail="This photo is no longer in the shoot.")
+    return list(row)
 
 
 @router.get("/frames/{frame_id}/eye-zoom")
@@ -343,23 +355,25 @@ def burst_survey(
     shoot_id: str,
     request: Request,
     frame_id: str | None = None,
+    frame_ids: list[str] | None = Query(default=None),
     authorization: str | None = Header(default=None),
     access_token: str | None = Query(default=None),
 ):
     engine = _guard(request, authorization, access_token)
     if not engine.get_shoot(shoot_id):
         raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
-    frames = _burst_frames(engine, shoot_id, frame_id, None)
+    frames = _burst_frames(engine, shoot_id, frame_id, frame_ids)
     rows = [_survey_row(engine, frame) for frame in frames]
     best = max(rows, key=lambda row: row["score"])["id"] if rows else None
-    undo = _undo_path(engine, shoot_id)
+    undo = engine.db.query_one("SELECT token FROM burst_history WHERE shoot_id=?", (shoot_id,))
     return {
         "shoot_id": shoot_id,
         "frame_id": frame_id,
         "count": len(rows),
         "best_id": best,
         "frames": rows,
-        "can_undo": undo.is_file(),
+        "can_undo": bool(undo),
+        "undo_token": undo["token"] if undo else None,
     }
 
 
@@ -375,49 +389,58 @@ def pick_best(
     if not engine.get_shoot(shoot_id):
         raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
     body = body or {}
-    frame_ids = body.get("frame_ids") if isinstance(body.get("frame_ids"), list) else None
-    frames = _burst_frames(engine, shoot_id, body.get("frame_id"), [str(item) for item in frame_ids] if frame_ids else None)
-    if len(frames) < 2:
-        raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Survey needs at least two frames."})
-    rows = [_survey_row(engine, frame) for frame in frames]
-    best_id = str(body.get("best_id") or "") or max(rows, key=lambda row: row["score"])["id"]
-    snapshot = [{"id": frame["id"], "pick": frame.get("pick"), "rating": frame.get("rating"), "locked_manual": frame.get("locked_manual")} for frame in frames]
-    _undo_path(engine, shoot_id).write_text(json.dumps({"frames": snapshot}), encoding="utf-8")
-    updated = []
-    for frame in frames:
-        if frame["id"] == best_id:
-            updated.append(engine.set_flag(frame["id"], pick=1, rating=max(int(frame.get("rating") or 0), 4), locked=True))
-        else:
-            updated.append(engine.set_flag(frame["id"], pick=-1, locked=True))
-    return {"shoot_id": shoot_id, "best_id": best_id, "rejected": [frame["id"] for frame in frames if frame["id"] != best_id], "frames": updated, "can_undo": True}
+    if "frame_ids" in body and body["frame_ids"] is None:
+        raise HTTPException(400, detail="Select the photos to review.")
+    frames = _burst_frames(engine, shoot_id, body.get("frame_id"), body.get("frame_ids"))
+    ids = [frame["id"] for frame in frames]
+    if not 2 <= len(ids) <= 4:
+        raise HTTPException(400, detail="Review two to four photos at a time.")
+    best_id = body.get("best_id")
+    if best_id is None:
+        best_id = max((_survey_row(engine, frame) for frame in frames), key=lambda row: row["score"])["id"]
+    if best_id not in ids:
+        raise HTTPException(409, detail="The chosen photo is outside the visible selection.")
+    token = uuid.uuid4().hex
+    snapshot = []
+    with engine.db.transaction() as conn:
+        for fid in ids:
+            before = _decision(conn, shoot_id, fid)
+            if fid == best_id:
+                stars = max(4, before[2] or 0)
+                after = [1, 1, stars, stars, 1]
+            else:
+                after = [-1, -1, before[2], before[3], 1]
+            snapshot.append({"id": fid, "before": before, "after": after})
+            conn.execute("UPDATE frames SET pick=?,user_pick=?,rating=?,user_rating=?,locked_manual=? WHERE id=?",
+                         (*after, fid))
+        conn.execute("INSERT OR REPLACE INTO burst_history VALUES (?, ?, ?)", (shoot_id, token, json.dumps(snapshot)))
+    return {"shoot_id": shoot_id, "best_id": best_id, "rejected": [fid for fid in ids if fid != best_id],
+            "frames": [engine.get_frame(fid) for fid in ids], "can_undo": True, "undo_token": token}
 
 
 @router.post("/shoots/{shoot_id}/burst-survey/undo")
 def undo_pick_best(
     shoot_id: str,
     request: Request,
+    body: dict | None = None,
     authorization: str | None = Header(default=None),
     access_token: str | None = Query(default=None),
 ):
     engine = _guard(request, authorization, access_token)
-    path = _undo_path(engine, shoot_id)
-    if not path.is_file():
-        raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Nothing to undo."})
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    restored = []
-    for item in payload.get("frames") or []:
-        frame_id = item.get("id")
-        if not frame_id:
-            continue
-        pick = item.get("pick")
-        rating = item.get("rating")
-        engine.db.execute(
-            "UPDATE frames SET pick=?, user_pick=?, rating=?, user_rating=?, locked_manual=? WHERE id=?",
-            (pick, pick, rating, rating, int(item.get("locked_manual") or 0), frame_id),
-        )
-        restored.append(engine.get_frame(frame_id))
-    path.unlink(missing_ok=True)
-    return {"shoot_id": shoot_id, "frames": restored, "can_undo": False}
+    with engine.db.transaction() as conn:
+        row = conn.execute("SELECT token,snapshot FROM burst_history WHERE shoot_id=?", (shoot_id,)).fetchone()
+        if not row:
+            raise HTTPException(400, detail="Nothing to undo.")
+        if body and body.get("token") != row["token"]:
+            raise HTTPException(409, detail="A newer survey decision exists. Reopen survey.")
+        snapshot = json.loads(row["snapshot"])
+        for item in snapshot:
+            if _decision(conn, shoot_id, item["id"]) != item["after"]:
+                raise HTTPException(409, detail="Flags or ratings changed since this pick. Your newer edits were preserved.")
+            conn.execute("UPDATE frames SET pick=?,user_pick=?,rating=?,user_rating=?,locked_manual=? WHERE id=?",
+                         (*item["before"], item["id"]))
+        conn.execute("DELETE FROM burst_history WHERE shoot_id=?", (shoot_id,))
+    return {"shoot_id": shoot_id, "frames": [engine.get_frame(item["id"]) for item in snapshot], "can_undo": False}
 
 
 @router.get("/frames/{frame_id}/tone-curve")

@@ -100,3 +100,8 @@ export function useCullSelection(shootId: string) {
   }, [key, selected])
   return [selected, setSelected] as const
 }
+
+export function mergeDecisions(current:Frame[], changes:Frame[]) {
+  const updates = new Map(changes.map(item=>[item.id,item]))
+  return current.map(frame=>updates.get(frame.id) ?? frame)
+}

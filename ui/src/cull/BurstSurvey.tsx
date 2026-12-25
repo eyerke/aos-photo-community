@@ -1,183 +1,148 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
-
+import { useEffect, useMemo, useState } from "react"
+import { Check, ChevronLeft, ChevronRight, Star, Undo2, X } from "lucide-react"
 import { Button } from "../components/ui/button.tsx"
 import { api, previewUrl, type Frame } from "../lib/api.ts"
+import "../styles/survey.css"
 
-type SurveyFrame = {
-  id: string
-  filename: string
-  width: number | null
-  height: number | null
-  pick: number | null
-  rating: number | null
-  eyes: string | null
-  blink: boolean
-  sharpness: number
-  sharp: boolean
+type Survey = {
+  frames: {id:string; blink:boolean; sharpness:number; sharp:boolean; eyes:string|null}[]
+  best_id: string
+  undo_token?: string
 }
 
-type SurveyPayload = {
-  shoot_id: string
-  count: number
-  best_id: string | null
-  frames: SurveyFrame[]
-  can_undo: boolean
-}
-
-export function BurstSurvey({
-  shootId,
-  frames,
-  activeId,
-  selectedIds,
-  layout,
-  onLayout,
-  onFrames,
-  onFlag,
-}: {
-  shootId: string
-  frames: Frame[]
-  activeId: string
-  selectedIds: string[]
-  layout: "2up" | "4up"
-  onLayout: (layout: "2up" | "4up") => void
-  onFrames: (frames: Frame[]) => void
-  onFlag: (frameId: string, body: { pick?: number; rating?: number }) => void
+// Always include the active photo. Never expand a filtered queue to the full shoot.
+export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onLayout, onFrames, onFocus}: {
+  shootId:string
+  frames:Frame[]
+  activeId:string
+  selectedIds:string[]
+  layout:"2up"|"4up"
+  onLayout:(layout:"2up"|"4up")=>void
+  onFrames:(updates:Frame[])=>void
+  onFocus:(id:string)=>void
 }) {
-  const [survey, setSurvey] = useState<SurveyPayload | null>(null)
-  const [note, setNote] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [payload,setPayload] = useState<{key:string;data:Survey}>()
+  const [choice,setChoice] = useState<{key:string;id:string}>()
+  const [busy,setBusy] = useState(false)
+  const [note,setNote] = useState("")
+  const [problem,setProblem] = useState("")
+  const [version,reload] = useState(0)
+  const size = layout==="4up"?4:2
+  const pool = useMemo(()=>{
+    const selected = new Set(selectedIds)
+    const chosen = frames.filter(f=>selected.has(f.id))
+    if(chosen.length>=2 && selected.has(activeId)) return chosen
+    const group = frames.find(f=>f.id===activeId)?.group_id
+    const mates = group ? frames.filter(f=>f.group_id===group) : []
+    return mates.length>1 ? mates : frames
+  },[frames,activeId,selectedIds])
+  const start = Math.max(0,Math.floor(pool.findIndex(f=>f.id===activeId)/size)*size)
+  const tiles = pool.slice(start,start+size)
+  const key = tiles.map(f=>f.id).join(",")
+  const [previews,setPreviews] = useState<Record<string,boolean>>({})
+  const [previewKey,setPreviewKey] = useState(key)
+  if(key!==previewKey) {
+    setPreviewKey(key)
+    setPreviews({})
+    setPayload(undefined)
+    setChoice(undefined)
+    setNote("")
+    setProblem("")
+  }
+  const [attempt,retry] = useState(0)
+  const ready = tiles.every(f=>previews[f.id])
+  const missing = tiles.some(f=>previews[f.id]===false)
+  const base = "/shoots/"+shootId+"/burst-survey"
+  const data = payload?.key===key ? payload.data : undefined
+  const winner = choice?.key===key ? choice.id : data?.best_id
 
-  const ids = useMemo(() => {
-    const selected = frames.filter((frame) => selectedIds.includes(frame.id))
-    if (selected.length >= 2) return selected.map((frame) => frame.id)
-    const active = frames.find((frame) => frame.id === activeId)
-    if (active?.group_id) {
-      const mates = frames.filter((frame) => frame.group_id === active.group_id)
-      if (mates.length >= 2) return mates.map((frame) => frame.id)
-    }
-    return frames.slice(0, layout === "4up" ? 4 : 2).map((frame) => frame.id)
-  }, [frames, selectedIds, activeId, layout])
-
-  const load = useCallback((signal?: AbortSignal) => {
-    const query = new URLSearchParams({ frame_id: activeId })
-    return api<SurveyPayload>(`/shoots/${shootId}/burst-survey?${query}`, {signal}).then(payload => {
-      if (!signal?.aborted) setSurvey(payload)
-    })
-  }, [shootId, activeId])
-
-  useEffect(() => {
+  useEffect(()=>{
     const controller = new AbortController()
-    void load(controller.signal).catch((err: Error) => !controller.signal.aborted && setNote(err.message))
-    return () => controller.abort()
-  }, [load, frames.length])
+    const query = new URLSearchParams()
+    for (const id of key.split(",")) query.append("frame_ids",id)
+    void api<Survey>(base+"?"+query,{signal:controller.signal,cache:"no-store"}).then(value=>{
+      if(controller.signal.aborted) return
+      if(value.frames.map(f=>f.id).join(",")!==key || !value.frames.some(f=>f.id===value.best_id))
+        throw new Error("Selection changed. Reload survey.")
+      setProblem("")
+      setNote("")
+      setPayload({key,data:value})
+    }).catch(err=>{if(!controller.signal.aborted) setProblem(err.message)})
+    return ()=>controller.abort()
+  },[base,key,version])
 
-  const shown = (survey?.frames || [])
-    .filter((row) => ids.includes(row.id) || ids.length < 2)
-    .slice(0, layout === "4up" ? 4 : 2)
-  const tiles = shown.length ? shown : (survey?.frames || []).slice(0, layout === "4up" ? 4 : 2)
-
-  async function pickBest() {
+  async function save(action:"pick-best"|"undo"|"flag", id?:string, flag?:object) {
+    if(busy || !data || (action==="pick-best" && !ready)) return
     setBusy(true)
+    setProblem("")
+    setNote("")
     try {
-      const result = await api<{ frames: Frame[]; best_id: string }>(`/shoots/${shootId}/burst-survey/pick-best`, {
-        method: "POST",
-        body: JSON.stringify({ frame_id: activeId, frame_ids: tiles.map((row) => row.id), best_id: survey?.best_id }),
-      })
-      const next = frames.map((frame) => result.frames.find((item) => item.id === frame.id) || frame)
-      onFrames(next)
-      setNote("Picked the best frame and rejected the rest.")
-      await load()
-    } catch (err) {
-      setNote(err instanceof Error ? err.message : "Could not pick the best frame.")
-    } finally {
-      setBusy(false)
-    }
+      if(action==="flag" && id) {
+        onFocus(id)
+        const updated = await api<Frame>("/frames/"+id+"/flag",{method:"POST",body:JSON.stringify(flag)})
+        onFrames([updated])
+      } else {
+        const body = action==="undo" ? {token:data.undo_token} : {frame_ids:tiles.map(f=>f.id),best_id:winner}
+        const result = await api<{frames:Frame[];undo_token?:string}>(base+"/"+action,{method:"POST",body:JSON.stringify(body)})
+        onFrames(result.frames)
+        setPayload(prev=>prev && {...prev,data:{...prev.data,undo_token:result.undo_token}})
+        setNote(action==="undo"?"Restored previous flags and ratings.":"Kept "+tiles.find(f=>f.id===winner)?.filename+" · "+(tiles.length-1)+" rejected")
+      }
+    } catch(err) {setProblem(err instanceof Error ? err.message : "Unable to save.")}
+    finally {setBusy(false)}
   }
-
-  async function undoPick() {
-    setBusy(true)
-    try {
-      const result = await api<{ frames: Frame[] }>(`/shoots/${shootId}/burst-survey/undo`, { method: "POST" })
-      const next = frames.map((frame) => result.frames.find((item) => item.id === frame.id) || frame)
-      onFrames(next)
-      setNote("Restored the previous flags.")
-      await load()
-    } catch (err) {
-      setNote(err instanceof Error ? err.message : "Nothing to undo.")
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="burst-survey">
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-3 py-2">
-        <button type="button" className="toolbar-btn" data-testid="survey-2up" data-active={layout === "2up" ? "true" : "false"} onClick={() => onLayout("2up")}>
-          2-Up
-        </button>
-        <button type="button" className="toolbar-btn" data-testid="survey-4up" data-active={layout === "4up" ? "true" : "false"} onClick={() => onLayout("4up")}>
-          4-Up
-        </button>
-        <Button size="sm" variant="primary" data-testid="pick-best-reject" disabled={busy || tiles.length < 2} onClick={() => void pickBest()}>
-          Pick Best & Reject Rest
-        </Button>
-        <Button size="sm" data-testid="pick-best-undo" disabled={busy || !survey?.can_undo} onClick={() => void undoPick()}>
-          Undo
-        </Button>
-        {note && (
-          <span className="text-[12px] text-[var(--muted)]" data-testid="burst-survey-note">
-            {note}
-          </span>
-        )}
-      </div>
-      <div className={`grid min-h-0 flex-1 gap-2 p-2 ${layout === "4up" ? "grid-cols-2" : "grid-cols-2"}`} data-testid="burst-survey-grid">
-        {tiles.map((row) => {
-          const frame = frames.find((item) => item.id === row.id)
-          return (
-            <article key={row.id} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-[var(--line)] bg-black" data-testid="burst-survey-tile">
-              <div className="relative min-h-0 flex-1 overflow-hidden" data-photo-stage="">
-                <img
-                  src={previewUrl(row.id, "full")}
-                  alt={row.filename}
-                  data-photo-img=""
-                  className="absolute inset-0 h-full w-full object-contain"
-                />
-              </div>
-              <div className="flex shrink-0 flex-col gap-1 border-t border-[var(--line)] bg-[#121214] px-2 py-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[11px] text-[var(--ink)]">{row.filename}</span>
-                  <span className="num text-[10px] text-[var(--muted)]">{row.sharpness.toFixed(1)}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${row.sharp ? "bg-[#12302f] text-[var(--accent-tint)]" : "bg-white/10 text-[var(--warn)]"}`}>
-                    {row.sharp ? "Sharp" : "Soft"} {row.sharpness.toFixed(1)}
-                  </span>
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${row.blink ? "bg-white/10 text-[var(--bad)]" : "bg-[#12302f] text-[var(--good)]"}`} data-testid="survey-blink">
-                    {row.blink ? "Blink" : "Eyes Open"}
-                  </span>
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      className={`text-[11px] ${(frame?.rating || row.rating || 0) >= star ? "text-[var(--warn)]" : "text-[var(--faint)]"}`}
-                      data-testid={`survey-star-${star}`}
-                      onClick={() => onFlag(row.id, { rating: star })}
-                    >
-                      ★
-                    </button>
-                  ))}
-                  <button type="button" className="rounded bg-white/10 px-1.5 py-0.5 text-[10px]" data-testid="survey-pick" onClick={() => onFlag(row.id, { pick: 1 })}>
-                    Pick
-                  </button>
-                  <button type="button" className="rounded bg-white/10 px-1.5 py-0.5 text-[10px]" data-testid="survey-reject" onClick={() => onFlag(row.id, { pick: -1 })}>
-                    Reject
-                  </button>
-                </div>
-              </div>
-            </article>
-          )
-        })}
+  return <section className="burst-review" data-testid="burst-survey" aria-busy={busy}>
+    <div className="burst-tools">
+      <div className="burst-layout">{(["2up","4up"] as const).map((value,i)=>
+        <button key={value} data-testid={"survey-"+value} aria-pressed={layout===value} disabled={busy}
+          onClick={()=>onLayout(value)}>{i?4:2} up</button>)}</div>
+      {pool.length>size && <div className="burst-pages">
+        <button aria-label="Previous set" disabled={!start || busy} onClick={()=>onFocus(pool[start-size].id)}><ChevronLeft/></button>
+        <span>{start+1}–{start+tiles.length} of {pool.length}</span>
+        <button aria-label="Next set" disabled={start+size>=pool.length || busy} onClick={()=>onFocus(pool[start+size].id)}><ChevronRight/></button>
+      </div>}
+      <div className="burst-buttons">
+        <Button size="sm" disabled={busy||!data?.undo_token} data-testid="pick-best-undo" title="Undo the last survey pick in this shoot" onClick={()=>void save("undo")}><Undo2 size={14}/>Undo</Button>
+        <Button size="sm" variant="primary" data-testid="pick-best-reject" disabled={busy||!data||!ready||tiles.length<2}
+          title="Pick the marked photo with at least four stars and reject the others shown"
+          onClick={()=>void save("pick-best")}>{tiles.length<2?"One photo":"Keep 1 · Reject "+(tiles.length-1)}</Button>
       </div>
     </div>
-  )
+    {missing && <p role="alert">A preview failed. <button onClick={()=>{setPreviews({});retry(n=>n+1)}}>Retry previews</button></p>}
+    {problem ? <p role="alert">{problem} <button onClick={()=>{setProblem("");reload(n=>n+1)}}>Refresh</button></p> :
+      note && <p role="status" data-testid="burst-survey-note">{note}</p>}
+    <div key={key} className="burst-grid" data-count={tiles.length} data-testid="burst-survey-grid">
+      {tiles.map((frame,i)=>{
+        const row = data?.frames[i]
+        const keep = frame.id===winner
+        const eye = row?.blink?"Blink":row?.eyes==="open"?"Eyes open":row?.eyes==="partial"?"Partial blink":row?.eyes==="no_faces"?"No face":"Eyes uncertain"
+        return <article key={frame.id} data-active={frame.id===activeId} data-testid="burst-survey-tile">
+          <button className="burst-photo" data-photo-stage="" disabled={busy} aria-label={"Focus "+frame.filename}
+            aria-pressed={frame.id===activeId} onClick={()=>onFocus(frame.id)}>
+            <img key={attempt} onLoad={()=>setPreviews(prev=>({...prev,[frame.id]:true}))}
+              onError={()=>setPreviews(prev=>({...prev,[frame.id]:false}))} src={previewUrl(frame.id,"full")} alt={frame.filename} data-photo-img=""/>
+          </button>
+          <div className="burst-caption">
+            <button className="burst-winner" data-testid="survey-winner" aria-pressed={keep} disabled={!row||busy}
+              aria-label={"Keep "+frame.filename} onClick={()=>{setChoice({key,id:frame.id});onFocus(frame.id);setNote("")}}>
+              {keep && <Check size={14}/>} {keep?"Keeper":"Choose"}
+            </button>
+            <span title={frame.filename}>{frame.filename}</span>
+            {data?.best_id===frame.id && <small>Suggested</small>}
+          </div>
+          <div className="burst-evidence">{row ? <>
+            <span>Sharpness {row.sharpness.toFixed(1)}</span><span data-testid="survey-blink" data-warning={row.blink}>{eye}</span>
+          </>:"Checking photo…"}</div>
+          <div className="burst-ratings">
+            <div>{[1,2,3,4,5].map(star=><button key={star} disabled={busy||!row} data-testid={"survey-star-"+star}
+              aria-label={"Rate "+frame.filename+" "+star+" stars"} data-lit={(frame.rating??0)>=star}
+              onClick={()=>void save("flag",frame.id,{rating:frame.rating===star?0:star})}><Star/></button>)}</div>
+            <div>{[1,-1].map(pick=><button key={pick} disabled={busy||!row} data-testid={pick===1?"survey-pick":"survey-reject"}
+              aria-label={(pick===1?"Pick ":"Reject ")+frame.filename} aria-pressed={frame.pick===pick}
+              onClick={()=>void save("flag",frame.id,{pick:frame.pick===pick?0:pick})}>{pick===1?<Check/>:<X/>}</button>)}</div>
+          </div>
+        </article>
+      })}
+    </div>
+  </section>
 }

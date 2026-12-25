@@ -53,6 +53,7 @@ export function InfoOverlay({ frame }: { frame: Frame }) {
 export type OverlayBox = { id: string; bbox: number[]; color: string }
 
 type ZoomProps = {
+  thumbnail?: string
   src: string
   alt: string
   testId?: string
@@ -69,7 +70,7 @@ type ZoomProps = {
   faceBox?: number[] | null
 }
 
-export function ZoomStage({ src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceToken, faceBox }: ZoomProps) {
+export function ZoomStage({ thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceToken, faceBox }: ZoomProps) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
   const cursor = useRef({ x: 200, y: 160 })
@@ -187,6 +188,7 @@ export function ZoomStage({ src, alt, testId, mode, custom, onCustom, onMode, zo
         drag.current = null
       }}
     >
+      {thumbnail && !ready && !failed && <img alt="" src={thumbnail} className="absolute inset-0 h-full w-full object-contain" />}
       <img
         ref={photo}
         src={src}
@@ -577,12 +579,14 @@ type StageProps = {
   faceBox?: number[] | null
 }
 
-export function CompareView({ frames, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceToken, faceBox }: StageProps) {
+export function CompareView({ frames, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceToken, faceBox, activeId, onFocus }: StageProps & {activeId:string|null;onFocus:(id:string)=>void}) {
   return (
     <div className={`grid min-h-0 flex-1 ${frames.length > 2 ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`} data-testid="compare-view">
       {frames.map((frame, index) => (
-        <div key={frame.id} className="relative min-h-0 min-w-0 overflow-hidden border border-[var(--line)]" data-photo-stage="">
+        <div key={frame.id} className="compare-tile" data-active={activeId===frame.id} data-photo-stage=""
+          onPointerDownCapture={()=>{if(activeId!==frame.id) onFocus(frame.id)}}>
           <ZoomStage
+            thumbnail={previewUrl(frame.id)}
             src={previewUrl(frame.id, "full")}
             alt={frame.filename}
             testId={index === 0 ? "loupe-image" : undefined}
@@ -598,7 +602,11 @@ export function CompareView({ frames, info, mode, custom, onCustom, onMode, zoom
             faceBox={faceBox}
           />
           {info && <InfoOverlay frame={frame} />}
-          <p className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-0.5 text-[11px]">{frame.filename}</p>
+          <button className="compare-name" aria-pressed={activeId===frame.id} onClick={()=>onFocus(frame.id)}>
+            <span>{frame.filename}</span>
+            {!!frame.rating && <small>{frame.rating} ★</small>}
+            {frame.pick===1?"Pick":frame.pick===-1?"Reject":""}
+          </button>
         </div>
       ))}
     </div>

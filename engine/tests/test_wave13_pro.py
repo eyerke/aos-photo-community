@@ -190,3 +190,35 @@ def test_eye_zoom_keeps_normalized_boxes_and_pixel_landmarks(tmp_path, monkeypat
     for kind in ("face", "eye"):
         with Image.open(tmp_path / "eye-zoom" / "sample" / f"{kind}-0.jpg") as crop:
             assert crop.getpixel((128, 128))[0] > 170
+
+
+def test_survey_only_touches_displayed_photos_and_undo_is_atomic(client):
+    sid, frames = _import_sample(client)
+    a,b,c = (frame["id"] for frame in frames)
+    url = f"/shoots/{sid}/burst-survey"
+    survey = client.get(url, params={"frame_ids":[c,a]}, headers=TOKEN).json()
+    assert [row["id"] for row in survey["frames"]] == [c,a]
+    assert survey["best_id"] in {a,c}
+
+    def decisions():
+        return client.app.state.engine.db.query(
+            "SELECT id,pick,user_pick,rating,user_rating,locked_manual FROM frames WHERE shoot_id=? ORDER BY id", (sid,))
+
+    before = decisions()
+    for ids, best in (([a,b],c), ([a,a],a), ([a,"missing"],a), ([],a), (None,b)):
+        result = client.post(url+"/pick-best", headers=TOKEN, json={"frame_ids":ids,"best_id":best})
+        assert result.status_code in (400,409)
+        assert decisions() == before
+    def choose():
+        return client.post(url+"/pick-best",headers=TOKEN,json={"frame_ids":[a,b],"best_id":b}).json()
+    first = choose()
+    assert first["rejected"] == [a]
+    assert [f["pick"] for f in first["frames"]] == [-1,1]
+    assert client.post(url+"/undo",headers=TOKEN,json={"token":first["undo_token"]}).status_code == 200
+    assert decisions() == before
+    second = choose()
+    assert client.post(url+"/undo",headers=TOKEN,json={"token":first["undo_token"]}).status_code == 409
+    client.app.state.engine.set_flag(b,rating=2)
+    newer = decisions()
+    assert client.post(url+"/undo",headers=TOKEN,json={"token":second["undo_token"]}).status_code == 409
+    assert decisions() == newer

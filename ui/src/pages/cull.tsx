@@ -16,7 +16,7 @@ import {
   ZoomStage,
   type OverlayBox,
 } from "../cull/board.tsx"
-import {decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
+import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
@@ -123,6 +123,11 @@ export function CullPage() {
   const [error, setError] = useState<string | null>(null)
   const [undoOpen, setUndoOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  useEffect(()=>{
+    if (!toast) return
+    const timer = window.setTimeout(()=>setToast(null),5000)
+    return ()=>window.clearTimeout(timer)
+  },[toast])
   const [shootName, setShootName] = useState("This shoot")
   const [importedAt, setImportedAt] = useState<string | null>(null)
   const [targetsOpen, setTargetsOpen] = useState(false)
@@ -224,10 +229,20 @@ export function CullPage() {
   }, [frames])
 
   const culled = frames?.some((frame) => frame.cull_score != null) ?? false
-  const visible = useMemo(
+  const [reviewSet,freezeReview] = useState<Set<string>>()
+  const filtered = useMemo(
     () => matchingFrames(frames ?? [], groupLookup, { query, filter, v2Filter, infantMode }),
     [frames, filter, v2Filter, groupLookup, infantMode, query],
   )
+
+  const criteria = JSON.stringify([shootId,query,filter,v2Filter,infantMode])
+  const [lastCriteria,setLastCriteria] = useState(criteria)
+  if (criteria !== lastCriteria) {
+    setLastCriteria(criteria)
+    setView("grid")
+  }
+  const visible = useMemo(()=>view!=="grid" && reviewSet
+    ? (frames??[]).filter(item=>reviewSet.has(item.id)) : filtered,[frames,filtered,view,reviewSet])
 
   const groups = useMemo(() => {
     const map = new Map<string, Frame[]>()
@@ -338,8 +353,9 @@ export function CullPage() {
 
   function moveFocus(delta: number) {
     if (visible.length === 0) return
-    const index = Math.max(0, visible.findIndex((frame) => frame.id === (focused?.id || "")))
-    const next = visible[Math.min(visible.length - 1, Math.max(0, index + delta))]
+    const pool = view==="compare" ? visible.filter(f=>selected.has(f.id)) : visible
+    const index = Math.max(0, pool.findIndex(f=>f.id===activeId))
+    const next = pool[Math.min(pool.length - 1, Math.max(0, index + delta))]
     if (next) setFocusId(next.id)
   }
 
@@ -367,10 +383,13 @@ export function CullPage() {
     setFocusId(id)
   }
 
-  async function flagFrame(id: string, body: { pick?: number; rating?: number; label?: string }, advance: boolean) {
-    const updated = await api<Frame>(`/frames/${id}/flag`, { method: "POST", body: JSON.stringify(body) })
-    setFrames((current) => (current ? current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)) : current))
-    if (advance && autoAdvance) moveFocus(1)
+  async function flagFrame(id: string, body: { pick?: number; rating?: number; label?: string }, advance: boolean, success?: string) {
+    try {
+      const updated = await api<Frame>(`/frames/${id}/flag`, { method: "POST", body: JSON.stringify(body) })
+      setFrames(current=>current && mergeDecisions(current,[updated]))
+      if(success) setToast(success)
+      if (advance && autoAdvance) moveFocus(1)
+    } catch {setToast("Couldn’t save the decision. Try again.")}
   }
 
   function runCommand(command: CullCommand) {
@@ -383,6 +402,9 @@ export function CullPage() {
       return
     }
     if (command.type === "survey") {
+      const chosen = visible.filter(f=>selected.has(f.id))
+      if(view!=="survey" && chosen.length>=2 && !selected.has(focused?.id??"")) setFocusId(chosen[0].id)
+      freezeReview(new Set(visible.map(f=>f.id)))
       setView((current) => (current === "survey" ? "grid" : "survey"))
       setCompareNote(null)
       return
@@ -406,6 +428,8 @@ export function CullPage() {
         return
       }
       setCompareNote(null)
+      freezeReview(new Set(visible.map(f=>f.id)))
+      if (!chosen.some(f=>f.id===activeId)) setFocusId(chosen[0].id)
       setView("compare")
       setZoomMode("fit")
       return
@@ -420,8 +444,8 @@ export function CullPage() {
     }
     if (command.type === "next") return moveFocus(1)
     if (command.type === "prev") return moveFocus(-1)
-    if (command.type === "next-group") return stepGroup(1)
-    if (command.type === "prev-group") return stepGroup(-1)
+    if (command.type === "next-group") return view==="compare"?moveFocus(1):stepGroup(1)
+    if (command.type === "prev-group") return view==="compare"?moveFocus(-1):stepGroup(-1)
     if (command.type === "zoom") {
       setZoomToken((current) => current + 1)
       return
@@ -710,9 +734,8 @@ export function CullPage() {
                   variant="primary"
                   data-testid={`choose-option-${idx === 0 ? "a" : "b"}`}
                   onClick={() => {
-                    void flagFrame(candidate.id, { pick: 1 }, false)
+                    void flagFrame(candidate.id, { pick: 1 }, false, `Kept ${candidate.filename} as your pick for this group.`)
                     setAbCompareOpen(false)
-                    setToast(`Kept ${candidate.filename} as your pick for this group.`)
                   }}
                 >
                   Keep {idx === 0 ? "A" : "B"}
@@ -771,7 +794,7 @@ export function CullPage() {
       )}
       {toast && (
         <p
-          data-testid="cull-toast"
+          role="status" data-testid="cull-toast"
           className="fixed bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-[#34343a] bg-[#19191c] px-4 py-2 text-[13px] shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
         >
           {toast}
@@ -831,6 +854,7 @@ export function CullPage() {
           )}
           {visible.length > 0 && view === "compare" && (
             <CompareView
+              activeId={activeId} onFocus={setFocusId}
               frames={visible.filter((frame) => selected.has(frame.id)).slice(0, 4)}
               mode={zoomMode}
               custom={customZoom}
@@ -847,13 +871,13 @@ export function CullPage() {
             <div className="flex min-h-0 flex-1" data-testid="survey-view">
               <BurstSurvey
                 shootId={shootId}
-                frames={frames || []}
+                frames={visible}
                 activeId={focused.id}
                 selectedIds={selectedIds}
                 layout={surveyLayout}
                 onLayout={setSurveyLayout}
-                onFrames={(next) => setFrames(next)}
-                onFlag={(id, body) => void flagFrame(id, body, false)}
+                onFrames={updates=>setFrames(current=>current && mergeDecisions(current,updates))}
+                onFocus={setFocusId}
               />
             </div>
           )}
@@ -867,8 +891,8 @@ export function CullPage() {
               frames={visible}
               activeId={focused?.id || visible[0].id}
               selected={selected}
-              onOpen={(id) => setFocusId(id)}
-              onMeta={toggleSelected}
+              onOpen={id=>{if(view==="compare" && !selected.has(id)) setView("grid");setFocusId(id)}}
+              onMeta={id=>{if(view==="compare") setView("grid");toggleSelected(id)}}
             />
           )}
         </>
@@ -1216,14 +1240,15 @@ function ReviewSession() {
         return
       }
       if (command.type === "next") {
-        go(frames[Math.min(frames.length - 1, index + 1)])
+        go(navigation[position+1])
         return
       }
       if (command.type === "prev") {
-        go(frames[Math.max(0, index - 1)])
+        go(navigation[position-1])
         return
       }
       if (command.type === "next-group" || command.type === "prev-group") {
+        if(view==="compare") return go(navigation[position+(command.type==="next-group"?1:-1)])
         const pool = command.type === "next-group" ? frames.slice(index + 1) : frames.slice(0, index).reverse()
         go(pool.find((item) => item.group_id !== frame.group_id) || pool[0])
         return
@@ -1259,31 +1284,10 @@ function ReviewSession() {
         return
       }
       if (command.type === "survey") {
-        setView((current) => (current === "survey" ? "loupe" : "survey"))
+        toggleSurvey()
         return
       }
-      if (command.type === "compare") {
-        let chosen = frames.filter((item) => selected.has(item.id))
-        if (view === "compare") {
-          setView("loupe")
-          return
-        }
-        if (chosen.length < 2) {
-          const pair = [frame, frames[index + 1] || frames[index - 1]].filter(Boolean) as Frame[]
-          if (pair.length >= 2) {
-            chosen = pair
-            setSelectedIds(pair.map((item) => item.id))
-          }
-        }
-        if (chosen.length < 2 || chosen.length > 4) {
-          setCompareNote("Select 2 to 4 photos with ⌘-click on the filmstrip, then press C.")
-          return
-        }
-        setCompareNote(null)
-        setView("compare")
-        setZoomMode("fit")
-        return
-      }
+      if (command.type === "compare") return toggleCompare()
       if (command.type === "pick") void flag({ pick: 1 })
       if (command.type === "reject") void flag({ pick: -1 })
       if (command.type === "unflag") void flag({ pick: 0 })
@@ -1309,10 +1313,33 @@ function ReviewSession() {
     }
   })
 
+  const compared = frames.filter(item=>selected.has(item.id)).slice(0,4)
+  const navigation = view==="compare" ? compared : frames
+  const position = navigation.findIndex(f=>f.id===frame?.id)
+  function toggleSurvey() {
+    setCompareNote(null)
+    if(view==="survey") return setView("loupe")
+    if(compared.length>=2 && !selected.has(frame.id)) showPhoto(compared[0].id)
+    setView("survey")
+  }
+  function toggleCompare() {
+    setCompareNote(null)
+    if (view==="compare") return setView("loupe")
+    const chosen = frames.filter(f=>selected.has(f.id))
+    if(chosen.length>4) return setCompareNote("Select up to four photos in the filmstrip to compare.")
+    if(chosen.length<2) {
+      const other = frames[index+1] ?? frames[index-1]
+      if(!other) return setCompareNote("Compare needs two photos.")
+      setSelectedIds([frame.id,other.id])
+    } else if(!selected.has(frame.id)) showPhoto(chosen[0].id)
+    setZoomMode("fit")
+    setView("compare")
+  }
+
   async function flag(body: { pick?: number; rating?: number; label?: string }) {
     if (!frame) return
     const id = frame.id
-    const next = frames[index+1]
+    const next = navigation[position+1]
     setPending(n=>n+1)
     const write = writes.current.then(()=>api<Frame>(`/frames/${id}/flag`, { method:"POST", body:JSON.stringify(body) }))
     writes.current = write.then(()=>{},()=>{})
@@ -1356,25 +1383,30 @@ function ReviewSession() {
     faceToken,
     faceBox,
   }
-  const compared = frames.filter((item) => selected.has(item.id)).slice(0, 4)
+
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="review-head cinema-hide">
         <div className="review-jump">
           <button title="Grid (G)" aria-label="Back to grid" onClick={()=>backToGrid()}><LayoutGrid/></button>
-          <button aria-label="Previous photo" disabled={!index} onClick={()=>showPhoto(frames[index-1].id)}><ChevronLeft/></button>
-          <span className="num" aria-live="polite">{index+1} / {frames.length}</span>
-          <button aria-label="Next photo" disabled={!frames[index+1]} onClick={()=>showPhoto(frames[index+1].id)}><ChevronRight/></button>
+          <button aria-label="Previous photo" disabled={!navigation[position-1]} onClick={()=>showPhoto(navigation[position-1].id)}><ChevronLeft/></button>
+          <span className="num" aria-live="polite">{position+1} / {navigation.length}</span>
+          <button aria-label="Next photo" disabled={!navigation[position+1]} onClick={()=>showPhoto(navigation[position+1].id)}><ChevronRight/></button>
         </div>
-        <div className="review-zoom" role="group" aria-label="Zoom">
+        <div className="review-modes">
+          <button aria-label="Loupe" aria-pressed={view==="loupe"} title="Loupe" onClick={()=>{setView("loupe");setCompareNote(null)}}><Maximize2/><span>Loupe</span></button>
+          <button aria-label="Compare" aria-pressed={view==="compare"} title="Compare (C)" onClick={toggleCompare}><Columns2/><span>Compare</span></button>
+          <button aria-label="Survey" aria-pressed={view==="survey"} title="Survey (N)" onClick={toggleSurvey}><GalleryHorizontal/><span>Survey</span></button>
+        </div>
+        {view!=="survey" && <div className="review-zoom" role="group" aria-label="Zoom">
           {(["fit", "fill", "100", "200"] as const).map(preset=>
             <button key={preset} aria-pressed={zoomMode===preset} onClick={()=>setZoomMode(preset)}>
               {preset==="fit"?"Fit":preset==="fill"?"Fill":preset+"%"}
             </button>)}
-        </div>
+        </div>}
         <div className="review-links">
-          <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(v=>!v)}><PanelRight/></button>
+          {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(v=>!v)}><PanelRight/></button>}
           <button className="review-edit" title="Edit photo (D)" onClick={()=>navigate(`/shoots/${shootId}/edit/${frame.id}`)}>Edit <ArrowRight/></button>
         </div>
       </header>
@@ -1396,7 +1428,7 @@ function ReviewSession() {
         </p>
       )}
       {view === "compare" && compared.length >= 2 ? (
-        <CompareView frames={compared} {...stage} />
+        <CompareView frames={compared} activeId={frame.id} onFocus={showPhoto} {...stage} />
       ) : view === "survey" ? (
         <div className="flex min-h-0 flex-1" data-testid="survey-view">
           <BurstSurvey
@@ -1406,12 +1438,8 @@ function ReviewSession() {
             selectedIds={selectedIds}
             layout={surveyLayout}
             onLayout={setSurveyLayout}
-            onFrames={setFrames}
-            onFlag={(id, body) => {
-              void api<Frame>(`/frames/${id}/flag`, { method: "POST", body: JSON.stringify(body) }).then((updated) => {
-                setFrames((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)))
-              })
-            }}
+            onFocus={showPhoto}
+            onFrames={updates=>setFrames(current=>mergeDecisions(current,updates))}
           />
         </div>
       ) : (
@@ -1464,7 +1492,7 @@ function ReviewSession() {
           </aside>
         </div>
       )}
-      <div className="decision-bar cinema-hide" aria-busy={pending>0}>
+      {view!=="survey" && <div className="decision-bar cinema-hide" aria-busy={pending>0}>
         <span data-testid="loupe-filename" title={frame.filename}>{frame.filename}</span>
         <div className="review-stars" role="group" aria-label="Rating">
           {[1,2,3,4,5].map(star=><button key={star} aria-label={`Rate ${star} stars`} aria-pressed={frame.rating===star}
@@ -1477,13 +1505,13 @@ function ReviewSession() {
           <button data-testid="pick" aria-label="Pick" aria-pressed={frame.pick===1} title="Pick (P)" onClick={()=>void flag({pick:1})}><Check/>Pick</button>
         </div>
         <button className="review-advance" aria-pressed={autoAdvance} aria-label="Auto-advance" title="Move to next photo after rating or flagging" onClick={()=>setAutoAdvance(v=>!v)}><span/>Auto-advance</button>
-      </div>
+      </div>}
       <Filmstrip
         frames={frames}
         activeId={frame.id}
         selected={selected}
-        onOpen={(id) => showPhoto(id)}
-        onMeta={(id) => setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))}
+        onOpen={id=>{if(view==="compare" && !selected.has(id)) setView("loupe");showPhoto(id)}}
+        onMeta={id=>{if(view==="compare") setView("loupe");setSelectedIds(current=>current.includes(id)?current.filter(item=>item!==id):[...current,id])}}
       />
     </div>
   )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,12 @@ CREATE TABLE IF NOT EXISTS shoots (
   last_ingest_at TEXT,
   shot_at TEXT,
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS burst_history (
+  shoot_id TEXT PRIMARY KEY REFERENCES shoots(id) ON DELETE CASCADE,
+  token TEXT NOT NULL,
+  snapshot TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS frames (
@@ -294,6 +301,14 @@ class DB:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=5000")
         return conn
+
+    @contextmanager
+    def transaction(self):
+        """Keep a dependent read and its updates under one SQLite write lock."""
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn
 
     def execute(self, sql: str, args: tuple = ()) -> None:
         with self._lock:
