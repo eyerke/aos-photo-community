@@ -229,7 +229,8 @@ export function CullPage() {
     [selecting,chosenIds,criteriaState])
   function editSelection() {
     if (!editTarget || (selecting && (!chosenIds.length || job || decisionBusy))) return
-    navigate(`/shoots/${shootId}/edit/${editTarget}`,{state:{review:editReview}})
+    const targetReview = view==="survey" ? {...criteriaState,batch:[editTarget]} : editReview
+    navigate(`/shoots/${shootId}/edit/${editTarget}`,{state:{review:targetReview}})
   }
   function selectVisible(all:boolean) {
     setSelectionMode(true)
@@ -270,6 +271,7 @@ export function CullPage() {
       if (name === "loupe-toggle") openLoupe(focused?.id)
     }
     function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented) return
       if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
       if (view==="grid" && culled && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && ["a","d"].includes(event.key.toLowerCase())) {
         event.preventDefault()
@@ -559,7 +561,7 @@ export function CullPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="studio-cullbar">
+      <div className="studio-cullbar" data-mode={view}>
         <div className="studio-views">
           <button aria-label="Grid" title="Grid" aria-pressed={view === "grid"} onClick={()=>setView("grid")}><LayoutGrid/><span>Grid</span></button>
           <button disabled={!focused} aria-label="Loupe" title="Loupe" onClick={()=>openLoupe(focused?.id)}><Maximize2/><span>Loupe</span></button>
@@ -586,7 +588,7 @@ export function CullPage() {
           </div>
           {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
           {culled && focused && <Button size="sm" variant="primary" data-testid="develop-current"
-            onClick={editSelection}>Edit <ArrowRight size={14}/></Button>}
+            title={view==="survey" ? "Edit only "+focused.filename : undefined} onClick={editSelection}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight size={14}/></Button>}
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>}
       </div>
@@ -1222,6 +1224,14 @@ function ReviewSession() {
     if (!frameId && frames[0]) navigate(`/shoots/${shootId}/loupe/${frames[0].id}`, {replace:true})
   }, [frameId,frames,shootId,navigate])
 
+  function developPhoto(id:string) {
+    const context = view==="survey" ? {
+      shootId, filter:"all", v2Filter:"all", query:"", columns:4, infantMode:false,
+      ...review, autoAdvance, batch:[id],
+    } : resumeReview
+    navigate(`/shoots/${shootId}/edit/${id}`,{state:{review:context}})
+  }
+
   function backToGrid() {
     navigate(`/shoots/${shootId}/cull${frameId ? "?focus=" + frameId : ""}`, {state:{review:review && {...review,autoAdvance}}})
   }
@@ -1259,6 +1269,7 @@ function ReviewSession() {
       if (next) showPhoto(next.id)
     }
     function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented) return
       if (!frame || typingTarget(event.target)) return
       if ((event.key === "Enter" || event.code === "Space") && event.target instanceof Element && event.target.closest("button")) return
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="z") {
@@ -1270,7 +1281,7 @@ function ReviewSession() {
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
         event.preventDefault()
-        navigate(`/shoots/${shootId}/edit/${frame.id}`,{state:{review:review && {...review,autoAdvance}}})
+        developPhoto(frame.id)
         return
       }
       if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
@@ -1457,7 +1468,7 @@ function ReviewSession() {
         </div>}
         <div className="review-links">
           {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(v=>!v)}><PanelRight/></button>}
-          <button className="review-edit" title="Edit photo (D)" onClick={()=>navigate(`/shoots/${shootId}/edit/${frame.id}`,{state:{review:review && {...review,autoAdvance}}})}>Edit <ArrowRight/></button>
+          <button className="review-edit" title="Edit photo (D)" onClick={()=>developPhoto(frame.id)}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight/></button>
         </div>
       </header>
       {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}

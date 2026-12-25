@@ -79,3 +79,37 @@
  .burst-grid[data-count="2"] {grid-template-columns:repeat(2,minmax(0,1fr))}
  .burst-tools {padding-block:3px}
 }
+.survey-stage {position:relative;min-height:0;min-width:0}
+.survey-stage .burst-photo {position:absolute;inset:0;overflow:hidden;user-select:none;touch-action:manipulation}
+.survey-stage .burst-photo[data-zoom]:not([data-zoom="0"]) {cursor:grab;touch-action:none}
+.survey-stage .burst-photo[data-zoom]:not([data-zoom="0"]):active {cursor:grabbing}
+.survey-stage img[data-photo-img] {position:absolute;max-width:none;max-height:none;pointer-events:none}
+.survey-face {position:absolute;top:8px;left:8px;padding:6px 9px;background:#101013da;color:white;font-size:11px;border-radius:6px}
+span.survey-face {pointer-events:none}
+div.survey-face {display:flex;align-items:center;padding:0;font-variant-numeric:tabular-nums;white-space:nowrap}
+.survey-face button {display:grid;place-items:center;width:31px;height:32px;border-radius:6px}
+.survey-face button:hover {background:#ffffff24}
+@media(max-width:390px) {
+ div.survey-face {left:4px;top:4px;font-size:10px}
+ .survey-face button {width:27px}
+}
+.survey-zoom button {display:grid;place-items:center;padding-inline:9px}
+@media(max-width:760px) {
+ .burst-tools .burst-layout button {padding-inline:7px}
+ .burst-tools .burst-pages {order:initial}
+ .burst-buttons {gap:4px}
+}
+/* Grid tools that don't act on Survey stay in Grid. */
+.studio-cullbar[data-mode=survey] .studio-actions button:not([data-testid=cull-more]),
+.studio-cullbar[data-mode=survey] [data-testid=select-top-n],
+.studio-cullbar[data-mode=survey] [data-testid=develop-current] ~ [data-testid=run-cull] {display:none}
+@media(max-width:640px) {
+ .studio-cullbar[data-mode=survey] {flex-wrap:nowrap;gap:5px;padding-inline:6px}
+ .studio-cullbar[data-mode=survey] .studio-views {width:auto;flex:1}
+ .studio-cullbar[data-mode=survey] .studio-views button {min-width:28px}
+ .studio-cullbar[data-mode=survey] .studio-views button span {display:none}
+ .studio-cullbar[data-mode=survey] .cull-actions {width:auto;gap:4px}
+ .burst-tools .burst-buttons {flex:1;justify-content:flex-end}
+ .burst-tools .burst-buttons [data-testid=pick-best-undo] {font-size:0;gap:0;min-width:28px}
+ .burst-tools .burst-layout button {padding-inline:5px}
+}

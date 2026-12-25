@@ -43,3 +43,56 @@ test("compare focus and survey decisions stay inside the visible set",async ({pa
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   }
 })
+
+test("survey links pixel inspection and hands just the focused frame to Develop",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires an isolated sample library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{frame_count:number;status:string})=>s.frame_count===3 && s.status==="edited")
+  const path="/shoots/"+sample.id
+  const t=(id:string)=>page.getByTestId(id)
+  const photos=page.locator(".burst-photo")
+  const positions=()=>photos.locator("img").evaluateAll(images=>images.map(img=>img.getBoundingClientRect().left))
+  // Normal face detections live on the detail endpoint, independent of blink repairs.
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  for (const [i,frame] of frames.slice(0,2).entries()) {
+    frame.blink_faces=[]
+    const detail=await (await page.request.get("/engine/frames/"+frame.id)).json()
+    detail.faces=i===0 ? [{bbox:[.25,.2,.15,.2]},{bbox:[.65,.2,.1,.1]}] : []
+    await page.route("**/engine/frames/"+frame.id,route=>route.fulfill({json:detail}))
+  }
+  await page.route("**/engine"+path+"/frames",route=>route.fulfill({json:{frames}}),{times:1})
+  await page.goto(path+"/cull")
+  await t("survey-toggle").click()
+  await expect(t("pick-best-reject")).toBeEnabled()
+  await page.keyboard.press("z")
+  await expect(photos.first()).toHaveAttribute("data-zoom","1")
+  await expect(photos.last()).toHaveAttribute("data-zoom","1")
+  const before=await positions()
+  const bounds=(await photos.last().boundingBox())!
+  await page.mouse.move(bounds.x+80,bounds.y+100)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x+135,bounds.y+110,{steps:5})
+  await page.mouse.up()
+  await expect.poll(async()=> (await positions()).every((x,i)=>x>before[i]+20)).toBeTruthy()
+  await expect(photos.first()).toHaveAttribute("aria-pressed","true")
+  await page.keyboard.press("Escape")
+  await expect(photos.first()).toHaveAttribute("data-zoom","0")
+  await expect(page.getByLabel("Inspect faces")).toBeVisible()
+  await page.keyboard.press("f")
+  await expect(page.getByText("No face box · Fit")).toBeVisible()
+  await page.getByRole("button",{name:/Next face in/}).click()
+  await expect(page.getByText(/Face 2 \/ 2/)).toBeVisible()
+  await page.getByRole("button",{name:/Previous face in/}).click()
+  await expect(page.getByText(/Face 1 \/ 2/)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await photos.last().dblclick()
+  await expect(photos.first()).toHaveAttribute("data-zoom","1")
+  await expect(photos.last()).toHaveAttribute("aria-pressed","true")
+  const filename=await photos.last().locator("img").getAttribute("alt")
+  for (const frame of frames.slice(0,2)) await page.unroute("**/engine/frames/"+frame.id)
+  await t("develop-current").click()
+  await expect(t("filmstrip-frame")).toHaveCount(1)
+  await expect(t("selection-count")).toHaveText(filename!)
+  await t("open-proof").click()
+  await expect(t("proof-sheet").getByRole("checkbox")).toHaveCount(1)
+})

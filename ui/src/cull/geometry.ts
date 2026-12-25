@@ -188,3 +188,12 @@ export function inspectionBox(w:number, h:number, imageW:number, imageH:number, 
     top:boundedOffset(h,height,h/2-focus.y*height),
   }
 }
+
+export type SurveyFocus = Inspection & { faces?: boolean }
+export const fit: SurveyFocus = { scale:0, x:.5, y:.5 }
+
+export function faceBoxes(faces?:{bbox?:number[]}[] | null) {
+  return (faces ?? []).flatMap(({bbox:b}) =>
+    b && b.length>=4 && b.every(Number.isFinite) && b[2]>0 && b[3]>0 ? [b] : []
+  ).sort((a,b)=>b[2]*b[3]-a[2]*a[3])
+}
