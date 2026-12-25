@@ -41,3 +41,41 @@ test("preview multiple formats and reconnect to the same export after reload", a
   await page.getByRole("button", {name:"New export"}).click()
   await expect(t("export-confirm")).toBeEnabled()
 })
+
+test("a storage pause never shows success and resumes the original job", async ({page}) => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const sample = shoots.find((s: {frame_count:number}) => s.frame_count > 2)
+  const t = (id: string) => page.getByTestId(id)
+  const requests: unknown[] = []
+  await page.route("**/export/delivery/presets", async route => {
+    const response = await route.fetch()
+    await route.fulfill({response, json: {...await response.json(), storage: {free_bytes: 500000000, reserve_bytes: 1024 ** 3}}})
+  })
+  await page.route("**/export/delivery", route => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({json: {job_id: "storage-" + requests.length}})
+  })
+  await page.route("**/export/delivery/jobs/storage-*", route => {
+    const paused = requests.length === 1
+    const files = paused ? ["/output/web/photo.jpg"] : ["/output/web/photo.jpg", "/output/print/photo.jpg"]
+    return route.fulfill({json: {
+      status:"done", job_id:"storage-" + requests.length, file_count:files.length,
+      completed:files.length, total:2, output_folder:"/output",
+      result:{files, low_space:paused, remaining:paused ? [["photo", "print", null]] : []},
+    }})
+  })
+  await page.setViewportSize({width:320,height:568})
+  await page.goto("/shoots/" + sample.id + "/edit")
+  await t("open-export").click()
+  await expect(t("delivery-storage")).toContainText("GiB")
+  await t("export-preset-web").click()
+  await t("export-confirm").click()
+  await expect(t("export-resume")).toBeInViewport({ratio:1})
+  await expect(t("export-dialog")).toContainText("1 file saved")
+  await expect(t("export-summary")).toHaveCount(0)
+  await t("export-resume").click()
+  await expect(t("export-summary")).toContainText("2 files")
+  expect(requests).toHaveLength(2)
+  expect(requests[1]).toEqual({resume_job:"storage-1"})
+})

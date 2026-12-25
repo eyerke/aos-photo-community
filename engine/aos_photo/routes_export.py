@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 
-from aos_photo.export_presets import PresetStore, clear_progress, get_progress, preview_name, run_delivery, set_progress
+from aos_photo.export_presets import PresetStore, clear_progress, delivery_storage, get_progress, preview_name, run_delivery, set_progress
 
 router = APIRouter(tags=["export-delivery"])
 _POOL = ThreadPoolExecutor(max_workers=2)
@@ -43,7 +43,7 @@ def list_presets(
     access_token: str | None = Query(default=None),
 ):
     _authorized(request, authorization, access_token)
-    return _store(request).list_all()
+    return {**_store(request).list_all(), "storage": delivery_storage(_engine(request).root)}
 
 
 @router.post("/export/delivery/presets")

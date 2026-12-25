@@ -7,7 +7,9 @@ decode and metadata copy; they are never opened for write.
 
 from __future__ import annotations
 
+import errno
 import json
+import shutil
 import os
 import re
 import threading
@@ -548,6 +550,25 @@ def _copy_xmp(engine, shoot_id: str, frame: dict, dest_dir: Path, stem: str) -> 
         tmp.unlink(missing_ok=True)
 
 
+# Keep room for the catalog, job checkpoint and other applications.
+EXPORT_RESERVE = 1024**3
+
+
+def delivery_storage(root: Path) -> dict:
+    target = Path(root) / "exports"
+    try:
+        free = shutil.disk_usage(target if target.is_dir() else root).free
+    except OSError:
+        free = None  # Some remote volumes cannot report capacity.
+    return {"free_bytes": free, "reserve_bytes": EXPORT_RESERVE}
+
+
+def _check_space(root: Path, staging_bytes: int = 0) -> None:
+    storage = delivery_storage(root)
+    if storage["free_bytes"] is not None and storage["free_bytes"] < EXPORT_RESERVE + staging_bytes:
+        raise OSError(errno.ENOSPC, "Insufficient space for export")
+
+
 def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -> dict:
     """Export one or more presets. Each preset writes to its own folder."""
     previous = {}
@@ -625,6 +646,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
     written: list[str] = list(previous.get("files") or [])
     skipped: list[dict] = []
     cancelled = False
+    low_space = False
 
     def tick(filename: str, preset_name: str) -> None:
         message = f"{completed} / {total} · {filename} · {preset_name}"
@@ -686,6 +708,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
             if output_mode == "suffix" and "{preset}" not in template:
                 stem = f"{stem}_{safe_token(preset['id'])}"
             try:
+                _check_space(engine.root)
                 folder.mkdir(parents=True, exist_ok=True)
                 if preset.get("format") == "xmp" or pending[key]:
                     stem = pending[key] or stem
@@ -725,6 +748,10 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
                         ext = "tif" if fmt == "tiff" else "jpg"
                         dest = folder / f"{stem}.{ext}"
                         quality = int(preset.get("quality") or 95)
+                        # TIFF holds three 16-bit channels. Allow for the temporary
+                        # copy created during metadata transfer as well.
+                        if fmt == "tiff":
+                            _check_space(engine.root, rendered.size * 4)
                         path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality, preserve_existing=True)
                         written.append(str(path))
                         if preset.get("xmp"):
@@ -736,13 +763,16 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
                         del pending[key]
                         del rendered
             except Exception as exc:
+                if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                    low_space = True
+                    break
                 skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": str(exc) or "could not write"})
             completed += 1
             tick(filename, preset["name"])
             if job_id and engine.is_cancelled(job_id):
                 cancelled = True
                 break
-        if cancelled:
+        if cancelled or low_space:
             break
 
     sizes = []
@@ -753,6 +783,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
             sizes.append(None)
     result = {
         "sizes": sizes,
+        "low_space": low_space,
         "cancelled": cancelled,
         "files": written,
         "count": len(written),
@@ -780,6 +811,8 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
             if cancelled
             else f"{len(written)} files in {export_root}"
         )
+        if low_space:
+            message = "Export paused. Free up space and resume."
         set_progress(
             job_id,
             completed=completed,

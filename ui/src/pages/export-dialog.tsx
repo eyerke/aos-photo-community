@@ -23,6 +23,8 @@ export type ExportPreset = {
   builtin?: boolean
 }
 
+type StorageInfo = { free_bytes: number | null; reserve_bytes: number }
+
 type DeliveryJob = {
   job_id: string
   finder?: boolean
@@ -41,6 +43,7 @@ type DeliveryJob = {
     count?: number
     gallery?: string
     gallery_error?: string
+    low_space?: boolean
     files?: string[]
     sizes?: (number | null)[]
     skipped?: { filename?: string; frame_id: string; preset: string; error: string }[]
@@ -187,6 +190,7 @@ export function ExportDialog({
   const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [shoot, setShoot] = useState<{name: string; shot_at?: string | null}>()
+  const [storage, setStorage] = useState<StorageInfo>()
   const [reconnecting, setReconnecting] = useState(false)
   const storageKey = useMemo(() => "delivery:" + shootId + ":" + [...frameIds].sort().join(","), [shootId, frameIds])
   const [disconnected, setDisconnected] = useState(() => {
@@ -228,12 +232,13 @@ export function ExportDialog({
     const request = new AbortController()
     const signal = request.signal
     void Promise.all([
-      api<{ builtin: ExportPreset[]; custom: ExportPreset[] }>("/export/delivery/presets", {signal}),
+      api<{ builtin: ExportPreset[]; custom: ExportPreset[]; storage?: StorageInfo }>("/export/delivery/presets", {signal}),
       api<{name: string; shot_at?: string | null}>(`/shoots/${shootId}`, {signal}),
     ]).then(([payload, metadata]) => {
       if (signal.aborted) return
       setBuiltin(payload.builtin || [])
       setCustom(payload.custom || [])
+      setStorage(payload.storage)
       setShoot(metadata)
     }).catch((err: Error) => {
       if (!signal.aborted) setLoadError(err.message || "Export settings did not load.")
@@ -331,6 +336,7 @@ export function ExportDialog({
     try {
       const done = await poll(id)
       remember(null)
+      if (done.result?.low_space) return
       if (done.status === "cancelled") {
         setLoadError(`Cancelled. ${done.file_count} ${done.file_count === 1 ? "file" : "files"} written before stopping.`)
         return
@@ -422,14 +428,15 @@ export function ExportDialog({
   }
 
   const remaining = job?.result?.remaining?.length ?? 0
-  const finished = !busy && job?.status === "done" && job.file_count > 0 && !job.result?.skipped?.length
+  const paused = !busy && job?.result?.low_space
+  const finished = !busy && !remaining && job?.status === "done" && job.file_count > 0 && !job.result?.skipped?.length
   const progressPct = job?.total ? Math.round((job.completed / job.total) * 100) : Math.round((job?.progress || 0) * 100)
 
   return (
     <Modal
       open={open}
       onOpenChange={value => { if (!busy) onOpenChange(value) }}
-      title={disconnected ? "Check export status" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
+      title={disconnected ? "Check export status" : paused ? "Export paused" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
       xl={!finished}
       wide={finished}
       testId="export-dialog"
@@ -464,7 +471,7 @@ export function ExportDialog({
             {disconnected ? <Button variant="primary" onClick={() => void track(disconnected)}>Check status</Button>
             : !busy && job && remaining > 0 ? (
               <Button variant="primary" data-testid="export-resume" onClick={() => void confirm(job.job_id)}>
-                {job.status === "cancelled" ? "Resume" : "Retry"} {remaining}
+                {paused || job.status === "cancelled" ? "Resume" : "Retry"} {remaining}
               </Button>
             ) : finished ? <>
               <Button variant={job.finder ? "outline" : "primary"} onClick={() => {
@@ -494,6 +501,10 @@ export function ExportDialog({
       </details>}
       {disconnected ? <p role="alert" className="py-4">Your export may still be running. Check its progress without starting another copy.</p>
         : !busy && job && remaining > 0 ? <div className="py-4 text-sm text-[var(--muted)]">
+        {paused && <div role="alert" className="mb-3 text-[var(--warn)]">
+          <strong>Free up space on the export drive.</strong>
+          <p>{job.file_count} {job.file_count === 1 ? "file" : "files"} saved · {remaining} remaining. Keep at least 1 GiB free in addition to room for the next file.</p>
+        </div>}
         <p>Continue with the same settings and numbering. Completed files stay in place.</p>
         <p className="mt-2 select-all break-all text-xs">{job.output_folder}</p>
         <Button className="mt-4" size="sm" onClick={() => { setJob(null); setLoadError(null) }}>Start a new export</Button>
@@ -515,6 +526,10 @@ export function ExportDialog({
           <div aria-live="polite" data-testid="delivery-count">{photos.length} {photos.length === 1 ? "photo" : "photos"} · {fileCount} {fileCount === 1 ? "file" : "files"}{includeGallery ? " + gallery" : ""}</div>
         </div>
       </div>
+      {storage?.free_bytes != null && storage.free_bytes < 8 * 1024 ** 3 &&
+        <p className="mt-3 text-xs text-[var(--warn)]" role="status" data-testid="delivery-storage">
+          {(storage.free_bytes / 1024 ** 3).toFixed(1)} GiB available on the export drive. Export pauses to keep {storage.reserve_bytes / 1024 ** 3} GiB free.
+        </p>}
       {photos.length !== frameIds.length && <p role="alert">Some photos are unavailable. Reopen the shoot and check your selection.</p>}
       <div className="delivery-layout mt-4 grid gap-6 md:grid-cols-2">
         <section>

@@ -502,3 +502,42 @@ def test_sequence_width_has_a_safe_limit():
     assert export_stem("{seq:012d}", **fields) == "000000000012"
     with pytest.raises(ValueError, match="12 digits"):
         export_stem("{seq:999999999d}", **fields)
+
+
+@pytest.mark.parametrize("condition", ["reserve", "full", "quota"])
+def test_storage_pause_and_resume_once(data_root, tmp_path, monkeypatch, condition):
+    import errno
+    from aos_photo import export_presets as delivery
+
+    engine, sid, _ = _ready_shoot(data_root, tmp_path)
+    job = engine.create_job("export", sid)
+    with monkeypatch.context() as patch:
+        if condition == "reserve":
+            capacity = iter([10 * delivery.EXPORT_RESERVE, 100])
+            patch.setattr(delivery, "delivery_storage", lambda root: {"free_bytes": next(capacity)})
+        else:
+            def no_room(*args):
+                raise OSError(errno.EDQUOT if condition == "quota" else errno.ENOSPC, "No space")
+            patch.setattr(delivery, "_copy_xmp", no_room)
+        first = run_delivery(engine, sid, {"preset_ids": ["web", "xmp", "print"]}, job["id"])
+    assert first["low_space"] and not first["skipped"]
+    assert first["completed"] == len(first["files"]) == 1
+    assert len(first["remaining"]) == 2
+    saved = Path(first["files"][0])
+    timestamp = saved.stat().st_mtime_ns
+    engine.finish_job(job["id"], first)
+    resumed = run_delivery(engine, sid, {"resume_job": job["id"]})
+    assert not resumed["low_space"] and not resumed.get("remaining")
+    assert len(resumed["files"]) == 3 and resumed["files"][0] == str(saved)
+    assert saved.stat().st_mtime_ns == timestamp
+
+
+def test_tiff_staging_reserve(monkeypatch, tmp_path):
+    import errno
+    from aos_photo import export_presets as delivery
+
+    monkeypatch.setattr(delivery, "delivery_storage", lambda root: {"free_bytes": delivery.EXPORT_RESERVE + 10})
+    delivery._check_space(tmp_path, 10)
+    with pytest.raises(OSError) as err:
+        delivery._check_space(tmp_path, 11)
+    assert err.value.errno == errno.ENOSPC
