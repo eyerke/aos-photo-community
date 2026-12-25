@@ -117,10 +117,7 @@ jobs:
             fi
           } > "$notes"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" \
-              dist-release/AOS-Photo-macOS-arm64.dmg \
-              dist-release/SHA256SUMS.txt \
-              --clobber
+            echo "Release already exists. Keeping its original assets and checksum."
           else
             gh release create "$RELEASE_TAG" \
               dist-release/AOS-Photo-macOS-arm64.dmg \
