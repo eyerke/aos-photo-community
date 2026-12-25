@@ -1,8 +1,9 @@
+import {groupIndex,matchingFrames,useReviewState} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
 import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
 import { PhotoCritique } from "../components/PhotoCritique.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
-import { Undo2, Redo2, ChevronDown, PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
+import { ChevronLeft, ChevronRight, Undo2, Redo2, ChevronDown, PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
 import { ProofSheet } from "../edit/ProofSheet.tsx"
 import * as Slider from "@radix-ui/react-slider"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -47,8 +48,8 @@ const LABELS: Record<string, string> = {
 }
 
 const GROUPS: [string, string[]][] = [
-  ["White balance", ["Temperature", "Tint"]],
   ["Tone", ["Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"]],
+  ["White balance", ["Temperature", "Tint"]],
   ["Presence", ["Texture", "Clarity2012", "Dehaze", "Vibrance", "Saturation"]],
 ]
 
@@ -117,6 +118,11 @@ function EditWorkspace() {
   const [job, setJob] = useState<Job | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  useEffect(()=>{
+    if(!notice) return
+    const timer = window.setTimeout(()=>setNotice(null),5000)
+    return ()=>window.clearTimeout(timer)
+  },[notice])
   const [split, setSplit] = useState(55)
   const [view, setView] = useState<ViewMode>("after")
   const [rev, setRev] = useState(0)
@@ -132,6 +138,7 @@ function EditWorkspace() {
   const [syncOpen, setSyncOpen] = useState(false)
   const [copyPicked, setCopyPicked] = useState<string[]>(CORE)
   const [syncPicked, setSyncPicked] = useState<string[]>(CORE)
+  const [source,setSource] = useState<{id:string;groups:Record<SyncGroupId,boolean>}>()
   const [clip, setClip] = useState<Clip | null>(() => readClip())
   const [autoSync, setAutoSync] = useState(false)
   const [syncing, setSyncing] = useState(false)
@@ -151,7 +158,7 @@ function EditWorkspace() {
   const [modifiedOnly, setModifiedOnly] = useState(false)
   const [collapsed, setCollapsed] = useState<string[]>([])
   const writes = useRef(new Map<string, Promise<Prediction>>())
-  const savingGrade = savingColor || savingLocal || pendingWrites > 0
+  const savingGrade = savingColor || savingLocal || syncing || pendingWrites > 0
   const [localRevisions, setLocalRevisions] = useState<Record<string, number>>({})
   const [looksOpen, setLooksOpen] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -165,7 +172,19 @@ function EditWorkspace() {
   const [styleIntensity, setStyleIntensity] = useState(100)
   const [localAdjust, setLocalAdjust] = useState<LocalAdjust>({ face_light: 0, subject: 0, background: 0, skin: 0, enabled: true })
   const [looks, setLooks] = useState<PresetInfo[]>([])
-  const [scope, setScope] = useState("shoot")
+  const review = useReviewState(shootId)
+  const filtered = !!review && (review.filter!=="all" || review.v2Filter!=="all" || !!review.query.trim())
+  const [scope, setScope] = useState(filtered ? "review" : "shoot")
+  const [wasFiltered,setWasFiltered] = useState(filtered)
+  if(wasFiltered!==filtered) {
+    setWasFiltered(filtered)
+    setScope(filtered ? "review" : "photo")
+    setSelected(frameId ? [frameId] : [])
+  }
+  const queue = useMemo(()=>filtered && review && frames
+    ? matchingFrames(frames,groupIndex(frames),review) : frames ?? [],[filtered,review,frames])
+  const inspector = useRef<HTMLElement>(null)
+  const stylePanel = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
   const runningEdit = useRef<AbortController | null>(null)
   useEffect(() => () => runningEdit.current?.abort(), [shootId])
@@ -187,9 +206,22 @@ function EditWorkspace() {
   const healPast = useRef<CropRecipe["spots"][]>([])
   const [splitPlace, setSplitPlace] = useState<FitPlacement | null>(null)
   const activeId = frameId || frames?.[0]?.id
+  const position = useMemo(()=>queue.findIndex(f=>f.id===activeId),[queue,activeId])
+  function visit(id:string) {
+    if(id===activeId) return
+    setSelected([id])
+    navigate(`/shoots/${shootId}/edit/${id}`,{state:{review},replace:true})
+  }
+  function showShoot() {
+    setScope("photo")
+    setSelected(activeId ? [activeId] : [])
+    navigate(`/shoots/${shootId}/edit/${activeId}`,{replace:true,state:null})
+  }
   const activeIndex = useMemo(() => frames?.findIndex(f => f.id === activeId) ?? -1, [frames, activeId])
   useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex)
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
+  const sourceFrame = useMemo(()=>source && frames?.find(f=>f.id===source.id),[frames,source])
+  const destinations = (selected.length ? selected : activeId ? [activeId] : []).filter(id=>id!==source?.id)
   const primaryId = activeId && selected.includes(activeId) ? activeId : selected[0]
   const faceReady = !!(prediction && faceBoxes.length && tool === "adjust" &&
     !recipe.crop && !recipe.angle && !recipe.rotation && !recipe.flip_h && !recipe.flip_v)
@@ -352,7 +384,7 @@ function EditWorkspace() {
       if (name === "write") void exportXmp()
       if (name === "apply-scene") void applyScene()
       if (name === "apply-selection") setApplyOpen(true)
-      if (name === "select-all") { setScope("selection"); setSelected((frames ?? []).map((frame) => frame.id)) }
+      if (name === "select-all") { setScope("selection"); setSelected(queue.map(frame=>frame.id)) }
       if (name === "select-none") setSelected([])
       if (name === "toggle-before") setView((current) => (current === "before" ? "after" : "before"))
       if (name === "hold-before" || name === "peek-before") {
@@ -406,14 +438,14 @@ function EditWorkspace() {
       return
     }
     setSelectiveMode(mode)
-    setSelectiveGroups(allGroups(true))
+    setSelectiveGroups({...allGroups(true),heal:false,crop_straighten:false,local_masks:false})
     setSelectiveOpen(true)
     if (mode === "copy") setCopyOpen(false)
     else setSyncOpen(false)
   }
 
-  const picks = (frames || []).filter(frame => frame.pick === 1).map(frame => frame.id)
-  const editIds = scope === "picks" ? picks : scope === "selection" ? selected :
+  const picks = queue.filter(frame => frame.pick === 1).map(frame => frame.id)
+  const editIds = scope === "review" ? queue.map(f=>f.id) : scope === "picks" ? picks : scope === "selection" ? selected :
     scope === "photo" ? (activeId ? [activeId] : []) : undefined
   const editCount = editIds?.length ?? frames?.length ?? 0
 
@@ -440,7 +472,7 @@ function EditWorkspace() {
       await loadFrames()
       setRev((value) => value + 1)
       if (editIds?.length && activeId && !editIds.includes(activeId)) {
-        navigate(`/shoots/${shootId}/edit/${editIds[0]}`)
+        visit(editIds[0])
       }
       if (editIds) setNotice(`Edited ${editCount} ${editCount === 1 ? "photo" : "photos"}.`)
     } catch (err) {
@@ -596,12 +628,12 @@ function EditWorkspace() {
   }
 
   async function confirmSelective() {
-    if (!prediction || !activeId) return
+    if (!prediction || !activeId || savingGrade || editing) return
     if (selectiveMode === "copy") {
-      sessionStorage.setItem("aos-selective-groups", JSON.stringify(selectiveGroups))
-      setClip({ sliders: ["selective"], values: { selective: 1 } })
+      setSource({id:activeId,groups:selectiveGroups})
+      setClip(null)
       setSelectiveOpen(false)
-      setNotice("Copied the checked groups.")
+      setNotice("Settings source · "+frames?.find(f=>f.id===activeId)?.filename)
       return
     }
     const sourceId = primaryId || activeId
@@ -614,6 +646,7 @@ function EditWorkspace() {
       })
       setSelectiveOpen(false)
       setRev((value) => value + 1)
+      if(liveId.current && result.applied.includes(liveId.current)) await loadPrediction(liveId.current)
       setNotice(`Synced ${result.applied.length} ${result.applied.length === 1 ? "photo" : "photos"}.`)
     } catch (err) {
       setError(err instanceof Error ? err.message : copy["E-EDT-01"])
@@ -635,33 +668,30 @@ function EditWorkspace() {
       return
     }
     sessionStorage.setItem(CLIP_KEY, JSON.stringify(next))
+    setSource(undefined)
     setClip(next)
     setCopyOpen(false)
     setNotice(`Copied ${next.sliders.length} adjustments.`)
   }
 
   async function pasteEdits() {
-    const storedGroups = sessionStorage.getItem("aos-selective-groups")
-    if (storedGroups && activeId) {
+    if (syncing || editing || savingGrade) return
+    if (source) {
+      if (!sourceFrame || !destinations.length) return setNotice("Select a different photo to paste onto.")
       setSyncing(true)
       try {
-        const groups = JSON.parse(storedGroups) as Record<string, boolean>
-        const ids = selected.length >= 2 ? selected.filter((id) => id !== activeId) : frames?.filter((frame) => frame.id !== activeId).map((frame) => frame.id) || []
-        if (!ids.length) {
-          setNotice("Select photos to paste onto.")
-          return
-        }
-        await api(`/shoots/${shootId}/selective-sync`, {
-          method: "POST",
-          body: JSON.stringify({ source_id: activeId, frame_ids: ids, groups }),
+        const {applied} = await api<{applied:string[]}>(`/shoots/${shootId}/selective-sync`, {
+          method:"POST", body:JSON.stringify({source_id:source.id,frame_ids:destinations,groups:source.groups})
         })
-        setRev((value) => value + 1)
-        setNotice("Pasted the checked groups.")
-      } catch (err) {
+        for(const id of applied) refreshPhoto(id)
+        if(liveId.current && applied.includes(liveId.current)) {
+          history.current = {past:[],future:[]}
+          await loadPrediction(liveId.current)
+        }
+        setNotice(applied.length ? `Applied settings to ${applied.length} of ${destinations.length}.` : "No matching adjustments were applied.")
+      } catch(err) {
         setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-      } finally {
-        setSyncing(false)
-      }
+      } finally {setSyncing(false)}
       return
     }
     const stored = clip ?? readClip()
@@ -1004,15 +1034,15 @@ function EditWorkspace() {
     }
     if (event.shiftKey) {
       const anchorId = frameId || selected[0]
-      const strip = frames ?? []
+      const strip = queue
       const anchor = Math.max(0, strip.findIndex((frame) => frame.id === anchorId))
       const start = Math.min(anchor, index)
       const end = Math.max(anchor, index)
       setSelected(strip.slice(start, end + 1).map((frame) => frame.id))
       return
     }
-    setSelected([id])
-    navigate(`/shoots/${shootId}/edit/${id}`)
+    if(id===activeId) setSelected([id])
+    else visit(id)
   }
 
   async function readSidecars() {
@@ -1095,23 +1125,10 @@ function EditWorkspace() {
         return
       }
       if (typingTarget(event.target)) return
-      const list = frames ?? []
-      const index = Math.max(0, list.findIndex((frame) => frame.id === activeId))
-      if (event.key === "ArrowRight") {
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
         event.preventDefault()
-        const next = list[Math.min(list.length - 1, index + 1)]
-        if (next) {
-          setSelected([next.id])
-          navigate(`/shoots/${shootId}/edit/${next.id}`)
-        }
-      }
-      if (event.key === "ArrowLeft") {
-        event.preventDefault()
-        const next = list[Math.max(0, index - 1)]
-        if (next) {
-          setSelected([next.id])
-          navigate(`/shoots/${shootId}/edit/${next.id}`)
-        }
+        const next = queue[position + (event.key === "ArrowRight" ? 1 : -1)]
+        if (next) visit(next.id)
       }
     }
     window.addEventListener("keydown", onKey)
@@ -1119,7 +1136,7 @@ function EditWorkspace() {
   })
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <div className="develop-layout flex min-h-0 flex-1 flex-col lg:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-black">
         <div className="studio-editbar cinema-hide">
@@ -1148,7 +1165,8 @@ function EditWorkspace() {
             <button data-testid="open-critique" disabled={!prediction || !activeId || editing || savingGrade}
               onClick={() => activeId && setReviewFrame(activeId)}>Photo critique · OpenAI BYOK</button>
             <button data-testid="open-copy" disabled={!prediction} onClick={openCopy}>Copy adjustments</button>
-            <button data-testid="paste-edits" disabled={!prediction || !clip || syncing} onClick={()=>void pasteEdits()}>Paste adjustments</button>
+            <button data-testid="paste-edits" disabled={!prediction || syncing || savingGrade || editing || (source ? !sourceFrame || !destinations.length : !clip)} onClick={()=>void pasteEdits()}>
+              {sourceFrame ? `Paste from ${sourceFrame.filename} · ${destinations.length} selected` : "Paste adjustments"}</button>
             <button data-testid="export-jpeg" disabled={!prediction} onClick={()=>void exportStill("jpeg")}>Quick export JPEG</button>
             <button data-testid="export-tiff" disabled={!prediction} onClick={()=>void exportStill("tiff")}>Quick export TIFF</button>
             <button data-testid="lightroom-review" disabled={!prediction || savingGrade || editing}
@@ -1175,7 +1193,7 @@ function EditWorkspace() {
           </p>
         )}
         {notice && (
-          <p className="mb-2 text-[13px] text-[var(--warn)]" role="status" data-testid="edit-notice">
+          <p className="edit-feedback" role="status" data-testid="edit-notice">
             {notice}
           </p>
         )}
@@ -1184,6 +1202,9 @@ function EditWorkspace() {
             Exported {exported}
           </p>
         )}
+        {filtered && frames && position<0 && <div className="strip-outside" role="status">
+          This photo no longer matches the filter. <button onClick={showShoot}>Show entire shoot</button>
+        </div>}
         {frames === null && !error && (
           <p className="mb-2 text-[12px] text-[var(--muted)]" data-testid="edit-loading">
             Loading this shoot…
@@ -1343,7 +1364,7 @@ function EditWorkspace() {
         )}
         </div>
       </section>
-      <aside id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
+      <aside ref={inspector} id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
         {prediction && activeId && <Histogram src={histogramSrc} />}
         <div className="studio-tools" aria-label="Editing tools">
           {([
@@ -1351,19 +1372,22 @@ function EditWorkspace() {
             ["touchup","Portrait",ScanFace],["curves","Curves",ChartSpline],["color","Color",Palette],
           ] as const).map(([id,label,Icon])=><button key={id} data-testid={id+"-tool"} aria-pressed={tool===id}
             disabled={!activeId || (!prediction && id !== "adjust" && id !== "touchup")}
-            onClick={()=>{setCompareFaces(false); setTool(id); if(view==="before") setView("after")}}>
+            onClick={()=>{inspector.current?.scrollTo(0,0);setCompareFaces(false); setTool(id); if(view==="before") setView("after")}}>
             <Icon size={17} strokeWidth={1.6}/>{label}
           </button>)}
         </div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>
+          {tool==="adjust" && prediction ? <button className="look-jump" title="Go to AI look and batch settings"
+            onClick={()=>stylePanel.current?.scrollIntoView({block:"start"})}>
+            <Sparkles size={14}/>AI look<ChevronDown size={13}/>
+          </button> : (<h2 className="text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>)}
           {activeId && prediction && tool === "adjust" && (
             <div className="flex gap-3">
               <button className="text-[12px] text-[var(--muted)]" disabled={savingGrade} data-testid="reset-ai" onClick={() => void resetAi()}>
                 Reset to AI
               </button>
-              <button className="text-[12px] text-[var(--muted)]" disabled={savingGrade} data-testid="reset-raw" onClick={() => void resetRaw()}>
-                Reset to original
+              <button className="text-[12px] text-[var(--muted)]" disabled={savingGrade} title="Reset to original" aria-label="Reset to original" data-testid="reset-raw" onClick={() => void resetRaw()}>
+                Reset original
               </button>
             </div>
           )}
@@ -1380,8 +1404,59 @@ function EditWorkspace() {
         {tool === "color" && activeId && (
           <ColorGradingPanel onSaving={setSavingGrade} key={activeId} onSaved={() => setRev(value => value + 1)} onError={setError} shootId={shootId} photoId={activeId} onPreview={setColorSrc} />
         )}
+        {prediction && (tool === "crop" || tool === "heal") && (
+          <GeometryPanel
+            mode={tool}
+            recipe={recipe}
+            healSize={healSize}
+            healFeather={healFeather}
+            onHealSize={setHealSize}
+            onHealFeather={setHealFeather}
+            onCommit={commitGeometry}
+            onDragging={setStraightenDrag}
+            onAutoStraighten={() => void autoStraighten()}
+            onSmartCrop={() => void smartCrop()}
+            onResetCrop={() => commitGeometry(emptyRecipe())}
+            onUndoHeal={() => {
+              const prev = healPast.current.pop()
+              const next = { ...recipe, spots: prev ?? recipe.spots.slice(0, -1) }
+              commitGeometry(next, false)
+            }}
+          />
+        )}
+        {tool === "adjust" && prediction && <div className="adjustment-groups">
+          <div className="adjustment-toolbar">
+            <button type="button" aria-pressed={modifiedOnly} onClick={() => setModifiedOnly(!modifiedOnly)}
+              title="Show only adjustments that differ from AI">Changed <span>{changed.size}</span></button>
+            <span role="status">{pendingWrites > 0 ? "Saving…" : ""}</span>
+            <button aria-label="Undo adjustment" title="Undo adjustment" disabled={savingGrade || !history.current.past.length} onClick={() => void undoEdit()}><Undo2 size={15}/></button>
+            <button aria-label="Redo adjustment" title="Redo adjustment" disabled={savingGrade || !history.current.future.length} onClick={() => void redoEdit()}><Redo2 size={15}/></button>
+          </div>
+          {modifiedOnly && !changed.size && <button className="adjustment-empty" onClick={() => setModifiedOnly(false)}>No changes · Show all sliders</button>}
+          {GROUPS.map(([title, names]) => {
+            const rows = names.map(name => prediction.sliders.find(row => row.name === name))
+              .filter((row): row is SliderRow => !!row && (!modifiedOnly || changed.has(row.name)))
+            if (!rows.length) return null
+            const closed = collapsed.includes(title)
+            const count = rows.filter(row => changed.has(row.name)).length
+            return (
+              <section key={title}>
+                <button className="adjustment-section" aria-expanded={!closed}
+                  onClick={() => setCollapsed(closed ? collapsed.filter(key => key !== title) : [...collapsed, title])}>
+                  {title}{count > 0 && <span>{count}</span>}<ChevronDown size={14}/>
+                </button>
+                <div hidden={closed}>
+                  {rows.map(row => (
+                    <SliderField key={activeId + row.name} row={row} onCommit={value => saveSlider({name:row.name, value})} />
+                  ))}
+                </div>
+              </section>
+            )
+          })}
+        </div>}
         {tool === "adjust" && (
-          <div className="mb-4 space-y-3" data-testid="develop-tools">
+          <div ref={stylePanel} className="look-settings mb-4 space-y-3" data-testid="develop-tools">
+            <h3><Sparkles size={14}/>AI look</h3>
             <div className="flex items-end gap-2">
             {looks.length > 0 && (
               <button type="button" data-testid="starter-preset" disabled={editing} aria-haspopup="dialog" onClick={()=>setLooksOpen(true)}
@@ -1407,7 +1482,8 @@ function EditWorkspace() {
             <div className="flex items-center gap-2">
               <select aria-label="AI edit scope" className="studio-input min-w-0 flex-1" value={scope}
                 disabled={editing} onChange={e => setScope(e.target.value)}>
-                <option value="shoot">Entire shoot</option>
+                {filtered && <option value="review">Filtered ({queue.length})</option>}
+                <option value="shoot">Entire shoot ({frames?.length ?? 0})</option>
                 <option value="photo">This photo</option>
                 <option value="picks" disabled={!picks.length}>Picks ({picks.length})</option>
                 <option value="selection" disabled={!selected.length}>Selection ({selected.length})</option>
@@ -1502,56 +1578,6 @@ function EditWorkspace() {
             </div></details>}
           </div>
         )}
-        {prediction && (tool === "crop" || tool === "heal") && (
-          <GeometryPanel
-            mode={tool}
-            recipe={recipe}
-            healSize={healSize}
-            healFeather={healFeather}
-            onHealSize={setHealSize}
-            onHealFeather={setHealFeather}
-            onCommit={commitGeometry}
-            onDragging={setStraightenDrag}
-            onAutoStraighten={() => void autoStraighten()}
-            onSmartCrop={() => void smartCrop()}
-            onResetCrop={() => commitGeometry(emptyRecipe())}
-            onUndoHeal={() => {
-              const prev = healPast.current.pop()
-              const next = { ...recipe, spots: prev ?? recipe.spots.slice(0, -1) }
-              commitGeometry(next, false)
-            }}
-          />
-        )}
-        {tool === "adjust" && prediction && <div className="adjustment-groups">
-          <div className="adjustment-toolbar">
-            <button type="button" aria-pressed={modifiedOnly} onClick={() => setModifiedOnly(!modifiedOnly)}
-              title="Show only adjustments that differ from AI">Changed <span>{changed.size}</span></button>
-            <span role="status">{pendingWrites > 0 ? "Saving…" : ""}</span>
-            <button aria-label="Undo adjustment" title="Undo adjustment" disabled={savingGrade || !history.current.past.length} onClick={() => void undoEdit()}><Undo2 size={15}/></button>
-            <button aria-label="Redo adjustment" title="Redo adjustment" disabled={savingGrade || !history.current.future.length} onClick={() => void redoEdit()}><Redo2 size={15}/></button>
-          </div>
-          {modifiedOnly && !changed.size && <button className="adjustment-empty" onClick={() => setModifiedOnly(false)}>No changes · Show all sliders</button>}
-          {GROUPS.map(([title, names]) => {
-            const rows = names.map(name => prediction.sliders.find(row => row.name === name))
-              .filter((row): row is SliderRow => !!row && (!modifiedOnly || changed.has(row.name)))
-            if (!rows.length) return null
-            const closed = collapsed.includes(title)
-            const count = rows.filter(row => changed.has(row.name)).length
-            return (
-              <section key={title}>
-                <button className="adjustment-section" aria-expanded={!closed}
-                  onClick={() => setCollapsed(closed ? collapsed.filter(key => key !== title) : [...collapsed, title])}>
-                  {title}{count > 0 && <span>{count}</span>}<ChevronDown size={14}/>
-                </button>
-                <div hidden={closed}>
-                  {rows.map(row => (
-                    <SliderField key={activeId + row.name} row={row} onCommit={value => saveSlider({name:row.name, value})} />
-                  ))}
-                </div>
-              </section>
-            )
-          })}
-        </div>}
         {tool === "adjust" && prediction && <details className="studio-disclosure"><summary>Sync & apply edits</summary>
           {clamped.length>0 && <p className="text-xs text-[var(--warn)]">{clamped.length} adjustments at their limits</p>}
         {prediction?.guardrails?.includes("denoise-suggested") && (
@@ -1763,9 +1789,10 @@ function EditWorkspace() {
         open={selectiveOpen}
         mode={selectiveMode}
         selectedCount={selected.length}
+        sourceName={frames?.find(f=>f.id===(selectiveMode==="copy" ? activeId : primaryId))?.filename}
         groups={selectiveGroups}
-        busy={syncing}
-        onOpenChange={setSelectiveOpen}
+        busy={syncing || savingGrade || editing}
+        onOpenChange={open=>{if(!syncing) setSelectiveOpen(open)}}
         onGroups={setSelectiveGroups}
         onConfirm={() => void confirmSelective()}
       />
@@ -1804,15 +1831,31 @@ function EditWorkspace() {
       />}
       </div>
       {(frames ?? []).length > 0 && activeId && (
+        <div className="edit-strip cinema-hide">
+          {sourceFrame && <div className="paste-bar" title={"Current settings from "+sourceFrame.filename}>
+            <button disabled={!prediction || !destinations.length || savingGrade || editing} onClick={()=>void pasteEdits()}
+              data-testid="quick-paste">Paste to {destinations.length || "…"}</button>
+            <button aria-label="Clear copied settings" onClick={()=>setSource(undefined)}>×</button>
+          </div>}
+          <div className="strip-nav">
+            {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title="Show entire shoot">Filtered ×</button>
+              : <span>Photos</span>}
+            <div>
+              <button aria-label="Previous photo" disabled={!queue[position-1]} onClick={()=>visit(queue[position-1].id)}><ChevronLeft/></button>
+              <output>{position+1} / {queue.length}</output>
+              <button aria-label="Next photo" disabled={!queue[position+1]} onClick={()=>visit(queue[position+1].id)}><ChevronRight/></button>
+            </div>
+          </div>
         <Filmstrip
-          frames={frames ?? []}
+          frames={queue}
           activeId={activeId}
           selected={selectedSet}
           editFrames
           srcFor={(frame) => (prediction || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))}
           onOpen={(id, index, event) => onFrameClick(event, id, index)}
-          onMeta={(id) => setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))}
+          onMeta={id=>{setScope("selection");setSelected(current=>current.includes(id) ? current.filter(item=>item!==id) : [...current,id])}}
         />
+        </div>
       )}
     </div>
   )

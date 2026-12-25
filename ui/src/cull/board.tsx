@@ -1,4 +1,5 @@
-import { ScanEye, Star } from "lucide-react"
+import "../styles/darkroom.css"
+import { Check, X, ScanEye, Star } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
@@ -543,6 +544,7 @@ export function Filmstrip({
           type="button"
           title={item.filename}
           aria-label={item.filename}
+          aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",selected.has(item.id)?"Selected":""].filter(Boolean).join(", ")}
           aria-current={item.id === activeId ? "true" : undefined}
           data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
           data-selected={selected.has(item.id) ? "true" : "false"}
@@ -554,6 +556,10 @@ export function Filmstrip({
           }}
         >
           <PhotoThumb src={srcFor ? srcFor(item) : previewUrl(item.id)} className="h-full w-full" eager={item.id === activeId} />
+          <span className="strip-badges" aria-hidden="true">
+            {item.pick===1 ? <Check/> : item.pick===-1 ? <X className="strip-reject"/> : null}
+            {!!item.rating && item.rating>0 && <span><Star/>{item.rating}</span>}
+          </span>
           {item.is_retouched_copy ? (
             <span className="absolute bottom-0 left-0 right-0 truncate bg-black/75 text-[9px] text-white" data-testid="retouched-badge">
               Retouched Copy

@@ -146,6 +146,12 @@ def test_eye_zoom_burst_curves_and_sync(client):
     assert raw_path.stat().st_size == frames[0]["file_size"]
 
     other = frames[1]["id"]
+    for ids, status in [([other, "deleted"], 409), ([frame_id], 400), (other, 400)]:
+        failed = client.post(f"/shoots/{shoot_id}/selective-sync", headers=TOKEN, json={
+            "source_id": frame_id, "frame_ids": ids, "groups": {"tone_curve": True},
+        })
+        assert failed.status_code == status
+        assert client.get(f"/frames/{other}/tone-curve", headers=TOKEN).json()["identity"]
     synced = client.post(
         f"/shoots/{shoot_id}/selective-sync",
         headers=TOKEN,
@@ -168,6 +174,24 @@ def test_eye_zoom_burst_curves_and_sync(client):
     assert other in synced.json()["applied"]
     copied = client.get(f"/frames/{other}/tone-curve", headers=TOKEN).json()
     assert copied["identity"] is False
+
+    spot = {"id": "s", "x": 0.5, "y": 0.5, "r": 0.08, "feather": 0.6, "sx": 0.15, "sy": 0.15}
+    source = client.post(f"/frames/{frame_id}/geometry", headers=TOKEN, json={"angle": 2, "spots": [spot]}).json()["crop"]
+    assert len(source["spots"]) == 1
+    for group, expected_angle, expected_spots in [
+        ({"crop_straighten": True}, 2, []),
+        ({"heal": True}, -1, source["spots"]),
+        ({"crop_straighten": True, "heal": True}, 2, source["spots"]),
+    ]:
+        reset = client.post(f"/frames/{other}/geometry", headers=TOKEN, json={"angle": -1, "spots": []})
+        assert reset.status_code == 200
+        result = client.post(f"/shoots/{shoot_id}/selective-sync", headers=TOKEN, json={
+            "source_id": frame_id, "frame_ids": [other], "groups": group,
+        })
+        assert result.json()["applied"] == [other]
+        recipe = client.get(f"/frames/{other}", headers=TOKEN).json()["prediction"]["crop"]
+        assert recipe["angle"] == expected_angle
+        assert recipe["spots"] == expected_spots
 
 
 def test_eye_zoom_keeps_normalized_boxes_and_pixel_landmarks(tmp_path, monkeypatch):

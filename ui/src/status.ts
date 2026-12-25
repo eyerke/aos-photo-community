@@ -10,4 +10,5 @@ export function useStatusBar() {
   return useContext(StatusContext)
 }
 
-export const FrameFocus = createContext<(frame: string | null) => void>(() => {})
+export type ReviewFocus = {id:string|null; review?:import("./cull/review.ts").ReviewState}
+export const FrameFocus = createContext<(frame: ReviewFocus | null) => void>(() => {})

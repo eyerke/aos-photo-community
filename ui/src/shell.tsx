@@ -1,4 +1,4 @@
-import { FrameFocus, StatusContext } from "./status.ts"
+import { FrameFocus, StatusContext, type ReviewFocus } from "./status.ts"
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom"
 
@@ -25,7 +25,7 @@ export function Shell() {
   const [more, setMore] = useState(false)
   const [statusText, setStatusText] = useState("")
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [focus, setFocus] = useState<string | null>(null)
+  const [focus, setFocus] = useState<ReviewFocus | null>(null)
   const inEditor = useMatch("/shoots/:shootId/edit/:frameId")
   const inLoupe = useMatch("/shoots/:shootId/loupe/:frameId")
   const currentFrame = inEditor?.params.frameId || inLoupe?.params.frameId
@@ -114,13 +114,6 @@ export function Shell() {
         emitShortcut(event.key === "1" ? "filter-all" : event.key === "2" ? "filter-keepers" : "filter-rejects")
         return
       }
-      if (!meta && !event.altKey && !event.shiftKey && (onCull || onLoupe) && (event.key === "d" || event.key === "D")) {
-        event.preventDefault()
-        const bits = path.split("/").filter(Boolean)
-        const frame = bits[2] === "loupe" ? bits[3] : undefined
-        if (shootId) navigate(frame ? `/shoots/${shootId}/edit/${frame}` : `/shoots/${shootId}/edit`)
-        return
-      }
       if (!meta && onEdit && event.key === "\\") {
         event.preventDefault()
         if (!event.repeat) emitShortcut("hold-before")
@@ -133,14 +126,14 @@ export function Shell() {
       }
       if (!meta && !event.altKey && onEdit && (event.key === "g" || event.key === "G")) {
         event.preventDefault()
-        if (shootId) navigate(`/shoots/${shootId}/cull`)
+        if (shootId) navigate(`/shoots/${shootId}/cull${currentFrame ? "?focus="+currentFrame : ""}`,{state:location.state})
         return
       }
       if (!meta && !event.altKey && onEdit && (event.key === "e" || event.key === "E")) {
         event.preventDefault()
         const bits = path.split("/").filter(Boolean)
         const frame = bits[3]
-        if (shootId) navigate(frame ? `/shoots/${shootId}/loupe/${frame}` : `/shoots/${shootId}/loupe`)
+        if (shootId) navigate(frame ? `/shoots/${shootId}/loupe/${frame}` : `/shoots/${shootId}/loupe`,{state:location.state})
         return
       }
       if (!meta && !event.altKey && onEdit && (event.key === "c" || event.key === "C")) {
@@ -182,7 +175,7 @@ export function Shell() {
       window.removeEventListener("keydown", onKey)
       window.removeEventListener("keyup", onUp)
     }
-  }, [navigate, shortcutsOpen, location.pathname, shootId, cinema])
+  }, [navigate, shortcutsOpen, location.pathname,location.state,currentFrame,shootId,cinema])
 
   useEffect(() => {
     let live = true
@@ -210,8 +203,9 @@ export function Shell() {
     if (id === "shoots") return "/shoots"
     if (id === "presets") return "/styles"
     if (!currentId) return "/shoots"
-    if (id === "edit" && active === "cull" && (currentFrame || focus))
-      return `/shoots/${currentId}/edit/${currentFrame || focus}`
+    if (id === "edit" && active === "edit" && currentFrame) return location.pathname + location.search
+    if (id === "edit" && active === "cull" && (currentFrame || focus?.id))
+      return `/shoots/${currentId}/edit/${currentFrame || focus?.id}`
     if (id === "cull" && currentFrame) return `/shoots/${currentId}/cull?focus=${currentFrame}`
     return `/shoots/${currentId}/${id}`
   }
@@ -235,7 +229,8 @@ export function Shell() {
           </NavLink>
           <nav aria-label="Workspace">
             {tabs.map((tab) => (
-              <NavLink key={tab.id} to={href(tab.id)} state={inLoupe && tab.id === "cull" ? location.state : undefined} className={cn(active === tab.id && "current")}>
+              <NavLink key={tab.id} to={href(tab.id)} state={active==="cull" && tab.id==="edit" && focus?.id ? {review:focus.review}
+                : (tab.id==="cull" || tab.id==="edit") ? location.state : undefined} className={cn(active === tab.id && "current")}>
                 {tab.label}
               </NavLink>
             ))}

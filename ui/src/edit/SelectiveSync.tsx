@@ -6,6 +6,7 @@ export function SelectiveSyncModal({
   open,
   mode,
   selectedCount,
+  sourceName,
   groups,
   busy,
   onOpenChange,
@@ -15,48 +16,37 @@ export function SelectiveSyncModal({
   open: boolean
   mode: "copy" | "sync"
   selectedCount: number
+  sourceName?: string
   groups: Record<SyncGroupId, boolean>
   busy: boolean
   onOpenChange: (open: boolean) => void
   onGroups: (groups: Record<SyncGroupId, boolean>) => void
   onConfirm: () => void
 }) {
-  const none = SYNC_GROUPS.every((group) => !groups[group.id])
+  const count = SYNC_GROUPS.filter(group=>groups[group.id]).length
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={mode === "copy" ? "Copy settings" : "Sync settings"} testId="selective-sync-sheet">
-      <p>
-        {mode === "copy"
-          ? "Copy only the checked groups from this photo."
-          : `${selectedCount} photos. Sync only the checked groups from the open photo.`}
+    <Modal open={open} onOpenChange={onOpenChange} title={mode === "copy" ? "Copy settings" : "Sync settings"} testId="selective-sync-sheet"
+      footer={<div className="flex items-center justify-end gap-2">
+        <Button disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button variant="primary" data-testid="selective-confirm" disabled={busy || !count} onClick={onConfirm}>
+          {busy ? "Working…" : mode === "copy" ? "Copy settings" : `Sync to ${selectedCount-1} ${selectedCount===2?"photo":"photos"}`}
+        </Button>
+      </div>}>
+      <p className="sync-source">
+        <strong>{sourceName}</strong>
+        {mode==="copy" ? "Paste uses the latest settings from this photo while the editor stays open." : "Only the checked settings will change on the other selected photos."}
       </p>
-      <div className="mt-3 flex gap-2">
-        <Button size="sm" data-testid="selective-check-all" onClick={() => onGroups(allGroups(true))}>
-          Check All
-        </Button>
-        <Button size="sm" data-testid="selective-check-none" onClick={() => onGroups(allGroups(false))}>
-          Check None
-        </Button>
+      <div className="sync-choices">
+        <span>{count} of {SYNC_GROUPS.length} settings</span>
+        <button disabled={busy} data-testid="selective-check-all" onClick={()=>onGroups(allGroups(true))}>All</button>
+        <button disabled={busy} data-testid="selective-check-none" onClick={()=>onGroups(allGroups(false))}>None</button>
       </div>
-      <ul className="mt-3 space-y-1.5">
-        {SYNC_GROUPS.map((group) => (
-          <li key={group.id}>
-            <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-              <input
-                data-testid={`selective-${group.id}`}
-                type="checkbox"
-                checked={groups[group.id]}
-                onChange={(event) => onGroups({ ...groups, [group.id]: event.target.checked })}
-              />
-              {group.label}
-            </label>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-        <Button variant="primary" data-testid="selective-confirm" disabled={busy || none} onClick={onConfirm}>
-          {busy ? "Working…" : mode === "copy" ? "Copy" : "Sync"}
-        </Button>
+      <div className="sync-options">
+        {SYNC_GROUPS.map(group=><label key={group.id}>
+          <input data-testid={`selective-${group.id}`} type="checkbox" disabled={busy} checked={groups[group.id]}
+            onChange={event=>onGroups({...groups,[group.id]:event.target.checked})}/>
+          {group.label}
+        </label>)}
       </div>
     </Modal>
   )

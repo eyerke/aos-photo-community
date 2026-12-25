@@ -1,8 +1,9 @@
+import {FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
 import { ArrowRight, Check, ChevronLeft, ChevronRight, FlagOff, PanelRight, Star, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useLocation, useNavigate, useParams } from "react-router-dom"
+import { useNavigate, useParams } from "react-router-dom"
 
 import { JobProgress } from "../components/JobProgress.tsx"
 import { Button } from "../components/ui/button.tsx"
@@ -27,16 +28,6 @@ import { friendlyCamera } from "../lib/camera.ts"
 import { ApiError, api, cancelJob, previewUrl, waitJob, type Frame, type Job } from "../lib/api.ts"
 import { nativeAccelerator, typingTarget } from "../shortcuts.tsx"
 
-const FILTERS = [
-  { label: "All", id: "all" },
-  { label: "Keeper", id: "keepers" },
-  { label: "Maybe", id: "maybe" },
-  { label: "Hero", id: "heroes" },
-  { label: "Reject", id: "rejects" },
-  { label: "Check eyes", id: "eyes" },
-  { label: "Needs review", id: "review" },
-] as const
-
 const V2_FILTERS: { id: "all" | V2CullState; label: string; dotColor?: string; hollow?: boolean }[] = [
   { id: "all", label: "All" },
   { id: "picked", label: "Picked", dotColor: "#3E9B78" },
@@ -46,10 +37,6 @@ const V2_FILTERS: { id: "all" | V2CullState; label: string; dotColor?: string; h
   { id: "not", label: "Not picked", dotColor: "#71717A" },
   { id: "rej", label: "Rejected", dotColor: "#C85A53" },
 ]
-
-function checkEyes(frame: Frame) {
-  return frame.pick !== -1 && (frame.eyes === "closed" || frame.eyes === "partial")
-}
 
 function quantity(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
@@ -61,50 +48,6 @@ type Shortlist = {
   added: number
   removed: number
   locked: number
-}
-
-type ReviewState = {
-  shootId: string
-  query: string
-  filter: typeof FILTERS[number]["id"]
-  v2Filter: "all" | V2CullState
-  columns: number
-  infantMode: boolean
-  autoAdvance: boolean
-}
-
-function useReviewState(shootId: string) {
-  const saved = useLocation().state?.review as ReviewState | undefined
-  return saved?.shootId === shootId ? saved : undefined
-}
-
-function groupIndex(frames: Frame[]) {
-  const map = new Map<string, Frame[]>()
-  for (const frame of frames) {
-    const key = frame.group_id || frame.id
-    if (!map.has(key)) map.set(key, [])
-    map.get(key)!.push(frame)
-  }
-  return map
-}
-
-function matchingFrames(frames: Frame[], groupLookup: Map<string, Frame[]>,
-  {query,filter,v2Filter,infantMode}: Pick<ReviewState, "query" | "filter" | "v2Filter" | "infantMode">) {
-    const term = query.trim().toLowerCase()
-    return frames.filter((frame) => {
-      if (term && !frame.filename.toLowerCase().includes(term)) return false
-      if (v2Filter !== "all") {
-        const g = groupLookup.get(frame.group_id || frame.id) || [frame]
-        if (frameV2Meta(frame, g, infantMode).state !== v2Filter) return false
-      }
-      if (filter === "keepers") return frame.pick === 1
-      if (filter === "rejects") return frame.pick === -1
-      if (filter === "maybe") return frame.pick !== 1 && frame.pick !== -1
-      if (filter === "review") return frame.label === "Yellow"
-      if (filter === "eyes") return checkEyes(frame)
-      if (filter === "heroes") return frame.rating === 5
-      return true
-    })
 }
 
 export function CullPage() {
@@ -265,10 +208,12 @@ export function CullPage() {
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
   const activeId = visible.some((frame) => frame.id === focusId) ? focusId : (visible[0]?.id ?? null)
+  const criteriaState = useMemo(()=>({shootId,filter,v2Filter,columns,query,infantMode,autoAdvance}),
+    [shootId,filter,v2Filter,columns,query,infantMode,autoAdvance])
   useEffect(() => {
-    shareFocus(activeId)
+    shareFocus({id:activeId,review:criteriaState})
     return () => shareFocus(null)
-  }, [activeId, shareFocus])
+  }, [activeId,shareFocus,criteriaState])
   const focused = visible.find((frame) => frame.id === activeId) || null
   const focusedGroup = focused ? groupLookup.get(focused.group_id || focused.id) || [focused] : []
   const focusedV2 = focused ? frameV2Meta(focused, focusedGroup, infantMode) : null
@@ -302,7 +247,7 @@ export function CullPage() {
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
         event.preventDefault()
         const id = focused?.id
-        navigate(id ? `/shoots/${shootId}/edit/${id}` : `/shoots/${shootId}/edit`)
+        if (id) navigate(`/shoots/${shootId}/edit/${id}`,{state:{review:criteriaState}})
         return
       }
       if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
@@ -543,23 +488,15 @@ export function CullPage() {
           <button aria-label="Compare" title="Compare" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
           <button aria-label="Survey" title="Survey" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="cull-actions ml-auto flex items-center gap-2">
           <div className="studio-actions">
             <button title="Eye zoom" aria-label="Eye zoom" data-testid="eye-zoom-toggle" aria-pressed={eyeZoomOn} onClick={()=>setEyeZoomOn(v=>!v)}><ScanEye size={17}/></button>
             <button title="Photo info" aria-label="Photo info" data-testid="info-toggle" aria-pressed={info} onClick={()=>setInfo(v=>!v)}><Info size={16}/></button>
             <button title="Cull options" aria-label="Cull options" data-testid="cull-more" onClick={()=>setMoreOpen(true)}><SlidersHorizontal size={16}/></button>
           </div>
-          {culled && <Button size="sm" variant="primary" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
-          {closeCallPair && (
-            <button
-              type="button"
-              data-testid="ab-compare-trigger"
-              className="toolbar-btn"
-              onClick={() => setAbCompareOpen((current) => !current)}
-            >
-              A or B?
-            </button>
-          )}
+          {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
+          {culled && focused && <Button size="sm" variant="primary" data-testid="develop-current"
+            onClick={()=>navigate(`/shoots/${shootId}/edit/${focused.id}`,{state:{review:criteriaState}})}>Edit <ArrowRight size={14}/></Button>}
           <Button size="sm" data-testid="run-cull" disabled={!!job} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>
       </div>
@@ -589,6 +526,16 @@ export function CullPage() {
             </label>
             <p className="text-xs text-[var(--muted)]">Re-cull to apply. Exposure brackets and manual picks stay together.</p>
             <div className="mt-3 flex flex-wrap gap-1.5">
+          {closeCallPair && (
+            <button
+              type="button"
+              data-testid="ab-compare-trigger"
+              className="toolbar-btn"
+              onClick={() => {setMoreOpen(false);setAbCompareOpen(true)}}
+            >
+              Compare a close pair
+            </button>
+          )}
               <Button size="sm" data-testid="stack-bursts" variant={stacking ? "primary" : "outline"} onClick={() => setStacking((current) => !current)}>
                 {stacking ? "Stacked" : "Stack bursts"}
               </Button>
@@ -1116,9 +1063,9 @@ function ReviewSession() {
     return ()=>{active.current=undefined}
   },[frameId])
   const shareFocus = useContext(FrameFocus)
-  useEffect(()=>{shareFocus(frameId ?? null);return ()=>shareFocus(null)},[frameId,shareFocus])
   const [info, setInfo] = useState(false)
   const [autoAdvance, setAutoAdvance] = useState(review?.autoAdvance ?? false)
+  useEffect(()=>{shareFocus({id:frameId ?? null,review:review && {...review,autoAdvance}});return ()=>shareFocus(null)},[frameId,shareFocus,review,autoAdvance])
   const [view, setView] = useState<"loupe" | "survey" | "compare">("loupe")
   const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
   const [zoomMode, setZoomMode] = useState<ZoomMode>("fit")
@@ -1210,7 +1157,7 @@ function ReviewSession() {
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
         event.preventDefault()
-        navigate(`/shoots/${shootId}/edit/${frame.id}`)
+        navigate(`/shoots/${shootId}/edit/${frame.id}`,{state:{review:review && {...review,autoAdvance}}})
         return
       }
       if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
@@ -1407,7 +1354,7 @@ function ReviewSession() {
         </div>}
         <div className="review-links">
           {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(v=>!v)}><PanelRight/></button>}
-          <button className="review-edit" title="Edit photo (D)" onClick={()=>navigate(`/shoots/${shootId}/edit/${frame.id}`)}>Edit <ArrowRight/></button>
+          <button className="review-edit" title="Edit photo (D)" onClick={()=>navigate(`/shoots/${shootId}/edit/${frame.id}`,{state:{review:review && {...review,autoAdvance}}})}>Edit <ArrowRight/></button>
         </div>
       </header>
       {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}

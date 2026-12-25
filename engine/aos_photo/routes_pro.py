@@ -505,10 +505,24 @@ def selective_sync(
         raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
     body = body or {}
     source_id = str(body.get("source_id") or "")
-    frame_ids = [str(item) for item in (body.get("frame_ids") or []) if str(item) != source_id]
-    groups = body.get("groups") or {}
+    targets = body.get("frame_ids")
+    groups = body.get("groups")
+    allowed = set(SYNC_GROUPS) | {"tone_curve", "crop_straighten", "local_masks", "heal"}
+    if not isinstance(groups, dict) or not any(groups.values()) or any(
+        key not in allowed or not isinstance(value, bool) for key, value in groups.items()
+    ):
+        raise HTTPException(400, detail="Choose the settings to sync.")
+    if not isinstance(targets, list) or not all(isinstance(fid, str) for fid in targets):
+        raise HTTPException(400, detail="Choose destination photos.")
+    frame_ids = list(dict.fromkeys(fid for fid in targets if fid != source_id))
     if not source_id or not frame_ids:
-        raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Sync needs a source frame and the other frames."})
+        raise HTTPException(400, detail="Choose a source and at least one other photo.")
+    for fid in [source_id, *frame_ids]:
+        frame = engine.get_frame(fid)
+        if not frame or frame["shoot_id"] != shoot_id:
+            raise HTTPException(409, detail="Selection changed. Choose photos from this shoot.")
+        if not engine.prediction(fid):
+            raise HTTPException(409, detail="Run AI edit on all selected photos before syncing.")
     source_pred = engine.prediction(source_id)
     if not source_pred:
         raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Run edit first. Sync reads that frame's sliders."})
@@ -521,8 +535,8 @@ def selective_sync(
         try:
             result = engine.sync_edits(shoot_id, source_id, frame_ids, slider_names, write_xmp=False)
             applied = list(result.get("applied") or [])
-        except RuntimeError:
-            applied = []
+        except RuntimeError as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
     source_frame = engine.get_frame(source_id) or {}
     source_curves = load_curves(engine, source_id)
     source_recipe = source_pred.get("crop") if isinstance(source_pred.get("crop"), dict) else None
@@ -533,16 +547,11 @@ def selective_sync(
             save_curves(engine, frame_id, source_curves)
             changed = True
         pred = engine.prediction(frame_id)
-        if pred and groups.get("crop_straighten") and source_recipe is not None:
-            recipe = dict(source_recipe)
-            spots = (pred.get("crop") or {}).get("spots") if isinstance(pred.get("crop"), dict) else None
-            if spots and not groups.get("heal"):
-                recipe["spots"] = spots
-            engine.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
-            changed = True
-        if pred and groups.get("heal") and source_recipe is not None:
-            recipe = dict(pred.get("crop") or {}) if isinstance(pred.get("crop"), dict) else {}
-            recipe["spots"] = list(source_recipe.get("spots") or [])
+        if pred and source_recipe is not None and (groups.get("crop_straighten") or groups.get("heal")):
+            current = pred.get("crop") if isinstance(pred.get("crop"), dict) else {}
+            recipe = dict(source_recipe if groups.get("crop_straighten") else current)
+            spots = source_recipe if groups.get("heal") else current
+            recipe["spots"] = list(spots.get("spots") or [])
             engine.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
             changed = True
         if pred and groups.get("local_masks") and source_local is not None:
