@@ -370,7 +370,7 @@ def group_frames(frames: list[dict], sensitivity: float = 0.5, vectors: list | N
 
 
 def link_exact_jpegs(ordered: list[dict]) -> None:
-    """Recover exact JPEG copies even when EXIF timestamps were stripped."""
+    """Link identical files and JPEGs whose metadata changed but pixels did not."""
     from collections import Counter
     from hashlib import sha256
     from pathlib import Path
@@ -378,21 +378,42 @@ def link_exact_jpegs(ordered: list[dict]) -> None:
 
     possible = [f for f in ordered if f.get("file_size") and
                 Path(f.get("path") or "").suffix.lower() in JPEG_SUFFIXES]
-    sizes = Counter(f["file_size"] for f in possible)
-    originals = {}
+    # Imported thumbnails are normalized to display orientation and sRGB.
+    # A matching thumbnail is only a short list, never proof of equality.
+    from aos_engine.raw_decode import load_display_image
+    def digest(path):
+        with open(path, "rb") as handle:
+            result = sha256()
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                result.update(block)
+            return result.digest()
+
+    candidates = []
     for frame in possible:
-        if sizes[frame["file_size"]] == 1:
+        try:
+            preview = digest(frame["preview_path"]) if frame.get("preview_path") else None
+        except OSError:
+            preview = None
+        candidates.append((frame, preview))
+    sizes = Counter(f["file_size"] for f, _ in candidates)
+    previews = Counter(key for _, key in candidates if key)
+    originals, displayed = {}, {}
+    for frame, preview in candidates:
+        same_preview = previews[preview] > 1
+        if not same_preview and sizes[frame["file_size"]] == 1:
             continue
         try:
-            digest = sha256()
-            with open(frame["path"], "rb") as handle:
-                for block in iter(lambda: handle.read(1 << 20), b""):
-                    digest.update(block)
-        except OSError:
+            key = digest(frame["path"])
+            first = originals.get(key)
+            if first is None and same_preview:
+                image = load_display_image(Path(frame["path"]))
+                first = displayed.setdefault((image.size, sha256(image.tobytes()).digest()), frame)
+            originals[key] = first or frame
+        except (OSError, ValueError):
             continue
-        first = originals.setdefault(digest.digest(), frame)
-        frame["group_id"] = first["group_id"]
-        frame["scene_id"] = first["scene_id"]
+        if first is not None:
+            frame["group_id"] = first["group_id"]
+            frame["scene_id"] = first["scene_id"]
 
 
 def link_static_repeats(ordered: list[dict], sensitivity: float) -> None:
@@ -529,18 +550,39 @@ def mark_duplicates(frames: list[dict]) -> None:
     import numpy as np
     from PIL import Image
 
+    def expressions(image, frame):
+        # A change in a small face can be invisible in the full-frame thumbnail.
+        patches = {}
+        for face in frame.get("faces") or []:
+            if not face.get("main") or not face.get("bbox"):
+                continue
+            x, y, w, h = face["bbox"]
+            if min(w * image.width, h * image.height) < 32:
+                continue
+            area = (int((x + .15*w)*image.width), int((y + .51*h)*image.height),
+                    int((x + .85*w)*image.width), int((y + .90*h)*image.height))
+            crop = np.asarray(image.crop(area).resize((24, 14)), dtype=np.float32)
+            patches[face.get("person_key") or face.get("face_idx")] = crop - crop.mean()
+        return patches
+
     groups: dict[str, list[dict]] = {}
     for frame in frames:
         frame["duplicate_of"] = None
         groups.setdefault(frame.get("group_id") or "B0001", []).append(frame)
     for members in groups.values():
+        if len(members) < 2:
+            continue
+        mouths = {}
         thumbs: list[tuple[dict, np.ndarray]] = []
         for frame in members:
             path = frame.get("preview_path")
             if not path:
                 continue
             try:
-                image = Image.open(path).convert("L").resize((16, 16))
+                with Image.open(path) as photo:
+                    gray = photo.convert("L")
+                    mouths[id(frame)] = expressions(gray, frame)
+                    image = gray.resize((16, 16))
             except OSError:
                 continue
             pixels = np.asarray(image, dtype=np.float32)
@@ -574,6 +616,9 @@ def mark_duplicates(frames: list[dict]) -> None:
                     continue
                 # A thumbnail can hide a change of expression.
                 if frame.get("faces") and winner.get("faces") and frame.get("eyes") != winner.get("eyes"):
+                    continue
+                a, b = mouths[id(frame)], mouths[id(winner)]
+                if a.keys() != b.keys() or any(np.mean(np.abs(a[k] - b[k])) > 16 for k in a):
                     continue
                 if not frame.get("locked_manual"):
                     frame["duplicate_of"] = winner.get("filename")

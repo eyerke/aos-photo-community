@@ -19,6 +19,13 @@ from PIL import Image, ImageOps
 
 JPEG_SUFFIXES = {".jpg", ".jpeg"}
 
+def render_camera(frame: dict) -> str | None:
+    """An already developed JPEG keeps its display curve, even with camera EXIF."""
+    if Path(frame.get("path") or "").suffix.lower() in JPEG_SUFFIXES:
+        return "JPEG"
+    return frame.get("camera")
+
+
 RAW_SUFFIXES = {
     ".arw",
     ".cr2",

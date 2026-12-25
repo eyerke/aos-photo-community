@@ -137,3 +137,64 @@ def test_preset_preview_respects_jpeg_tone_curve(tmp_path, monkeypatch):
     assert response.status_code == 200
     assert abs(np.asarray(Image.open(BytesIO(response.content))).mean() - .72 * 255) < 2
     assert preset["base_preset"] == {"Exposure2012": 0}
+
+
+@pytest.mark.parametrize("camera", ["ILCE-7M3", None])
+def test_delivery_matches_develop_for_camera_jpegs(tmp_path, camera):
+    from aos_photo.export_presets import _render_developed
+    source = tmp_path / "portrait.JPEG"
+    pixels = np.linspace(0, 255, 256, dtype=np.uint8)
+    Image.fromarray(np.tile(pixels, (80, 1))).convert("RGB").save(source, quality=98)
+    settings = {"Exposure2012": .18, "Highlights2012": -24, "Shadows2012": 21,
+                "Whites2012": -8, "Contrast2012": 12}
+    frame = dict(id="one", shoot_id="test", path=str(source), camera=camera)
+    engine = Engine(tmp_path / "data")
+    engine.prediction = lambda _: {"sliders": [{"name": k, "value": v} for k, v in settings.items()]}
+    expected = apply_develop(render_full(source), settings, camera="JPEG")
+    np.testing.assert_allclose(_render_developed(engine, frame), expected, atol=1e-5)
+
+
+def test_metadata_copy_requires_equal_full_size_pixels(tmp_path):
+    original = Image.new("RGB", (320, 240), "gray")
+    preview = tmp_path / "same-preview.jpg"
+    original.save(preview)
+    frames = []
+    for index in range(3):
+        path = tmp_path / f"image-{index}.jpg"
+        exif = Image.Exif()
+        exif[315] = "Artist" * (index + 1)
+        image = original.copy()
+        if index == 2:
+            image.putpixel((90, 120), (255, 0, 0))
+        image.save(path, exif=exif, quality=98)
+        frames.append(dict(path=str(path), file_size=path.stat().st_size, preview_path=str(preview),
+                           group_id=str(index), scene_id=str(index)))
+    assert frames[0]["file_size"] != frames[1]["file_size"]
+    link_exact_jpegs(frames)
+    assert [f["group_id"] for f in frames] == ["0", "0", "2"]
+
+
+def test_smile_change_is_an_alternate_not_a_duplicate(tmp_path):
+    frames = []
+    for i in range(3):
+        image = np.full((500, 500), 122, dtype=np.uint8)
+        if i == 1:
+            image[267:275, 230:270] = 220
+        path = tmp_path / f"{i}.png"
+        Image.fromarray(image).save(path)
+        face = dict(person("bride", .82), bbox=(.42, .4, .16, .2))
+        frames.append(dict(filename=path.name, preview_path=str(path), eyes="open", faces=[face]))
+    mark_duplicates(frames)
+    assert [f["duplicate_of"] for f in frames] == [None, None, "0.png"]
+
+
+def test_backlit_portrait_fill_balances_highlights():
+    from aos_engine.pipeline import portrait_light
+    img = np.full((200, 200, 3), .08, dtype=np.float32)
+    face = dict(main=True, bbox=(.2, .2, .4, .6))
+    even = portrait_light(img, [face], {})
+    img[:, 145:] = .80
+    backlit = portrait_light(img, [face], {})
+    assert even["Exposure2012"] < backlit["Exposure2012"] <= 1.26
+    assert backlit["Highlights2012"] < even["Highlights2012"]
+    assert portrait_light(img, [], {}) == {}

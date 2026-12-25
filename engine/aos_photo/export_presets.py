@@ -22,7 +22,7 @@ from aos_engine.exporting import export_image, publish_unique
 from aos_engine.export_presets import composite_stamp
 from aos_engine.geometry import apply_geometry, is_identity, normalize_recipe
 from aos_engine.pipeline import _atomic_image_path, apply_develop
-from aos_engine.raw_decode import render_full
+from aos_engine.raw_decode import render_camera, render_full
 
 BUILTIN = [
     {
@@ -510,7 +510,7 @@ def _render_developed(engine, frame: dict) -> np.ndarray | None:
         values,
         frame.get("as_shot_temp") or 5500,
         frame.get("as_shot_tint") or 0,
-        camera=frame.get("camera"),
+        camera=render_camera(frame),
     )
     recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
     rendered = engine._apply_local(rendered, pred)

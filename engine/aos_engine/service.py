@@ -51,6 +51,7 @@ from aos_engine.raw_decode import (
     finalize_preview,
     is_frame_file,
     JPEG_SUFFIXES,
+    render_camera as _render_camera,
     load_display_image,
     render_full,
     render_linear,
@@ -151,10 +152,6 @@ def _public_provider(item: dict) -> dict:
         "has_key": bool(key),
         "key_hint": key[-4:] if key else "",
     }
-
-
-def _render_camera(frame):
-    return "JPEG" if Path(frame.get("path") or "").suffix.lower() in JPEG_SUFFIXES else frame.get("camera")
 
 
 class Engine:

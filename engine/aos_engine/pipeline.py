@@ -209,11 +209,17 @@ def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict
     adjusted = dict(sliders)
     # Use the diffuse highlights, not the mean complexion. Protect a couple
     # lit unevenly by limiting global exposure when one face is already bright.
-    deficit = float(np.clip(np.log2(.20 / max(.02, float(np.median(regions)))), 0, 2))
+    # A small extra fill is useful under a bright sky or in deep shade.
+    # Keep the original diffuse-light target on evenly lit scenes.
+    luma = _luma(linear[::4, ::4])
+    diffuse = float(np.median(regions))
+    sky = float(np.percentile(luma, 95))
+    backlight = float(np.clip((sky - diffuse - .12) / .4, 0, 1))
+    target = .20 + .055 * backlight
+    deficit = float(np.clip(np.log2(target / max(.02, diffuse)), 0, 2))
     headroom = float(np.clip((.65 - max(regions)) / .35, 0, 1))
     # Open textured low tones without raising true black or a dark backdrop
     # on its own. Sample the preview to bound work on large imports.
-    luma = _luma(linear[::4, ::4])
     low = np.mean((luma > 0) & (luma < .008))
     if low > .025:
         adjusted["Blacks2012"] = max(sliders.get("Blacks2012", 0), min(28., 180. * float(low)))
@@ -229,7 +235,9 @@ def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict
     if deficit > 0:
         adjusted["Exposure2012"] = max(sliders.get("Exposure2012", 0), .63 * deficit * headroom)
         adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), 25 * deficit)
-        adjusted["Highlights2012"] = min(adjusted.get("Highlights2012", 0), -22 * deficit)
+        # Counterbalance the extra exposure in the upper tones only.
+        rolloff = (22 + 10 * backlight) * deficit
+        adjusted["Highlights2012"] = min(adjusted.get("Highlights2012", 0), -rolloff)
     return adjusted
 
 
