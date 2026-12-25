@@ -151,7 +151,7 @@ def _resize_square(crop: np.ndarray, side: int = 256) -> np.ndarray:
     return np.asarray(image, dtype=np.uint8)
 
 
-def _expression_score(face) -> float:
+def _expression_score(face, face_width: float) -> float:
     points = np.asarray(face.landmarks, dtype=np.float32).reshape(-1, 3)
     # Mouth corners 61/291 and lips 13/14 on the MediaPipe mesh YuNet fills.
     if points.shape[0] > 291:
@@ -162,7 +162,7 @@ def _expression_score(face) -> float:
         width = float(np.linalg.norm(right - left))
         height = float(np.linalg.norm(lower - upper))
         if width > 1e-3:
-            smile = float(np.clip((width / max(face.bbox[2], 1.0) - 0.28) / 0.22, 0.0, 1.0))
+            smile = float(np.clip((width / max(face_width, 1.0) - 0.28) / 0.22, 0.0, 1.0))
             open_mouth = float(np.clip(height / max(width, 1.0), 0.0, 1.0))
             return float(np.clip(0.65 * smile + 0.35 * (1.0 - abs(open_mouth - 0.18)), 0.0, 1.0))
     return float(np.clip(0.45 + 0.4 * float(face.eye_open_score), 0.0, 1.0))
@@ -189,7 +189,8 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
     crops = []
     height, width = rgb.shape[:2]
     for face in faces:
-        x, y, w, h = [float(v) for v in face.bbox]
+        # Detector boxes are normalized, but landmarks and crops use pixels.
+        x, y, w, h = (float(v) * size for v, size in zip(face.bbox, (width, height, width, height)))
         face_half = 0.62 * max(w, h)
         face_crop = _resize_square(_square_crop(rgb, x + w / 2.0, y + h / 2.0, face_half))
         points = np.asarray(face.landmarks, dtype=np.float32).reshape(-1, 3)
@@ -197,7 +198,7 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
             eye_cx = float((points[33, 0] + points[263, 0]) / 2.0)
             eye_cy = float((points[33, 1] + points[263, 1]) / 2.0)
             eye_span = float(np.linalg.norm(points[263, :2] - points[33, :2]))
-        else:
+        if points.shape[0] <= 386 or not (0 < eye_span <= w and x <= eye_cx <= x+w and y <= eye_cy <= y+h):
             eye_cx, eye_cy, eye_span = x + w / 2.0, y + 0.38 * h, 0.55 * w
         eye_crop = _resize_square(_square_crop(rgb, eye_cx, eye_cy, max(18.0, 0.72 * eye_span)))
         face_path = folder / f"face-{face.face_idx}.jpg"
@@ -215,7 +216,7 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
                 "eyes_open": eyes_open,
                 "blink": not eyes_open,
                 "eye_open_score": round(float(face.eye_open_score), 4),
-                "expression": round(_expression_score(face), 4),
+                "expression": round(_expression_score(face, w), 4),
                 "face_url": f"/frames/{frame_id}/eye-zoom/face/{face.face_idx}.jpg",
                 "eye_url": f"/frames/{frame_id}/eye-zoom/eye/{face.face_idx}.jpg",
                 "main": bool(face.main),

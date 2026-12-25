@@ -1,7 +1,7 @@
-import { SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { ArrowRight, Check, ChevronLeft, ChevronRight, FlagOff, PanelRight, Star, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
-import { useContext, useCallback, useEffect, useMemo, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useLocation, useNavigate, useParams } from "react-router-dom"
 
 import { JobProgress } from "../components/JobProgress.tsx"
 import { Button } from "../components/ui/button.tsx"
@@ -62,13 +62,58 @@ type Shortlist = {
   locked: number
 }
 
+type ReviewState = {
+  shootId: string
+  query: string
+  filter: typeof FILTERS[number]["id"]
+  v2Filter: "all" | V2CullState
+  columns: number
+  infantMode: boolean
+  autoAdvance: boolean
+}
+
+function useReviewState(shootId: string) {
+  const saved = useLocation().state?.review as ReviewState | undefined
+  return saved?.shootId === shootId ? saved : undefined
+}
+
+function groupIndex(frames: Frame[]) {
+  const map = new Map<string, Frame[]>()
+  for (const frame of frames) {
+    const key = frame.group_id || frame.id
+    if (!map.has(key)) map.set(key, [])
+    map.get(key)!.push(frame)
+  }
+  return map
+}
+
+function matchingFrames(frames: Frame[], groupLookup: Map<string, Frame[]>,
+  {query,filter,v2Filter,infantMode}: Pick<ReviewState, "query" | "filter" | "v2Filter" | "infantMode">) {
+    const term = query.trim().toLowerCase()
+    return frames.filter((frame) => {
+      if (term && !frame.filename.toLowerCase().includes(term)) return false
+      if (v2Filter !== "all") {
+        const g = groupLookup.get(frame.group_id || frame.id) || [frame]
+        if (frameV2Meta(frame, g, infantMode).state !== v2Filter) return false
+      }
+      if (filter === "keepers") return frame.pick === 1
+      if (filter === "rejects") return frame.pick === -1
+      if (filter === "maybe") return frame.pick !== 1 && frame.pick !== -1
+      if (filter === "review") return frame.label === "Yellow"
+      if (filter === "eyes") return checkEyes(frame)
+      if (filter === "heroes") return frame.rating === 5
+      return true
+    })
+}
+
 export function CullPage() {
   const { shootId = "" } = useParams()
   const navigate = useNavigate()
+  const review = useReviewState(shootId)
   const [frames, setFrames] = useState<Frame[] | null>(null)
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all")
-  const [v2Filter, setV2Filter] = useState<"all" | V2CullState>("all")
-  const [infantMode, setInfantMode] = useState(false)
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>(review?.filter ?? "all")
+  const [v2Filter, setV2Filter] = useState<"all" | V2CullState>(review?.v2Filter ?? "all")
+  const [infantMode, setInfantMode] = useState(review?.infantMode ?? false)
   const [abCompareOpen, setAbCompareOpen] = useState(false)
   const [scoringOpen, setScoringOpen] = useState(false)
   const [sensitivity, setSensitivity] = useState(0.25)
@@ -86,7 +131,10 @@ export function CullPage() {
   const [preview, setPreview] = useState<{ key: string; source: Frame[] | null; plan?: Shortlist; error?: string } | null>(null)
   const [applying, setApplying] = useState(false)
   const [topNote, setTopNote] = useState<string | null>(null)
-  const [columns, setColumns] = useState(() => (window.matchMedia("(max-width: 640px)").matches ? 2 : 3))
+  const search = useRef<HTMLInputElement>(null)
+  const gridWidth = useRef(1)
+  const [query, setQuery] = useState(review?.query ?? "")
+  const [columns, setColumns] = useState(() => review?.columns ?? (window.matchMedia("(max-width: 640px)").matches ? 2 : 3))
   const [stacking, setStacking] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
@@ -96,7 +144,7 @@ export function CullPage() {
   const [eyeZoomOn, setEyeZoomOn] = useState(false)
   const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
   const [info, setInfo] = useState(false)
-  const [autoAdvance, setAutoAdvance] = useState(false)
+  const [autoAdvance, setAutoAdvance] = useState(review?.autoAdvance ?? false)
   const [zoomMode, setZoomMode] = useState<ZoomMode>("fit")
   const [customZoom, setCustomZoom] = useState({ scale: 1, panX: 0, panY: 0 })
   const [zoomToken, setZoomToken] = useState(0)
@@ -149,14 +197,7 @@ export function CullPage() {
     }
   }
 
-  const groupLookup = useMemo(() => {
-    const map = new Map<string, Frame[]>()
-    for (const frame of frames || []) {
-      const key = frame.group_id || frame.id
-      map.set(key, [...(map.get(key) || []), frame])
-    }
-    return map
-  }, [frames])
+  const groupLookup = useMemo(() => groupIndex(frames ?? []), [frames])
 
   const counts = useMemo(() => {
     const list = frames || []
@@ -182,22 +223,10 @@ export function CullPage() {
   }, [frames])
 
   const culled = frames?.some((frame) => frame.cull_score != null) ?? false
-  const visible = useMemo(() => {
-    if (!frames) return []
-    return frames.filter((frame) => {
-      if (v2Filter !== "all") {
-        const g = groupLookup.get(frame.group_id || frame.id) || [frame]
-        if (frameV2Meta(frame, g, infantMode).state !== v2Filter) return false
-      }
-      if (filter === "keepers") return frame.pick === 1
-      if (filter === "rejects") return frame.pick === -1
-      if (filter === "maybe") return frame.pick !== 1 && frame.pick !== -1
-      if (filter === "review") return frame.label === "Yellow"
-      if (filter === "eyes") return checkEyes(frame)
-      if (filter === "heroes") return frame.rating === 5
-      return true
-    })
-  }, [frames, filter, v2Filter, groupLookup, infantMode])
+  const visible = useMemo(
+    () => matchingFrames(frames ?? [], groupLookup, { query, filter, v2Filter, infantMode }),
+    [frames, filter, v2Filter, groupLookup, infantMode, query],
+  )
 
   const groups = useMemo(() => {
     const map = new Map<string, Frame[]>()
@@ -265,6 +294,23 @@ export function CullPage() {
         if (focused) void swapOpenEye(shootId, focused, (frame, alternate) => setFrames((current) => mergeSwap(current, frame, alternate)))
         return
       }
+      if (!event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (event.key === "/" && search.current) {
+          event.preventDefault()
+          search.current.select()
+          return
+        }
+        if (view === "grid" && !stacking && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+          event.preventDefault()
+          moveFocus(event.key === "ArrowDown" ? gridWidth.current : -gridWidth.current)
+          return
+        }
+        if (event.key === "Enter" && event.target === document.body && focused) {
+          event.preventDefault()
+          openLoupe(focused.id)
+          return
+        }
+      }
       const place: CullPlace = view === "grid" ? "grid" : "compare"
       const command = cullCommand(
         { key: event.key, code: event.code, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey },
@@ -284,7 +330,9 @@ export function CullPage() {
 
   function openLoupe(id?: string | null) {
     const target = (id && visible.find((frame) => frame.id === id)) || focused || visible[0] || frames?.[0]
-    if (target) navigate(`/shoots/${shootId}/loupe/${target.id}`)
+    if (target) navigate(`/shoots/${shootId}/loupe/${target.id}`, {
+      state: {review:{shootId,filter,v2Filter,columns,query,infantMode,autoAdvance}}
+    })
   }
 
   function moveFocus(delta: number) {
@@ -499,7 +547,7 @@ export function CullPage() {
           <div className="space-y-4">
             <p className="text-xs" data-testid="cull-statusbar">{shootName} · {frames?.length} photos · {cameras.join(" + ")} {importedAt && new Date(importedAt).toLocaleDateString()}</p>
             <div className="flex items-center justify-between"><span>Grid columns</span>
-              <input aria-label="Grid columns" type="range" min="2" max="8" value={columns} onChange={e=>setColumns(Number(e.target.value))}/>
+              <input aria-label="Grid columns" type="range" min="2" max="12" value={columns} onChange={e=>setColumns(Number(e.target.value))}/>
               <span data-testid="cull-columns">{columns}</span>
             </div>
             <span data-testid="auto-advance">{autoAdvance ? "Auto-advance on" : "Auto-advance off"} · Caps Lock</span>
@@ -580,7 +628,19 @@ export function CullPage() {
             <ScanEye size={15}/> Check eyes <span>{counts.eyes}</span>
           </button>
         )}
-        {frames && culled && <select className="ml-auto shrink-0 bg-transparent text-xs text-[var(--muted)]" aria-label="Filter by flag" value={filter}
+        {frames && culled && <div className="grid-refine">
+          <label className="frame-search">
+            <Search size={14} />
+            <input ref={search} type="search" aria-keyshortcuts="/" title="Find a photo (/)" aria-label="Find a photo" placeholder="Find a photo" value={query}
+              onKeyDown={e=>{if(e.key==="Escape"){setQuery("");e.currentTarget.blur()}}}
+              onChange={e=>setQuery(e.currentTarget.value)} />
+            {query && <button aria-label="Clear search" onClick={()=>setQuery("")}><X size={14}/></button>}
+          </label>
+          {view === "grid" && <label className="grid-scale" title="Thumbnail size">
+            <LayoutGrid size={12}/><input aria-label="Thumbnail size" type="range" min={2} max={12} value={14-columns} onChange={e=>setColumns(14-Number(e.target.value))}/><LayoutGrid size={17}/>
+          </label>}
+        </div>}
+        {frames && culled && <select className=" shrink-0 bg-transparent text-xs text-[var(--muted)]" aria-label="Filter by flag" value={filter}
           onChange={e=>{setV2Filter("all");setFilter(e.target.value as typeof filter)}}>
           {FILTERS.map(item=><option key={item.id} value={item.id}>{item.id === "all" ? "All flags" : item.label}</option>)}
         </select>}
@@ -731,7 +791,10 @@ export function CullPage() {
               {compareNote}
             </p>
           )}
-          {visible.length === 0 && <p className="px-4 py-6 text-[var(--muted)]">{copy["EM-CUL-02"]}</p>}
+          {visible.length === 0 && <div className="grid-empty">
+            <p>{query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
+            <Button size="sm" onClick={()=>{setQuery("");setFilter("all");setV2Filter("all")}}>Show all photos</Button>
+          </div>}
           {faceNote && (
             <p className="px-3 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
               {faceNote}
@@ -748,6 +811,8 @@ export function CullPage() {
                 selected={selected}
                 focusId={focused?.id || null}
                 infantMode={infantMode}
+                onGridWidth={n=>{gridWidth.current=n}}
+                onSelectFocus={setFocusId}
                 onOpen={(id) => openLoupe(id)}
                 onMeta={toggleSelected}
                 onShift={shiftSelect}
@@ -1000,12 +1065,35 @@ async function undoBlink(shootId: string, frame: Frame, onFrames: (frames: Frame
 }
 
 export function LoupePage() {
+  const {shootId} = useParams()
+  return <ReviewSession key={shootId}/>
+}
+
+function ReviewSession() {
   const { shootId = "", frameId } = useParams()
   const navigate = useNavigate()
-  const [frames, setFrames] = useState<Frame[]>([])
+  const review = useReviewState(shootId)
+  const [initial] = useState({review, frameId})
+  // Keep a stable review queue while picks change. Re-evaluate filters on return.
+  const [allFrames, setFrames] = useState<Frame[]>([])
+  const [queue, setQueue] = useState<Set<string>>()
+  const frames = useMemo(()=>queue ? allFrames.filter(f=>queue.has(f.id)) : allFrames,[queue,allFrames])
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
+  const [inspector, setInspector] = useState(() => window.matchMedia("(min-width: 900px)").matches)
+  const [chosenFace, setChosenFace] = useState<{id:string; box:number[]}>()
+  const [issue, setIssue] = useState("")
+  const [loaded, setLoaded] = useState(false)
+  const [pending, setPending] = useState(0)
+  const writes = useRef(Promise.resolve())
+  const active = useRef(frameId)
+  useEffect(()=>{
+    active.current=frameId
+    return ()=>{active.current=undefined}
+  },[frameId])
+  const shareFocus = useContext(FrameFocus)
+  useEffect(()=>{shareFocus(frameId ?? null);return ()=>shareFocus(null)},[frameId,shareFocus])
   const [info, setInfo] = useState(false)
-  const [autoAdvance, setAutoAdvance] = useState(false)
+  const [autoAdvance, setAutoAdvance] = useState(review?.autoAdvance ?? false)
   const [view, setView] = useState<"loupe" | "survey" | "compare">("loupe")
   const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
   const [zoomMode, setZoomMode] = useState<ZoomMode>("fit")
@@ -1021,20 +1109,50 @@ export function LoupePage() {
   const [holdBefore, setHoldBefore] = useState(false)
   const [showRegion, setShowRegion] = useState(false)
   const [eyeHot, setEyeHot] = useState(false)
+  const [previousId, setPreviousId] = useState(frameId)
+  if (previousId !== frameId) {
+    setPreviousId(frameId)
+    setChosenFace(undefined)
+    setFaceNote(null)
+    setBlinkNote(null)
+    if (zoomMode==="custom") setZoomMode("fit")
+  }
 
   useEffect(() => {
     void api<{ blinkfix_enabled?: boolean }>("/settings").then((payload) => setBlinkfixOn(Boolean(payload.blinkfix_enabled)))
   }, [])
 
   useEffect(() => {
-    void api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`).then((payload) => {
-      setFrames(payload.frames)
-      if (!frameId && payload.frames[0]) navigate(`/shoots/${shootId}/loupe/${payload.frames[0].id}`, { replace: true })
-    })
-  }, [shootId, frameId, navigate])
+    const request = new AbortController()
+    const {review, frameId} = initial
+    void api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`, {signal:request.signal})
+      .then(({frames})=>{
+        if (request.signal.aborted) return
+        const matches = review ? matchingFrames(frames, groupIndex(frames), review) : frames
+        setQueue(matches.length < frames.length && matches.some(f=>f.id===frameId)
+          ? new Set(matches.map(f=>f.id)) : undefined)
+        setFrames(frames)
+      })
+      .catch(err=>{if (!request.signal.aborted) setIssue(err.message)})
+      .finally(()=>{if (!request.signal.aborted) setLoaded(true)})
+    return ()=>request.abort()
+  }, [shootId,initial])
+
+  useEffect(()=>{
+    if (!frameId && frames[0]) navigate(`/shoots/${shootId}/loupe/${frames[0].id}`, {replace:true})
+  }, [frameId,frames,shootId,navigate])
+
+  function backToGrid() {
+    navigate(`/shoots/${shootId}/cull${frameId ? "?focus=" + frameId : ""}`, {state:{review:review && {...review,autoAdvance}}})
+  }
+
+  function showPhoto(id: string) {
+    navigate(`/shoots/${shootId}/loupe/${id}`, {replace:true,state:{review}})
+  }
 
   const index = Math.max(0, frames.findIndex((frame) => frame.id === frameId))
   const frame = frames[index]
+  const faceBox = chosenFace && chosenFace.id === frameId ? chosenFace.box : frame ? firstFaceBox(frame) : null
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
 
   useEffect(() => {
@@ -1055,10 +1173,11 @@ export function LoupePage() {
 
   useEffect(() => {
     function go(next: Frame | undefined) {
-      if (next) navigate(`/shoots/${shootId}/loupe/${next.id}`)
+      if (next) showPhoto(next.id)
     }
     function onKey(event: KeyboardEvent) {
       if (!frame || typingTarget(event.target)) return
+      if ((event.key === "Enter" || event.code === "Space") && event.target instanceof Element && event.target.closest("button")) return
       if (nativeAccelerator(event)) return
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
@@ -1089,7 +1208,7 @@ export function LoupePage() {
       event.preventDefault()
       if (command.type === "grid") {
         if (view !== "loupe") setView("loupe")
-        else navigate(`/shoots/${shootId}/cull${frameId ? "?focus=" + frameId : ""}`)
+        else backToGrid()
         return
       }
       if (command.type === "next") {
@@ -1110,7 +1229,7 @@ export function LoupePage() {
         return
       }
       if (command.type === "face-focus") {
-        const box = firstFaceBox(frame)
+        const box = faceBox
         if (!box) {
           setFaceNote("No face box on this frame.")
           return
@@ -1161,20 +1280,17 @@ export function LoupePage() {
         setZoomMode("fit")
         return
       }
-      const advance = () => {
-        if (autoAdvance) go(frames[Math.min(frames.length - 1, index + 1)])
-      }
-      if (command.type === "pick") void flag({ pick: 1 }).then(advance)
-      if (command.type === "reject") void flag({ pick: -1 }).then(advance)
-      if (command.type === "unflag") void flag({ pick: 0 }).then(advance)
-      if (command.type === "rate") void flag({ rating: command.stars }).then(advance)
+      if (command.type === "pick") void flag({ pick: 1 })
+      if (command.type === "reject") void flag({ pick: -1 })
+      if (command.type === "unflag") void flag({ pick: 0 })
+      if (command.type === "rate") void flag({ rating: command.stars })
       if (command.type === "label") {
         const next = frame.label === command.color ? "" : command.color
-        void flag({ label: next }).then(advance)
+        void flag({ label: next })
       }
     }
     function onShortcut(event: Event) {
-      if ((event as CustomEvent<string>).detail === "loupe-toggle") navigate(`/shoots/${shootId}/cull${frameId ? "?focus=" + frameId : ""}`)
+      if ((event as CustomEvent<string>).detail === "loupe-toggle") backToGrid()
     }
     function onUp(event: KeyboardEvent) {
       if (event.code === "Space") setHoldBefore(false)
@@ -1191,13 +1307,25 @@ export function LoupePage() {
 
   async function flag(body: { pick?: number; rating?: number; label?: string }) {
     if (!frame) return
-    const updated = await api<Frame>(`/frames/${frame.id}/flag`, { method: "POST", body: JSON.stringify(body) })
-    setFrames((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)))
+    const id = frame.id
+    const next = frames[index+1]
+    setPending(n=>n+1)
+    const write = writes.current.then(()=>api<Frame>(`/frames/${id}/flag`, { method:"POST", body:JSON.stringify(body) }))
+    writes.current = write.then(()=>{},()=>{})
+    try {
+      const updated = await write
+      setFrames(current=>current.map(item=>item.id===updated.id ? {...item,...updated} : item))
+      if (autoAdvance && next && active.current === id) showPhoto(next.id)
+    } catch {
+      setIssue(`Couldn't save the change to ${frame.filename}. Please try again.`)
+    } finally {
+      setPending(n=>n-1)
+    }
   }
 
-  if (!frame) return <p className="p-6 text-[var(--muted)]">No frames in this shoot.</p>
+  if (!frame) return <p role="status" className="p-6 text-[var(--muted)]">{issue || (loaded ? "No photos in this shoot." : "Loading photos…")}</p>
 
-  const groupFrames = frames.filter((item) => (item.group_id || item.id) === (frame.group_id || frame.id))
+  const groupFrames = allFrames.filter((item) => (item.group_id || item.id) === (frame.group_id || frame.id))
   const v2 = frameV2Meta(frame, groupFrames.length ? groupFrames : [frame], false)
   const stMeta = V2_STATE_META[v2.state]
 
@@ -1222,55 +1350,32 @@ export function LoupePage() {
     nudge,
     info,
     faceToken,
-    faceBox: firstFaceBox(frame),
+    faceBox,
   }
   const compared = frames.filter((item) => selected.has(item.id)).slice(0, 4)
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="darkroom-toolbar text-[12px] text-[var(--muted)]">
-        <span className="text-[var(--ink)]" data-testid="loupe-filename">
-          {frame.filename}
-        </span>
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[var(--ink)]"
-          data-testid="loupe-state-pill"
-        >
-          <span
-            className="h-1.5 w-1.5 rounded-full"
-            style={stMeta.hollow ? { border: `1.25px solid ${stMeta.dotColor}`, background: "transparent" } : { background: stMeta.dotColor }}
-          />
-          {stMeta.label} · {v2.reasonChip}
-        </span>
-        <span data-testid="loupe-camera">{friendlyCamera(frame.camera)}</span>
-        <span className="num">ISO {frame.iso ?? "—"}</span>
-        <span className="num">{frame.cull_score != null ? frame.cull_score.toFixed(2) : "—"}</span>
-            <span className="max-w-xl truncate" data-testid="loupe-reason" title={decisionSummary(frame)}>
-          {decisionSummary(frame)}
-        </span>
-        <span>{frame.group_id ? `Group ${frame.group_id}` : ""}</span>
-        <BlinkControls
-          frame={frame}
-          frames={frames}
-          shootId={shootId}
-          enabled={blinkfixOn}
-          onFrames={setFrames}
-          onNote={setBlinkNote}
-        />
-        <div className="ml-auto flex flex-wrap gap-2">
-          <Button data-testid="pick" size="sm" variant={frame.pick === 1 ? "primary" : "outline"} onClick={() => void flag({ pick: 1 })}>
-            Pick
-          </Button>
-          <Button data-testid="reject" size="sm" variant={frame.pick === -1 ? "danger" : "outline"} onClick={() => void flag({ pick: -1 })}>
-            Reject
-          </Button>
-          {(["fit", "fill", "100", "200"] as const).map((preset) => (
-            <Button key={preset} size="sm" variant={zoomMode === preset ? "primary" : "outline"} onClick={() => setZoomMode(preset)}>
-              {preset === "100" ? "100%" : preset === "200" ? "200%" : preset === "fit" ? "Fit" : "Fill"}
-            </Button>
-          ))}
+      <header className="review-head cinema-hide">
+        <div className="review-jump">
+          <button title="Grid (G)" aria-label="Back to grid" onClick={()=>backToGrid()}><LayoutGrid/></button>
+          <button aria-label="Previous photo" disabled={!index} onClick={()=>showPhoto(frames[index-1].id)}><ChevronLeft/></button>
+          <span className="num" aria-live="polite">{index+1} / {frames.length}</span>
+          <button aria-label="Next photo" disabled={!frames[index+1]} onClick={()=>showPhoto(frames[index+1].id)}><ChevronRight/></button>
         </div>
-      </div>
+        <div className="review-zoom" role="group" aria-label="Zoom">
+          {(["fit", "fill", "100", "200"] as const).map(preset=>
+            <button key={preset} aria-pressed={zoomMode===preset} onClick={()=>setZoomMode(preset)}>
+              {preset==="fit"?"Fit":preset==="fill"?"Fill":preset+"%"}
+            </button>)}
+        </div>
+        <div className="review-links">
+          <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(v=>!v)}><PanelRight/></button>
+          <button className="review-edit" title="Edit photo (D)" onClick={()=>navigate(`/shoots/${shootId}/edit/${frame.id}`)}>Edit <ArrowRight/></button>
+        </div>
+      </header>
+      {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}
+      <BlinkControls frame={frame} frames={frames} shootId={shootId} enabled={blinkfixOn} onFrames={setFrames} onNote={setBlinkNote}/>
       {compareNote && (
         <p className="px-4 py-1 text-[12px]" data-testid="compare-note">
           {compareNote}
@@ -1306,7 +1411,7 @@ export function LoupePage() {
           />
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="review-stage flex min-h-0 flex-1 flex-col md:flex-row">
           <div className="relative min-h-0 min-w-0 flex-1 bg-black" data-photo-stage="" data-frame-id={frame.id}>
             <ZoomStage
               src={src || previewUrl(frame.id)}
@@ -1322,49 +1427,31 @@ export function LoupePage() {
               nudge={nudge}
               boxes={boxes}
               faceToken={faceToken}
-              faceBox={firstFaceBox(frame)}
+              faceBox={faceBox}
             />
             {info && <InfoOverlay frame={frame} />}
           </div>
-          <aside className="cinema-hide w-full shrink-0 overflow-auto border-t border-[var(--line)] p-4 md:w-[280px] md:border-l md:border-t-0" data-testid="key-faces">
-            <div className="mb-3 rounded-lg border border-[var(--line)] bg-[#141416] p-3">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: stMeta.textColor }}>
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={stMeta.hollow ? { border: `1.25px solid ${stMeta.dotColor}`, background: "transparent" } : { background: stMeta.dotColor }}
-                  />
-                  {stMeta.label}
-                </span>
-                <span className="num text-[11px] text-[var(--muted)]">{v2.rankLabel}</span>
-              </div>
-              <p className="mt-1 text-[12px] font-medium text-[var(--ink)]">{v2.reasonChip}</p>
-              <p className="mt-0.5 text-[11px] text-[var(--muted)]">
-                {frame.locked_manual ? "Your pick. AI won't change it." : "Suggestion only · Press P or X to override"}
-              </p>
+          <aside id="review-details" hidden={!inspector} className="review-details cinema-hide" data-testid="key-faces">
+            <div className="review-summary">
+              <span data-testid="loupe-state-pill" style={{color:stMeta.textColor}}>{stMeta.label}</span>
+              <span>{v2.groupSize > 1 ? v2.rankLabel : null}</span>
             </div>
-            <div className="mb-3">
-              <EyeZoomStrip frameId={frame.id} />
+            <p data-testid="loupe-reason">{decisionSummary(frame).replace(/^Kept: best available frame in B[0-9]+$/, v2.groupSize > 1 ? "Highest ranked in this burst" : "Selected by AI")}</p>
+            <div className="review-tags">
+              {frame.eyes && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame.eyes)}</span>}
+              {frame.blur != null && <span>{frame.blur ? "Soft" : "In focus"}</span>}
             </div>
-            <h2 className="text-[15px] font-semibold">Key faces</h2>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">{frame.filename}</p>
-            {frame.eyes || frame.focus != null || frame.blur ? (
-              <div className="mt-3 flex flex-wrap gap-1">
-                <span
-                  data-testid="eye-badge"
-                  className="rounded bg-white/10 px-2 py-0.5 text-[11px]"
-                  onMouseEnter={() => setEyeHot(true)}
-                  onMouseLeave={() => setEyeHot(false)}
-                >
-                  {eyeLabel(frame.eyes)}
-                </span>
-                <span className="rounded bg-white/10 px-2 py-0.5 text-[11px]">{frame.blur ? "Soft" : "In focus"}</span>
-              </div>
-            ) : (
-              <p className="mt-3 text-[13px] text-[var(--muted)]">No faces in this scene.</p>
-            )}
-            <h3 className="mt-4 text-[12px] text-[var(--faint)]">Face-anchored crop</h3>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">Portrait 4:5 and Headshot 1:1 are not written. This frame has no face box from the ranker.</p>
+            {inspector && <EyeZoomStrip frameId={frame.id} onFocusFace={box=>{
+              setChosenFace({id:frame.id,box})
+              setFaceToken(token=>token+1)
+              setFaceNote(null)
+            }}/>}
+            <div className="review-meta">
+              <span data-testid="loupe-camera">{friendlyCamera(frame.camera)}</span>
+              {frame.iso != null && <span>ISO {frame.iso}</span>}
+              {frame.aperture && <span>ƒ/{frame.aperture}</span>}
+              {frame.focal && <span>{frame.focal} mm</span>}
+            </div>
             {(frame.iso || 0) >= 3200 && (
               <p className="mt-4 text-[12px] text-[var(--warn)]" title="High ISO. Run Denoise in Lightroom.">
                 Denoise suggested
@@ -1373,11 +1460,25 @@ export function LoupePage() {
           </aside>
         </div>
       )}
+      <div className="decision-bar cinema-hide" aria-busy={pending>0}>
+        <span data-testid="loupe-filename" title={frame.filename}>{frame.filename}</span>
+        <div className="review-stars" role="group" aria-label="Rating">
+          {[1,2,3,4,5].map(star=><button key={star} aria-label={`Rate ${star} stars`} aria-pressed={frame.rating===star}
+            data-lit={star <= (frame.rating ?? 0)} title={frame.rating===star?"Clear rating":`${star} stars`}
+            onClick={()=>void flag({rating:frame.rating===star?0:star})}><Star/></button>)}
+        </div>
+        <div className="review-flags">
+          <button data-testid="reject" aria-label="Reject" aria-pressed={frame.pick===-1} title="Reject (X)" onClick={()=>void flag({pick:-1})}><X/>Reject</button>
+          <button aria-label="Clear flag" title="Clear flag (U)" onClick={()=>void flag({pick:0})}><FlagOff/></button>
+          <button data-testid="pick" aria-label="Pick" aria-pressed={frame.pick===1} title="Pick (P)" onClick={()=>void flag({pick:1})}><Check/>Pick</button>
+        </div>
+        <button className="review-advance" aria-pressed={autoAdvance} aria-label="Auto-advance" title="Move to next photo after rating or flagging" onClick={()=>setAutoAdvance(v=>!v)}><span/>Auto-advance</button>
+      </div>
       <Filmstrip
         frames={frames}
         activeId={frame.id}
         selected={selected}
-        onOpen={(id) => navigate(`/shoots/${shootId}/loupe/${id}`)}
+        onOpen={(id) => showPhoto(id)}
         onMeta={(id) => setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))}
       />
     </div>

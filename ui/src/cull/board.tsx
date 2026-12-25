@@ -1,5 +1,6 @@
+import { ScanEye, Star } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { friendlyCamera } from "../lib/camera.ts"
@@ -242,6 +243,7 @@ type GridProps = {
   infantMode?: boolean
   onOpen: (id: string) => void
   onSelectFocus?: (id: string) => void
+  onGridWidth?: (columns: number) => void
   onMeta: (id: string) => void
   onShift: (id: string) => void
   onToggleStack: (groupId: string) => void
@@ -258,6 +260,7 @@ export function CullGrid({
   infantMode = false,
   onOpen,
   onSelectFocus,
+  onGridWidth,
   onMeta,
   onShift,
   onToggleStack,
@@ -272,11 +275,13 @@ export function CullGrid({
     const map = new Map<string, Frame[]>()
     for (const f of frames) {
       const k = f.group_id || f.id
-      map.set(k, [...(map.get(k) || []), f])
+      if (!map.has(k)) map.set(k, [])
+      map.get(k)?.push(f)
     }
     return map
   }, [frames])
   const columns = Math.min(preferredColumns, Math.max(1, Math.floor((width - 12) / 152)))
+  useLayoutEffect(()=>onGridWidth?.(columns),[columns,onGridWidth])
   const cell = Math.max(100, (width - 12 * (columns - 1) - 24) / columns)
   const rowHeight = Math.round(Math.min(cell * 2/3, Math.max(160,viewport - 72)) + 54)
   const rowCount = Math.ceil(items.length / columns)
@@ -314,6 +319,9 @@ export function CullGrid({
     const row = Math.floor(index / columns)
     const top = row * rowHeight
     const node = scroller.current
+    if (node.contains(document.activeElement)) {
+      node.querySelector<HTMLButtonElement>("[data-focused=true]")?.focus({preventScroll:true})
+    }
     if (top < node.scrollTop) node.scrollTop = top
     else if (top + rowHeight > node.scrollTop + node.clientHeight) node.scrollTop = top - node.clientHeight + rowHeight
   }, [columns, focusId, items, rowHeight])
@@ -361,6 +369,7 @@ export function CullGrid({
                 }
                 const frame = item.frame
                 const focused = frame.id === focusId
+                const eyeWarning = frame.pick !== -1 && (frame.eyes === "closed" || frame.eyes === "partial")
                 const picked = selected.has(frame.id)
                 const groupFrames = groupLookup.get(frame.group_id || frame.id) || [frame]
                 const v2 = frameV2Meta(frame, groupFrames, infantMode)
@@ -372,6 +381,8 @@ export function CullGrid({
                     type="button"
                     role="gridcell"
                     data-testid="cull-tile"
+                    aria-selected={picked}
+                    tabIndex={focused ? 0 : -1}
                     data-focused={focused ? "true" : "false"}
                     className={`min-w-0 overflow-hidden rounded-md border bg-[#141416] text-left transition-colors ${
                       picked
@@ -451,10 +462,13 @@ export function CullGrid({
                         </span>
                       )}
                     </span>
-                    <span className="flex h-10 items-center gap-2 px-3 text-xs">
-                      <span className="truncate text-[var(--muted)]" data-testid="cull-filename">{frame.filename}</span>
-                      {frame.rating ? <span className="ml-auto text-[var(--warn)]">{"★".repeat(Math.min(5, Math.max(0,frame.rating)))}</span> : null}
-                      {(!v2.positiveReason || v2.groupSize > 1) && <span className="ml-auto truncate" style={{color:frame.pick !== -1 && (frame.eyes === "closed" || frame.eyes === "partial") ? "var(--warn)" : stMeta.textColor}} data-testid="cull-reason">{v2.reasonChip}</span>}
+                    <span className="tile-caption">
+                      <span className="truncate" title={frame.filename} data-testid="cull-filename">{frame.filename}</span>
+                      {(!v2.positiveReason || v2.groupSize > 1) && <span className="tile-reason" title={v2.reasonChip}
+                        style={{color:eyeWarning ? "var(--warn)" : stMeta.textColor}} data-testid="cull-reason">
+                        {eyeWarning && <ScanEye size={13}/>}<span>{v2.reasonChip}</span>
+                      </span>}
+                      {!!frame.rating && <span className="tile-stars" aria-label={`${frame.rating} stars`}><Star size={12} fill="currentColor"/>{frame.rating}</span>}
                     </span>
                   </button>
                 )
@@ -485,23 +499,56 @@ export function Filmstrip({
   srcFor?: (frame: Frame) => string
 }) {
   const strip = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const node = strip.current?.querySelector<HTMLElement>("[data-active='true']")
-    node?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" })
-  }, [activeId, frames.length])
+  const [range, setWindow] = useState({start:0, end:60, stride:74})
+  const activeIndex = frames.findIndex(f=>f.id===activeId)
+  const large = frames.length > 160
+  const start = large ? Math.min(range.start, Math.max(0,frames.length-1)) : 0
+  const end = large ? Math.min(frames.length,range.end) : frames.length
+
+  useLayoutEffect(()=>{
+    const node = strip.current
+    if (!node) return
+    const update = (follow: boolean) => {
+      const slot = node.querySelector<HTMLElement>(".filmstrip-slot")
+      if (!slot || !node.clientWidth) return
+      const style = getComputedStyle(node)
+      const stride = slot.offsetWidth + parseFloat(style.columnGap)
+      const viewport = node.clientWidth - 2 * parseFloat(style.paddingLeft)
+      if (follow && activeIndex >= 0) {
+        const left = activeIndex * stride
+        const right = left + slot.offsetWidth
+        if (left < node.scrollLeft) node.scrollLeft = left
+        else if (right > node.scrollLeft + viewport) node.scrollLeft = right - viewport
+      }
+      if (!large) return
+      const start = Math.max(0, Math.floor(node.scrollLeft / stride) - 8)
+      const end = Math.ceil((node.scrollLeft+node.clientWidth) / stride) + 8
+      setWindow(prev=>prev.start===start && prev.end===end && prev.stride===stride ? prev : {start,end,stride})
+    }
+    const scroll = () => update(false)
+    const observer = new ResizeObserver(()=>update(true))
+    observer.observe(node)
+    node.addEventListener("scroll",scroll,{passive:true})
+    update(true)
+    return ()=>{observer.disconnect();node.removeEventListener("scroll",scroll)}
+  },[activeIndex,large,frames.length,range.stride])
   return (
-    <div ref={strip} className="filmstrip" data-testid="filmstrip">
-      {frames.map((item, index) => (
+    <div ref={strip} className="filmstrip" aria-label="Photos" role="group" data-testid="filmstrip">
+      {start > 0 && <span aria-hidden="true" style={{flex:`0 0 ${start*range.stride-6}px`}}/>}
+      {frames.slice(start,end).map((item, offset) => (
         <button
           key={item.id}
           type="button"
+          title={item.filename}
+          aria-label={item.filename}
+          aria-current={item.id === activeId ? "true" : undefined}
           data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
           data-selected={selected.has(item.id) ? "true" : "false"}
           data-active={item.id === activeId ? "true" : "false"}
           className="filmstrip-slot"
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey) onMeta(item.id)
-            else onOpen(item.id, index, event)
+            else onOpen(item.id, start+offset, event)
           }}
         >
           <PhotoThumb src={srcFor ? srcFor(item) : previewUrl(item.id)} className="h-full w-full" eager={item.id === activeId} />
@@ -512,6 +559,7 @@ export function Filmstrip({
           ) : null}
         </button>
       ))}
+      {end < frames.length && <span aria-hidden="true" style={{flex:`0 0 ${(frames.length-end)*range.stride-6}px`}}/>}
     </div>
   )
 }

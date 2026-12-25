@@ -10,6 +10,7 @@ import { BrowserRouter } from "react-router-dom"
 import App from "./App.tsx"
 import "./index.css"
 import "./styles/workspace.css"
+import "./styles/review.css"
 import { installRangeFill } from "./lib/range-fill.ts"
 
 installRangeFill()

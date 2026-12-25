@@ -168,3 +168,25 @@ def test_eye_zoom_burst_curves_and_sync(client):
     assert other in synced.json()["applied"]
     copied = client.get(f"/frames/{other}/tone-curve", headers=TOKEN).json()
     assert copied["identity"] is False
+
+
+def test_eye_zoom_keeps_normalized_boxes_and_pixel_landmarks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    from PIL import Image
+    from aos_photo import routes_pro
+
+    rgb = np.zeros((200, 400, 3), dtype=np.uint8)
+    rgb[50:150, 240:320] = [180, 120, 90]
+    points = np.zeros((468, 3), dtype=np.float32)
+    points[33, :2], points[263, :2] = [260, 85], [300, 85]
+    face = SimpleNamespace(bbox=(.6, .25, .2, .5), landmarks=points,
+                           face_idx=0, main=True, eye_open_score=.95)
+    monkeypatch.setattr(routes_pro, "detect_faces", lambda image: [face])
+    engine = SimpleNamespace(root=tmp_path, get_frame=lambda _: {"id": "sample"},
+                             _frame_display=lambda frame, edited: rgb)
+    data = routes_pro.build_eye_zoom(engine, "sample")
+    assert data["crops"][0]["bbox"] == list(face.bbox)
+    for kind in ("face", "eye"):
+        with Image.open(tmp_path / "eye-zoom" / "sample" / f"{kind}-0.jpg") as crop:
+            assert crop.getpixel((128, 128))[0] > 170

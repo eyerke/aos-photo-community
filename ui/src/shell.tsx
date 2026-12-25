@@ -235,7 +235,7 @@ export function Shell() {
           </NavLink>
           <nav aria-label="Workspace">
             {tabs.map((tab) => (
-              <NavLink key={tab.id} to={href(tab.id)} className={cn(active === tab.id && "current")}>
+              <NavLink key={tab.id} to={href(tab.id)} state={inLoupe && tab.id === "cull" ? location.state : undefined} className={cn(active === tab.id && "current")}>
                 {tab.label}
               </NavLink>
             ))}
