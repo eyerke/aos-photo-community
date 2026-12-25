@@ -108,11 +108,14 @@ def assert_loopback(port: int) -> None:
     except FileNotFoundError:
         print("ss is not installed; skipped the bind-address check")
         return
-    text = out.stdout
-    if "127.0.0.1" not in text:
-        raise SystemExit(f"engine is not listening on 127.0.0.1:\n{text}")
-    if "0.0.0.0" in text or "[::]" in text:
-        raise SystemExit(f"engine is listening beyond loopback:\n{text}")
+    # ss -Hltn reports State, Recv-Q, Send-Q, Local, Peer. A wildcard
+    # peer is normal for a listening socket, even on a loopback-only bind.
+    rows = [line.split() for line in out.stdout.splitlines() if line.strip()]
+    if out.returncode or not rows or any(
+        len(row) < 5 or row[0] != "LISTEN" or row[3] != f"127.0.0.1:{port}"
+        for row in rows
+    ):
+        raise SystemExit(f"Unexpected listener for port {port}: {out.stdout}{out.stderr}")
 
 
 def stop(proc: subprocess.Popen) -> None:

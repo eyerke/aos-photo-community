@@ -116,6 +116,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Test listener verification
+        run: python scripts/test_smoke_engine.py
       - name: Packaging check
         run: bash scripts/check-packaging.sh
       - name: Release disk-image verifier self-test
