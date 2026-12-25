@@ -769,6 +769,24 @@ def heuristic_rank_score(signals: dict) -> float:
     return sharp - 1.5 * blur - eyes - bad - loser
 
 
+def _soft_alternates(members: list[dict], bracket: bool | None = None) -> set[int]:
+    """Suppress soft repeats only when a usable, selectable sharp version exists."""
+    soft = {id(f) for f in members if f.get("blur") and not f.get("locked_manual")}
+    if not soft or not any(f.get("group_id") for f in members):
+        return set()
+    sharp = [f for f in members if not (f.get("blur") or f.get("misfire") or f.get("duplicate_of"))
+             and (not f.get("locked_manual") or f.get("pick") == 1)]
+    if not sharp or (bracket if bracket is not None else _burst_is_bracket(members)):
+        return set()
+
+    def subjects(frame):
+        return {face.get("person_key") for face in frame.get("faces") or [] if face.get("main")}
+
+    # Keep a different combination of people available for review.
+    covered = [subjects(f) for f in sharp]
+    return {id(f) for f in members if id(f) in soft and any(subjects(f) <= group for group in covered)}
+
+
 def pick_groups(frames: list[dict], keepers_per_group: int = 2) -> list[dict]:
     """LambdaRank order inside each burst, then blur / eyes / duplicate reasons."""
     groups: dict[str, list[dict]] = {}
@@ -782,7 +800,9 @@ def pick_groups(frames: list[dict], keepers_per_group: int = 2) -> list[dict]:
         if bracket:
             keep_n = max(keep_n, len(members))
         locked = [r for r in ranked if r.get("locked_manual") and r.get("pick") == 1]
-        eligible = [r for r in ranked if not (r.get("duplicate_of") or r.get("misfire") or r.get("locked_manual"))]
+        soft = _soft_alternates(members, bracket)
+        eligible = [r for r in ranked if id(r) not in soft and not (
+            r.get("duplicate_of") or r.get("misfire") or r.get("locked_manual"))]
         keeper_name = (locked or eligible or ranked)[0].get("filename") or "the selected frame"
         kept = len(locked)
         for frame in ranked:
@@ -802,7 +822,7 @@ def pick_groups(frames: list[dict], keepers_per_group: int = 2) -> list[dict]:
                 frame["pick"] = -1
                 frame["label"] = "Red"
                 reasons.append("Rejected: misfire")
-            elif kept < keep_n:
+            elif kept < keep_n and id(frame) not in soft:
                 frame["pick"] = 1
                 uncertain = eyes in {"closed", "partial"} or frame.get("exposure_badge") in {"overexposed", "underexposed"}
                 frame["rating"] = 2 if frame.get("blur") else 3 if uncertain else 5
@@ -948,6 +968,13 @@ def select_top_n(frames: list[dict], vectors: list, n: int = 100, relevance_weig
             by_group.setdefault(f["group_id"], []).append(i)
         if f.get("captured_at"):
             by_time.setdefault(f["captured_at"], []).append(i)
+    # The quota pass must not promote a soft alternate rejected in burst review.
+    for indices in by_group.values():
+        if len(indices) > 1:
+            soft = _soft_alternates([frames[i] for i in indices])
+            for i in indices:
+                if id(frames[i]) in soft:
+                    eligible[i] = False
     processed = 0
     while len(chosen) < count:
         for index in chosen[processed:]:

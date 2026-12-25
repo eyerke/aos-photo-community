@@ -134,3 +134,59 @@ def test_unique_photos_fill_quota_unused_by_duplicates():
     vectors = np.eye(6)
     vectors[1:3] = vectors[0]
     assert set(select_top_n(frames, vectors, n=4)) == {"0", "3", "4", "5"}
+
+
+def test_soft_alternate_never_fills_spare_slot_or_outranks_sharp():
+    sharp = dict(id="a", filename="clear.jpg", group_id="b", rank_score=0)
+    soft = dict(id="b", filename="soft.jpg", group_id="b", rank_score=8, blur=True)
+    for limit in (1, 2):
+        pick_groups([soft, sharp], limit)
+        assert (sharp["pick"], soft["pick"]) == (1, -1)
+        assert "Alternate to clear.jpg" in soft["reasons"]
+        assert select_top_n([soft, sharp], [[], []], n=limit) == ["a"]
+
+
+def test_soft_shot_is_available_without_viable_alternative():
+    soft = dict(id="a", filename="a", group_id="b", blur=True)
+    other = dict(id="b", filename="b", group_id="b", locked_manual=True, pick=-1)
+    pick_groups([soft, other], 1)
+    assert soft["pick"] == 1
+    assert select_top_n([soft, other], [[], []], n=2) == ["a"]
+    soft.update(locked_manual=True, pick=1)
+    other.update(locked_manual=False)
+    pick_groups([soft, other], 1)
+    assert soft["pick"] == 1
+    assert select_top_n([soft, other], [[], []], n=1) == ["a"]
+    soft.update(locked_manual=False, mean_luma=.1)
+    other.update(mean_luma=.7)
+    pick_groups([soft, other], 1)
+    assert soft["pick"] == other["pick"] == 1
+    assert len(select_top_n([soft, other], [[], []], n=2)) == 2
+
+
+def test_dim_interior_recovers_texture_without_detectable_faces():
+    from aos_engine.pipeline import portrait_light
+    image = np.zeros((128, 256, 3), np.float32)
+    image[:, 16:192] = np.linspace(.0012, .007, 176)[None, :, None]
+    image[:, 192:] = .34
+    sliders = {"Exposure2012": .15}
+    fill = portrait_light(image, [], sliders)
+    assert sliders == {"Exposure2012": .15}
+    assert fill["Shadows2012"] > 0 > fill["Highlights2012"]
+    before, after = [apply_develop(image, row, camera="JPEG") for row in (sliders, fill)]
+    assert after[:, :16].max() == 0
+    assert after[:, 32:170].std() > before[:, 32:170].std()
+    assert after.max() < .99
+    image[:, 16:192] = .003
+    assert portrait_light(image, [], sliders) == sliders
+    image[:] = .002
+    assert portrait_light(image, [], sliders) == sliders
+
+
+def test_soft_alternate_with_another_partner_remains_available():
+    couple = [{"main": True, "person_key": key} for key in ("a", "b")]
+    frames = [dict(id="a", group_id="g", faces=couple[:1]),
+              dict(id="b", group_id="g", faces=couple, blur=True)]
+    pick_groups(frames, 2)
+    assert all(f["pick"] == 1 for f in frames)
+    assert len(select_top_n(frames, [[], []], n=2)) == 2

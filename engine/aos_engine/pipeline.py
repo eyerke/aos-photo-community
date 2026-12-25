@@ -189,6 +189,32 @@ def scene_consistency(frames: list[dict], prepared: list[dict], preset: dict) ->
     return result
 
 
+def _jpeg_shadow_detail(luma: np.ndarray, sliders: dict) -> dict:
+    """Recover dim interiors and clothing even when no face is big enough to meter."""
+    # Count usable gradations separately from black borders and sensor noise.
+    # The upper tail must contain a lit subject. Leave flat frames alone.
+    mid, bright, peak = np.percentile(luma, (50, 95, 99))
+    deep = float(np.mean((luma > .001) & (luma < .008)))
+    if deep <= .06 or mid <= .001 or bright < .06:
+        return sliders
+    strength = min(1., (deep - .06) / .24)
+    shadow = luma[(luma > .001) & (luma < .008)]
+    spread = np.ptp(np.percentile(shadow, (10, 90)))
+    strength *= float(np.clip((spread - .0005) / .002, 0, 1))
+    if strength == 0:
+        return sliders
+    adjusted = dict(sliders)
+    # Prefer opening low tones to lifting the entire shot. Allow extra
+    # exposure only with measurable room above the brightest textured areas.
+    room = float(np.clip(np.log2(.82 / max(.01, peak)), 0, 1))
+    if room and mid < .04:
+        adjusted["Exposure2012"] = max(sliders.get("Exposure2012", 0), strength * room)
+    adjusted["Shadows2012"] = max(sliders.get("Shadows2012", 0), 65 * strength)
+    adjusted["Blacks2012"] = max(sliders.get("Blacks2012", 0), 24 * strength)
+    adjusted["Highlights2012"] = min(sliders.get("Highlights2012", 0), -32 * strength)
+    return adjusted
+
+
 def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict:
     """Conservative JPEG fill from visible subject detail, independent of the backdrop."""
     regions = []
@@ -204,18 +230,18 @@ def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict
                       max(0,int((x+.15*a)*w)):int((x+.85*a)*w)]
         if crop.size:
             regions.append(float(np.percentile(_luma(crop), 80)))
+    luma = _luma(linear[::4, ::4])
     if not regions:
-        return sliders
+        return _jpeg_shadow_detail(luma, sliders)
     adjusted = dict(sliders)
     # Use the diffuse highlights, not the mean complexion. Protect a couple
     # lit unevenly by limiting global exposure when one face is already bright.
     # A small extra fill is useful under a bright sky or in deep shade.
     # Keep the original diffuse-light target on evenly lit scenes.
-    luma = _luma(linear[::4, ::4])
     diffuse = float(np.median(regions))
     sky = float(np.percentile(luma, 95))
     backlight = float(np.clip((sky - diffuse - .12) / .4, 0, 1))
-    target = .20 + .055 * backlight
+    target = .24 + .075 * backlight
     deficit = float(np.clip(np.log2(target / max(.02, diffuse)), 0, 2))
     headroom = float(np.clip((.65 - max(regions)) / .35, 0, 1))
     # Open textured low tones without raising true black or a dark backdrop
@@ -230,8 +256,14 @@ def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict
     if .035 < mid < .18 and max(regions) < .65:
         compression = float(np.clip((.035 - quarter) / .025, 0, 1))
         if compression:
-            adjusted["Shadows2012"] = max(sliders.get("Shadows2012", 0), 48 * compression)
+            adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), 48 * compression)
             adjusted["Highlights2012"] = min(sliders.get("Highlights2012", 0), -32 * compression)
+    # If the face already has diffuse light, open the textured bottom end
+    # without adding exposure to the face or lifting the black floor.
+    if diffuse > .12 and max(regions) < .55:
+        detail = float(np.mean((luma > .001) & (luma < .008)))
+        if detail > .025:
+            adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), min(42., 260 * detail))
     if deficit > 0:
         adjusted["Exposure2012"] = max(sliders.get("Exposure2012", 0), .63 * deficit * headroom)
         adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), 25 * deficit)
