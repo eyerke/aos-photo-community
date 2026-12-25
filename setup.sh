@@ -86,8 +86,8 @@ fi
 cd "$ROOT"
 
 say "Installing npm packages …"
-npm install --prefix "$ROOT"
-npm install --prefix "$ROOT/ui"
+npm ci --prefix "$ROOT"
+npm ci --prefix "$ROOT/ui"
 
 say "Checking the photo library …"
 export PYTHONPATH="$ROOT/engine${PYTHONPATH:+:$PYTHONPATH}"
