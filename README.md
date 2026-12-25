@@ -4,6 +4,8 @@
 
 **Free, open-source photo culling and editing for Apple Silicon.** Sort a shoot, learn a style from Lightroom edits and deliver JPEGs, TIFFs or XMP sidecars. The local workflow runs offline without an account, subscription, API key or per-photo charge.
 
+Select **Social 4:5** in Export to review framing before delivery. Smart leaves room around detected main faces and fits wide groups or existing crops on white when needed. With no faces detected it centers the crop. Check each preview, especially for partially hidden faces. Choose **Center** or **Fit on white** for one photo or the whole selection. Other presets keep their own dimensions.
+
 ## Optional photo critique · bring your own key
 
 1. Open **Settings → Providers** and enter your own OpenAI API key. You can also enter it directly in the critique window.

@@ -21,6 +21,7 @@ from aos_photo.gallery import write_gallery
 from aos_engine.exporting import export_image, publish_unique
 from aos_engine.export_presets import composite_stamp
 from aos_engine.geometry import apply_geometry, is_identity, normalize_recipe
+from aos_engine.framing import social_frame
 from aos_engine.pipeline import _atomic_image_path, apply_develop
 from aos_engine.raw_decode import render_camera, render_full
 
@@ -581,6 +582,12 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
     sharpen_override = body.get("sharpen")
     export_root = Path(engine.root) / "exports" / shoot_id
     export_root.mkdir(parents=True, exist_ok=True)
+    framing = body.get("framing", "smart")
+    overrides = body.get("framing_overrides", {})
+    if not isinstance(overrides, dict) or any(m not in ("smart", "fit", "center") for m in overrides.values()):
+        raise ValueError("Invalid per-photo framing")
+    if framing not in ("smart", "fit", "center"):
+        raise ValueError("Unknown framing option")
     gallery = body.get("gallery") is True
     if gallery:
         if len(presets) != 1 or presets[0]["format"] != "jpeg" or presets[0].get("xmp"):
@@ -694,13 +701,12 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
                         skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
                     else:
                         aspect = preset.get("aspect")
-                        current = normalize_recipe(
-                            (engine.prediction(frame["id"]) or {}).get("crop")
-                            if isinstance((engine.prediction(frame["id"]) or {}).get("crop"), dict)
-                            else None
-                        )
-                        if aspect and (is_identity(current) or current.get("aspect") in {"original", "free", None}):
-                            rendered = crop_aspect(rendered, str(aspect))
+                        if aspect:
+                            current = normalize_recipe((engine.prediction(fid) or {}).get("crop"))
+                            if aspect == "4:5":
+                                rendered, _ = social_frame(rendered, frame, current, overrides.get(fid, framing))
+                            elif is_identity(current) or (current["aspect"] in {"original", "free"} and not current["crop"]):
+                                rendered = crop_aspect(rendered, str(aspect))
                         resize = _preset_resize(preset, resize_override)
                         rendered = resize_image(
                             rendered,

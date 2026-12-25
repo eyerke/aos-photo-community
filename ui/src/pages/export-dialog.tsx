@@ -4,6 +4,7 @@ import { Button } from "../components/ui/button.tsx"
 import { Input } from "../components/ui/input.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
 import { CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd } from "lucide-react"
+import { SocialFraming, type Framing } from "./social-framing.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { api, previewUrl, type Frame } from "../lib/api.ts"
 
@@ -165,6 +166,8 @@ export function ExportDialog({
   const [builtin, setBuiltin] = useState<ExportPreset[]>([])
   const [custom, setCustom] = useState<ExportPreset[]>([])
   const [selected, setSelected] = useState<string[]>(["print"])
+  const [framing, setFraming] = useState<Framing>("smart")
+  const [overrides, setOverrides] = useState<Record<string, Framing>>({})
   const [gallery, setGallery] = useState(false)
   const [template, setTemplate] = useState("{original}")
   const [resizeMode, setResizeMode] = useState("none")
@@ -229,6 +232,7 @@ export function ExportDialog({
   }, [open, shootId, frameKey])
 
   const chosen = [...builtin, ...custom].filter((item) => selected.includes(item.id))
+  const social = chosen.some(item => item.aspect === "4:5")
   const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
   const includeGallery = canGallery && gallery
   const preview = useMemo(() => {
@@ -321,6 +325,7 @@ export function ExportDialog({
           frame_ids: frameIds,
           preset_ids: selected,
           gallery: includeGallery,
+          ...(social ? { framing, framing_overrides: overrides } : {}),
           template,
           output_mode: selected.length > 1 ? "subfolder" : "suffix",
           resize,
@@ -446,7 +451,7 @@ export function ExportDialog({
         </div>
       ) : <fieldset>
       <p className="text-[12px] text-[var(--muted)]">{frameIds.length} {frameIds.length === 1 ? "photo" : "photos"} · {selected.length} {selected.length === 1 ? "preset" : "presets"}</p>
-      <div className="mt-4 grid gap-6 md:grid-cols-2">
+      <div className="delivery-layout mt-4 grid gap-6 md:grid-cols-2">
         <section>
           <h3 className="text-[12px] font-medium text-[var(--ink)]">Presets</h3>
           <div className="mt-1.5 grid gap-1.5">
@@ -494,6 +499,8 @@ export function ExportDialog({
           </div>
           </details>
         </section>
+        {social && frameIds.length > 0 && <SocialFraming ids={frameIds} mode={framing} overrides={overrides}
+          onMode={setFraming} onOverrides={setOverrides} />}
         <section className="grid min-w-0 content-start gap-3">
           <label className="delivery-gallery">
             <input data-testid="export-gallery" type="checkbox" disabled={!canGallery} checked={includeGallery}

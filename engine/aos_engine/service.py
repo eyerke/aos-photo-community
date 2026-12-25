@@ -2411,10 +2411,13 @@ class Engine:
             recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
             preset_aspect = preset.get("aspect")
             current = normalize_recipe(recipe)
-            if preset_aspect and (is_identity(current) or (current.get("aspect") in {"original", "free"} and not current.get("crop"))):
+            if preset_aspect and preset_aspect != "4:5" and (is_identity(current) or (current.get("aspect") in {"original", "free"} and not current.get("crop"))):
                 recipe = {**current, "aspect": preset_aspect, "portrait": False, "user": True}
             rendered = self._apply_local(rendered, pred)
             rendered = self._grade(frame, apply_geometry(rendered, recipe))
+            if preset_aspect == "4:5":
+                from aos_engine.framing import social_frame
+                rendered, _ = social_frame(rendered, frame, recipe)
             rendered = limit_long_edge(rendered, preset.get("long_edge"))
             rendered = sharpen_screen(rendered, float(preset.get("sharpen") or 0))
             rendered = apply_watermark(rendered, watermark)

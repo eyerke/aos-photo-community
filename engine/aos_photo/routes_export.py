@@ -247,3 +247,40 @@ def reveal_delivery(
     except (OSError, subprocess.SubprocessError):
         raise HTTPException(500, "Could not open Finder.") from None
     return {"opened": True}
+
+
+@router.get("/frames/{frame_id}/social-preview")
+def social_preview(
+    frame_id: str,
+    request: Request,
+    mode: str = "smart",
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    """Preview the framing on a finished edit without decoding the original."""
+    import base64
+    import io
+    import numpy as np
+    from PIL import Image
+    from aos_engine.framing import social_frame
+
+    _authorized(request, authorization, access_token)
+    if mode not in ("smart", "center", "fit"):
+        raise HTTPException(400, "Unknown framing option.")
+    engine = _engine(request)
+    pred = engine.prediction(frame_id) or {}
+    frame = engine.get_frame(frame_id)
+    if not frame or not pred.get("after_path"):
+        raise HTTPException(404, "Edit this photo to preview its framing.")
+    try:
+        with Image.open(pred["after_path"]) as source:
+            pixels = np.asarray(source.convert("RGB"))
+    except OSError:
+        raise HTTPException(404, "Edited preview unavailable.") from None
+    framed, reason = social_frame(pixels, frame, pred.get("crop"), mode)
+    thumb = Image.fromarray(framed)
+    thumb.thumbnail((480, 600))
+    data = io.BytesIO()
+    thumb.save(data, "JPEG", quality=90)
+    return {"filename": frame["filename"], "reason": reason,
+            "jpeg": base64.b64encode(data.getvalue()).decode("ascii")}
