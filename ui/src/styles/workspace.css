@@ -173,3 +173,27 @@
   .studio-editbar .studio-actions > * {padding:0 5px; min-width:26px}
   .studio-editbar .studio-views button {min-width:25px; padding:0 4px}
 }
+
+/* Let portraits fill the proof sheet without trimming the edges of the frame. */
+.proof-photos {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr));gap:12px;align-items:stretch}
+.proof-photos article {scroll-margin-top:130px;transition:border-color .15s}
+.proof-photos article:hover {border-color:var(--muted)}
+.proof-photos img {height:clamp(190px,34vh,380px);background:#0a0b0c}
+.proof-search {min-width:0;width:min(165px,100%);height:32px;padding:0 11px;border-radius:7px;background:var(--base);border:1px solid var(--line-strong);color:var(--ink)}
+.proof-search:focus {outline:1px solid var(--accent-tint)}
+[data-testid="proof-viewer"] {width:min(1280px,96vw);max-height:96vh;padding:16px}
+.proof-stage {position:relative;background:#080909;border-radius:6px}
+.proof-stage img {width:100%;height:calc(96vh - 150px);object-fit:contain}
+.proof-stage span {position:absolute;bottom:12px;left:12px;background:#101112e8;color:#f2f3f5;padding:4px 10px;border-radius:5px;font-size:12px;max-width:90%}
+@media(max-width:760px) {
+  .proof-controls {position:static}
+  .proof-photos {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .proof-photos img {height:clamp(160px,47vw,295px)}
+  .proof-photos article > div {padding:7px;font-size:11px}
+  .proof-stage img {height:calc(96vh - 235px)}
+}
+
+.proof-expand {position:absolute;right:9px;top:9px;display:grid;place-items:center;width:34px;height:34px;border-radius:7px;background:#111216cf;color:white;transition:opacity .15s}
+@media(hover:hover) {
+  .proof-photos article:not(:hover):not(:focus-within) .proof-expand {opacity:0}
+}
