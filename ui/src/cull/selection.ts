@@ -14,13 +14,18 @@ export const V2_STATE_META: Record<
   rej: { label: "Rejected", dotColor: "#C85A53", opacity: 0.55, hollow: false, textColor: "#C85A53" },
 }
 
+// A rating or color also locks the frame. Only a flag changes pick attribution.
+export function manualPick(frame:Frame) {
+  return !!frame.locked_manual && frame.user_pick != null && frame.user_pick===frame.pick
+}
+
 export function decisionSummary(frame: Frame) {
   const notes = (frame.reasons || []).filter(note => {
     if (frame.pick !== 1 && note.startsWith("Kept")) return false
     if (frame.pick === 1 && /^(Rejected|Alternate)/.test(note)) return false
     return true
   })
-  if (frame.locked_manual) return frame.pick === 1 ? "Manual pick" : frame.pick === -1 ? "Manual rejection" : "Locked"
+  if (manualPick(frame)) return frame.pick === 1 ? "Manual pick" : frame.pick === -1 ? "Manual rejection" : "Locked"
   return notes.join(" · ") || (frame.pick === 1 ? "Selected" : frame.pick === -1 ? "Outside selection" : "Unrated")
 }
 
@@ -44,7 +49,7 @@ export function frameV2Meta(
   const groupSize = Math.max(1, sorted.length)
   const rankLabel = infantMode ? "Review" : groupSize === 1 ? "Solo" : `${idx + 1} of ${groupSize}`
 
-  if (infantMode && !frame.locked_manual) {
+  if (infantMode && !manualPick(frame)) {
     return {
       state: "look",
       rankLabel: "Review",
@@ -56,10 +61,10 @@ export function frameV2Meta(
   }
 
   let state: V2CullState = "not"
-  if (frame.locked_manual && frame.pick === 1) state = "mine"
+  if (manualPick(frame) && frame.pick === 1) state = "mine"
   else if (frame.pick === 1 && idx === 0) state = "picked"
   else if (frame.pick === 1) state = "extra"
-  else if (frame.pick === -1 && (frame.locked_manual || frame.duplicate_of || frame.misfire)) state = "rej"
+  else if (frame.pick === -1 && (manualPick(frame) || frame.duplicate_of || frame.misfire)) state = "rej"
   else if (frame.label === "Yellow" || frame.eyes === "partial") state = "look"
   else if (frame.pick === -1 && (frame.eyes === "closed" || frame.blur)) state = "rej"
   else if (frame.pick === -1) state = "not"
@@ -67,7 +72,7 @@ export function frameV2Meta(
 
   let reasonChip = "Not selected"
   let positiveReason = frame.pick === 1
-  if (frame.locked_manual) reasonChip = frame.pick === 1 ? "Your pick" : frame.pick === -1 ? "Your rejection" : "Locked"
+  if (manualPick(frame)) reasonChip = frame.pick === 1 ? "Your pick" : frame.pick === -1 ? "Your rejection" : "Locked"
   else if (frame.duplicate_of) reasonChip = "Duplicate"
   else if (frame.misfire) reasonChip = "Misfire"
   else if (frame.eyes === "closed") reasonChip = "Eyes closed"
@@ -78,7 +83,7 @@ export function frameV2Meta(
   else if (frame.pick === 1 && frame.eyes === "open") reasonChip = "Eyes open"
   else if (frame.pick === 1) reasonChip = groupSize > 1 && idx === 0 ? "Top in burst" : "Selected"
   else if (state === "look") reasonChip = groupSize > 1 ? "Alternate" : "Review"
-  if (!frame.locked_manual && (frame.blur || frame.eyes === "closed" || frame.eyes === "partial" ||
+  if (!manualPick(frame) && (frame.blur || frame.eyes === "closed" || frame.eyes === "partial" ||
       frame.exposure_badge === "overexposed" || frame.exposure_badge === "underexposed")) positiveReason = false
 
   return { state, rankLabel, rankIndex: idx + 1, groupSize, reasonChip, positiveReason }

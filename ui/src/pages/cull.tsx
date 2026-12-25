@@ -17,7 +17,7 @@ import {
   ZoomStage,
   type OverlayBox,
 } from "../cull/board.tsx"
-import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
+import {manualPick, mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
@@ -958,7 +958,8 @@ function whyChips(frame: Frame): string[] {
   if (frame.blur || text.includes("blur") || text.includes("soft")) chips.push("Soft focus")
   if (frame.misfire || text.includes("misfire")) chips.push("Misfire")
   if (text.includes("better frame") || text.includes("duplicate") || text.includes("lower lambdarank")) chips.push("Better frame in group")
-  if (frame.locked_manual) chips.unshift("Manual decision")
+  if (manualPick(frame)) chips.unshift("Manual decision")
+  else if (frame.user_rating != null) chips.unshift("Manual rating")
   if (frame.duplicate_of) chips.push(`Duplicate of ${frame.duplicate_of}`)
   if (!chips.length) chips.push(frame.pick === 1 ? "Selected" : "Outside selection")
   return chips

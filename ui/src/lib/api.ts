@@ -55,6 +55,8 @@ export type Frame = {
   label: string | null
   reasons: string[] | null
   locked_manual: number
+  user_pick?: number | null
+  user_rating?: number | null
   as_shot_temp: number | null
   parent_photo_id?: string | null
   is_retouched_copy?: boolean | number | null
