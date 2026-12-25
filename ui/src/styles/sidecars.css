@@ -1,0 +1,59 @@
+.xmp-page {margin:0 auto;width:100%;max-width:1190px;padding:24px clamp(16px,4vw,56px) 56px;color:var(--muted);font-size:13px;line-height:1.55}
+.xmp-back,.xmp-head,.xmp-search,.xmp-path,.xmp-list label,.xmp-options label,.xmp-warning {display:flex;align-items:center;gap:12px}
+.xmp-back {width:max-content;gap:6px;font-size:12px;margin-bottom:18px}
+.xmp-back:hover,.xmp-head button,.xmp-path button:hover {color:var(--accent-tint)}
+.xmp-page h1,.xmp-page h2,.xmp-page strong {color:var(--ink);font-weight:500}
+.xmp-page h1 {font-size:25px;font-weight:600;letter-spacing:-.04em;margin-bottom:3px}
+.xmp-page h2 {font-size:16px;letter-spacing:-.02em}
+.xmp-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,39%);gap:clamp(20px,4vw,52px);margin-top:26px;border-top:1px solid var(--line);padding-top:24px}
+.xmp-head {flex-wrap:wrap;gap:8px 14px;margin-bottom:14px;font-size:12px}
+.xmp-head button {margin-left:auto;min-height:32px}
+.xmp-search,.xmp-options label,.xmp-path {border-radius:8px;padding:9px 12px;background:var(--base);border:1px solid var(--line)}
+.xmp-search {margin:10px 0}
+.xmp-search input {min-width:0;flex:1;outline:0;background:none;color:var(--ink)}
+.xmp-page :is(a,button,summary):focus-visible,.xmp-search:focus-within,.xmp-list label:focus-within,.xmp-options label:focus-within {outline:2px solid var(--accent-tint);outline-offset:2px}
+.xmp-list {max-height:clamp(250px,calc(100dvh - 360px),720px);overflow:auto;scrollbar-width:thin;padding:4px}
+.xmp-list label {min-height:76px;padding:9px 8px;border-bottom:1px solid var(--line)}
+.xmp-list label:has(input),.xmp-options label,.xmp-warning,.xmp-page summary {cursor:pointer}
+.xmp-list label:has(input):hover,.xmp-options label:hover {background:var(--hover)}
+.xmp-list [data-selected=false] .photo-thumb {opacity:.55}
+.xmp-list .photo-thumb {width:70px;flex:none;aspect-ratio:1.32;border-radius:5px}
+.xmp-list span:last-of-type,.xmp-options span {flex:1;min-width:0}
+.xmp-list small,.xmp-list strong {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.xmp-list small {font-size:11px;margin-top:4px;direction:rtl;text-align:left;unicode-bidi:plaintext}
+.xmp-page svg,.xmp-page input:not([type=search]) {flex:none}
+.xmp-page input:not([type=search]) {accent-color:var(--accent-tint);width:16px;height:16px}
+.xmp-grid aside {background:var(--panel);padding:20px;border:1px solid var(--line);border-radius:14px;align-self:start;display:flex;flex-direction:column;gap:14px;font-size:12px}
+.xmp-options {display:grid;gap:8px}
+.xmp-options label {padding-block:14px}
+.xmp-options label:has(:checked) {background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
+.xmp-options label:has(:checked) svg,.xmp-receipt svg,.xmp-list svg {color:var(--accent-tint)}
+.xmp-options strong {display:block;font-size:13px;margin-bottom:2px}
+.xmp-path {gap:6px;font-size:11px}
+.xmp-path span {overflow-wrap:anywhere;flex:1;user-select:text}
+.xmp-path button {padding:6px}
+.xmp-page summary {color:var(--ink);padding-block:5px}
+.xmp-page details p {margin-top:6px}
+.xmp-page em,.xmp-warning,.xmp-list b,.xmp-page .lucide-triangle-alert {color:var(--warn);font-size:12px;font-style:normal;font-weight:400;overflow-wrap:anywhere}
+.xmp-receipt {display:grid;gap:8px}
+.xmp-receipt h2 {font-size:21px;letter-spacing:-.035em}
+@media(max-width:780px) {
+ .xmp-grid {grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px;padding-top:12px}
+ .xmp-page {padding-top:16px}
+ .xmp-list {max-height:235px}
+ .xmp-list label {padding:7px 3px;min-height:58px;gap:8px}
+ .xmp-list .photo-thumb {width:49px}
+ .xmp-grid aside {padding:14px}
+ .xmp-back {margin-bottom:8px}
+ .xmp-head {margin-bottom:5px}
+ .xmp-grid:has(.xmp-receipt) aside {grid-row:1}
+}
+.xmp-grid aside .xmp-backup,.xmp-version {order:1}
+.xmp-backup {border-top:1px solid var(--line);padding-top:8px}
+.xmp-page .xmp-version {font-size:11px}
+.xmp-list .lucide-triangle-alert {color:var(--warn)}
+@media(max-width:780px){
+ .xmp-list {max-height:185px}
+ .xmp-options label {padding-block:10px}
+ .xmp-grid aside {gap:11px}
+}

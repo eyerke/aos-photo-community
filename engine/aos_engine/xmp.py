@@ -14,7 +14,10 @@ because namespace declarations and whitespace are serialized in one form.
 
 from __future__ import annotations
 
+import filecmp
 import json
+import tempfile
+import uuid
 import math
 import os
 import re
@@ -496,31 +499,35 @@ def write_sidecar(
 ) -> Path:
     raw_path = Path(raw_path)
     if beside:
-        dest = raw_path.with_name(sidecar_name(raw_path))
+        if not raw_path.is_file():
+            raise OSError("Reconnect the original photo before writing beside it.")
+        dest = find_sidecar(raw_path) or raw_path.with_name(sidecar_name(raw_path))
     else:
         staging_dir.mkdir(parents=True, exist_ok=True)
         dest = staging_dir / sidecar_name(raw_path)
-    if dest.resolve() == raw_path.resolve():
-        raise OSError("refusing to write an XMP sidecar over the RAW file")
-    existing = raw_path.with_name(sidecar_name(raw_path))
-    if existing.exists() and existing.resolve() != dest.resolve():
+    if dest.is_symlink() or dest.resolve() == raw_path.resolve():
+        raise OSError("This sidecar path is unsafe. Check the original folder.")
+    if dest.is_file():
         backup_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(existing, backup_dir / existing.name)
-    elif dest.exists():
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(dest, backup_dir / dest.name)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    temp = dest.with_name(dest.name + ".tmp")
+        # Never replace an earlier backup. Repeated identical writes need no copy.
+        backup = backup_dir / dest.name
+        if backup.exists() and not filecmp.cmp(dest, backup, shallow=False):
+            backup = backup_dir / f"{dest.stem}-{uuid.uuid4().hex}.xmp"
+        if not backup.exists() and dest.read_bytes() != xmp_text.encode("utf-8"):
+            with backup.open("xb") as output, dest.open("rb") as source:
+                shutil.copyfileobj(source, output)
+    temp = None
     try:
-        temp.write_text(xmp_text, encoding="utf-8")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=dest.parent,
+                                         suffix=".tmp", delete=False) as handle:
+            temp = Path(handle.name)
+            handle.write(xmp_text)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(temp, dest)
-    except Exception:
-        if temp.exists():
-            try:
-                temp.unlink()
-            except OSError:
-                pass
-        raise
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
     return dest
 
 

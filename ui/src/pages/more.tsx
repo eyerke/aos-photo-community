@@ -1,8 +1,8 @@
 import { JobProgress } from "../components/JobProgress.tsx"
-import { ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
+import { FolderOpen, ScanLine, ArrowLeft, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import { ProvidersTab } from "../components/PhotoCritique.tsx"
 import { useEffect, useState, type ReactNode } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { Button } from "../components/ui/button.tsx"
@@ -74,7 +74,7 @@ function CompareLooks({photo, options}: {photo:string; options:Preset[]}) {
 
 const trainingKey = "aos-personal-training"
 
-export function StylesPage() {
+export function StylesPage({setup=false}:{setup?:boolean}) {
   const navigate = useNavigate()
   const [cover, setCover] = useState("")
   const [examples, setExamples] = useState<{id: string; name: string}[]>([])
@@ -93,7 +93,19 @@ export function StylesPage() {
   const [deleting,setDeleting] = useState("")
   const [loadFailed,setLoadFailed] = useState(false)
 
+  async function chooseFolder() {
+    setError(null)
+    setBusy(true)
+    try {
+      const result = await api<{path:string|null}>("/import/choose-folder",{method:"POST"})
+      if(result.path) setFolder(result.path)
+    } catch {setError("Paste the folder path to continue.")}
+    finally {setBusy(false)}
+  }
+
   function load() {
+    void api<PersonalStyle>("/personal-style").then(setProfile).catch(() => setError("Couldn’t read the active profile. Reload to try again."))
+    if(setup) return
     void api<{shoots:Shoot[]}>("/shoots").then(async ({shoots}) => {
       const options = shoots.flatMap(s => s.cover_id ? [{id: s.cover_id, name: s.name}] : [])
       setExamples(options)
@@ -109,9 +121,8 @@ export function StylesPage() {
       setCover(current => current || options[0]?.id || "")
     }).catch(()=>undefined)
     void api<{ presets: Preset[] }>("/presets").then(payload => {setPresets(payload.presets);setLoadFailed(false)}).catch(()=>setLoadFailed(true))
-    void api<PersonalStyle>("/personal-style").then(setProfile).catch(() => undefined)
   }
-  useEffect(load, [])
+  useEffect(load, [setup])
 
   const active = (presets || []).filter((preset) => preset.status === "active")
   const starters = STARTER_ORDER.map((id) => active.find((preset) => preset.id === id)).filter((preset): preset is Preset => Boolean(preset))
@@ -218,14 +229,57 @@ export function StylesPage() {
 
   async function switchProfile(source: "shipped" | "personal") {
     setError(null)
+    setMessage(null)
+    setBusy(true)
     try {
       const next = await api<PersonalStyle>("/personal-style/activate", { method: "POST", body: JSON.stringify({ source }) })
       setProfile(next)
       setMessage(source === "personal" ? "Using the personal profile on this Mac." : "Using the shipped profile.")
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not switch profiles.")
-    }
+    } finally {setBusy(false)}
   }
+
+  const profilePanel = <>
+      {training && <div className="my-3">{paused ? <p role="alert">Training status unavailable. <Button onClick={()=>setPaused(false)}>Reconnect</Button></p> :
+        progress ? <JobProgress job={progress}/> : <p role="status">Checking training progress…</p>}</div>}
+
+      <section className="mt-3" data-testid="personal-ai-profile">
+        <h2 className="text-[15px] font-medium">Train a personal profile</h2>
+        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">Choose a folder with at least {profile?.min_frames ?? 8} RAW photos. Each needs a matching Lightroom XMP file with an exposure or temperature edit.</p>
+        <p className="mt-2 text-[12px] text-[var(--muted)]" data-testid="personal-profile-status">
+          Active profile · {!profile ? "Checking…" : profile.active === "personal" ? "Personal" : "Shipped"}
+          {profile && (profile.personal_ready ? " · Personal profile ready" : " · No personal profile yet")}
+        </p>
+        <div className="setup-folder">
+        <Input aria-label="Training folder" disabled={busy || !!training} data-testid="personal-style-path" value={folder} placeholder="Folder path" onChange={(event) => setFolder(event.target.value)} />
+        <Button disabled={busy || !!training} onClick={()=>void chooseFolder()}><FolderOpen size={15}/>Choose folder</Button>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="primary" data-testid="train-personal-profile" disabled={busy || !!training || !folder.trim() || !profile} onClick={() => void trainProfile()}>
+            {training ? "Training…" : "Train on this Mac"}
+          </Button>
+          {profile?.active==="personal" ? <Button data-testid="use-shipped-profile" disabled={!!training || busy} onClick={() => void switchProfile("shipped")}>
+            Use shipped profile
+          </Button> : profile?.personal_ready && <Button data-testid="use-personal-profile" disabled={!!training || busy} onClick={() => void switchProfile("personal")}>
+            Use personal profile
+          </Button>}
+        </div>
+      </section>
+  </>
+  if(setup) return <div className="setup-page" data-testid="onboarding">
+    <Link to="/styles" className="xmp-back"><ArrowLeft size={14}/>Presets</Link>
+    <h1>Set up your style</h1>
+    <p>Learn from your Lightroom edits on this Mac. You can switch back to the shipped profile at any time.</p>
+    <div className="setup-columns">
+      <div>
+        {error && <p role="alert">{error}</p>}
+        {message && <p role="status" data-testid="preset-page-message">{message}</p>}
+        {profilePanel}
+      </div>
+      <CatalogCheck/>
+    </div>
+  </div>
 
   return (
     <div className="mx-auto h-full max-w-4xl overflow-auto px-4 py-6 md:px-8" data-testid="presets-page">
@@ -294,30 +348,8 @@ export function StylesPage() {
         </ul>
       </section>
       </details>
-      {training && <div className="my-3">{paused ? <p role="alert">Training status unavailable. <Button onClick={()=>setPaused(false)}>Reconnect</Button></p> :
-        progress ? <JobProgress job={progress}/> : <p role="status">Checking training progress…</p>}</div>}
-      <details className="studio-disclosure"><summary>Personal AI profile</summary>
-      <section className="mt-3" data-testid="personal-ai-profile">
-        <h2 className="text-[15px] font-medium">Train on this device</h2>
-        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">{profile?.note || "Training reads raw files and Lightroom .xmp sidecars on this Mac. Nothing is uploaded."}</p>
-        <p className="mt-2 text-[12px] text-[var(--faint)]">Need at least {profile?.min_frames ?? 8} edited raws. Each raw needs a sibling .xmp with Exposure or Temperature.</p>
-        <p className="mt-2 text-[12px] text-[var(--muted)]" data-testid="personal-profile-status">
-          Active profile: {profile?.active === "personal" ? "Personal" : "Shipped"}
-          {profile?.personal_ready ? " · personal profile is ready" : " · personal profile is not trained yet"}
-        </p>
-        <Input className="mt-3" data-testid="personal-style-path" value={folder} placeholder="Folder of raws and .xmp sidecars" onChange={(event) => setFolder(event.target.value)} />
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button data-testid="train-personal-profile" disabled={busy || !!training || !folder.trim()} onClick={() => void trainProfile()}>
-            {training ? "Training…" : "Train on this Mac"}
-          </Button>
-          <Button data-testid="use-shipped-profile" disabled={!!training || busy} variant={profile?.active !== "personal" ? "primary" : "outline"} onClick={() => void switchProfile("shipped")}>
-            Use shipped profile
-          </Button>
-          <Button data-testid="use-personal-profile" variant={profile?.active === "personal" ? "primary" : "outline"} disabled={!!training || busy || !profile?.personal_ready} onClick={() => void switchProfile("personal")}>
-            Use personal profile
-          </Button>
-        </div>
-      </section>
+      <details className="studio-disclosure" open={training ? true : undefined}><summary>Personal AI profile</summary>
+        {profilePanel}
       </details>
       <details className="studio-disclosure"><summary>Export presets</summary><ExportPresetsSection /></details>
     </div>
@@ -629,359 +661,60 @@ type Inventory = {
   pairing_below_target: boolean
 }
 
-const ONBOARD_STEPS = ["Connect catalogs", "Inventory", "Style discovery", "Choose look", "Prepare previews", "Train", "Save and test"]
-
 export function OnboardingPage() {
-  const [step, setStep] = useState(0)
-  const [catalog, setCatalog] = useState("")
-  const [extra, setExtra] = useState("")
-  const [report, setReport] = useState<Inventory | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [styleName, setStyleName] = useState("SP")
-  const [grade, setGrade] = useState<string | null>(null)
-  const [trainNote, setTrainNote] = useState<string | null>(null)
+  return <StylesPage setup/>
+}
 
-  async function scan() {
-    setError(null)
+function CatalogCheck() {
+  const [catalog,setCatalog] = useState("")
+  const [busy,setBusy] = useState(false)
+  const [report,setReport] = useState<Inventory>()
+  const [grade,setGrade] = useState("")
+  const [error,setError] = useState("")
+  async function scan(grading=false) {
+    if(!catalog.trim() || busy) return
+    setBusy(true)
+    setError("")
+    setGrade("")
     try {
-      const result = await api<Inventory>("/inventory", { method: "POST", body: JSON.stringify({ catalog }) })
-      setReport(result)
-      setStep(1)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["EM-CAT-01"])
-    }
+      const request = {method:"POST",body:JSON.stringify({catalog:catalog.trim()})}
+      if(grading) {
+        const data = await api<{grade:string;inventory:Inventory}>("/presets/train",request)
+        setGrade(data.grade)
+        setReport(data.inventory)
+      } else setReport(await api<Inventory>("/inventory",request))
+    } catch(err) {setError(err instanceof Error?err.message:copy["EM-CAT-01"])}
+    finally {setBusy(false)}
   }
-
-  async function gradeCatalog() {
-    setError(null)
-    setTrainNote(null)
-    try {
-      const result = await api<{ grade: string; note: string; active_version_unchanged: boolean }>("/presets/train", {
-        method: "POST",
-        body: JSON.stringify({ catalog }),
-      })
-      setGrade(result.grade)
-      setTrainNote(result.note)
-      setStep(6)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-TRN-01"])
-    }
-  }
-
-  return (
-    <div className="mx-auto max-w-3xl px-4 py-6 md:px-8" data-testid="onboarding">
-      <h1 className="text-[28px] font-semibold leading-9">Set up your style</h1>
-      <ol className="mt-4 flex flex-wrap gap-2">
-        {ONBOARD_STEPS.map((label, index) => (
-          <li key={label} className={`rounded-full px-2.5 py-1 text-[12px] ${index === step ? "bg-[var(--accent)] text-white" : "bg-[var(--raised)] text-[var(--muted)]"}`}>
-            {index + 1} {label}
-          </li>
-        ))}
-      </ol>
-      {step === 0 && (
-        <div className="mt-6">
-          <p className="text-[13px] text-[var(--muted)]">{copy["EM-CAT-01"]}</p>
-          <Input className="mt-3" data-testid="catalog-path" value={catalog} onChange={(event) => setCatalog(event.target.value)} placeholder="/path/to/catalog.lrcat" />
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button variant="primary" disabled={!catalog} onClick={() => void scan()}>
-              Choose catalog…
-            </Button>
-            <Button
-              onClick={() => {
-                if (extra.trim()) setCatalog(extra.trim())
-              }}
-            >
-              Add another catalog
-            </Button>
-          </div>
-          <Input className="mt-3" value={extra} onChange={(event) => setExtra(event.target.value)} placeholder="Another .lrcat path" />
-          {error && (
-            <p className="mt-3 text-[var(--bad)]" role="alert" data-testid="onboard-error">
-              {error}
-            </p>
-          )}
-        </div>
-      )}
-      {step === 1 && report && (
-        <div className="mt-6 space-y-3 text-[13px]" data-testid="inventory">
-          <p>Found {report.edit_types.hand} edited photos across 1 catalog.</p>
-          <p>
-            {report.originals.online} originals online · {report.originals.offline_smart_preview} with Smart Previews · {report.originals.missing} missing.
-          </p>
-          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <Stat label="Bodies" value={String(report.by_body.length)} />
-            <Stat label="Lenses" value={String(report.by_lens.length)} />
-            <Stat label="Years" value={String(report.by_year.length)} />
-            <Stat label="Process versions" value={String(report.by_process_version.length)} />
-            <Stat label="Hand-edited" value={String(report.edit_types.hand)} />
-            <Stat label="Third-party AI" value={String(report.edit_types.third_party_ai)} />
-            <Stat label="Untouched" value={String(report.edit_types.untouched)} />
-            <Stat label="Shoots" value={String(report.shoots)} />
-            <Stat label="Originals online" value={String(report.originals.online)} />
-            <Stat label="Offline, Smart Preview available" value={String(report.originals.offline_smart_preview)} />
-            <Stat label="Missing" value={String(report.originals.missing)} />
-            <Stat label="Pairing rate" value={`${Math.round(report.pairing.rate * 100)}%`} />
-          </dl>
-          {(report.originals.missing > 0 || report.originals.offline_smart_preview > 0) && (
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--panel)] p-4" data-testid="w-off-01">
-              <p className="font-semibold">{copy["W-OFF-01"]}</p>
-              <ul className="mt-3 divide-y divide-[var(--line)] text-[13px]">
-                {(report.volumes || []).map((volume) => (
-                  <li key={volume.name} className="flex justify-between py-2">
-                    <span className="text-[var(--muted)]">{volume.name}</span>
-                    <span>{volume.status}</span>
-                  </li>
-                ))}
-              </ul>
-              <Button className="mt-3" onClick={() => setStep(0)}>
-                Locate originals…
-              </Button>
-            </div>
-          )}
-          {report.pairing_below_target && (
-            <div className="rounded border border-[var(--warn)]/40 bg-[var(--warn)]/10 p-3" data-testid="pairing-warning">
-              <p className="text-[var(--ink)]">{copy["W-PAIR-01"]}</p>
-              <p className="mt-1 text-[var(--muted)]">
-                Paired: {report.pairing.paired} of {report.pairing.edits} edits. We learn your look from the slider data on every edit, so your style still trains fully. Unpaired frames just can’t be culled or previewed until their originals are connected.
-              </p>
-            </div>
-          )}
-          <div className="flex gap-2">
-            <Button onClick={() => setStep(0)}>Back</Button>
-            <Button variant="primary" onClick={() => setStep(2)}>
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
-      {step === 2 && report && (
-        <div className="mt-6 space-y-3 text-[13px]" data-testid="style-discovery">
-          <h2 className="text-[15px] font-medium text-[var(--ink)]">Style discovery</h2>
-          {report.edit_types.hand === 0 ? (
-            <p>{copy["EM-STY-01"]}</p>
-          ) : (
-            <>
-              <p>Base preset detected</p>
-              <p className="text-[var(--muted)]">Style clusters follow the {report.by_body.length} bodies and {report.by_year.length} years in this catalog.</p>
-              <p className="text-[var(--muted)]">Drift by year is not in the inventory read. No per-year exposure numbers are shown.</p>
-            </>
-          )}
-          <div className="flex gap-2">
-            <Button onClick={() => setStep(1)}>Back</Button>
-            <Button variant="primary" onClick={() => setStep(3)}>
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
-      {step === 3 && (
-        <div className="mt-6 space-y-3 text-[13px]" data-testid="choose-look">
-          <h2 className="text-[15px] font-medium text-[var(--ink)]">Choose look</h2>
-          <label className="block text-[var(--muted)]">
-            Style name
-            <Input className="mt-1" value={styleName} placeholder="e.g. SP" onChange={(event) => setStyleName(event.target.value)} />
-          </label>
-          <div className="flex gap-2">
-            <Button onClick={() => setStep(2)}>Back</Button>
-            <Button variant="primary" onClick={() => setStep(4)}>
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
-      {step === 4 && (
-        <div className="mt-6 space-y-3 text-[13px]" data-testid="prepare-previews">
-          <h2 className="text-[15px] font-medium text-[var(--ink)]">Prepare previews</h2>
-          <p>Results will be written to a test folder. Your originals aren't touched.</p>
-          <p className="text-[var(--muted)]">Preview files are built when a shoot is imported. This catalog step does not decode raws.</p>
-          <div className="flex gap-2">
-            <Button onClick={() => setStep(3)}>Back</Button>
-            <Button variant="primary" onClick={() => setStep(5)}>
-              Next
-            </Button>
-          </div>
-        </div>
-      )}
-      {step === 5 && (
-        <div className="mt-6 space-y-3 text-[13px]" data-testid="train-step">
-          <h2 className="text-[15px] font-medium text-[var(--ink)]">Train</h2>
-          <p className="text-[var(--muted)]">Start training grades this catalog and leaves the active preset version unchanged.</p>
-          {error && (
-            <div role="alert">
-              <p>{copy["E-TRN-01"]}</p>
-              <p className="text-[var(--muted)]">{error}</p>
-            </div>
-          )}
-          <div className="flex gap-2">
-            <Button onClick={() => setStep(4)}>Back</Button>
-            <Button variant="primary" data-testid="start-training" onClick={() => void gradeCatalog()}>
-              Start training
-            </Button>
-          </div>
-        </div>
-      )}
-      {step === 6 && (
-        <div className="mt-6 space-y-3 text-[13px]" data-testid="save-step">
-          <h2 className="text-[15px] font-medium text-[var(--ink)]">Save and test</h2>
-          <p>Data grade: {grade || "—"}</p>
-          <p className="text-[var(--muted)]">{trainNote}</p>
-          <p className="text-[var(--muted)]">Style name {styleName || "SP"} is not written as a new version. The active preset stays SP 1.0.0.</p>
-          <Button data-testid="run-dry-run" onClick={() => setTrainNote("Results will be written to a test folder. Your originals aren't touched.")}>
-            Run dry run
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-[var(--line)] px-3 py-2">
-      <div className="text-[11px] text-[var(--faint)]">{label}</div>
-      <div className="num text-[13px]">{value}</div>
-    </div>
-  )
-}
-
-type WritePlan = {
-  to_write: number
-  skipped_user_edited: number
-  skipped_raw_jpeg: number
-  pv_warnings: number
-  backup_location: string
-  process_version: string
-  catalog_newer_warning?: boolean
-}
-
-type WriteResult = {
-  files_updated: number
-  files: string[]
-  failures: { frame_id: string; error: string }[]
-  clamped?: { frame_id: string }[]
-}
-
-export function WritePage() {
-  const { shootId = "" } = useParams()
-  return <WriteShoot key={shootId} shootId={shootId}/>
-}
-
-function WriteShoot({shootId}: {shootId:string}) {
-  const [plan, setPlan] = useState<WritePlan | null>(null)
-  const [beside, setBeside] = useState(false)
-  const [savedMeta, setSavedMeta] = useState(false)
-  const [result, setResult] = useState<WriteResult | null>(null)
-  const [showBackups, setShowBackups] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    void api<WritePlan>(`/shoots/${shootId}/write-plan`, { method: "POST" })
-      .then(setPlan)
-      .catch((err: Error) => setError(err.message || copy["E-WRT-01"]))
-  }, [shootId])
-
-  if (error && !plan) {
-    return (
-      <p className="m-6 text-[var(--bad)]" role="alert" data-testid="write-error">
-        {error}
-      </p>
-    )
-  }
-  if (!plan) return <div className="m-6 h-32 animate-pulse rounded bg-[var(--raised)]" data-testid="write-loading" />
-  const blocked = Boolean(plan.catalog_newer_warning) && !savedMeta
-  const failed = result?.failures.length || 0
-  return (
-    <div className="mx-auto max-w-xl px-4 py-6" data-testid="write-page">
-      <h1 className="text-[28px] font-semibold leading-9">Write to Lightroom</h1>
-      <dl className="mt-4 space-y-2 text-[13px]">
-        <Row label="To write" value={plan.to_write} />
-        <Row label="Skipped: edited by you" value={plan.skipped_user_edited} />
-        <Row label="Skipped: JPEG of RAW+JPEG" value={plan.skipped_raw_jpeg} />
-        <Row label="Process Version warnings" value={plan.pv_warnings} />
-      </dl>
-      <p className="mt-3 text-[12px] text-[var(--muted)]">Backup location {plan.backup_location}</p>
-      <p className="mt-2 text-[12px] text-[var(--muted)]">{copy["W-WRT-02"]}</p>
-      {plan.catalog_newer_warning && (
-        <div className="mt-4 rounded-lg border border-[var(--warn)]/40 p-3 text-[13px]" data-testid="catalog-newer">
-          <p>{copy["W-WRT-01"]}</p>
-          <label className="mt-2 flex items-center gap-2">
-            <input type="checkbox" checked={savedMeta} onChange={(event) => setSavedMeta(event.target.checked)} />
-            I've saved metadata in Lightroom
-          </label>
-        </div>
-      )}
-      <label className="mt-4 flex items-center gap-2 text-[13px]">
-        <input type="checkbox" checked={beside} onChange={(event) => setBeside(event.target.checked)} />
-        Write next to the raw files
-      </label>
-      <p className="mt-1 text-[12px] text-[var(--faint)]">Off by default. Sidecars go to the app staging folder until you opt in. Raws are never modified.</p>
-      {plan.to_write === 0 && <p className="mt-3" data-testid="write-empty">{copy["EM-WRT-01"]}</p>}
-      <div className="mt-4 flex flex-wrap gap-2">
-        <Button
-          variant="primary"
-          data-testid="write-xmp"
-          disabled={plan.to_write === 0 || blocked}
-          onClick={() => {
-            setError(null)
-            void api<WriteResult>(`/shoots/${shootId}/write-xmp`, {
-              method: "POST",
-              body: JSON.stringify({ beside }),
-            })
-              .then(setResult)
-              .catch((err: Error) => setError(err.message || copy["E-WRT-01"]))
-          }}
-        >
-          Write {plan.to_write} files
-        </Button>
-        <Button data-testid="reveal-backups" onClick={() => setShowBackups(true)}>
-          Reveal backups
-        </Button>
-        <Button
-          data-testid="retry-failed"
-          disabled={!result || failed === 0}
-          onClick={() => {
-            setError(null)
-            void api<WriteResult>(`/shoots/${shootId}/write-xmp`, {
-              method: "POST",
-              body: JSON.stringify({ beside }),
-            })
-              .then(setResult)
-              .catch((err: Error) => setError(err.message || copy["E-WRT-01"]))
-          }}
-        >
-          Retry failed
-        </Button>
-      </div>
-      {showBackups && <p className="mt-3 text-[12px] text-[var(--muted)]" data-testid="backup-path">{plan.backup_location}</p>}
-      {error && plan && (
-        <p className="mt-3 text-[13px] text-[var(--bad)]" role="alert" data-testid="write-error">
-          {error}
-        </p>
-      )}
-      {result && (
-        <div className="mt-4 text-[13px]" data-testid="write-result">
-          <p>{result.files_updated} files updated.{failed ? ` ${failed} couldn't be written.` : ""}</p>
-          {failed > 0 && <p className="mt-1 text-[var(--bad)]">{copy["E-WRT-01b"].replace("{N}", String(failed))}</p>}
-          {(result.clamped?.length ?? 0) > 0 && (
-            <p className="mt-1 text-[var(--warn)]">
-              {copy["E-WRT-03"]} {copy["E-WRT-03b"]}
-            </p>
-          )}
-          {result.files_updated === 0 && failed === 0 && <p className="mt-1">{copy["EM-WRT-01"]}</p>}
-          <p className="mt-2 text-[var(--muted)]">{copy.readMetadata}</p>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function Row({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="flex justify-between border-b border-[var(--line)] py-2">
-      <dt>{label}</dt>
-      <dd className="num">{value}</dd>
-    </div>
-  )
+  return <aside>
+    <h2><ScanLine size={17}/>Check a catalog</h2>
+    <p>Optional · Inspect a Lightroom catalog for edited photos and offline originals. This check leaves your profile unchanged.</p>
+    <form onSubmit={e=>{e.preventDefault();void scan()}}>
+      <Input aria-label="Lightroom catalog path" data-testid="catalog-path" disabled={busy} value={catalog}
+        onChange={e=>{setCatalog(e.target.value);setReport(undefined);setError("");setGrade("")}} placeholder="Path to a .lrcat file"/>
+      <Button disabled={busy||!catalog.trim()}>{busy?"Checking…":report?"Check again":"Check catalog"}</Button>
+    </form>
+    {error && <p role="alert" data-testid="onboard-error">{error}</p>}
+    {report && <section data-testid="inventory">
+      <dl>{Object.entries({
+        "Hand-edited": report.edit_types.hand, "Third-party AI": report.edit_types.third_party_ai,
+        "Untouched": report.edit_types.untouched, "Shoots": report.shoots,
+        "Originals online": report.originals.online, "Smart previews": report.originals.offline_smart_preview,
+        "Missing originals": report.originals.missing, "Pairing rate": Math.round(report.pairing.rate*100)+"%",
+      }).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      <details><summary>Catalog details</summary>
+        <p>{report.by_body.length} cameras · {report.by_lens.length} lenses · {report.by_year.length} years · {report.by_process_version.length} process versions</p>
+      </details>
+      {(report.originals.missing>0 || report.originals.offline_smart_preview>0) && <div data-testid="w-off-01">
+        <p>Reconnect offline volumes, then check again.</p>
+        {report.volumes.map(v=><p key={v.name}>{v.name} · {v.status}</p>)}
+      </div>}
+      {report.pairing_below_target && <p data-testid="pairing-warning">{report.pairing.paired} of {report.pairing.edits} edits paired with originals.</p>}
+      {report.edit_types.hand<20 ? <p>Catalog grading requires 20 hand-edited photos.</p> :
+        grade ? <p role="status">Catalog grade · {grade}</p> :
+        <Button disabled={busy} onClick={()=>void scan(true)}>Grade catalog</Button>}
+    </section>}
+  </aside>
 }
 
 export function KickstartPage() {

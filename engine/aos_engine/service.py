@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import json
+import unicodedata
 import shutil
 import threading
 import uuid
@@ -171,6 +173,7 @@ class Engine:
         self._cancelled: set[str] = set()
         self._progress_ranges: dict[str, tuple[float, float]] = {}
         self._preview_lock = threading.RLock()
+        self._sidecar_lock = threading.RLock()
         self._lighting_undo: dict[str, list[dict]] = {}
         self.log_path = self.root / "logs" / "engine.log"
 
@@ -2482,9 +2485,26 @@ class Engine:
             read.append(str(sidecar))
         return {"action": "read", "files": read, "count": len(read)}
 
+    @staticmethod
+    def _sidecar_paths(frames: list[dict], staging: Path) -> dict:
+        # Resolve names against the entire shoot, including unedited frames.
+        # A subset or a retry must always resolve to the same destination.
+        keys = {}
+        for frame in frames:
+            raw = Path(frame["path"])
+            name = unicodedata.normalize("NFC", sidecar_name(raw)).casefold()
+            keys[frame["id"]] = (str(raw.parent.resolve()), name)
+        names = Counter(name for _, name in keys.values())
+        adjacent = Counter(keys.values())
+        return {fid: (staging / fid if names[key[1]] > 1 else staging, adjacent[key] > 1)
+                for fid, key in keys.items()}
+
     def write_plan(self, shoot_id: str) -> dict:
         frames = self.list_frames(shoot_id)
         preds = self.predictions_for(shoot_id)
+        staging = self.root / "sidecars" / shoot_id
+        paths = self._sidecar_paths(frames, staging)
+        items = []
         skipped_user = 0
         skipped_jpeg = 0
         to_write = 0
@@ -2495,8 +2515,14 @@ class Engine:
                 continue
             raw = Path(frame["path"])
             jpeg = raw.with_suffix(".JPG")
-            if jpeg.exists():
+            if raw.suffix.lower() not in (".jpg", ".jpeg") and jpeg.exists():
                 skipped_jpeg += 1
+            folder, shared = paths[frame["id"]]
+            existing = find_sidecar(raw)
+            adjacent = existing or raw.with_suffix(".xmp")
+            items.append({"id": frame["id"], "filename": raw.name,
+                          "staged": str(folder / sidecar_name(raw)), "beside": str(adjacent),
+                          "existing": bool(existing), "conflict": shared, "offline": not raw.is_file()})
             sliders = {row["name"]: row["value"] for row in pred["sliders"]}
             bad = validate_ranges(sliders)
             if bad:
@@ -2505,6 +2531,9 @@ class Engine:
         return {
             "shoot_id": shoot_id,
             "preset": f"{(self.get_shoot(shoot_id) or {}).get('preset_id')}@{(self.get_shoot(shoot_id) or {}).get('preset_version')}",
+            "items": items,
+            "staging_location": str(staging),
+            "skipped_unedited": len(frames) - to_write,
             "to_write": to_write,
             "skipped_user_edited": skipped_user,
             "skipped_raw_jpeg": skipped_jpeg,
@@ -2519,6 +2548,11 @@ class Engine:
 
     def write_xmp(self, shoot_id: str, beside: bool = False, frame_ids: set[str] | None = None,
                   *, delivery_frame: dict | None = None) -> dict:
+        with self._sidecar_lock:
+            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame)
+
+    def _write_xmp(self, shoot_id: str, beside: bool, frame_ids: set[str] | None,
+                   *, delivery_frame: dict | None) -> dict:
         if delivery_frame is not None:
             if delivery_frame.get("shoot_id") != shoot_id:
                 raise ValueError("That photo does not belong to this shoot.")
@@ -2544,6 +2578,7 @@ class Engine:
         unedited = 0
         staging = self.root / "sidecars" / shoot_id
         backup = self.root / "backups" / "xmp" / shoot_id
+        paths = self._sidecar_paths(plan_frames, staging)
         for frame in plan_frames:
             if frame_ids is not None and frame["id"] not in frame_ids:
                 continue
@@ -2596,15 +2631,19 @@ class Engine:
                 "cull_score": frame.get("cull_score"),
                 "keywords": frame.get("keywords") or [],
             }
-            text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], staging)
-            if delivery_frame is not None:
-                return {"text": text}
+            folder, shared = paths[frame["id"]]
             try:
-                path = write_sidecar(raw, text, beside=beside, staging_dir=staging, backup_dir=backup)
+                if beside and shared:
+                    raise OSError("Multiple originals share this sidecar. Use the staging folder.")
+                text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], folder,
+                                          protect_existing=beside and delivery_frame is None)
+                if delivery_frame is not None:
+                    return {"text": text}
+                path = write_sidecar(raw, text, beside=beside, staging_dir=folder, backup_dir=backup)
                 updated.append(str(path))
             except OSError as exc:
                 failures.append({"frame_id": frame["id"], "error": str(exc), "code": "E-ENG"})
-        if updated and not failures and frame_ids is None:
+        if updated and not failures and (frame_ids is None or frame_ids == set(preds)):
             self._advance(shoot_id, "written")
         result = {
             "files_updated": len(updated),
@@ -2627,6 +2666,7 @@ class Engine:
         preset_ref: str,
         prediction_id: str,
         staging: Path,
+        protect_existing: bool = False,
     ) -> str:
         """Merge onto an existing sidecar when one is present. Otherwise write a new one."""
         candidates = [find_sidecar(raw), staging / sidecar_name(raw)]
@@ -2644,6 +2684,8 @@ class Engine:
                     PROCESS_VERSION,
                 )
             except Exception as exc:
+                if protect_existing and candidate == candidates[0]:
+                    raise OSError("Existing XMP could not be read. It was left unchanged.") from exc
                 self.log(f"sidecar merge fell back for {raw.name}: {exc}")
         return render_xmp(sliders, cull, preset_ref, prediction_id, PROCESS_VERSION)
 

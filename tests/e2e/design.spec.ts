@@ -45,11 +45,11 @@ test("providers empty state and cloud opt-in toggle", async ({ page }) => {
 test("01c-3 offline originals warning", async ({ page }) => {
   await page.goto("/onboarding")
   await page.getByTestId("catalog-path").fill("/tmp/aos-inv/sample_wedding.lrcat")
-  await page.getByRole("button", { name: "Choose catalog…" }).click()
+  await page.getByRole("button", { name: "Check catalog" }).click()
   await expect(page.getByTestId("w-off-01")).toContainText(
-    "Some originals are offline. We’ll use Smart Previews where available.",
+    "Reconnect offline volumes, then check again.",
   )
   await expect(page.getByTestId("w-off-01")).toContainText("Volume offline")
-  await expect(page.getByRole("button", { name: "Locate originals…" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible()
   await page.screenshot({ path: `${ART}/01c-3-offline.png`, fullPage: true })
 })

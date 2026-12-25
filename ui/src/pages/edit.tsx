@@ -120,6 +120,7 @@ function EditWorkspace() {
   const [split, setSplit] = useState(55)
   const [view, setView] = useState<ViewMode>("after")
   const [rev, setRev] = useState(0)
+  const staging = useRef(false)
   const [exported, setExported] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>(() => frameId ? [frameId] : [])
   const [applyOpen, setApplyOpen] = useState(false)
@@ -737,6 +738,16 @@ function EditWorkspace() {
   }
 
   async function exportXmp() {
+    if (staging.current || editing || savingGrade) return
+    staging.current = true
+    try {
+      await stageSidecars()
+    } finally {
+      staging.current = false
+    }
+  }
+
+  async function stageSidecars() {
     setError(null)
     setNotice(null)
     try {
@@ -1140,7 +1151,9 @@ function EditWorkspace() {
             <button data-testid="paste-edits" disabled={!prediction || !clip || syncing} onClick={()=>void pasteEdits()}>Paste adjustments</button>
             <button data-testid="export-jpeg" disabled={!prediction} onClick={()=>void exportStill("jpeg")}>Quick export JPEG</button>
             <button data-testid="export-tiff" disabled={!prediction} onClick={()=>void exportStill("tiff")}>Quick export TIFF</button>
-            <button data-testid="export-xmp" disabled={!prediction} onClick={()=>void exportXmp()}>Write XMP</button>
+            <button data-testid="lightroom-review" disabled={!prediction || savingGrade || editing}
+              onClick={()=>navigate(`/shoots/${shootId}/write`,{state:{selection:selected,activeId}})}>Review Lightroom sidecars…</button>
+            <button data-testid="export-xmp" disabled={!prediction || savingGrade || editing} onClick={()=>void exportXmp()}>Quick stage XMP · All edited photos</button>
             <button data-testid="read-xmp" disabled={!frames?.length} onClick={()=>void readSidecars()}>Read XMP</button>
           </div>
           {prediction?.model_version && <p className="mt-4 text-xs" data-testid="model-version">{prediction.model_version}</p>}
@@ -1757,6 +1770,7 @@ function EditWorkspace() {
         onConfirm={() => void confirmSelective()}
       />
       {proofOpen && !!frames?.length && <ProofSheet shootId={shootId} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}
+        sidecars={ids=>navigate(`/shoots/${shootId}/write`,{state:{selection:ids,activeId}})}
         close={() => setProofOpen(false)}
         edit={id => {
           setProofOpen(false)

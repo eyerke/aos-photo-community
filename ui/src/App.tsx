@@ -11,13 +11,13 @@ import {
   SettingsPage,
   StyleDetailPage,
   StylesPage,
-  WritePage,
 } from "./pages/more.tsx"
 import { ShootsPage } from "./pages/shoots.tsx"
 import { SplashPage } from "./pages/splash.tsx"
 import { StatesPage } from "./pages/states.tsx"
 import { Shell } from "./shell.tsx"
 
+const WritePage = lazy(() => import("./pages/write.tsx"))
 const EditPage = lazy(() => import("./pages/edit.tsx").then(({ EditPage }) => ({ default: EditPage })))
 const CullPage = lazy(() => import("./pages/cull.tsx").then(({ CullPage }) => ({ default: CullPage })))
 const LoupePage = lazy(() => import("./pages/cull.tsx").then(({ LoupePage }) => ({ default: LoupePage })))

@@ -29,6 +29,7 @@ export function ProofSheet({
   close,
   edit,
   deliver,
+  sidecars,
 }: {
   shootId: string
   rev: number
@@ -36,6 +37,7 @@ export function ProofSheet({
   close: () => void
   edit: (id: string) => void
   deliver: (ids: string[]) => void
+  sidecars: (ids:string[]) => void
 }) {
   const [rows, setRows] = useState<Proof[]>()
   const [error, setError] = useState("")
@@ -131,6 +133,7 @@ export function ProofSheet({
             {chosen.size} selected{flagged > 0 && <button className="text-[var(--warn)]" onClick={() => { setQuery(""); setFilter("Selected"); setReviewOnly("warnings") }}> · {flagged} to review</button>}
           </span>
           <Button onClick={close}>Close</Button>
+          <Button data-testid="proof-sidecars" disabled={!chosen.size} onClick={()=>sidecars(all.filter(p=>chosen.has(p.id)).map(p=>p.id))}>Lightroom…</Button>
           <Button
             variant="primary"
             data-testid="proof-export"

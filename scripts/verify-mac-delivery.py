@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -79,6 +80,26 @@ def main():
                 raise RuntimeError("Missing edited previews")
             proof = time.monotonic()
             print(f"Verified {len(frames)} edited previews", flush=True)
+            # Check scoped staging and adjacent writes in this disposable directory.
+            plan = request(f"/shoots/{sid}/write-plan", {})
+            items = plan["items"]
+            if len(items) != len(frames):
+                raise RuntimeError("Missing edited photos in XMP plan")
+            target = items[1]
+            for beside in (False, True):
+                key = "beside" if beside else "staged"
+                path = Path(target[key])
+                if not path.resolve().is_relative_to(root.resolve()):
+                    raise RuntimeError("XMP destination outside test library")
+                output = request(f"/shoots/{sid}/write-xmp", {"frame_ids": [target["id"]], "beside": beside})
+                if output["failures"] or output["files"] != [str(path)]:
+                    raise RuntimeError("Incorrect XMP selection")
+                ET.parse(path)
+                if "crs:Exposure2012" not in path.read_text(encoding="utf-8"):
+                    raise RuntimeError("Missing exposure in XMP")
+                if any(Path(item[key]).exists() for item in items if item != target):
+                    raise RuntimeError("Unexpected XMP output for an unselected photo")
+            print("Verified selected XMP in staging and beside the original", flush=True)
             checked = set()
             for fmt, selected in (("jpeg", frames), ("tiff", frames[:1])):
                 for i in range(0, len(selected), 6):

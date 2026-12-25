@@ -22,9 +22,9 @@ test("preset detail lists versions and base sliders", async ({ page }) => {
 test("onboarding reports a missing catalog", async ({ page }) => {
   await page.goto("/onboarding")
   await expect(page.getByRole("heading", { name: "Set up your style" })).toBeVisible()
-  await expect(page.getByText("Connect catalogs")).toBeVisible()
+  await expect(page.getByText("Check a catalog")).toBeVisible()
   await page.getByTestId("catalog-path").fill("/tmp/aos-missing-catalog.lrcat")
-  await page.getByRole("button", { name: "Choose catalog…" }).click()
+  await page.getByRole("button", { name: "Check catalog" }).click()
   await expect(page.getByTestId("onboard-error")).toContainText("Can't find that Lightroom catalog")
 })
 
@@ -47,7 +47,7 @@ test("loupe key faces, write recovery, retouch, sources, and v2", async ({ page 
   await page.goto(`/shoots/${shoot}/write`)
   await expect(page.getByRole("heading", { name: "Write to Lightroom" })).toBeVisible()
   await expect(page.getByTestId("reveal-backups")).toBeVisible()
-  await expect(page.getByTestId("retry-failed")).toBeVisible()
+  await expect(page.getByTestId("retry-failed")).toHaveCount(0)
   await page.getByTestId("reveal-backups").click()
   await expect(page.getByTestId("backup-path")).not.toHaveText("")
 
