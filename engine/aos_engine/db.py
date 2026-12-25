@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS burst_history (
   snapshot TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS review_history (
+  shoot_id TEXT PRIMARY KEY REFERENCES shoots(id) ON DELETE CASCADE,
+  token TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS frames (
   id TEXT PRIMARY KEY,
   shoot_id TEXT NOT NULL,

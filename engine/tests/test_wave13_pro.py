@@ -246,3 +246,29 @@ def test_survey_only_touches_displayed_photos_and_undo_is_atomic(client):
     newer = decisions()
     assert client.post(url+"/undo",headers=TOKEN,json={"token":second["undo_token"]}).status_code == 409
     assert decisions() == newer
+
+
+def test_grid_undo_restores_manual_state_and_protects_new_decisions(client):
+    sid, frames = _import_sample(client)
+    url = f"/shoots/{sid}/review-decision"
+    a, b = frames[:2]
+
+    def save(frame, **change):
+        return client.post(url, headers=TOKEN, json={"frame_id": frame["id"], **change})
+
+    assert save(a, rating=6).status_code == 400
+    assert save({"id": "missing"}, pick=-1).status_code == 409
+    for change in ({"pick": -1}, {"rating": 4}, {"label": "Yellow"}):
+        result = save(a, **change).json()
+        assert result["frame"]["locked_manual"]
+        assert save(b, undo=result["token"]).status_code == 409
+        restored = save(a, undo=result["token"]).json()["frame"]
+        for key in ("pick", "rating", "label", "locked_manual", "user_pick", "user_rating"):
+            assert restored.get(key) == a.get(key)
+        assert save(a, undo=result["token"]).status_code == 409
+    old = save(a, pick=1).json()
+    new = save(b, pick=-1).json()
+    assert save(a, undo=old["token"]).status_code == 409
+    client.app.state.engine.set_flag(b["id"], rating=2)
+    assert save(b, undo=new["token"]).status_code == 409
+    assert client.app.state.engine.get_frame(b["id"])["rating"] == 2

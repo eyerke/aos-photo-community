@@ -310,6 +310,55 @@ def _decision(conn, shoot_id, frame_id):
     return list(row)
 
 
+def _review_values(conn, shoot_id, frame_id):
+    row = conn.execute(f"SELECT {_DECISION}, label FROM frames WHERE id=? AND shoot_id=?", (frame_id, shoot_id)).fetchone()
+    if not row:
+        raise HTTPException(409, detail="This photo is no longer in the shoot.")
+    return list(row)
+
+
+@router.post("/shoots/{shoot_id}/review-decision")
+def review_decision(
+    shoot_id: str, request: Request, body: dict,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    engine = _guard(request, authorization, access_token)
+    fid = body.get("frame_id")
+    if not isinstance(fid, str):
+        raise HTTPException(400, detail="Choose a photo.")
+    token = None
+    with engine.db.transaction() as conn:
+        before = _review_values(conn, shoot_id, fid)
+        if "undo" in body:
+            row = conn.execute("SELECT token, snapshot FROM review_history WHERE shoot_id=?", (shoot_id,)).fetchone()
+            if not row or row[0] != body["undo"]:
+                raise HTTPException(409, detail="There is a newer decision in this shoot.")
+            saved = json.loads(row[1])
+            if saved["id"] != fid or saved["after"] != before:
+                raise HTTPException(409, detail="This photo has changed. Its newer settings were kept.")
+            after = saved["before"]
+            conn.execute("DELETE FROM review_history WHERE shoot_id=?", (shoot_id,))
+        else:
+            after = before.copy()
+            pick, rating, label = body.get("pick"), body.get("rating"), body.get("label")
+            if type(pick) is int and pick in (-1, 0, 1):
+                after[0:2] = [pick, pick]
+            elif type(rating) is int and 0 <= rating <= 5:
+                after[2:4] = [rating, rating]
+            elif label in ("", "Red", "Blue", "Purple", "Green", "Yellow"):
+                after[5] = label or None
+            else:
+                raise HTTPException(400, detail="Choose a flag, rating or color.")
+            after[4] = 1
+            token = uuid.uuid4().hex
+            snapshot = json.dumps({"id": fid, "before": before, "after": after})
+            conn.execute("INSERT OR REPLACE INTO review_history VALUES (?, ?, ?)", (shoot_id, token, snapshot))
+        conn.execute("UPDATE frames SET pick=?, user_pick=?, rating=?, user_rating=?, locked_manual=?, label=? WHERE id=?",
+                     (*after, fid))
+    return {"frame": engine.get_frame(fid), "token": token}
+
+
 @router.get("/frames/{frame_id}/eye-zoom")
 def eye_zoom(
     frame_id: str,

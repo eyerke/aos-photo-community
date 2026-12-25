@@ -65,6 +65,9 @@ export function CullPage() {
   const [job, setJob] = useState<Job | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [undoOpen, setUndoOpen] = useState(false)
+  const [lastDecision,setLastDecision] = useState<{id:string;token:string;message:string}>()
+  const [decisionBusy,setDecisionBusy] = useState(false)
+  const decisions = useRef(Promise.resolve())
   const [toast, setToast] = useState<string | null>(null)
   useEffect(()=>{
     if (!toast) return
@@ -127,6 +130,8 @@ export function CullPage() {
   }, [load])
 
   async function runCull() {
+    if(decisionBusy) return
+    setLastDecision(undefined)
     setError(null)
     setTopNote(null)
     try {
@@ -242,6 +247,12 @@ export function CullPage() {
     }
     function onKey(event: KeyboardEvent) {
       if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="z" && lastDecision && view==="grid") {
+        event.preventDefault()
+        if(!event.repeat) undoDecision()
+        return
+      }
+      if (event.target instanceof Element && event.target.closest(".tile-controls") && (event.key==="Enter" || event.code==="Space")) return
       if (nativeAccelerator(event)) return
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
@@ -328,13 +339,38 @@ export function CullPage() {
     setFocusId(id)
   }
 
-  async function flagFrame(id: string, body: { pick?: number; rating?: number; label?: string }, advance: boolean, success?: string) {
-    try {
-      const updated = await api<Frame>(`/frames/${id}/flag`, { method: "POST", body: JSON.stringify(body) })
-      setFrames(current=>current && mergeDecisions(current,[updated]))
-      if(success) setToast(success)
-      if (advance && autoAdvance) moveFocus(1)
-    } catch {setToast("Couldn’t save the decision. Try again.")}
+  function flagFrame(id:string, body:{pick?:number;rating?:number;label?:string;undo?:string}, advance:boolean, success?:string) {
+    if(job) return
+    setDecisionBusy(true)
+    if(advance && autoAdvance) moveFocus(1)
+    const write = decisions.current.then(async()=>{
+      try {
+        const {frame,token} = await api<{frame:Frame;token:string|null}>(`/shoots/${shootId}/review-decision`, {
+          method:"POST",body:JSON.stringify({frame_id:id,...body})
+        })
+        setFrames(current=>current && mergeDecisions(current,[frame]))
+        const action = body.undo ? "Restored" : body.pick===1 ? "Picked" : body.pick===-1 ? "Rejected" :
+          body.pick===0 ? "Unflagged" : body.rating ? body.rating+" ★" : body.rating===0 ? "Rating cleared" : body.label || "Label cleared"
+        const message = success || action+" · "+frame.filename
+        setLastDecision(token ? {id,token,message} : undefined)
+        setToast(message)
+        if(body.undo) setFocusId(id)
+      } catch(err) {
+        setToast(err instanceof Error ? err.message : "Couldn’t save the decision. Try again.")
+        if(body.undo) {
+          setLastDecision(undefined)
+          await load().catch(()=>setToast("Couldn’t refresh decisions. Reopen this shoot."))
+        }
+      }
+    })
+    decisions.current = write
+    void write.finally(()=>{if(decisions.current===write) setDecisionBusy(false)})
+  }
+
+  function undoDecision() {
+    if(!lastDecision || decisionBusy || job) return
+    setMoreOpen(false)
+    flagFrame(lastDecision.id,{undo:lastDecision.token},false)
   }
 
   function runCommand(command: CullCommand) {
@@ -497,7 +533,7 @@ export function CullPage() {
           {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
           {culled && focused && <Button size="sm" variant="primary" data-testid="develop-current"
             onClick={()=>navigate(`/shoots/${shootId}/edit/${focused.id}`,{state:{review:criteriaState}})}>Edit <ArrowRight size={14}/></Button>}
-          <Button size="sm" data-testid="run-cull" disabled={!!job} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
+          <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>
       </div>
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
@@ -507,6 +543,7 @@ export function CullPage() {
           <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
         </div>}>
           <div className="space-y-4">
+            {lastDecision && <Button disabled={decisionBusy || !!job} size="sm" onClick={undoDecision}>Undo last decision</Button>}
             <p className="text-xs" data-testid="cull-statusbar">{shootName} · {frames?.length} photos · {cameras.join(" + ")} {importedAt && new Date(importedAt).toLocaleDateString()}</p>
             <div className="flex items-center justify-between"><span>Grid columns</span>
               <input aria-label="Grid columns" type="range" min="2" max="12" value={columns} onChange={e=>setColumns(Number(e.target.value))}/>
@@ -744,7 +781,8 @@ export function CullPage() {
           role="status" data-testid="cull-toast"
           className="fixed bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-[#34343a] bg-[#19191c] px-4 py-2 text-[13px] shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
         >
-          {toast}
+          <span className="truncate">{toast}</span>
+          {lastDecision?.message===toast && <button data-testid="undo-decision" disabled={decisionBusy || !!job} onClick={undoDecision}>Undo</button>}
         </p>
       )}
 
@@ -783,6 +821,8 @@ export function CullPage() {
                 focusId={focused?.id || null}
                 infantMode={infantMode}
                 onGridWidth={n=>{gridWidth.current=n}}
+                onDecision={(id,change)=>{setFocusId(id);flagFrame(id,change,false)}}
+                decisionBusy={decisionBusy || !!job}
                 onSelectFocus={setFocusId}
                 onOpen={(id) => openLoupe(id)}
                 onMeta={toggleSelected}

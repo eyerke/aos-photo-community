@@ -245,6 +245,8 @@ type GridProps = {
   focusId: string | null
   infantMode?: boolean
   onOpen: (id: string) => void
+  onDecision: (id:string,change:{pick:number}|{rating:number})=>void
+  decisionBusy: boolean
   onSelectFocus?: (id: string) => void
   onGridWidth?: (columns: number) => void
   onMeta: (id: string) => void
@@ -262,6 +264,8 @@ export function CullGrid({
   focusId,
   infantMode = false,
   onOpen,
+  onDecision,
+  decisionBusy,
   onSelectFocus,
   onGridWidth,
   onMeta,
@@ -379,8 +383,8 @@ export function CullGrid({
                 const stMeta = V2_STATE_META[v2.state]
 
                 return (
+                  <div className="review-cell" key={frame.id}>
                   <button
-                    key={frame.id}
                     type="button"
                     role="gridcell"
                     data-testid="cull-tile"
@@ -474,6 +478,21 @@ export function CullGrid({
                       {!!frame.rating && <span className="tile-stars" aria-label={`${frame.rating} stars`}><Star size={12} fill="currentColor"/>{frame.rating}</span>}
                     </span>
                   </button>
+                  <div className="tile-controls" role="group" aria-label={"Rate "+frame.filename}>
+                    <button aria-label={"Reject "+frame.filename} data-testid="tile-reject" disabled={decisionBusy}
+                      title="Reject · X" aria-pressed={frame.pick===-1}
+                      onClick={()=>onDecision(frame.id,{pick:frame.pick===-1?0:-1})}><X/></button>
+                    <div className="tile-rating">
+                      {[1,2,3,4,5].map(n=><button key={n} disabled={decisionBusy} data-testid={"tile-rate-"+n}
+                        aria-label={"Rate "+frame.filename+" "+n+" stars"} aria-pressed={frame.rating===n} data-lit={(frame.rating??0)>=n}
+                        title={frame.rating===n ? "Clear rating" : n+" stars"}
+                        onClick={()=>onDecision(frame.id,{rating:frame.rating===n?0:n})}><Star/></button>)}
+                    </div>
+                    <button aria-label={"Pick "+frame.filename} data-testid="tile-pick" disabled={decisionBusy}
+                      title="Pick · P" aria-pressed={frame.pick===1}
+                      onClick={()=>onDecision(frame.id,{pick:frame.pick===1?0:1})}><Check/></button>
+                  </div>
+                  </div>
                 )
               })}
             </div>
