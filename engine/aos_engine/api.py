@@ -606,9 +606,9 @@ def create_app(root: Path | None = None) -> FastAPI:
         return row
 
     @app.get("/shoots/{shoot_id}/frames")
-    def frames(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+    def frames(shoot_id: str, include_embeddings: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
-        return {"frames": engine.list_frames(shoot_id)}
+        return {"frames": engine.list_frames(shoot_id, include_embeddings=include_embeddings)}
 
     @app.post("/shoots/{shoot_id}/frames/{frame_id}/swap-alternate")
     def swap_alternate(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

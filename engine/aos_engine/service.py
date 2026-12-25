@@ -387,8 +387,14 @@ class Engine:
         }
         return row
 
-    def list_frames(self, shoot_id: str) -> list[dict]:
-        rows = self.db.query("SELECT * FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename", (shoot_id,))
+    def list_frames(self, shoot_id: str, *, include_embeddings: bool = True) -> list[dict]:
+        # Keep model vectors out of the interactive list, including SQLite
+        # materialization and JSON decoding. Internal model callers keep them.
+        columns = "*"
+        if not include_embeddings:
+            schema = self.db.query("PRAGMA table_info(frames)")
+            columns = ", ".join('"' + col["name"].replace('"', '""') + '"' for col in schema if col["name"] != "embedding_json")
+        rows = self.db.query(f"SELECT {columns} FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename", (shoot_id,))
         for row in rows:
             self._decode_frame(row)
         self._attach_faces(rows)

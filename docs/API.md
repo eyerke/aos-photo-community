@@ -58,7 +58,7 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | POST | `/inventory` | `{catalog}`. Read-only copy, checksum, lock-file refusal. |
 | GET | `/shoots` | Dashboard rows, including a sample update notice when the preset carries one. |
 | GET | `/shoots/{id}` | One shoot. |
-| GET | `/shoots/{id}/frames` | Frames, cull fields, feature vectors, `blink_faces`, `open_eye_alternate_id`, `patchable`, and an active `blink_patch`. |
+| GET | `/shoots/{id}/frames` | Frames, cull fields, `faces`, `blink_faces`, `open_eye_alternate_id`, `patchable`, and an active `blink_patch`. Add `?include_embeddings=true` to include `embedding_json` for each frame. |
 | POST | `/shoots/{id}/frames/{fid}/swap-alternate` | Swap pick and rating with the open-eye alternate. Writes `overrides` and `audit`. |
 | POST | `/shoots/{id}/frames/{fid}/blinkfix` | Job. Grafts open eyes from the burst donor in linear RGB when `blinkfix_enabled` is on. 409 when it is off. A failed quality gate returns `ok: false` and keeps the original. |
 | DELETE | `/blink-patches/{pid}` | Undo. Sets `undone_at`. The RAW stays. |

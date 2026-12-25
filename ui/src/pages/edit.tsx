@@ -1,3 +1,4 @@
+import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {EditReview} from "../cull/PhotoDecision.tsx"
 import {reviewKey, usePhotoDecision} from "../cull/usePhotoDecision.tsx"
 import { FitPhoto } from "../components/FitPhoto.tsx"
@@ -304,11 +305,11 @@ function EditWorkspace() {
     // Returning to a frame must read its last completed adjustment.
     await writes.current.get(id)
     if (gen !== predGen.current) return
-    const detail = await api<Frame & { faces?: { main: boolean; bbox: FaceBox }[]; prediction: Prediction | null }>(`/frames/${id}`)
+    const detail = await api<Frame & { prediction: Prediction | null }>(`/frames/${id}`)
     if (gen !== predGen.current || liveId.current !== id) return
-    setFaceBoxes((detail.faces ?? []).filter(f => f.main && f.bbox?.length === 4 &&
-      f.bbox.every(Number.isFinite) && f.bbox[2] > 0 && f.bbox[3] > 0)
-      .map(f => f.bbox).sort((a,b) => a[0] - b[0]))
+    setFaceBoxes((detail.faces ?? []).flatMap(f => f.main && f.bbox?.length === 4 &&
+      f.bbox.every(Number.isFinite) && f.bbox[2] > 0 && f.bbox[3] > 0 ? [f.bbox] : [])
+      .sort((a,b) => a[0] - b[0]))
     // A sync, snapshot or another editor may have replaced this frame's grade.
     setHistories(current => {
       const saved = current.get(id)
@@ -1201,6 +1202,7 @@ function EditWorkspace() {
   const clamped = (prediction?.sliders || []).filter((row) => row.clamped)
   const histogramSrc = activeId && view === "before" ? renderUrl(activeId, "before", rev) : afterSrc
   const chooserNames = namesOnFrame()
+  const stripSource = (frame:Frame) => (prediction || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))
   const selectedSet = new Set(selected)
   const exportIds = selected.length ? selected : activeId ? [activeId] : []
   const exportTarget = exportIds.length===1 ? frames?.find(frame=>frame.id===exportIds[0])?.filename : undefined
@@ -1854,7 +1856,7 @@ function EditWorkspace() {
               : <span>Photos</span>}
             <div>
               <button aria-label="Previous photo" disabled={!priorPhoto} onClick={()=>visit(priorPhoto.id)}><ChevronLeft/></button>
-              <output>{position<0 ? "–" : position+1} / {queue.length}</output>
+              <PhotoJump frames={queue} position={position} visit={visit} srcFor={stripSource}/>
               <button aria-label="Next photo" disabled={!nextPhoto} onClick={()=>visit(nextPhoto.id)}><ChevronRight/></button>
             </div>
           </div>
@@ -1863,7 +1865,7 @@ function EditWorkspace() {
           activeId={activeId}
           selected={selectedSet}
           editFrames
-          srcFor={(frame) => (prediction || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))}
+          srcFor={stripSource}
           onOpen={(id, index, event) => onFrameClick(event, id, index)}
           onMeta={id=>{setScope("selection");setSelected(current=>current.includes(id) ? current.filter(item=>item!==id) : [...current,id])}}
         />

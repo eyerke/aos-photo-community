@@ -1,3 +1,4 @@
+import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {ReviewFilters} from "../cull/ReviewFilters.tsx"
 import {PhotoControls} from "../cull/PhotoDecision.tsx"
 import {usePhotoDecision} from "../cull/usePhotoDecision.tsx"
@@ -1452,7 +1453,7 @@ function ReviewSession() {
         <div className="review-jump">
           <button title="Grid (G)" aria-label="Back to grid" onClick={()=>backToGrid()}><LayoutGrid/></button>
           <button aria-label="Previous photo" disabled={!navigation[position-1]} onClick={()=>showPhoto(navigation[position-1].id)}><ChevronLeft/></button>
-          <span className="num" aria-live="polite">{position+1} / {navigation.length}</span>
+          <PhotoJump frames={navigation} position={position} visit={showPhoto}/>
           <button aria-label="Next photo" disabled={!navigation[position+1]} onClick={()=>showPhoto(navigation[position+1].id)}><ChevronRight/></button>
         </div>
         <div className="review-modes">

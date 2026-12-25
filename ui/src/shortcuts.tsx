@@ -25,6 +25,7 @@ export const SHORTCUTS: ShortcutRow[] = [
   { group: "View", keys: "E", action: "Loupe", bound: "Cull" },
   { group: "View", keys: "D", action: "Edit / Develop", bound: "Cull and loupe" },
   { group: "View", keys: "C", action: "2-up Compare", bound: "Cull, loupe, and edit" },
+  { group: "View", keys: "J", action: "Jump by filename or number", bound: "Loupe and Edit" },
   { group: "View", keys: "Z", action: "100% zoom toggle, drag to pan", bound: "Loupe, Survey and Edit" },
   { group: "View", keys: "F", action: "Focus or compare faces", bound: "Loupe, Survey or Edit · detected faces" },
   { group: "View", keys: "N", action: "Survey", bound: "Cull and loupe" },

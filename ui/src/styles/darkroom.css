@@ -5,7 +5,6 @@
 .strip-nav button {height:30px;min-width:29px;justify-content:center;border-radius:7px}
 .strip-nav button:disabled {opacity:.32}
 .strip-nav svg {width:16px;height:16px}
-.strip-nav output {min-width:52px;text-align:center;color:var(--ink);font-variant-numeric:tabular-nums}
 .strip-nav .strip-filter,.look-jump {padding:0 8px;height:26px;background:var(--accent-soft);color:var(--accent-tint);border-radius:7px;gap:6px;font-size:12px;font-weight:500}
 .strip-nav button:enabled:hover,.look-jump:hover {background:var(--hover);color:var(--ink)}
 .strip-outside {padding:8px;font-size:12px;text-align:center}
@@ -33,7 +32,6 @@
 @media(max-width:760px) {
   .strip-nav {padding:0 4px;gap:0;font-size:11px}
   .strip-nav .strip-filter {font-size:11px;height:22px}
-  .strip-nav output {min-width:38px}
   .strip-nav button {min-width:25px;height:26px}
   .edit-feedback {bottom:76px}
   .studio-cullbar .cull-actions {gap:4px}

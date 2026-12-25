@@ -45,21 +45,10 @@ export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onL
   const note=message?.key===key ? message.text : ""
   function setNote(text:string) { setMessage({key,text}) }
   const [focus,setFocus] = useState<SurveyFocus>(fit)
-  // The list's blink_faces only describes blink repairs. Normal detections
-  // live on frame detail. Fetch at most the two or four visible frames.
-  const [detections,setDetections] = useState<Record<string,number[][]>>({})
-  useEffect(()=>{
-    const request = new AbortController()
-    for(const id of key.split(",").filter(Boolean)) {
-      void api<{faces?:{bbox?:number[]}[]}>("/frames/"+id,{signal:request.signal}).then(detail=>{
-        if(request.signal.aborted) return
-        const boxes=faceBoxes(detail.faces)
-        if(boxes.length) setDetections(current=>({...current,[id]:boxes}))
-      }).catch(()=>{ /* Optional detail. Keep blink boxes and manual inspection available. */ })
-    }
-    return ()=>request.abort()
-  },[key,version])
-  const faces=tiles.map(frame=>detections[frame.id] ?? faceBoxes(frame.blink_faces))
+  const faces=tiles.map(frame=>{
+    const boxes=faceBoxes(frame.faces)
+    return boxes.length ? boxes : faceBoxes(frame.blink_faces)
+  })
   const hasFaces=faces.some(boxes=>boxes.length>0)
   useEffect(()=>{
     function inspect(e:KeyboardEvent) {
@@ -84,7 +73,6 @@ export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onL
   const [previewKey,setPreviewKey] = useState(key)
   if(key!==previewKey) {
     setPreviewKey(key)
-    setDetections({})
     setFocus(fit)
     setPreviews({})
     setPayload(undefined)

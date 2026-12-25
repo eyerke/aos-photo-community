@@ -554,12 +554,22 @@ export function Filmstrip({
       const end = Math.ceil((node.scrollLeft+node.clientWidth) / stride) + 8
       setWindow(prev=>prev.start===start && prev.end===end && prev.stride===stride ? prev : {start,end,stride})
     }
+    // Translate a mouse wheel into horizontal travel. Leave trackpad
+    // swipes, browser zoom, and scrolling past either edge alone.
+    const wheel = (event:WheelEvent) => {
+      if(event.ctrlKey || event.metaKey || event.shiftKey || event.deltaX || !event.deltaY) return
+      const unit = event.deltaMode===1 ? 18 : event.deltaMode===2 ? node.clientWidth : 1
+      const old = node.scrollLeft
+      node.scrollLeft += event.deltaY * unit
+      if(node.scrollLeft!==old) event.preventDefault()
+    }
+    node.addEventListener("wheel",wheel,{passive:false})
     const scroll = () => update(false)
     const observer = new ResizeObserver(()=>update(true))
     observer.observe(node)
     node.addEventListener("scroll",scroll,{passive:true})
     update(true)
-    return ()=>{observer.disconnect();node.removeEventListener("scroll",scroll)}
+    return ()=>{observer.disconnect();node.removeEventListener("scroll",scroll);node.removeEventListener("wheel",wheel)}
   },[activeIndex,large,frames.length,range.stride])
   return (
     <div ref={strip} className="filmstrip" aria-label="Photos" role="group" data-testid="filmstrip">

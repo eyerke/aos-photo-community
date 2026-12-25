@@ -52,15 +52,13 @@ test("survey links pixel inspection and hands just the focused frame to Develop"
   const t=(id:string)=>page.getByTestId(id)
   const photos=page.locator(".burst-photo")
   const positions=()=>photos.locator("img").evaluateAll(images=>images.map(img=>img.getBoundingClientRect().left))
-  // Normal face detections live on the detail endpoint, independent of blink repairs.
+  // The frame list includes detections independent of blink repairs.
   const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
-  for (const [i,frame] of frames.slice(0,2).entries()) {
-    frame.blink_faces=[]
-    const detail=await (await page.request.get("/engine/frames/"+frame.id)).json()
-    detail.faces=i===0 ? [{bbox:[.25,.2,.15,.2]},{bbox:[.65,.2,.1,.1]}] : []
-    await page.route("**/engine/frames/"+frame.id,route=>route.fulfill({json:detail}))
-  }
-  await page.route("**/engine"+path+"/frames",route=>route.fulfill({json:{frames}}),{times:1})
+  frames[0].blink_faces=[]
+  frames[1].blink_faces=[]
+  frames[0].faces=[{bbox:[.25,.2,.15,.2]},{bbox:[.65,.2,.1,.1]}]
+  frames[1].faces=[]
+  await page.route("**/engine"+path+"/frames",route=>route.fulfill({json:{frames}}))
   await page.goto(path+"/cull")
   await t("survey-toggle").click()
   await expect(t("pick-best-reject")).toBeEnabled()
@@ -89,7 +87,6 @@ test("survey links pixel inspection and hands just the focused frame to Develop"
   await expect(photos.first()).toHaveAttribute("data-zoom","1")
   await expect(photos.last()).toHaveAttribute("aria-pressed","true")
   const filename=await photos.last().locator("img").getAttribute("alt")
-  for (const frame of frames.slice(0,2)) await page.unroute("**/engine/frames/"+frame.id)
   await t("develop-current").click()
   await expect(t("filmstrip-frame")).toHaveCount(1)
   await expect(t("selection-count")).toHaveText(filename!)

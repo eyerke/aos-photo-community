@@ -81,6 +81,11 @@ def test_import_cull_edit_export_and_xmp(client):
     assert culled["result"]["frames"] == 3
     assert culled["result"]["keepers"] >= 1
 
+    compact = client.get(f"/shoots/{shoot_id}/frames", headers=TOKEN).json()["frames"]
+    full = client.get(f"/shoots/{shoot_id}/frames?include_embeddings=true", headers=TOKEN).json()["frames"]
+    assert all("embedding_json" in row for row in full)
+    assert compact == [{key: value for key, value in row.items() if key != "embedding_json"} for row in full]
+
     edited = _wait(client, client.post(f"/shoots/{shoot_id}/edit", headers=TOKEN, json={"preset": "ey", "version": "1.0.0"}).json()["job_id"], timeout=240)
     assert edited["status"] == "done", edited
     assert edited["result"]["model"] == "lgbm-personal-catalog-1.227.0"
