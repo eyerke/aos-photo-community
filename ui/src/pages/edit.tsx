@@ -81,6 +81,21 @@ const COPY_GROUPS: { id: string; label: string; names: string[] }[] = [
 
 type Adjustment = {name: string; value: number | null}
 type Change = {before: Adjustment; after: Adjustment}
+type SliderHistory = { past: Change[]; future: Change[]; signature: string }
+
+function sliderSignature(p: Prediction) {
+  return JSON.stringify([p.prediction_id, p.sliders.map(r => [r.name, r.predicted, r.override, r.value, r.locked])])
+}
+
+function adjustmentValue({ name, value }: Adjustment) {
+  return value === null ? "AI" : formatSlider(name, value)
+}
+
+function adjustmentTitle(action: string, change?: Change) {
+  if (!change) return action + " adjustment"
+  const target = action === "Undo" ? change.before : change.after
+  return action + " · " + (LABELS[target.name] || target.name) + " → " + adjustmentValue(target)
+}
 
 type Clip = { sliders: string[]; values: Record<string, number> }
 
@@ -199,11 +214,23 @@ function EditWorkspace() {
   const [copyTouch, setCopyTouch] = useState(false)
   const [syncCrop, setSyncCrop] = useState(true)
   const [syncTouch, setSyncTouch] = useState(false)
-  const history = useRef<{ past: Change[]; future: Change[] }>({ past: [], future: [] })
+  const [histories, setHistories] = useState(() => new Map<string, SliderHistory>())
+  function forgetSteps(ids: string[]) {
+    setHistories(current => {
+      if (!ids.some(id => current.has(id))) return current
+      const next = new Map(current)
+      ids.forEach(id => next.delete(id))
+      return next
+    })
+  }
+  const [showSteps, setShowSteps] = useState(false)
   const geometry = useRef(new Map<string, symbol>())
   const predGen = useRef(0)
   const healPast = useRef<CropRecipe["spots"][]>([])
   const activeId = frameId || frames?.[0]?.id
+  const steps = activeId ? histories.get(activeId) : undefined
+  const previous = steps?.past.at(-1)
+  const nextStep = steps?.future.at(-1)
   const position = useMemo(()=>queue.findIndex(f=>f.id===activeId),[queue,activeId])
   function visit(id:string) {
     if(id===activeId) return
@@ -256,6 +283,14 @@ function EditWorkspace() {
     setFaceBoxes((detail.faces ?? []).filter(f => f.main && f.bbox?.length === 4 &&
       f.bbox.every(Number.isFinite) && f.bbox[2] > 0 && f.bbox[3] > 0)
       .map(f => f.bbox).sort((a,b) => a[0] - b[0]))
+    // A sync, snapshot or another editor may have replaced this frame's grade.
+    setHistories(current => {
+      const saved = current.get(id)
+      if (!saved || (detail.prediction && saved.signature === sliderSignature(detail.prediction))) return current
+      const next = new Map(current)
+      next.delete(id)
+      return next
+    })
     setPrediction(detail.prediction)
     setStyleIntensity(Math.round((detail.prediction?.intensity ?? 1) * 100))
     const local = detail.prediction?.local
@@ -317,7 +352,6 @@ function EditWorkspace() {
   useEffect(() => {
     if (!frameId) return
     healPast.current = []
-    history.current = { past: [], future: [] }
     sessionStorage.setItem("aos-active-frame", frameId)
     void loadPrediction(frameId).catch((err: Error) => setError(err.message))
   }, [frameId])
@@ -473,6 +507,8 @@ function EditWorkspace() {
       })
       await waitJob(created.job_id, setJob, controller.signal)
       if (controller.signal.aborted) return
+      if (editIds) forgetSteps(editIds)
+      else setHistories(new Map())
       setPendingLook(undefined)
       if (!editIds) setShootLook(lookId + "@" + lookVersion)
       await loadFrames()
@@ -513,7 +549,8 @@ function EditWorkspace() {
         write_xmp: true,
       }),
     })
-    if (!opts.quiet && activeId) await loadPrediction(activeId)
+    forgetSteps(result.applied)
+    if (liveId.current && result.applied.includes(liveId.current)) await loadPrediction(liveId.current)
     setRev((value) => value + 1)
     const files = result.xmp_files?.length ?? 0
     if (!opts.quiet) {
@@ -530,42 +567,59 @@ function EditWorkspace() {
   }
 
   function undoEdit() {
-    const change = history.current.past.at(-1)
+    if (editing || savingGrade) return
+    const change = previous
     if (change) return saveSlider(change.before, "undo")
     setNotice("Nothing to undo.")
   }
 
   function redoEdit() {
-    const change = history.current.future.at(-1)
+    if (editing || savingGrade) return
+    const change = nextStep
     if (change) return saveSlider(change.after, "redo")
     setNotice("Nothing to redo.")
   }
 
   // Serialize writes per photo. A late reply may update its own history but
   // must never replace the values or preview of a different photo.
-  async function saveSlider(edit: Adjustment, action: "set" | "undo" | "redo" = "set") {
+  async function saveSlider(edit: Adjustment, action: "set" | "undo" | "redo" | "restore" = "set") {
     const id = activeId
     if (!id || !prediction || prediction.frame_id !== id) return
     const pending = writes.current.get(id)
     if (pending && action !== "set") return
-    const stack = history.current
     const {name, value} = edit
     const task = (pending ?? Promise.resolve(prediction)).then(async current => {
       const row = current.sliders.find(item => item.name === name)
       if (!row || row.locked) return current
       const wasAI = row.override == null && row.value === row.predicted
-      if (action === "set" && (row.value === value || (value === null && wasAI))) return current
+      if ((action === "set" || action === "restore") && (row.value === value || (value === null && wasAI))) return current
       try {
         const updated = await api<Prediction>(value === null ? `/frames/${id}/reset-slider` : `/shoots/${shootId}/overrides`, {
           method: "POST",
           body: JSON.stringify(value === null ? {slider:name} : {frame_id:id, slider:name, value}),
         })
-        if (action === "undo") stack.future.push(stack.past.pop()!)
-        else if (action === "redo") stack.past.push(stack.future.pop()!)
-        else {
-          stack.past.push({before: {name, value: wasAI ? null : row.value}, after: edit})
-          stack.future = []
-        }
+        setHistories(cache => {
+          const saved = cache.get(id)
+          const past = saved?.past.slice() ?? []
+          const future = saved?.future.slice() ?? []
+          if (action === "undo") {
+            if (past.at(-1)?.before !== edit) return cache
+            future.push(past.pop()!)
+          } else if (action === "redo") {
+            if (future.at(-1)?.after !== edit) return cache
+            past.push(future.pop()!)
+          } else {
+            past.push({before: {name, value: wasAI ? null : row.value}, after: edit})
+            if (past.length > 100) past.shift()
+            future.length = 0
+          }
+          // Keep the 200 most recently adjusted photos in this editor session.
+          const next = new Map(cache)
+          next.delete(id)
+          next.set(id, {past, future, signature: sliderSignature(updated)})
+          if (next.size > 200) next.delete(next.keys().next().value!)
+          return next
+        })
         refreshPhoto(id)
         if (liveId.current === id) {
           setPrediction(updated)
@@ -605,8 +659,8 @@ function EditWorkspace() {
     if (!id) return
     try {
       const next = await api<Prediction>(`/frames/${id}/reset-raw`, { method: "POST" })
+      forgetSteps([id])
       if (liveId.current !== id) return
-      history.current = {past: [], future: []}
       setPrediction(next)
       setLocalAdjust(current => ({ ...current, face_light: next.local?.face_light ?? 0 }))
       setRev((value) => value + 1)
@@ -622,8 +676,8 @@ function EditWorkspace() {
     if (!id) return
     try {
       const next = await api<Prediction>(`/frames/${id}/reset`, { method: "POST" })
+      forgetSteps([id])
       if (liveId.current !== id) return
-      history.current = {past: [], future: []}
       setPrediction(next)
       setLocalAdjust(current => ({ ...current, face_light: next.local?.face_light ?? 0 }))
       setRev((value) => value + 1)
@@ -652,6 +706,7 @@ function EditWorkspace() {
       })
       setSelectiveOpen(false)
       setRev((value) => value + 1)
+      forgetSteps(result.applied)
       if(liveId.current && result.applied.includes(liveId.current)) await loadPrediction(liveId.current)
       setNotice(`Synced ${result.applied.length} ${result.applied.length === 1 ? "photo" : "photos"}.`)
     } catch (err) {
@@ -689,9 +744,9 @@ function EditWorkspace() {
         const {applied} = await api<{applied:string[]}>(`/shoots/${shootId}/selective-sync`, {
           method:"POST", body:JSON.stringify({source_id:source.id,frame_ids:destinations,groups:source.groups})
         })
+        forgetSteps(applied)
         for(const id of applied) refreshPhoto(id)
         if(liveId.current && applied.includes(liveId.current)) {
-          history.current = {past:[],future:[]}
           await loadPrediction(liveId.current)
         }
         setNotice(applied.length ? `Applied settings to ${applied.length} of ${destinations.length}.` : "No matching adjustments were applied.")
@@ -1330,9 +1385,29 @@ function EditWorkspace() {
             <button type="button" aria-pressed={modifiedOnly} onClick={() => setModifiedOnly(!modifiedOnly)}
               title="Show only adjustments that differ from AI">Changed <span>{changed.size}</span></button>
             <span role="status">{pendingWrites > 0 ? "Saving…" : ""}</span>
-            <button aria-label="Undo adjustment" title="Undo adjustment" disabled={savingGrade || !history.current.past.length} onClick={() => void undoEdit()}><Undo2 size={15}/></button>
-            <button aria-label="Redo adjustment" title="Redo adjustment" disabled={savingGrade || !history.current.future.length} onClick={() => void redoEdit()}><Redo2 size={15}/></button>
+            <button aria-label="Recent adjustments" title="Recent adjustments for this photo" aria-expanded={showSteps}
+              aria-controls="recent-adjustments" onClick={() => setShowSteps(open => !open)}><History size={15}/></button>
+            <button aria-label="Undo adjustment" title={adjustmentTitle("Undo", previous)} disabled={editing || savingGrade || !previous} onClick={() => void undoEdit()}><Undo2 size={15}/></button>
+            <button aria-label="Redo adjustment" title={adjustmentTitle("Redo", nextStep)} disabled={editing || savingGrade || !nextStep} onClick={() => void redoEdit()}><Redo2 size={15}/></button>
           </div>
+          <section id="recent-adjustments" hidden={!showSteps} aria-label="Recent slider changes" className="slider-steps">
+            <header>Recent adjustments <span>This photo</span></header>
+            {!previous ? <p>{nextStep ? "All steps undone. Redo to bring them back." : "Slider changes appear here as you edit."}</p> :
+              <div key={activeId}>
+                {showSteps && steps?.past.slice().reverse().map(({before, after}, index) => {
+                  const label = LABELS[before.name] || before.name
+                  const row = prediction.sliders.find(r => r.name === before.name)
+                  const same = before.value === null ? row?.override == null && row?.value === row?.predicted : row?.value === before.value
+                  const title = "Restore " + label + " to " + adjustmentValue(before) + " on this photo"
+                  return <button key={index} title={title} aria-label={title}
+                    disabled={!row || row.locked || same || editing || savingGrade}
+                    onClick={() => void saveSlider(before, "restore")}>
+                    <span>{label}</span><span>{adjustmentValue(before)} → {adjustmentValue(after)}</span><RotateCcw size={12}/>
+                  </button>
+                })}
+              </div>}
+            {previous && <p>Choose a step to restore its previous value.</p>}
+          </section>
           {modifiedOnly && !changed.size && <button className="adjustment-empty" onClick={() => setModifiedOnly(false)}>No changes · Show all sliders</button>}
           {GROUPS.map(([title, names]) => {
             const rows = names.map(name => prediction.sliders.find(row => row.name === name))

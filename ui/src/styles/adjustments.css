@@ -33,3 +33,16 @@
   .studio-inspector .studio-slider .slider-thumb {width:14px;height:14px}
   .studio-slider .adjustment-value,.studio-inspector .studio-slider button,.adjustment-toolbar button {min-height:30px}
 }
+
+.adjustment-toolbar button[aria-expanded=true] {background:var(--accent-soft);color:var(--accent-tint)}
+.slider-steps {border:1px solid var(--line);border-radius:9px;margin-bottom:9px;font-size:12px}
+.slider-steps header,.slider-steps p {padding:9px 10px}
+.slider-steps header {display:flex;justify-content:space-between;font-weight:550}
+.slider-steps header span,.slider-steps p {color:var(--muted);font-size:11px;font-weight:400}
+.slider-steps > div {max-height:min(180px,25vh);overflow:auto;overscroll-behavior:contain}
+.slider-steps button {display:flex;align-items:center;gap:8px;width:100%;min-height:35px;padding:6px 10px;border-top:1px solid var(--line);text-align:left}
+.slider-steps button span:first-child {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slider-steps button span+span {color:var(--muted);font-variant-numeric:tabular-nums;font-size:11px}
+.slider-steps button svg {color:var(--accent-tint)}
+.slider-steps button:enabled:hover {background:var(--hover)}
+.slider-steps button:disabled svg {visibility:hidden}
