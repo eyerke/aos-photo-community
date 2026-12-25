@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from aos_photo.gallery import write_gallery
 from aos_engine.exporting import export_image, publish_unique
 from aos_engine.export_presets import composite_stamp
 from aos_engine.geometry import apply_geometry, is_identity, normalize_recipe
@@ -580,6 +581,29 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
     sharpen_override = body.get("sharpen")
     export_root = Path(engine.root) / "exports" / shoot_id
     export_root.mkdir(parents=True, exist_ok=True)
+    gallery = body.get("gallery") is True
+    if gallery:
+        if len(presets) != 1 or presets[0]["format"] != "jpeg" or presets[0].get("xmp"):
+            raise ValueError("Choose one JPEG preset without sidecars for a gallery.")
+        if not frames:
+            raise ValueError("Choose photos for the gallery.")
+        if previous:
+            folder = Path(previous["output_folder"])
+            if folder.parent != export_root or folder.is_symlink() or not folder.is_dir():
+                raise ValueError("The original gallery folder is unavailable.")
+        else:
+            # Reserve a fresh folder so unrelated earlier exports never travel with a gallery.
+            stem = safe_token(shoot.get("name") or "Shoot")[:80] + "-Proofs"
+            number = 1
+            while True:
+                folder = export_root / (stem if number == 1 else f"{stem}-{number}")
+                try:
+                    folder.mkdir()
+                    break
+                except FileExistsError:
+                    number += 1
+        export_root = folder
+        output_mode = "gallery"
     order = previous.get("order") or [frame["id"] for frame in frames]
     by_id = {frame["id"]: frame for frame in frames}
     pending = {(item[0], item[1]): item[2] for item in previous.get("remaining", [])}
@@ -635,7 +659,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
             key = (fid, preset["id"])
             if key not in pending:
                 continue
-            folder = export_root / safe_token(preset["id"]) if output_mode != "suffix" or len(presets) > 1 else export_root
+            folder = export_root / safe_token(preset["id"]) if output_mode not in {"suffix", "gallery"} or len(presets) > 1 else export_root
             filename = str(frame.get("filename") or frame["id"])
             if job_id and engine.is_cancelled(job_id):
                 cancelled = True
@@ -731,6 +755,13 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
         "completed": completed,
         "total": total,
     }
+    if gallery:
+        result["gallery_folder"] = export_root.name
+        if not pending and not cancelled:
+            try:
+                result["gallery"] = str(write_gallery(export_root, written, shoot.get("name") or "Photos"))
+            except (OSError, ValueError) as exc:
+                result["gallery_error"] = str(exc)
     if pending:
         result.update(plan=body, settings=presets, order=order,
                       remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()])

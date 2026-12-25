@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Button } from "../components/ui/button.tsx"
 import { Input } from "../components/ui/input.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
-import { CircleCheck, Copy, FolderOpen } from "lucide-react"
+import { CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd } from "lucide-react"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { api, previewUrl, type Frame } from "../lib/api.ts"
 
@@ -38,6 +38,8 @@ type DeliveryJob = {
     output_folder?: string
     file_count?: number
     count?: number
+    gallery?: string
+    gallery_error?: string
     files?: string[]
     sizes?: (number | null)[]
     skipped?: { filename?: string; frame_id: string; preset: string; error: string }[]
@@ -124,6 +126,11 @@ function DeliveryReceipt({ job, frames, shoot }: { job: DeliveryJob; frames: str
         </p>
       </div>
     </div>
+    {job.result?.gallery && <div data-testid="gallery-receipt" className="delivery-gallery">
+      <GalleryHorizontalEnd size={19} aria-hidden />
+      <div><strong>Gallery.html is ready</strong><p>Keep the JPEGs and gallery together. Open Gallery.html in a browser to review the photos offline.</p></div>
+    </div>}
+    {job.result?.gallery_error && <p role="alert" className="text-[var(--warn)]">JPEGs saved. Gallery unavailable. {job.result.gallery_error}</p>}
     <ul className="my-3 max-h-56 divide-y divide-[var(--line)] overflow-auto border-y border-[var(--line)] text-xs">
       {files.slice(0, expanded ? files.length : 50).map((file, i) =>
         <li className="flex items-center gap-3 py-2.5" key={file}>
@@ -158,6 +165,7 @@ export function ExportDialog({
   const [builtin, setBuiltin] = useState<ExportPreset[]>([])
   const [custom, setCustom] = useState<ExportPreset[]>([])
   const [selected, setSelected] = useState<string[]>(["print"])
+  const [gallery, setGallery] = useState(false)
   const [template, setTemplate] = useState("{original}")
   const [resizeMode, setResizeMode] = useState("none")
   const [resizeValue, setResizeValue] = useState("2048")
@@ -221,12 +229,14 @@ export function ExportDialog({
   }, [open, shootId, frameKey])
 
   const chosen = [...builtin, ...custom].filter((item) => selected.includes(item.id))
+  const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
+  const includeGallery = canGallery && gallery
   const preview = useMemo(() => {
     const preset = chosen[0]?.id || selected[0] || "print"
     const ext = chosen[0]?.format === "tiff" ? ".tif" : chosen[0]?.format === "xmp" ? ".xmp" : ".jpg"
-    const suffix = selected.length === 1 && !template.includes("{preset}") ? "_"+preset : ""
+    const suffix = !includeGallery && selected.length === 1 && !template.includes("{preset}") ? "_"+preset : ""
     return `${previewFilename(template, { ...sample, seq: 1, preset })}${suffix}${ext}`
-  }, [template, sample, chosen, selected])
+  }, [template, sample, chosen, selected, includeGallery])
 
   function togglePreset(id: string) {
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
@@ -310,6 +320,7 @@ export function ExportDialog({
         body: JSON.stringify(resume ? { resume_job: resume } : {
           frame_ids: frameIds,
           preset_ids: selected,
+          gallery: includeGallery,
           template,
           output_mode: selected.length > 1 ? "subfolder" : "suffix",
           resize,
@@ -359,12 +370,12 @@ export function ExportDialog({
     <Modal
       open={open}
       onOpenChange={value => { if (!busy) onOpenChange(value) }}
-      title={finished ? "Export complete" : "Export"}
+      title={finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
       xl={!finished}
       wide={finished}
       testId="export-dialog"
       footer={
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1" data-testid="export-progress">
             {finished && <Button variant="ghost" size="sm" onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
             {!finished && (busy || job) && (
@@ -383,7 +394,7 @@ export function ExportDialog({
               </div>
             )}
           </div>
-          <div className="flex shrink-0 justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             {busy ? (
               <Button data-testid="export-cancel-job" disabled={!jobId || stopping} onClick={() => void stopJob()}>
                 {stopping ? "Stopping…" : "Cancel"}
@@ -404,7 +415,7 @@ export function ExportDialog({
                 void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })
                   .catch(() => setLoadError("Finder couldn't open this folder. Check the folder location below."))
               }}><FolderOpen size={16} aria-hidden />Open in Finder</Button>}
-            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || !selected.length || invalidSize} onClick={() => void confirm()}>
+            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
               {busy ? "Exporting…" : `Export ${frameIds.length}`}
             </Button>}
           </div>
@@ -425,7 +436,15 @@ export function ExportDialog({
         <p>Continue with the same settings and numbering. Completed files stay in place.</p>
         <p className="mt-2 select-all break-all text-xs">{job.output_folder}</p>
         <Button className="mt-4" size="sm" onClick={() => { setJob(null); setLoadError(null) }}>Start a new export</Button>
-      </div> : finished ? <DeliveryReceipt job={job} frames={frameIds} shoot={sample.shoot} /> : <fieldset disabled={busy}>
+      </div> : finished ? <DeliveryReceipt job={job} frames={frameIds} shoot={sample.shoot} /> : busy ? (
+        <div className="delivery-running" role="status">
+          <div className="delivery-strip">{frameIds.slice(0, 5).map(id =>
+            <PhotoThumb key={id} src={previewUrl(id)} className="h-full min-w-0 flex-1" />
+          )}</div>
+          <h3>{sample.shoot}</h3>
+          <p>{stopping ? "Finishing the current file…" : "Keep this window open. Completed files stay in place if you cancel."}</p>
+        </div>
+      ) : <fieldset>
       <p className="text-[12px] text-[var(--muted)]">{frameIds.length} {frameIds.length === 1 ? "photo" : "photos"} · {selected.length} {selected.length === 1 ? "preset" : "presets"}</p>
       <div className="mt-4 grid gap-6 md:grid-cols-2">
         <section>
@@ -475,13 +494,20 @@ export function ExportDialog({
           </div>
           </details>
         </section>
-        <section className="grid gap-2">
+        <section className="grid min-w-0 content-start gap-3">
+          <label className="delivery-gallery">
+            <input data-testid="export-gallery" type="checkbox" disabled={!canGallery} checked={includeGallery}
+              onChange={e => setGallery(e.target.checked)} />
+            <span><strong>Offline gallery</strong>
+              <span>{canGallery ? "Save Gallery.html and the JPEGs together in a new folder. No upload." : "Choose one JPEG preset without sidecars to include a gallery."}</span>
+            </span>
+          </label>
           <label className="block text-[12px] text-[var(--faint)]">
             File name
             <Input data-testid="export-template" className="mt-1 h-8" value={template} onChange={(event) => setTemplate(event.target.value)} />
           </label>
           <p className="truncate text-[12px] text-[var(--accent-tint)]" data-testid="export-filename-preview">
-            {preview}
+            {selected.length ? preview : "Choose a preset"}
           </p>
           <details className="studio-disclosure"><summary>Size & sharpening{resizeMode !== "none" || sharpen !== "Preset" ? " · Custom" : ""}</summary>
           <div className="grid grid-cols-2 gap-2">

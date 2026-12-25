@@ -61,8 +61,11 @@ test("import, cull, develop, grade and deliver a selection", async ({ page }) =>
   await expect(t("export-confirm")).toHaveText("Export 2")
   await t("export-preset-print").click()
   await t("export-preset-web").click()
+  await t("export-gallery").check()
+  await expect(t("export-filename-preview")).not.toContainText("_web.jpg")
   await t("export-confirm").click()
   await expect(t("export-summary")).toContainText("2 files", { timeout: 180000 })
+  await expect(t("gallery-receipt")).toContainText("Gallery.html is ready")
   expect(errors).toEqual([])
 })
 

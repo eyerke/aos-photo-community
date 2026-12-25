@@ -630,8 +630,10 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
 
 export function SettingsPage() {
   const [tab, setTab] = useState<"General" | "Storage" | "Privacy" | "Providers" | "About">("General")
-  const [info, setInfo] = useState<{ data_location: string; preview_cache_bytes: number; app: string; engine: string; models: { id: string; version: string }[]; pairing_target: number; blinkfix_enabled?: boolean } | null>(null)
-  const [confirm, setConfirm] = useState(false)
+  const [info, setInfo] = useState<{ data_location: string; preview_cache_bytes: number; free_bytes?: number; linear_cache_bytes?: number; app: string; engine: string; models: { id: string; version: string }[]; pairing_target: number; blinkfix_enabled?: boolean } | null>(null)
+  const [confirm, setConfirm] = useState<"linear" | "all" | null>(null)
+  const [clearing, setClearing] = useState(false)
+  const [storageError, setStorageError] = useState("")
   const [cleared, setCleared] = useState<string | null>(null)
 
   useEffect(() => {
@@ -672,33 +674,49 @@ export function SettingsPage() {
       )}
       {tab === "Storage" && info && (
         <div className="mt-4 space-y-3 text-[13px]">
-          <p>Data location</p>
-          <p className="num break-all text-[var(--muted)]">{info.data_location}</p>
-          <p>
-            Preview cache <span className="num">{formatBytes(info.preview_cache_bytes)}</span>
-          </p>
+          <div className="rounded-xl border border-[var(--line)] p-5">
+            <h2 className="text-sm font-medium">Local storage</h2>
+            <p className="num mt-2 text-2xl">{info.free_bytes == null ? "—" : formatBytes(info.free_bytes)} available</p>
+            <p className="mt-1 break-all text-xs text-[var(--muted)]">{info.data_location}</p>
+            <div className="my-5 flex h-1.5 overflow-hidden rounded-full bg-[var(--line)]" aria-hidden>
+              <div className="bg-[var(--accent-tint)]" style={{width: (info.linear_cache_bytes ?? 0) * 100 / Math.max(1, info.preview_cache_bytes) + "%"}} />
+            </div>
+            <div className="flex justify-between gap-2"><span>RAW working files</span><span className="num">{formatBytes(info.linear_cache_bytes ?? 0)}</span></div>
+            <div className="mt-2 flex justify-between gap-2"><span>Thumbnails and edit previews</span><span className="num">{formatBytes(Math.max(0, info.preview_cache_bytes - (info.linear_cache_bytes ?? 0)))}</span></div>
+          </div>
+          <p className="text-[var(--muted)]">Free up space without removing previews. AOS rebuilds working files when the originals are connected.</p>
           {!confirm ? (
-            <Button onClick={() => setConfirm(true)}>Clear preview cache</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" disabled={!info.linear_cache_bytes} onClick={() => setConfirm("linear")}>Clear working files</Button>
+              <Button variant="ghost" onClick={() => setConfirm("all")}>Clear preview cache</Button>
+            </div>
           ) : (
             <div className="rounded border border-[var(--line)] p-3">
-              <p>Clear {formatBytes(info.preview_cache_bytes)} of previews? They'll be rebuilt when needed.</p>
+              <p>{confirm === "linear"
+                ? "Clear RAW working files? Your previews, edits, originals and exports stay in place."
+                : "Clear all working files and previews? You may need to reconnect the originals to see photos again."}</p>
               <div className="mt-2 flex gap-2">
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    void api<{ removed: number }>("/cache/clear", { method: "POST" }).then((result) => {
-                      setCleared(`Cleared ${result.removed} files.`)
-                      setConfirm(false)
-                    })
-                  }}
-                >
-                  Clear
-                </Button>
-                <Button onClick={() => setConfirm(false)}>Cancel</Button>
+                <Button disabled={clearing} variant="danger" onClick={async () => {
+                  setClearing(true)
+                  setCleared(null)
+                  setStorageError("")
+                  try {
+                    const result = await api<{ removed: number; freed_bytes: number }>(confirm === "linear" ? "/cache/clear?linear_only=true" : "/cache/clear", { method: "POST" })
+                    setCleared(`Cleared ${formatBytes(result.freed_bytes)} from ${result.removed} files.`)
+                    setConfirm(null)
+                    setInfo(await api<typeof info>("/settings"))
+                  } catch (err) {
+                    setStorageError(err instanceof Error ? err.message : "Could not update storage.")
+                  } finally {
+                    setClearing(false)
+                  }
+                }}>{clearing ? "Clearing…" : "Clear"}</Button>
+                <Button disabled={clearing} onClick={() => setConfirm(null)}>Cancel</Button>
               </div>
             </div>
           )}
-          {cleared && <p className="text-[var(--good)]">{cleared}</p>}
+          {storageError && <p role="alert" className="text-[var(--bad)]">{storageError}</p>}
+          {cleared && <p role="status" className="text-[var(--good)]">{cleared}</p>}
         </div>
       )}
       {tab === "Privacy" && (

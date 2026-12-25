@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -1478,22 +1479,35 @@ class Engine:
         # sat15360-orient-rgbcam: white point, flip read before postprocess, and
         # the explicit camera 3x3. Older sat15360-orient files predate that matrix.
         cache = self.root / "linear" / f"{frame['id']}-sat15360-orient-rgbcam-f32.npy"
-        if cache.exists():
-            return np.load(cache)
-        if frame.get("preview_only"):
-            return None
         with self._preview_lock:
-            if cache.exists():
-                return np.load(cache)
+            if cache.is_file():
+                try:
+                    image = np.load(cache, allow_pickle=False)
+                    if image.ndim == 3 and image.shape[2] == 3 and image.dtype == np.float32:
+                        return image
+                except (ValueError, EOFError, OSError):
+                    pass  # Regenerate an interrupted cache write from the original.
+            if frame.get("preview_only"):
+                return None
             try:
                 linear = render_linear(frame["path"], long_side=1400)
             except Exception as exc:
                 self.log(f"render failed {frame['filename']}: {exc}")
                 return None
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache.with_name(f".{cache.name}.partial.npy")
-            np.save(tmp, linear.astype(np.float32))
-            tmp.replace(cache)
+            # Optional intermediates must leave room for the catalog and deliverables.
+            tmp = cache.with_name(f".{cache.name}.{uuid.uuid4().hex}.partial.npy")
+            try:
+                if shutil.disk_usage(self.root).free < 8 * 1024**3 + linear.size * 4:
+                    return linear
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                np.save(tmp, linear.astype(np.float32, copy=False))
+                tmp.replace(cache)
+            except OSError:
+                # A full or read-only cache must not fail an otherwise usable decode.
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
             return linear
 
     def _locks(self, shoot_id: str) -> dict:
@@ -2800,22 +2814,39 @@ class Engine:
             touched += 1
         return {"applied_to": touched, "shrink": shrink, "mean_residual": mean}
 
-    def clear_preview_cache(self) -> dict:
-        removed = 0
-        for folder in ("previews", "renders", "linear"):
-            root = self.root / folder
-            for path in root.rglob("*"):
-                if path.is_file():
-                    path.unlink()
-                    removed += 1
-        return {"removed": removed}
+    def _cache_files(self, folder: str):
+        root = self.root / folder
+        if root.is_symlink():
+            return
+        for path in root.rglob("*"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            if folder == "linear" and not path.name.endswith("-sat15360-orient-rgbcam-f32.npy"):
+                continue
+            yield path
 
-    def cache_bytes(self) -> int:
+    def clear_preview_cache(self, *, linear_only: bool = False) -> dict:
+        removed = freed = 0
+        with self._preview_lock:
+            for folder in (("linear",) if linear_only else ("previews", "renders", "linear")):
+                for path in self._cache_files(folder):
+                    try:
+                        size = path.stat().st_size
+                        path.unlink()
+                    except FileNotFoundError:
+                        continue
+                    removed += 1
+                    freed += size
+        return {"removed": removed, "freed_bytes": freed}
+
+    def cache_bytes(self, folders=("previews", "renders", "linear")) -> int:
         total = 0
-        for folder in ("previews", "renders", "linear"):
-            root = self.root / folder
-            if root.exists():
-                total += sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
+        for folder in folders:
+            for path in self._cache_files(folder):
+                try:
+                    total += path.stat().st_size
+                except FileNotFoundError:
+                    continue
         return total
 
     def tail_logs(self, limit: int = 200) -> str:

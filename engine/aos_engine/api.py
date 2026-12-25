@@ -9,6 +9,7 @@ See docs/API.md.
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -319,9 +320,12 @@ def create_app(root: Path | None = None) -> FastAPI:
     @app.get("/settings")
     def get_settings(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
+        linear = engine.cache_bytes(("linear",))
         return {
             "data_location": str(engine.root),
-            "preview_cache_bytes": engine.cache_bytes(),
+            "free_bytes": shutil.disk_usage(engine.root).free,
+            "linear_cache_bytes": linear,
+            "preview_cache_bytes": linear + engine.cache_bytes(("renders", "previews")),
             "pairing_target": pairing_target(),
             "app": APP_VERSION,
             "engine": ENGINE_VERSION,
@@ -348,12 +352,12 @@ def create_app(root: Path | None = None) -> FastAPI:
         }
 
     @app.post("/cache/clear")
-    def clear_cache(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+    def clear_cache(linear_only: bool = Query(default=False), authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         running = engine.db.query("SELECT id FROM jobs WHERE status='running' LIMIT 1")
         if running:
             raise HTTPException(409, detail={"code": "E-JOB", "message": "Clear preview cache is disabled while a job is running."})
-        return engine.clear_preview_cache()
+        return engine.clear_preview_cache(linear_only=linear_only)
 
     @app.get("/logs")
     def logs(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

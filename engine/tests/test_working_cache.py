@@ -1,0 +1,46 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from aos_engine import service
+
+AUTH = {"Authorization": "Bearer test-token"}
+
+
+def test_selective_cleanup(client, data_root):
+    files = ["linear/frm_a-sat15360-orient-rgbcam-f32.npy", "renders/edit.jpg",
+             "previews/thumb.jpg", "exports/photo.jpg", "linear/other.npy"]
+    for name in files:
+        (data_root / name).write_bytes(b"sample")
+    usage = client.get("/settings", headers=AUTH).json()
+    assert usage["linear_cache_bytes"] == 6
+    assert usage["preview_cache_bytes"] == 18
+    endpoint = "/cache/clear?linear_only=true"
+    assert client.post(endpoint).status_code == 401
+    response = client.post(endpoint, headers=AUTH)
+    assert response.json() == {"removed": 1, "freed_bytes": 6}
+    assert not (data_root / files[0]).exists()
+    assert all((data_root / name).read_bytes() == b"sample" for name in files[1:])
+    assert client.get("/settings", headers=AUTH).json()["linear_cache_bytes"] == 0
+
+
+@pytest.mark.parametrize("state", ["low", "failed", "corrupt"])
+def test_optional_cache_never_blocks_development(data_root, monkeypatch, state):
+    engine = service.Engine(data_root)
+    image = np.ones((12, 14, 3), dtype=np.float32)
+    monkeypatch.setattr(service, "render_linear", lambda *args, **kwargs: image)
+    monkeypatch.setattr(service.shutil, "disk_usage", lambda *args: SimpleNamespace(free=1024 if state == "low" else 2**38))
+    cache = data_root / "linear/frm_a-sat15360-orient-rgbcam-f32.npy"
+    if state == "corrupt":
+        cache.write_bytes(b"bad")
+    if state == "failed":
+        def fail(path, _image):
+            path.write_bytes(b"partial")
+            raise OSError("No space left")
+        monkeypatch.setattr(service.np, "save", fail)
+    assert np.array_equal(engine._linear({"id": "frm_a", "path": "test.ARW"}), image)
+    if state == "corrupt":
+        assert np.array_equal(np.load(cache), image)
+    else:
+        assert not list(cache.parent.iterdir())

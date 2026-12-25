@@ -64,6 +64,14 @@ cd aos-photo-community
 4. **Portrait Touch-Up.** On Edit, open **Touch Up**. The five controls are Acne Removal, Smooth Skin, Whiten Teeth, Eye Pop, and Hair Flyaways. Hold `\` or Space to compare. **Save Retouched Copy** writes a new file next to the original. The original is not overwritten. With no API key the touch-up runs locally.
 5. **Export finals.** On Edit, write XMP sidecars for Lightroom, or export JPEG or TIFF.
 
+## Review and deliver from the current source
+
+Open **Edit → Proof sheet** to check the selection. Use **Check eyes** to see only selected photos with an eye warning. **Review large** supports left and right arrows. Inclusion changes affect the export selection and leave your cull decisions intact.
+
+For a portable contact sheet choose one JPEG preset without sidecars, enable **Offline gallery**, and export. Each run creates a separate folder. Open `Gallery.html` in a browser to search filenames and browse the JPEGs offline. Keep the folder together. Before sharing, check the shoot title, filenames and embedded photo metadata. The HTML includes the shoot name and links to exported JPEGs. It does not contain your ratings, notes or catalog paths.
+
+In **Settings → Storage**, use **Clear working files** to recover space while keeping thumbnails and edited previews. The engine skips optional RAW cache writes when less than 8 GiB would remain. Exports and the catalog still need disk space.
+
 ## Train Your Own AI Editing Style
 
 The app can fit slider models from **your** Lightroom edits. Nothing is uploaded.

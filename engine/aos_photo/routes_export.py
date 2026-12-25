@@ -231,8 +231,14 @@ def reveal_delivery(
     root = (Path(engine.root) / "exports").resolve()
     folder = (root / job["shoot_id"]).resolve()
     saved = result.get("output_folder")
-    if (not saved or folder.parent != root or folder.name != job["shoot_id"]
-            or not folder.is_dir() or Path(saved).resolve() != folder):
+    if folder.parent != root or folder.name != job["shoot_id"]:
+        raise HTTPException(404, "Export folder unavailable.")
+    if result.get("gallery_folder"):
+        child = folder / result["gallery_folder"]
+        if child.parent != folder or child.is_symlink() or child.resolve().parent != folder:
+            raise HTTPException(404, "Export folder unavailable.")
+        folder = child
+    if not saved or not folder.is_dir() or Path(saved).resolve() != folder:
         raise HTTPException(404, "Export folder unavailable.")
     if sys.platform != "darwin":
         raise HTTPException(400, "Finder requires macOS.")

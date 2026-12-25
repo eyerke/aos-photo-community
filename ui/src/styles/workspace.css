@@ -197,3 +197,17 @@
 @media(hover:hover) {
   .proof-photos article:not(:hover):not(:focus-within) .proof-expand {opacity:0}
 }
+
+[data-testid="export-dialog"] {max-height:94vh}
+[data-testid="export-dialog"] input[type="checkbox"] {accent-color:var(--accent-tint);width:15px;height:15px;flex-shrink:0}
+.delivery-gallery {display:flex;align-items:flex-start;gap:12px;border:1px solid var(--line-strong);border-radius:9px;padding:13px;font-size:12px;line-height:1.5}
+.delivery-gallery:has(:checked),[data-testid="gallery-receipt"] {background:color-mix(in srgb,var(--accent-tint) 7%,transparent);border-color:var(--accent-tint)}
+.delivery-gallery:has(input:enabled) {cursor:pointer}
+.delivery-gallery input {margin-top:2px}
+.delivery-gallery svg {color:var(--accent-tint);flex-shrink:0}
+.delivery-gallery strong {display:block;font-weight:600;color:var(--ink);margin-bottom:3px}
+.delivery-running {text-align:center;padding:4vh 0}
+.delivery-running h3 {font-size:18px;color:var(--ink);margin:18px 0 6px}
+.delivery-strip {display:flex;justify-content:center;gap:6px;height:min(23vh,220px)}
+.delivery-strip > * {max-width:22%;border-radius:5px;background:var(--base)}
+[data-testid="export-dialog"]:has(.delivery-running) {width:min(740px,94vw)}

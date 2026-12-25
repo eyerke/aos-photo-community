@@ -253,7 +253,8 @@ def test_delivery_presets_write_icc_exif_and_leave_raw_untouched(data_root, tmp_
     assert any(name.endswith("-2.jpg") or name != "a7iii-dsc0009.jpg" for name in names) or len(again["files"]) == 1
 
 
-def test_cancel_stops_mid_batch(data_root, tmp_path: Path):
+@pytest.mark.parametrize("gallery", [False, True])
+def test_cancel_stops_mid_batch(data_root, tmp_path: Path, gallery):
     engine, shoot_id, frames = _ready_shoot(
         data_root,
         tmp_path,
@@ -273,14 +274,18 @@ def test_cancel_stops_mid_batch(data_root, tmp_path: Path):
     result = run_delivery(
         engine,
         shoot_id,
-        {"frame_ids": [frame["id"] for frame in frames], "preset_ids": ["web"], "template": "{original}"},
+        {"frame_ids": [frame["id"] for frame in frames], "preset_ids": ["web"], "template": "{original}", "gallery": gallery},
         job_id=job["id"],
     )
     assert result["cancelled"] is True
     assert result["file_count"] >= 1
     assert result["file_count"] < len(frames)
     assert Path(result["output_folder"]).is_dir()
+    assert "gallery" not in result
     resumed = run_delivery(engine, shoot_id, {"resume_job": job["id"]})
+    if gallery:
+        assert resumed["output_folder"] == result["output_folder"]
+        assert Path(resumed["gallery"]).read_text().count("<img loading=") == len(frames)
     assert resumed["file_count"] == len(frames)
     assert resumed["files"][0] == result["files"][0]
     assert not resumed.get("remaining")
@@ -466,3 +471,25 @@ def test_retry_only_failed_variant(data_root, tmp_path, monkeypatch):
     assert len(list(Path(first["output_folder"]).rglob("*.jpg"))) == 1
     with pytest.raises(ValueError):
         run_delivery(engine, "unrelated", {"resume_job": job["id"]})
+
+
+def test_portable_gallery_isolated_and_escaped(data_root, tmp_path):
+    engine, sid, frames = _ready_shoot(data_root, tmp_path)
+    engine.db.execute("UPDATE shoots SET name=? WHERE id=?", ("A & B </title><script>alert(1)</script>", sid))
+    plan = {"gallery": True, "preset_ids": ["web"], "frame_ids": [frames[0]["id"]]}
+    for presets in [["archive"], ["xmp"], ["web", "print"]]:
+        with pytest.raises(ValueError, match="one JPEG"):
+            run_delivery(engine, sid, {**plan, "preset_ids": presets})
+    first = run_delivery(engine, sid, plan)
+    second = run_delivery(engine, sid, plan)
+    assert first["output_folder"] != second["output_folder"]
+    for result in [first, second]:
+        folder = Path(result["output_folder"])
+        gallery = Path(result["gallery"])
+        assert gallery.parent == folder
+        assert folder.parent == engine.root / "exports" / sid
+        assert set(folder.iterdir()) == {gallery, Path(result["files"][0])}
+        page = gallery.read_text()
+        assert "&lt;script&gt;" in page and "<script>alert" not in page
+        assert str(engine.root) not in page and frames[0]["path"] not in page
+        assert 'src="a7iii-dsc0009.jpg"' in page
