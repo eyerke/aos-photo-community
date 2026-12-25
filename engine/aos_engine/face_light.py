@@ -1,6 +1,7 @@
 """Texture-preserving, per-face fill in developed RGB before crop and grading."""
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 
@@ -10,6 +11,7 @@ def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.nda
         return image
     height, width = image.shape[:2]
     output = weight_map = None
+    group = len({tuple(f.get("bbox") or []) for f in faces if f.get("main")}) > 1
     for face in faces:
         box = face.get("bbox")
         if not face.get("main") or not box or len(box) != 4:
@@ -36,10 +38,22 @@ def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.nda
         light = pixels @ np.array([.2126, .7152, .0722], dtype=np.float32)
         diffuse = float(np.percentile(light, 80))
         # Avoid boosting silhouettes, specular faces and heavily clipped light.
-        gain = min(1., max(0., (diffuse-.06)/.16), max(0., (.87-diffuse)/.35))
+        gain = min(1., max(0., (diffuse-.06)/.16), max(0., (.98-diffuse)/.1))
         gain *= min(float(amount), 1.)
         if gain <= 0:
             continue
+        # Estimate a cast only from colored midtones within the face. Use
+        # relative channel separation so a white shirt cannot drive the meter.
+        red, green, blue = pixels.T
+        valid = (red > green+.025) & (red > blue+.05) & (light > .16)
+        yellow = rose = 0.
+        if np.std(light) > .012 and valid.sum() >= max(20, len(light)//5):
+            rg, gb = np.median([red[valid]-green[valid], green[valid]-blue[valid]], axis=1)
+            yellow = float(np.clip((gb-.5*rg-.013)/.045, 0, 1))
+            rose = float(np.clip((.32*rg-gb-.018)/.07, 0, 1))
+        # Keep detail enhancement off tiny faces, where it would magnify
+        # JPEG blocks. The padded strips avoid seams in large portraits.
+        detail = np.clip((min(rx, ry)-70)/140, 0, 1) * np.clip((np.std(light)-.025)*16, 0, 1)
         if output is None:
             output = image.copy()
             weight_map = np.zeros((height, width), dtype=np.float32)
@@ -68,14 +82,57 @@ def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.nda
             shoulder = np.clip((.96-peak)*5, 0, 1)
             shade = np.clip((.74-diffuse)*3.2, 0, 1)
             delta = mask * (.4+.6*skin) * .46 * luma * (1-peak) * shade * shoulder
+            # Roll back excessive midtone lift on bright faces without
+            # remapping catchlights, white clothing or fully clipped pixels.
+            bright = np.clip((luma-.68)*7, 0, 1)
+            recovery = bright * np.clip((.96-luma)*7, 0, 1)
+            support = np.clip((r-g-.05)*10, 0, 1)
+            skin *= np.clip((chroma-.045)*16, 0, 1) * np.clip((.98-peak)*25 + (chroma-.12)*14, 0, 1)
+            delta -= mask * skin * recovery * (.02+.065*support)
+            if detail > 0:
+                top = max(y0, start-9)
+                area = image[top:min(stop+9, y1), x0:x1]
+                gray = cv2.cvtColor(area, cv2.COLOR_RGB2GRAY)
+                low = cv2.GaussianBlur(gray, (19, 19), 3)
+                band = (gray-low)[start-top:stop-top]
+                # A soft limit suppresses halos around glasses and hairlines.
+                texture = .033 * np.tanh(band * 13)
+                delta += mask * detail * texture * np.clip((.98-peak)*10, 0, 1)
+                delta = np.maximum(delta, -(peak-chroma))
             # Preserve the hue of the underlying complexion. Avoid increasing
             # chroma on strongly saturated stage light and red makeup.
-            saturation = mask * skin * .21 * shoulder * np.clip((.53-chroma)*5, 0, 1)
+            saturation = mask * skin * .28 * np.maximum(shoulder, bright) * np.clip((.49-chroma)*6, 0, 1)
+            saturation *= (1-yellow*.7) * (1-rose) * support
+            saturation *= 1 - np.clip((g-b-.07)*14, 0, 1)*.7
+            # Avoid yellow oversaturation as highlights are brought down.
+            saturation *= 1 - bright * np.clip((g-b-.05)*15, 0, 1)
+            if not group:
+                rich = np.clip((chroma-.34)*12, 0, 1)
+                saturation += rich * (mask * skin * .21 * shoulder *
+                                      np.clip((.53-chroma)*5, 0, 1) - saturation)
+            if group:
+                saturation *= np.clip((.36-(r-g))*14, 0, 1)
             # Limit chroma in both directions so no channel clips.
             saturation = np.minimum(saturation, (1-peak-delta) / np.maximum(peak-luma, .001))
             saturation = np.minimum(saturation, (peak-chroma+delta) /
                                     np.maximum(luma-peak+chroma, .001))
             corrected = rgb + delta[..., None] + (rgb-luma[..., None])*saturation[..., None]
+            # A small blue-axis adjustment offsets amber or magenta lighting.
+            # Only shift pixels that agree with the local cast.
+            cast = (yellow*np.clip((g-b)*9, 0, 1) - rose*np.clip((r-g)*7, 0, 1))
+            cast = np.minimum(cast, .25) * support + bright * np.clip((g-b-.06)*10, 0, 1)*.37
+            amber = np.clip((g-b-.10)*14, 0, 1) * np.clip((r-g-.245)*16, 0, 1)
+            if group:
+                cast = np.maximum(cast, amber)
+            else:
+                # Suppress overcorrection on rich golden complexions.
+                cast = np.minimum(cast, np.clip((.32-chroma)*8, 0, 1))
+            corrected[..., 2] += mask * skin * cast * .05
+            # Extreme tungsten light can put both warm channels well above
+            # blue. Ease the excess without desaturating lips or dark hair.
+            tungsten = np.clip((g-b-.16)*9, 0, 1) * np.clip((r-b-.45)*8, 0, 1)
+            corrected[..., 2] += .10 * mask * tungsten
+            corrected[..., 0] -= .034 * mask * tungsten
             output[start:stop, x0:x1][take] = np.clip(corrected[take], 0, 1)
             previous[take] = mask[take]
     return image if output is None else output

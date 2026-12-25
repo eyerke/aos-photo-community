@@ -85,3 +85,24 @@ def test_face_light_survives_render_and_resets(client, tmp_path, monkeypatch):
     engine.set_local_adjust(sid, fid, manual)
     engine.edit(sid, "ey", None, job["id"])
     assert engine.prediction(fid)["local"]["face_light"] == .26
+
+
+def test_bright_face_recovers_without_dimming_white_background():
+    image = np.ones((300, 600, 3), dtype=np.float32)
+    image[70:230, 70:230] = [.95, .79, .68]
+    result = balance_faces(image, [LEFT], .78)
+    assert .70 < result[150, 150, 1] < .79
+    np.testing.assert_array_equal(result[image[..., 0] == 1], 1.)
+
+
+def test_group_cast_detail_is_bounded_and_order_independent():
+    image = np.zeros((480, 960, 3), dtype=np.float32)
+    image[:, :480] = [.82, .49, .26]
+    image[:, 480:] = [.77, .52, .52]
+    image[::4] *= .83
+    result = balance_faces(image, [LEFT, RIGHT], .78)
+    np.testing.assert_allclose(result, balance_faces(image, [RIGHT, LEFT], .78))
+    assert result[241, 240, 2] > image[241, 240, 2]
+    assert np.all(np.isfinite(result)) and 0 <= result.min() <= result.max() <= 1
+    for row in (128, 256, 384):
+        np.testing.assert_allclose(result[row, 240], result[row+4, 240], atol=.004)

@@ -1,3 +1,4 @@
+import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
 import { PhotoCritique } from "../components/PhotoCritique.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
@@ -139,10 +140,15 @@ function EditWorkspace() {
   const [healSize, setHealSize] = useState(0.04)
   const [healFeather, setHealFeather] = useState(0.45)
   const [straightenDrag, setStraightenDrag] = useState(false)
-  const [savingGrade, setSavingGrade] = useState(false)
+  const [savingColor, setSavingGrade] = useState(false)
+  const [savingLocal, setSavingLocal] = useState(false)
+  const savingGrade = savingColor || savingLocal
+  const [localRevisions, setLocalRevisions] = useState<Record<string, number>>({})
   const [looksOpen, setLooksOpen] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
+  const [faceBoxes, setFaceBoxes] = useState<FaceBox[]>([])
+  const [compareFaces, setCompareFaces] = useState(false)
   const [reviewFrame, setReviewFrame] = useState("")
   const [proofOpen, setProofOpen] = useState(() => searchParams.get("review") === "1")
   const [delivery, setDelivery] = useState<string[]>([])
@@ -175,9 +181,14 @@ function EditWorkspace() {
   const activeId = frameId || frames?.[0]?.id
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
   const primaryId = activeId && selected.includes(activeId) ? activeId : selected[0]
+  const faceReady = !!(prediction && faceBoxes.length && tool === "adjust" &&
+    !recipe.crop && !recipe.angle && !recipe.rotation && !recipe.flip_h && !recipe.flip_v)
+  const inspecting = compareFaces && faceReady
   const showAfter = view === "after" || view === "split" || view === "side"
   const stageTool: "adjust" | "crop" | "heal" = tool === "crop" || tool === "heal" ? tool : "adjust"
-  const afterSrc = tool === "color" && colorSrc ? colorSrc : activeId ? renderUrl(activeId, "after", rev, tool !== "crop") : ""
+  // Only invalidate the edited photo when a local adjustment is committed.
+  const renderRevision = (id: string) => rev + (localRevisions[id] ?? 0)
+  const afterSrc = tool === "color" && colorSrc ? colorSrc : activeId ? renderUrl(activeId, "after", renderRevision(activeId), tool !== "crop") : ""
 
   async function loadFrames() {
     const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`)
@@ -190,8 +201,11 @@ function EditWorkspace() {
 
   async function loadPrediction(id: string) {
     const gen = ++predGen.current
-    const detail = await api<Frame & { prediction: Prediction | null }>(`/frames/${id}`)
+    const detail = await api<Frame & { faces?: { main: boolean; bbox: FaceBox }[]; prediction: Prediction | null }>(`/frames/${id}`)
     if (gen !== predGen.current) return
+    setFaceBoxes((detail.faces ?? []).filter(f => f.main && f.bbox?.length === 4 &&
+      f.bbox.every(Number.isFinite) && f.bbox[2] > 0 && f.bbox[3] > 0)
+      .map(f => f.bbox).sort((a,b) => a[0] - b[0]))
     setPrediction(detail.prediction)
     setStyleIntensity(Math.round((detail.prediction?.intensity ?? 1) * 100))
     const local = detail.prediction?.local
@@ -240,6 +254,8 @@ function EditWorkspace() {
   const [shownFrame, setShownFrame] = useState(frameId)
   if (shownFrame !== frameId) {
     setShownFrame(frameId)
+    setCompareFaces(false)
+    setFaceBoxes([])
     setSplitPlace(null)
     setPendingLook(undefined)
     setPrediction(null)
@@ -847,6 +863,10 @@ function EditWorkspace() {
     }
   }
 
+  const localQueue = useRef(Promise.resolve())
+  const localVersion = useRef(0)
+  const liveId = useRef(activeId)
+  useEffect(() => { liveId.current = activeId }, [activeId])
   async function applyLocalAdjust(next: LocalAdjust) {
     const id = frameId || activeId
     if (!id || !prediction) {
@@ -854,8 +874,9 @@ function EditWorkspace() {
       return
     }
     setLocalAdjust(next)
-    try {
-      const remote = await api<LocalAdjustResult>(`/shoots/${shootId}/frames/${id}/local-adjust`, {
+    setSavingLocal(true)
+    const version = ++localVersion.current
+    const save = localQueue.current.then(() => api<LocalAdjustResult>(`/shoots/${shootId}/frames/${id}/local-adjust`, {
         method: "POST",
         body: JSON.stringify({
           face_light: next.face_light,
@@ -864,7 +885,12 @@ function EditWorkspace() {
           skin: next.skin,
           enabled: next.enabled !== false,
         }),
-      })
+      }))
+    localQueue.current = save.then(() => {}, () => {})
+    try {
+      const remote = await save
+      setLocalRevisions(prev => ({...prev, [id]:(prev[id] ?? 0)+1}))
+      if (version !== localVersion.current || id !== liveId.current) return
       setLocalAdjust({
         face_light: Number(remote.local.face_light) || 0,
         subject: Number(remote.local.subject) || 0,
@@ -872,10 +898,13 @@ function EditWorkspace() {
         skin: Number(remote.local.skin) || 0,
         enabled: remote.local.enabled !== false,
       })
-      await loadPrediction(id)
-      setRev((value) => value + 1)
+      setPrediction(current => current && ({...current, local:remote.local}))
     } catch (err) {
+      if (version !== localVersion.current || id !== liveId.current) return
       setError(err instanceof Error ? err.message : copy["E-EDT-01"])
+      void loadPrediction(id).catch(() => {})
+    } finally {
+      if (version === localVersion.current) setSavingLocal(false)
     }
   }
 
@@ -1044,8 +1073,13 @@ function EditWorkspace() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (document.querySelector('[role="dialog"]') || typingTarget(event.target)) return
+      if (document.querySelector('[role="dialog"]')) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === "Escape" && inspecting) {
+        setCompareFaces(false)
+        return
+      }
+      if (typingTarget(event.target)) return
       const list = frames ?? []
       const index = Math.max(0, list.findIndex((frame) => frame.id === activeId))
       if (event.key === "ArrowRight") {
@@ -1074,11 +1108,11 @@ function EditWorkspace() {
       <div className="develop-layout flex min-h-0 flex-1 flex-col lg:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-black">
         <div className="studio-editbar cinema-hide">
-          <div className="studio-views">
-            <button aria-pressed={view === "after"} data-testid="view-after" onClick={()=>setView("after")}>After</button>
-            <button aria-pressed={view === "before"} data-testid="view-before" onClick={()=>setView("before")}>Before</button>
-            <button aria-label="Split" title="Split" aria-pressed={view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
-            <button aria-label="Side by side" title="Side by side" aria-pressed={view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
+          <div className="studio-views" onClick={() => setCompareFaces(false)}>
+            <button aria-pressed={!inspecting && view === "after"} data-testid="view-after" onClick={()=>setView("after")}>After</button>
+            <button aria-pressed={!inspecting && view === "before"} data-testid="view-before" onClick={()=>setView("before")}>Before</button>
+            <button aria-label="Split" title="Split" aria-pressed={!inspecting && view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
+            <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
           </div>
           <span className="min-w-0 flex-1 truncate text-center text-xs text-[var(--muted)]" data-testid="selection-count">
             {selected.length > 1 ? selected.length+" selected" : frames?.find(f=>f.id===activeId)?.filename}
@@ -1182,8 +1216,9 @@ function EditWorkspace() {
             dragPan.current = null
           }}
         >
+        {inspecting && activeId && <FaceCompare key={activeId} id={activeId} rev={renderRevision(activeId)} boxes={faceBoxes} close={()=>setCompareFaces(false)} />}
         {tool === "touchup" && activeId && <TouchUpStage photoId={activeId} state={touch} />}
-        {prediction && activeId && tool !== "touchup" && (
+        {prediction && activeId && !inspecting && tool !== "touchup" && (
           <div
             data-testid="view-mode"
             data-view={view}
@@ -1299,7 +1334,7 @@ function EditWorkspace() {
             ["touchup","Portrait",ScanFace],["curves","Curves",ChartSpline],["color","Color",Palette],
           ] as const).map(([id,label,Icon])=><button key={id} data-testid={id+"-tool"} aria-pressed={tool===id}
             disabled={!activeId || (!prediction && id !== "adjust" && id !== "touchup")}
-            onClick={()=>{setTool(id); if(view==="before") setView("after")}}>
+            onClick={()=>{setCompareFaces(false); setTool(id); if(view==="before") setView("after")}}>
             <Icon size={17} strokeWidth={1.6}/>{label}
           </button>)}
         </div>
@@ -1307,10 +1342,10 @@ function EditWorkspace() {
           <h2 className="text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>
           {activeId && prediction && tool === "adjust" && (
             <div className="flex gap-3">
-              <button className="text-[12px] text-[var(--muted)]" data-testid="reset-ai" onClick={() => void resetAi()}>
+              <button className="text-[12px] text-[var(--muted)]" disabled={savingLocal} data-testid="reset-ai" onClick={() => void resetAi()}>
                 Reset to AI
               </button>
-              <button className="text-[12px] text-[var(--muted)]" data-testid="reset-raw" onClick={() => void resetRaw()}>
+              <button className="text-[12px] text-[var(--muted)]" disabled={savingLocal} data-testid="reset-raw" onClick={() => void resetRaw()}>
                 Reset to original
               </button>
             </div>
@@ -1383,6 +1418,21 @@ function EditWorkspace() {
                 onPointerUp={(event) => void applyStyleIntensity(Number((event.target as HTMLInputElement).value))}
               />
             </label>}
+            {prediction && faceBoxes.length > 0 && <section className="face-light" aria-busy={savingLocal} aria-label="Face Light">
+              <div>
+                <label htmlFor="face-strength"><ScanFace size={16}/>Face Light</label>
+                {faceReady && <button type="button" data-testid="inspect-faces" aria-pressed={inspecting}
+                  onClick={()=>setCompareFaces(open=>!open)}>
+                  {inspecting ? "Full photo" : faceBoxes.length === 1 ? "Compare face" : `Compare ${faceBoxes.length} faces`}
+                </button>}
+                <output className="num" htmlFor="face-strength">{Math.round((localAdjust.face_light ?? 0)*100)}%</output>
+              </div>
+              <input id="face-strength" type="range" min={0} max={100} step={1} data-testid="local-face-light"
+                value={Math.round((localAdjust.face_light ?? 0)*100)}
+                onChange={e=>setLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}
+                onPointerUp={e=>void applyLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}
+                onKeyUp={e=>{if (/^(Arrow|Home|End|Page)/.test(e.key)) void applyLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}}/>
+            </section>}
             {prediction && <details className="studio-disclosure"><summary>Smart tools & local adjustments</summary>
             <div className="flex flex-wrap gap-1.5">
               <Button size="sm" data-testid="auto-straighten" onClick={() => void autoStraighten()}>
@@ -1399,7 +1449,6 @@ function EditWorkspace() {
               <h3 className="text-[11px] tracking-normal text-[var(--faint)]">Local Adjustments</h3>
               {(
                 [
-                  ["face_light", "Face Light", "local-face-light"],
                   ["subject", "Subject Lift", "local-subject"],
                   ["background", "Background Darken", "local-background"],
                   ["skin", "Skin Warmth / Smooth", "local-skin"],
@@ -1748,7 +1797,7 @@ function EditWorkspace() {
           activeId={activeId}
           selected={selectedSet}
           editFrames
-          srcFor={(frame) => (prediction || rev > 0 ? renderUrl(frame.id, "after", rev) : previewUrl(frame.id, "screen", rev))}
+          srcFor={(frame) => (prediction || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))}
           onOpen={(id, index, event) => onFrameClick(event, id, index)}
           onMeta={(id) => setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))}
         />
