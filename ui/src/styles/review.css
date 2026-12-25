@@ -190,12 +190,11 @@
   .review-trigger {min-width:32px}
 }
 
-.decision-receipt[role=status]:has(+ .develop-layout .restore-decision) {display:none}
+.develop-layout:has(.restore-decision) ~ .loupe-decisions .decision-receipt[role=status] {display:none}
 @container (min-width:640px) {
   .decision-bar.edit-decisions {width:max-content;max-width:98%;padding:7px 12px}
   .edit-decisions fieldset {display:flex;align-items:center;gap:12px}
   .edit-decisions fieldset>div {margin-top:0}
-  .edit-decisions strong[data-multiple=false] {display:none}
   .edit-decisions .review-stars button,.edit-decisions .review-colors button {width:34px}
   .edit-decisions .review-stars svg {width:16px;height:16px}
   .edit-decisions .restore-decision {height:26px}

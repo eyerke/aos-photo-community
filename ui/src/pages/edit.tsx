@@ -1,6 +1,6 @@
 import { PhotoJump } from "../cull/PhotoJump.tsx"
-import {EditReview} from "../cull/PhotoDecision.tsx"
-import {reviewKey, usePhotoDecision} from "../cull/usePhotoDecision.tsx"
+import {EditReview, ReviewDock} from "../cull/PhotoDecision.tsx"
+import {reviewKey, usePhotoDecision, useAutoAdvance, type Decision} from "../cull/usePhotoDecision.tsx"
 import { FitPhoto } from "../components/FitPhoto.tsx"
 import {filterSummary,groupIndex,matchingFrames,useReviewState} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
@@ -149,6 +149,11 @@ function EditWorkspace() {
   const staging = useRef(false)
   const [exported, setExported] = useState<string | null>(null)
   const review = useReviewState(shootId)
+  const reviewPinKey = "aos-review-pin:"+shootId
+  const [reviewPinned,setReviewPinned] = useState(()=>{
+    try { return sessionStorage.getItem(reviewPinKey)==="1" } catch { return false }
+  })
+  const [advanceReview,setAdvanceReview] = useState(false)
   const batch = review?.batch
   const [selection, setSelected] = useState<string[]>(() => batch ?? (frameId ? [frameId] : []))
   const [applyOpen, setApplyOpen] = useState(false)
@@ -270,6 +275,24 @@ function EditWorkspace() {
   },[position,frames,activeIndex,queue])
   const priorPhoto = queue[cursor-1]
   const nextPhoto = queue[position < 0 ? Math.max(0,cursor) : position+1]
+  const afterReview = useAutoAdvance(activeId,reviewPinned && advanceReview,tool)
+  function togglePin() {
+    try {
+      if(reviewPinned) sessionStorage.removeItem(reviewPinKey)
+      else sessionStorage.setItem(reviewPinKey,"1")
+    } catch { /* Keep the current workspace usable without session storage. */ }
+    setReviewPinned(!reviewPinned)
+    setAdvanceReview(false)
+  }
+  function flagCurrent(body:Decision) {
+    const frame=frames?.[activeIndex]
+    if(!frame || editing) return
+    decision.save(frame,body,afterReview(()=>{
+      if(!nextPhoto) return
+      if(!batch) setSelected(current=>current.length===1 && current[0]===frame.id ? [nextPhoto.id] : current)
+      navigate(`/shoots/${shootId}/edit/${nextPhoto.id}`,{state:{review},replace:true})
+    }))
+  }
   useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex,review)
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
   const sourceFrame = useMemo(()=>source && frames?.find(f=>f.id===source.id),[frames,source])
@@ -1217,10 +1240,15 @@ function EditWorkspace() {
       }
       if (typingTarget(event.target)) return
       const current = frames?.[activeIndex]
+      if(event.shiftKey && event.key.toLowerCase()==="r" && current && !event.isComposing) {
+        event.preventDefault()
+        if(!event.repeat) togglePin()
+        return
+      }
       const body = current && reviewKey(event,current)
       if (current && body && !(tool==="crop" && body.pick===-1)) {
         event.preventDefault()
-        if (!editing && !event.repeat) decision.save(current,body)
+        if (!event.repeat) flagCurrent(body)
         return
       }
       if (faceReady && event.key.toLowerCase()==="f") {
@@ -1241,7 +1269,6 @@ function EditWorkspace() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
-      {decision.feedback}
       <div className="develop-layout flex min-h-0 flex-1 flex-col lg:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-black">
         <div className="studio-editbar cinema-hide">
@@ -1251,7 +1278,7 @@ function EditWorkspace() {
             <button aria-label="Split" title="Split" aria-pressed={!inspecting && tool!=="touchup" && view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
             <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && tool!=="touchup" && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
           </div>
-          {frames?.[activeIndex] && <EditReview frame={frames[activeIndex]} count={selected.length}
+          {frames?.[activeIndex] && <EditReview pinned={reviewPinned} togglePin={togglePin} frame={frames[activeIndex]} count={selected.length}
             decision={decision} disabled={editing}/>}
           <div className="studio-actions">
             <button aria-label="Editing panel" aria-expanded={panelOpen} aria-controls="develop-inspector"
@@ -1843,6 +1870,12 @@ function EditWorkspace() {
           setError(message)
         }}
       />}
+      </div>
+      <div className="loupe-decisions">
+        {decision.feedback}
+        {reviewPinned && frames?.[activeIndex] && <ReviewDock frame={frames[activeIndex]} decision={decision}
+          flag={flagCurrent} auto={advanceReview} toggleAuto={()=>setAdvanceReview(value=>!value)}
+          unpin={togglePin} disabled={editing}/>}
       </div>
       {(frames ?? []).length > 0 && activeId && (
         <div className="edit-strip cinema-hide">

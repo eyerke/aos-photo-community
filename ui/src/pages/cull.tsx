@@ -1,7 +1,7 @@
 import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {ReviewFilters} from "../cull/ReviewFilters.tsx"
-import {PhotoControls} from "../cull/PhotoDecision.tsx"
-import {usePhotoDecision} from "../cull/usePhotoDecision.tsx"
+import {ReviewDock} from "../cull/PhotoDecision.tsx"
+import {usePhotoDecision, useAutoAdvance} from "../cull/usePhotoDecision.tsx"
 import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
 import { SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
@@ -383,10 +383,11 @@ export function CullPage() {
     setFocusId(id)
   }
 
+  const afterGridDecision=useAutoAdvance(activeId,autoAdvance,visible)
   function flagFrame(id:string, body:{pick?:number;rating?:number;label?:string;undo?:string}, advance:boolean, success?:string) {
     if(job) return
     setDecisionBusy(true)
-    if(advance && autoAdvance) moveFocus(1)
+    const onSaved=afterGridDecision(()=>{if(advance) moveFocus(1)})
     const write = decisions.current.then(async()=>{
       try {
         const {frame,token} = await api<{frame:Frame;token:string|null}>(`/shoots/${shootId}/review-decision`, {
@@ -399,6 +400,7 @@ export function CullPage() {
         setLastDecision(token ? {id,token,message} : undefined)
         setToast(message)
         if(body.undo) setFocusId(id)
+        else onSaved()
       } catch(err) {
         setToast(err instanceof Error ? err.message : "Couldn’t save the decision. Try again.")
         if(body.undo) {
@@ -606,7 +608,11 @@ export function CullPage() {
               <input aria-label="Grid columns" type="range" min="2" max="12" value={columns} onChange={e=>setColumns(Number(e.target.value))}/>
               <span data-testid="cull-columns">{columns}</span>
             </div>
-            <span data-testid="auto-advance">{autoAdvance ? "Auto-advance on" : "Auto-advance off"} · Caps Lock</span>
+            <button className="review-advance grid-advance" data-testid="auto-advance" aria-pressed={autoAdvance}
+              title="Move to the next photo after a keyboard rating, flag or color label"
+              onClick={()=>setAutoAdvance(current=>!current)}>
+              Auto-advance after keyboard decisions <kbd>Caps Lock</kbd><span/>
+            </button>
             <label className="mt-3 flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]" title="Lower keeps a moment together. Higher splits sooner.">
               Grouping sensitivity
               <span className="flex items-center gap-2">
@@ -1168,11 +1174,6 @@ function ReviewSession() {
   const [loaded, setLoaded] = useState(false)
   const decision = usePhotoDecision(shootId, updated =>
     setFrames(current=>current.map(item=>item.id===updated.id ? {...item,...updated} : item)))
-  const active = useRef(frameId)
-  useEffect(()=>{
-    active.current=frameId
-    return ()=>{active.current=undefined}
-  },[frameId])
   const shareFocus = useContext(FrameFocus)
   const [info, setInfo] = useState(false)
   const [autoAdvance, setAutoAdvance] = useState(review?.autoAdvance ?? false)
@@ -1409,11 +1410,12 @@ function ReviewSession() {
     setView("compare")
   }
 
+  const afterLoupeDecision=useAutoAdvance(frame?.id,autoAdvance,view)
   function flag(body: { pick?: number; rating?: number; label?: string }) {
     const next = navigation[position+1]
-    decision.save(frame,body,()=>{
-      if (autoAdvance && next && active.current === frame.id) showPhoto(next.id)
-    })
+    decision.save(frame,body,afterLoupeDecision(()=>{
+      if (next) showPhoto(next.id)
+    }))
   }
 
   if (!frame) return <p role="status" className="p-6 text-[var(--muted)]">{issue || (loaded ? "No photos in this shoot." : "Loading photos…")}</p>
@@ -1556,11 +1558,8 @@ function ReviewSession() {
       )}
       <div className="loupe-decisions">
       {decision.feedback}
-      {view!=="survey" && <div className="decision-bar cinema-hide" aria-busy={decision.pending>0}>
-        <span data-testid="loupe-filename" title={frame.filename}>{frame.filename}</span>
-        <PhotoControls frame={frame} flag={flag}/>
-        <button className="review-advance" aria-pressed={autoAdvance} aria-label="Auto-advance" title="Move to next photo after rating or flagging" onClick={()=>setAutoAdvance(v=>!v)}><span/>Auto-advance</button>
-      </div>}
+      {view!=="survey" && <ReviewDock frame={frame} flag={flag} decision={decision}
+        auto={autoAdvance} toggleAuto={()=>setAutoAdvance(v=>!v)}/>}
       </div>
       <Filmstrip
         frames={frames}

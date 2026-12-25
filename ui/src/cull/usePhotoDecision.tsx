@@ -1,5 +1,5 @@
 import { Undo2 } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { api, ApiError, type Frame } from "../lib/api.ts"
 import { cullCommand } from "./keys.ts"
 
@@ -23,6 +23,19 @@ function describe(body:Decision) {
   if (body.pick !== undefined) return body.pick === 1 ? "Picked" : body.pick === -1 ? "Rejected" : "Unflagged"
   if (body.rating !== undefined) return body.rating ? body.rating + " ★" : "Rating cleared"
   return body.label || "Label cleared"
+}
+
+// Schedule navigation only for the newest successful decision. Leaving the
+// photo (even if we come back), changing modes or disabling advance cancels it.
+export function useAutoAdvance(activeId:string|null|undefined, enabled:boolean, context:unknown) {
+  const version=useRef(0)
+  useLayoutEffect(()=>()=>{version.current++},[activeId,enabled,context])
+  return (advance:()=>void)=>{
+    const ticket=++version.current
+    return ()=>{
+      if(enabled && version.current===ticket && !document.querySelector('[role="dialog"]')) advance()
+    }
+  }
 }
 
 // The engine issues a single undo token per shoot. Preserve write order even
