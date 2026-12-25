@@ -39,12 +39,11 @@ function Detail({ box, label, src }: { box: FaceBox; label: string; src: string 
   </figure>
 }
 
-export function FaceCompare({ id, boxes, rev, close }: {
+export function FaceCompare({ id, boxes, rev, close, index, move }: {
   id: string; boxes: FaceBox[]; rev: number; close: () => void
+  index:number; move:(amount:number)=>void
 }) {
-  const [index, setIndex] = useState(0)
   const current = index % boxes.length
-  const move = (amount: number) => setIndex(i => (i + amount + boxes.length) % boxes.length)
   return <div className="face-compare" data-testid="face-compare" onPointerDown={e=>e.stopPropagation()}>
     <div className="face-pair">
       <Detail box={boxes[current]} label="Before" src={renderUrl(id,"before",0)} />

@@ -2,7 +2,7 @@ import {FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cul
 import { useLibraryPlace } from "../lib/library.ts"
 import { ArrowRight, Check, ChevronLeft, ChevronRight, FlagOff, PanelRight, Star, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
-import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 
 import { JobProgress } from "../components/JobProgress.tsx"
@@ -234,7 +234,7 @@ export function CullPage() {
     void api<{ blinkfix_enabled?: boolean }>("/settings").then((payload) => setBlinkfixOn(Boolean(payload.blinkfix_enabled)))
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onShortcut(event: Event) {
       const name = (event as CustomEvent<string>).detail
       if (name === "run-cull") void runCull()
@@ -1187,7 +1187,7 @@ function ReviewSession() {
     }
   }, [frame, frames, index])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function go(next: Frame | undefined) {
       if (next) showPhoto(next.id)
     }

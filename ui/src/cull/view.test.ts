@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
+import { inspectionBox, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
 import { cullCommand } from "./keys.ts"
 
 test("columns stay between 2 and 12", () => {
@@ -110,4 +110,16 @@ test("cull keys match the Photo Mechanic map", () => {
   assert.deepEqual(cullCommand({ key: "-", meta: true, code: "Minus" }, "grid"), { type: "columns", delta: 1 })
   assert.deepEqual(cullCommand({ key: "=", meta: true, code: "Equal" }, "loupe"), { type: "zoom-by", factor: 1.25 })
   assert.equal(cullCommand({ key: "p", meta: true }, "grid"), null)
+})
+
+test("inspection respects preview pixels, letterboxing and pan bounds",()=>{
+  assert.deepEqual(inspectionBox(800,600,1600,900,{scale:0,x:1,y:0}),containBox(800,600,1600,900))
+  assert.deepEqual(inspectionBox(800,600,400,1000,{scale:1,x:0,y:1}),
+    {left:200,top:-400,width:400,height:1000,scale:1})
+  assert.deepEqual(inspectionBox(800,600,1600,900,{scale:2,x:2,y:-1}),
+    {left:-2400,top:0,width:3200,height:1800,scale:2})
+  const a=inspectionBox(640,480,1600,1200,{scale:1,x:.6,y:.7})
+  const b=inspectionBox(480,320,1600,1200,{scale:2,x:.6,y:.7})
+  assert.equal((320-a.left)/a.width,(240-b.left)/b.width)
+  assert.equal((240-a.top)/a.height,(160-b.top)/b.height)
 })

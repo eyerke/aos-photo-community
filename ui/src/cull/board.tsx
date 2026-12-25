@@ -7,7 +7,7 @@ import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { friendlyCamera } from "../lib/camera.ts"
 import { previewUrl, type Frame } from "../lib/api.ts"
 import { readNaturalSize } from "../lib/image.ts"
-import { burstItems, containNormBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
+import { boundedOffset, burstItems, containNormBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
 import { prefetchUrls } from "./prefetch.ts"
 
 const LABEL_COLOR: Record<string, string> = {
@@ -54,6 +54,7 @@ export function InfoOverlay({ frame }: { frame: Frame }) {
 export type OverlayBox = { id: string; bbox: number[]; color: string }
 
 type ZoomProps = {
+  active?: boolean
   thumbnail?: string
   src: string
   alt: string
@@ -71,10 +72,11 @@ type ZoomProps = {
   faceBox?: number[] | null
 }
 
-export function ZoomStage({ thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceToken, faceBox }: ZoomProps) {
+export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceToken, faceBox }: ZoomProps) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
-  const cursor = useRef({ x: 200, y: 160 })
+  const cursor = useRef<{x:number;y:number}|null>(null)
+  const seen = useRef({zoomToken,faceToken,nudge})
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; scale: number } | null>(null)
   const [view, setView] = useState({ w: 800, h: 600 })
   // Sensor width/height are often landscape even when the preview JPEG is portrait.
@@ -109,16 +111,24 @@ export function ZoomStage({ thumbnail, src, alt, testId, mode, custom, onCustom,
   }, [src])
 
   const ready = natural.w > 0 && natural.h > 0
-  const placed = placedImage(mode, custom.scale, custom.panX, custom.panY, view.w, view.h, ready ? natural.w : 1, ready ? natural.h : 1)
+  const raw = placedImage(mode, custom.scale, custom.panX, custom.panY, view.w, view.h, ready ? natural.w : 1, ready ? natural.h : 1)
+
+  const placed = {
+    ...raw,
+    panX:boundedOffset(view.w,raw.width,raw.panX),
+    panY:boundedOffset(view.h,raw.height,raw.panY),
+  }
 
   useEffect(() => {
-    if (!zoomToken) return
+    if (seen.current.zoomToken===zoomToken) return
+    seen.current.zoomToken=zoomToken
+    if (!active || !ready) return
     if (mode === "100" || (mode === "custom" && Math.abs(custom.scale - 1) < 0.02)) {
       onMode("fit")
       return
     }
     const ratio = 1 / (placed.scale || 1)
-    const next = zoomToward(placed.scale, placed.panX, placed.panY, cursor.current.x, cursor.current.y, ratio)
+    const next = zoomToward(placed.scale, placed.panX, placed.panY, cursor.current?.x ?? view.w/2, cursor.current?.y ?? view.h/2, ratio)
     onCustom({ scale: 1, panX: next.panX, panY: next.panY })
     onMode("custom")
     // The token is the trigger. placed is read at the moment Z is pressed.
@@ -126,7 +136,9 @@ export function ZoomStage({ thumbnail, src, alt, testId, mode, custom, onCustom,
   }, [zoomToken])
 
   useEffect(() => {
-    if (!faceToken || !faceBox || faceBox.length < 4) return
+    if (seen.current.faceToken===faceToken) return
+    seen.current.faceToken=faceToken
+    if (!active || !ready || !faceBox || faceBox.length < 4) return
     const next = faceZoom(view.w, view.h, natural.w, natural.h, faceBox)
     onCustom(next)
     onMode("custom")
@@ -134,10 +146,11 @@ export function ZoomStage({ thumbnail, src, alt, testId, mode, custom, onCustom,
   }, [faceToken])
 
   useEffect(() => {
-    if (!nudge) return
-    const rect = box.current?.getBoundingClientRect()
-    const x = rect ? cursor.current.x : view.w / 2
-    const y = rect ? cursor.current.y : view.h / 2
+    if (seen.current.nudge===nudge) return
+    seen.current.nudge=nudge
+    if (!active || !ready || !nudge) return
+    const x = cursor.current?.x ?? view.w/2
+    const y = cursor.current?.y ?? view.h/2
     const next = zoomToward(placed.scale, placed.panX, placed.panY, x, y, nudge.factor)
     onCustom(next)
     onMode("custom")
@@ -170,7 +183,7 @@ export function ZoomStage({ thumbnail, src, alt, testId, mode, custom, onCustom,
       style={{ touchAction: "none" }}
       onDoubleClick={() => onMode("fit")}
       onPointerDown={(event) => {
-        if (event.button !== 0) return
+        if (event.button !== 0 || !event.isPrimary || !ready) return
         drag.current = { x: event.clientX, y: event.clientY, panX: placed.panX, panY: placed.panY, scale: placed.scale }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
@@ -185,9 +198,10 @@ export function ZoomStage({ thumbnail, src, alt, testId, mode, custom, onCustom,
         })
         onMode("custom")
       }}
-      onPointerUp={() => {
-        drag.current = null
-      }}
+      onLostPointerCapture={() => {drag.current = null}}
+      onPointerLeave={()=>{cursor.current=null}}
+      onPointerCancel={() => {drag.current = null}}
+      onPointerUp={() => {drag.current = null}}
     >
       {thumbnail && !ready && !failed && <img alt="" src={thumbnail} className="absolute inset-0 h-full w-full object-contain" />}
       <img
@@ -611,6 +625,7 @@ export function CompareView({ frames, info, mode, custom, onCustom, onMode, zoom
         <div key={frame.id} className="compare-tile" data-active={activeId===frame.id} data-photo-stage=""
           onPointerDownCapture={()=>{if(activeId!==frame.id) onFocus(frame.id)}}>
           <ZoomStage
+            active={frame.id===activeId}
             thumbnail={previewUrl(frame.id)}
             src={previewUrl(frame.id, "full")}
             alt={frame.filename}

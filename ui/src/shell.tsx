@@ -1,5 +1,5 @@
 import { FrameFocus, StatusContext, type ReviewFocus } from "./status.ts"
-import { Suspense, useEffect, useMemo, useState } from "react"
+import { Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom"
 
 import { Modal } from "./components/ui/dialog.tsx"
@@ -38,7 +38,7 @@ export function Shell() {
     setCinema(false)
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
       if (nativeAccelerator(event)) return
@@ -170,9 +170,12 @@ export function Shell() {
       if (event.key === "\\" && location.pathname.includes("/edit")) emitShortcut("release-before")
     }
     window.addEventListener("keydown", onKey)
+    const releasePeek = () => emitShortcut("release-before")
+    window.addEventListener("blur",releasePeek)
     window.addEventListener("keyup", onUp)
     return () => {
       window.removeEventListener("keydown", onKey)
+      window.removeEventListener("blur",releasePeek)
       window.removeEventListener("keyup", onUp)
     }
   }, [navigate, shortcutsOpen, location.pathname,location.state,currentFrame,shootId,cinema])

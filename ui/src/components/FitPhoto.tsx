@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
-import { containBox } from "../cull/geometry.ts"
+import { inspectionBox, type Inspection } from "../cull/geometry.ts"
 import { cn } from "../lib/cn.ts"
 import { readNaturalSize } from "../lib/image.ts"
 
@@ -11,9 +11,12 @@ export type FitPlacement = {
   height: number
   naturalW: number
   naturalH: number
+  viewW: number
+  viewH: number
 }
 
 type Props = {
+  focus?: Inspection
   src: string
   alt: string
   testId?: string
@@ -33,7 +36,7 @@ export function FitPhoto(props: Props) {
   return <FittedImage key={props.src} {...props} />
 }
 
-function FittedImage({ src, alt, testId, className, imgClassName, style, onError, onPlacement, children }: Props) {
+function FittedImage({ focus, src, alt, testId, className, imgClassName, style, onError, onPlacement, children }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
   const placementCb = useRef(onPlacement)
@@ -57,15 +60,15 @@ function FittedImage({ src, alt, testId, className, imgClassName, style, onError
     return () => observer.disconnect()
   }, [])
 
-  const placed = useMemo(() => natural.w > 0 && view.w > 0 ? containBox(view.w, view.h, natural.w, natural.h) : null, [natural,view])
+  const placed = useMemo(() => natural.w > 0 && view.w > 0 ? inspectionBox(view.w, view.h, natural.w, natural.h, focus) : null, [natural,view,focus])
 
   useEffect(() => {
     if (!placed) {
       placementCb.current?.(null)
       return
     }
-    placementCb.current?.({ ...placed, naturalW: natural.w, naturalH: natural.h })
-  }, [placed, natural.w, natural.h])
+    placementCb.current?.({ ...placed, viewW:view.w, viewH:view.h, naturalW: natural.w, naturalH: natural.h })
+  }, [placed, natural.w, natural.h, view.w, view.h])
 
   return (
     <div ref={box} className={cn("fit-photo", className)} style={style} data-photo-stage="">

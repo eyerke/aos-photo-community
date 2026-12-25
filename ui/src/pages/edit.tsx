@@ -1,3 +1,4 @@
+import { FitPhoto } from "../components/FitPhoto.tsx"
 import {groupIndex,matchingFrames,useReviewState} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
 import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
@@ -10,7 +11,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 
 import { ColorGradingPanel } from "../components/ColorGradingPanel.tsx"
-import { FitPhoto, type FitPlacement } from "../components/FitPhoto.tsx"
+import { DevelopCanvas, type ViewMode } from "../edit/DevelopCanvas.tsx"
+import type { Inspection } from "../cull/geometry.ts"
 import { Histogram } from "../components/Histogram.tsx"
 import { JobProgress } from "../components/JobProgress.tsx"
 import { SnapshotsPanel } from "../components/SnapshotsPanel.tsx"
@@ -80,7 +82,6 @@ const COPY_GROUPS: { id: string; label: string; names: string[] }[] = [
 type Adjustment = {name: string; value: number | null}
 type Change = {before: Adjustment; after: Adjustment}
 
-type ViewMode = "after" | "before" | "split" | "side"
 type Clip = { sliders: string[]; values: Record<string, number> }
 
 function readClip(): Clip | null {
@@ -123,7 +124,6 @@ function EditWorkspace() {
     const timer = window.setTimeout(()=>setNotice(null),5000)
     return ()=>window.clearTimeout(timer)
   },[notice])
-  const [split, setSplit] = useState(55)
   const [view, setView] = useState<ViewMode>("after")
   const [rev, setRev] = useState(0)
   const staging = useRef(false)
@@ -164,6 +164,7 @@ function EditWorkspace() {
   const [actionsOpen, setActionsOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
   const [faceBoxes, setFaceBoxes] = useState<FaceBox[]>([])
+  const [faceIndex,setFaceIndex] = useState(0)
   const [compareFaces, setCompareFaces] = useState(false)
   const [reviewFrame, setReviewFrame] = useState("")
   const [proofOpen, setProofOpen] = useState(() => searchParams.get("review") === "1")
@@ -193,18 +194,15 @@ function EditWorkspace() {
   const [lookId, lookVersion] = (pendingLook ?? prediction?.preset ?? shootLook).split("@")
   const holdView = useRef<ViewMode | null>(null)
   const [peekBefore, setPeekBefore] = useState(false)
-  const [editZoom, setEditZoom] = useState<"fit" | "100">("fit")
-  const [editPan, setEditPan] = useState({ x: 0, y: 0 })
+  const [scale,setScale] = useState<Inspection["scale"]>(0)
   const [copyCrop, setCopyCrop] = useState(true)
   const [copyTouch, setCopyTouch] = useState(false)
   const [syncCrop, setSyncCrop] = useState(true)
   const [syncTouch, setSyncTouch] = useState(false)
   const history = useRef<{ past: Change[]; future: Change[] }>({ past: [], future: [] })
-  const dragPan = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
   const geometry = useRef(new Map<string, symbol>())
   const predGen = useRef(0)
   const healPast = useRef<CropRecipe["spots"][]>([])
-  const [splitPlace, setSplitPlace] = useState<FitPlacement | null>(null)
   const activeId = frameId || frames?.[0]?.id
   const position = useMemo(()=>queue.findIndex(f=>f.id===activeId),[queue,activeId])
   function visit(id:string) {
@@ -226,8 +224,11 @@ function EditWorkspace() {
   const faceReady = !!(prediction && faceBoxes.length && tool === "adjust" &&
     !recipe.crop && !recipe.angle && !recipe.rotation && !recipe.flip_h && !recipe.flip_v)
   const inspecting = compareFaces && faceReady
-  const showAfter = view === "after" || view === "split" || view === "side"
+  function stepFace(delta:number) {
+    if(faceBoxes.length) setFaceIndex(i=>(i+delta+faceBoxes.length)%faceBoxes.length)
+  }
   const stageTool: "adjust" | "crop" | "heal" = tool === "crop" || tool === "heal" ? tool : "adjust"
+  const canZoom = stageTool==="adjust" && !inspecting && tool!=="touchup"
   // Only invalidate the edited photo when a local adjustment is committed.
   function refreshPhoto(id: string) {
     setLocalRevisions(prev => ({...prev, [id]:(prev[id] ?? 0)+1}))
@@ -306,7 +307,8 @@ function EditWorkspace() {
     setModifiedOnly(false)
     setCompareFaces(false)
     setFaceBoxes([])
-    setSplitPlace(null)
+    setFaceIndex(0)
+    setScale(0)
     setPendingLook(undefined)
     setPrediction(null)
     if (frameId && !selected.length) setSelected([frameId])
@@ -375,7 +377,7 @@ function EditWorkspace() {
     commitGeometry({ ...recipe, portrait: !recipe.portrait })
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onShortcut(event: Event) {
       if (document.querySelector('[role="dialog"]')) return
       const name = (event as CustomEvent<string>).detail
@@ -397,20 +399,24 @@ function EditWorkspace() {
         if (holdView.current) setView(holdView.current)
         holdView.current = null
       }
-      if (name === "compare") setView((current) => (current === "side" ? "after" : "side"))
+      if (name === "compare") {
+        setCompareFaces(false)
+        if(tool==="touchup") setTool("adjust")
+        setView(current=>current==="side" ? "after" : "side")
+      }
       if (name === "undo-edit") void undoEdit()
       if (name === "redo-edit") void redoEdit()
-      if (name === "edit-zoom") setEditZoom((current) => (current === "100" ? "fit" : "100"))
+      if (name === "edit-zoom" && canZoom) setScale(current=>current ? 0 : 1)
       if (name === "copy-edits") openSelective("copy")
       if (name === "paste-edits") void pasteEdits()
       if (name === "sync-edits") openSelective("sync")
       if (name === "crop-tool") {
         setTool((current) => (current === "crop" ? "adjust" : "crop"))
-        setView((current) => (current === "before" ? "after" : current))
+        setView("after")
       }
       if (name === "heal-tool") {
         setTool((current) => (current === "heal" ? "adjust" : "heal"))
-        setView((current) => (current === "before" ? "after" : current))
+        setView("after")
       }
       if (name === "crop-orient") swapOrientation()
     }
@@ -1116,7 +1122,7 @@ function EditWorkspace() {
   const chooserNames = namesOnFrame()
   const selectedSet = new Set(selected)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (document.querySelector('[role="dialog"]')) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
@@ -1125,8 +1131,14 @@ function EditWorkspace() {
         return
       }
       if (typingTarget(event.target)) return
+      if (faceReady && event.key.toLowerCase()==="f") {
+        event.preventDefault()
+        if(!event.repeat) setCompareFaces(open=>!open)
+        return
+      }
       if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
         event.preventDefault()
+        if(inspecting) return stepFace(event.key==="ArrowRight" ? 1 : -1)
         const next = queue[position + (event.key === "ArrowRight" ? 1 : -1)]
         if (next) visit(next.id)
       }
@@ -1140,11 +1152,11 @@ function EditWorkspace() {
       <div className="develop-layout flex min-h-0 flex-1 flex-col lg:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-black">
         <div className="studio-editbar cinema-hide">
-          <div className="studio-views" onClick={() => setCompareFaces(false)}>
-            <button aria-pressed={!inspecting && view === "after"} data-testid="view-after" onClick={()=>setView("after")}>After</button>
-            <button aria-pressed={!inspecting && view === "before"} data-testid="view-before" onClick={()=>setView("before")}>Before</button>
-            <button aria-label="Split" title="Split" aria-pressed={!inspecting && view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
-            <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
+          <div className="studio-views" onClick={() => {setCompareFaces(false);if(tool==="touchup") setTool("adjust")}}>
+            <button aria-pressed={!inspecting && tool!=="touchup" && view === "after"} data-testid="view-after" onClick={()=>setView("after")}>After</button>
+            <button aria-pressed={!inspecting && tool!=="touchup" && view === "before"} data-testid="view-before" onClick={()=>setView("before")}>Before</button>
+            <button aria-label="Split" title="Split" aria-pressed={!inspecting && tool!=="touchup" && view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
+            <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && tool!=="touchup" && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
           </div>
           <span className="min-w-0 flex-1 truncate text-center text-xs text-[var(--muted)]" data-testid="selection-count">
             {selected.length > 1 ? selected.length+" selected" : frames?.[activeIndex]?.filename}
@@ -1238,129 +1250,18 @@ function EditWorkspace() {
           className="photo-stage relative min-h-0 flex-1 overflow-hidden" hidden={!prediction} style={!prediction ? {display:"none"} : undefined}
           data-photo-stage=""
           data-testid="edit-stage"
-          onPointerDown={(event) => {
-            if (editZoom !== "100" || event.button !== 0) return
-            dragPan.current = { x: event.clientX, y: event.clientY, panX: editPan.x, panY: editPan.y }
-            event.currentTarget.setPointerCapture(event.pointerId)
-          }}
-          onPointerMove={(event) => {
-            if (!dragPan.current) return
-            setEditPan({
-              x: dragPan.current.panX + (event.clientX - dragPan.current.x),
-              y: dragPan.current.panY + (event.clientY - dragPan.current.y),
-            })
-          }}
-          onPointerUp={() => {
-            dragPan.current = null
-          }}
         >
-        {inspecting && activeId && <FaceCompare key={activeId} id={activeId} rev={renderRevision(activeId)} boxes={faceBoxes} close={()=>setCompareFaces(false)} />}
+        {inspecting && activeId && <FaceCompare key={"faces-"+activeId} id={activeId} rev={renderRevision(activeId)} boxes={faceBoxes} index={faceIndex} move={stepFace} close={()=>setCompareFaces(false)} />}
         {tool === "touchup" && activeId && <TouchUpStage photoId={activeId} state={touch} />}
-        {prediction && activeId && !inspecting && tool !== "touchup" && (
-          <div
-            data-testid="view-mode"
-            data-view={view}
-            className="flex h-full min-h-0 w-full flex-col items-center justify-center p-3"
-            style={editZoom === "100" ? { transform: `translate(${editPan.x}px, ${editPan.y}px) scale(1)`, cursor: "grab" } : undefined}
-          >
-            {view === "side" ? (
-              <div className="grid h-full min-h-0 w-full gap-2 sm:grid-cols-2" data-testid="side-by-side">
-                <figure className="photo-stage min-h-0 min-w-0" data-photo-stage="">
-                  <FitPhoto src={renderUrl(activeId, "before", rev)} alt="Before" className="absolute inset-0" />
-                  <figcaption className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-0.5 text-[11px]">Before · camera raw base</figcaption>
-                </figure>
-                <figure className="photo-stage min-h-0 min-w-0" data-photo-stage="">
-                  <StageImage
-                    src={afterSrc}
-                    alt="After"
-                    testId="after-image"
-                    className="fit-photo-img"
-                    frameClassName="relative h-full w-full overflow-hidden"
-                    tool={stageTool}
-                    recipe={recipe}
-                    healSize={healSize}
-                    healFeather={healFeather}
-                    straightenDrag={straightenDrag}
-                    onCommit={commitGeometry}
-                    onError={() => setError(copy["E-EDT-01"])}
-                  />
-                  <figcaption className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-0.5 text-[11px]">After · edited</figcaption>
-                </figure>
-              </div>
-            ) : (
-              <div className="relative h-full min-h-0 w-full overflow-hidden rounded" data-photo-stage="" data-frame-id={activeId}>
-                <FitPhoto
-                  src={renderUrl(activeId, "before", rev)}
-                  alt="Before"
-                  className="absolute inset-0"
-                  onPlacement={setSplitPlace}
-                />
-                {showAfter && view !== "split" && (
-                  <StageImage
-                    src={afterSrc}
-                    alt="After"
-                    testId="after-image"
-                    className="fit-photo-img"
-                    frameClassName="absolute inset-0"
-                    tool={stageTool}
-                    recipe={recipe}
-                    healSize={healSize}
-                    healFeather={healFeather}
-                    straightenDrag={straightenDrag}
-                    onCommit={commitGeometry}
-                    onError={() => setError(copy["E-EDT-01"])}
-                  />
-                )}
-                {showAfter && view === "split" && splitPlace && (
-                  <div
-                    className="absolute overflow-hidden"
-                    data-testid="split-after"
-                    style={{
-                      left: splitPlace.left,
-                      top: splitPlace.top,
-                      width: Math.max(0, splitPlace.width * (split / 100)),
-                      height: splitPlace.height,
-                    }}
-                  >
-                    <div className="relative" style={{ width: splitPlace.width, height: splitPlace.height }}>
-                      <StageImage
-                        src={afterSrc}
-                        alt="After"
-                        testId="after-image"
-                        className="fit-photo-img"
-                        frameClassName="absolute inset-0"
-                        tool={stageTool}
-                        recipe={recipe}
-                        healSize={healSize}
-                        healFeather={healFeather}
-                        straightenDrag={straightenDrag}
-                        onCommit={commitGeometry}
-                        onError={() => setError(copy["E-EDT-01"])}
-                      />
-                    </div>
-                  </div>
-                )}
-                {view === "split" && splitPlace && (
-                  <div
-                    className="split-divider"
-                    data-testid="split-divider"
-                    style={{
-                      left: splitPlace.left + splitPlace.width * (split / 100),
-                      top: splitPlace.top,
-                      height: splitPlace.height,
-                    }}
-                  />
-                )}
-                {peekBefore && <span className="absolute left-3 top-3 rounded bg-black/60 px-2 py-1 text-xs">Before</span>}
-              </div>
-            )}
-            {view === "split" && (
-              <label className="mt-3 flex w-full max-w-xl items-center gap-3 text-[12px] text-[var(--muted)]">
-                Wipe
-                <input data-testid="compare" type="range" min={0} max={100} value={split} onChange={(event) => setSplit(Number(event.target.value))} className="flex-1" />
-              </label>
-            )}
-          </div>
+        {prediction && activeId && tool !== "touchup" && (
+          <DevelopCanvas key={activeId} hidden={inspecting}
+            subject={faceReady && faceBoxes.length===1 ? faceBoxes[0] : undefined} frame={activeId} before={renderUrl(activeId,"before",rev)}
+            after={afterSrc} mode={view} scale={scale} onScale={setScale} peek={peekBefore}
+            geometry={stageTool==="adjust" ? undefined : <StageImage
+              src={afterSrc} alt="After" testId="after-image" frameClassName="absolute inset-0"
+              tool={stageTool} recipe={recipe} healSize={healSize} healFeather={healFeather}
+              straightenDrag={straightenDrag} onCommit={commitGeometry} onError={()=>setError(copy["E-EDT-01"])}
+            />}/>
         )}
         </div>
       </section>
@@ -1372,7 +1273,7 @@ function EditWorkspace() {
             ["touchup","Portrait",ScanFace],["curves","Curves",ChartSpline],["color","Color",Palette],
           ] as const).map(([id,label,Icon])=><button key={id} data-testid={id+"-tool"} aria-pressed={tool===id}
             disabled={!activeId || (!prediction && id !== "adjust" && id !== "touchup")}
-            onClick={()=>{inspector.current?.scrollTo(0,0);setCompareFaces(false); setTool(id); if(view==="before") setView("after")}}>
+            onClick={()=>{inspector.current?.scrollTo(0,0);setCompareFaces(false); setTool(id); if(view==="before" || id==="crop" || id==="heal") setView("after")}}>
             <Icon size={17} strokeWidth={1.6}/>{label}
           </button>)}
         </div>
@@ -1855,6 +1756,17 @@ function EditWorkspace() {
           onOpen={(id, index, event) => onFrameClick(event, id, index)}
           onMeta={id=>{setScope("selection");setSelected(current=>current.includes(id) ? current.filter(item=>item!==id) : [...current,id])}}
         />
+        {faceReady && <button className="face-jump" data-testid="face-jump" aria-pressed={inspecting}
+          aria-label="Compare detected faces" title="Compare faces (F) · Left and right move between faces"
+          onClick={()=>setCompareFaces(open=>!open)}><ScanFace size={16}/>{faceBoxes.length}</button>}
+        {canZoom && prediction && <div className="inspection-zoom" role="group" aria-label="Preview zoom">
+          {([0,1,2] as const).map(level=><button key={level} aria-pressed={scale===level}
+            data-testid={"zoom-preview-"+level} title={level ? level*100+"% of rendered preview" : "Fit to window (Z)"}
+            onClick={()=>setScale(level)}>{level ? level*100+"%" : "Fit"}</button>)}
+          <select aria-label="Preview scale" value={scale} onChange={event=>setScale(Number(event.target.value) as Inspection["scale"])}>
+            <option value={0}>Fit</option><option value={1}>100%</option><option value={2}>200%</option>
+          </select>
+        </div>}
         </div>
       )}
     </div>

@@ -163,3 +163,22 @@ export function burstItems<T extends BurstFrame>(frames: T[], expanded: Readonly
   }
   return items
 }
+
+// Zoom levels refer to decoded preview pixels. A normalized focal point keeps
+// separate before/after panes aligned through resizes and aspect changes.
+export type Inspection = { scale: 0 | 1 | 2; x: number; y: number }
+
+export function boundedOffset(view: number, size: number, offset: number) {
+  return size <= view ? (view-size)/2 : Math.min(0, Math.max(view-size, offset))
+}
+
+export function inspectionBox(w:number, h:number, imageW:number, imageH:number, focus?:Inspection) {
+  if (!focus?.scale) return containBox(w,h,imageW,imageH)
+  const width = imageW * focus.scale
+  const height = imageH * focus.scale
+  return {
+    width, height, scale:focus.scale,
+    left:boundedOffset(w,width,w/2-focus.x*width),
+    top:boundedOffset(h,height,h/2-focus.y*height),
+  }
+}
