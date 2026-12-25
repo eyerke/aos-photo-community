@@ -1,5 +1,7 @@
 """Exercise the packaged engine on an isolated library, without opening user photos."""
 import argparse
+import base64
+import io
 import json
 import hashlib
 import shutil
@@ -8,6 +10,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 from PIL import Image
 
@@ -60,6 +63,15 @@ def main():
         try:
             wait_healthy(port, proc, 90)
             boot = time.monotonic()
+            report = request("/import/inspect?" + urlencode({"path": str(source), "previews": "true"}))
+            if report["count"] != args.frames or len(report["previews"]) != 3:
+                raise RuntimeError("Missing folder previews or incorrect photo count")
+            for item in report["previews"]:
+                with Image.open(io.BytesIO(base64.b64decode(item["jpeg"], validate=True))) as preview:
+                    preview.load()
+                    if preview.format != "JPEG" or max(preview.size) > 320 or preview.getexif():
+                        raise RuntimeError("Unexpected folder thumbnail format or metadata")
+            print("Verified 3 folder previews", flush=True)
             job = request("/shoots", {"path": str(source), "workflow": "edit"})
             sid = wait_job(port, token, job["job_id"], 600)["shoot_id"]
             frames = request(f"/shoots/{sid}/proof")["frames"]

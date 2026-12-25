@@ -24,6 +24,7 @@ from aos_engine.exporting import export_image
 from aos_engine.export_presets import BUILTIN, TEMPLATES, apply_watermark, export_stem, limit_long_edge, preset_by_id, sharpen_screen
 from aos_engine.auto_geometry import detect_straighten, recipe_with_crop, recipe_with_straighten, smart_crop
 from aos_engine.geometry import apply_geometry, crop_fractions, empty_recipe, is_identity, normalize_recipe, tiff_orientation
+from aos_engine.import_scan import inspect_folder, scan_folder
 from aos_engine.intensity import apply_intensity_rows, parse_intensity
 from aos_engine.face_light import balance_faces
 from aos_engine.local_masks import apply_local_adjustments, normalize_local
@@ -46,11 +47,9 @@ from aos_engine.pipeline import (
 from aos_engine.presets import PresetRegistry
 from aos_engine.raw_decode import (
     aspect_ratio,
-    camera_model,
     decode_metadata,
     extract_preview,
     finalize_preview,
-    is_frame_file,
     JPEG_SUFFIXES,
     render_camera as _render_camera,
     load_display_image,
@@ -478,29 +477,10 @@ class Engine:
             row["blink_patch"] = by_hero.get(row["id"])
 
     def _frame_files(self, root: Path) -> list[Path]:
-        files, jpegs = [], []
-        for path in root.rglob("*"):
-            if any(part.startswith(".") for part in path.relative_to(root).parts):
-                continue
-            if is_frame_file(path):
-                files.append(path)
-            elif path.suffix.lower() in JPEG_SUFFIXES and path.is_file():
-                jpegs.append(path)
-        # Preserve RAW-only behavior on camera cards with companion JPEGs.
-        return sorted(files or jpegs)
+        return scan_folder(root)[0]
 
-    def inspect_folder(self, folder: str) -> dict:
-        root = Path(folder).expanduser()
-        if not root.is_dir():
-            raise FileNotFoundError(folder)
-        files = self._frame_files(root)
-        cameras: list[str] = []
-        for path in files[:12]:
-            model = camera_model(path)
-            if model and model not in cameras:
-                cameras.append(model)
-        suffix = files[0].suffix.lstrip(".").upper() if files else "RAW"
-        return {"count": len(files), "suffix": suffix, "cameras": cameras}
+    def inspect_folder(self, folder: str, previews: bool = False) -> dict:
+        return inspect_folder(Path(folder).expanduser(), previews)
 
     def prepare_shoot(self, folder, name, job_id, preset_id, workflow):
         """Keep all stages on one job so navigation cannot interrupt processing."""
@@ -534,15 +514,7 @@ class Engine:
         root = Path(folder).expanduser()
         if not root.is_dir():
             raise FileNotFoundError(folder)
-        files = self._frame_files(root)
-        included = set(files)
-        skipped = sorted(
-            str(path.relative_to(root))
-            for path in root.rglob("*")
-            if path.is_file()
-            and path not in included
-            and not any(part.startswith(".") for part in path.relative_to(root).parts)
-        )
+        files, skipped, _ = scan_folder(root)
         shoot_id = _id("sht")
         shoot_name = name or root.name
         chosen = self.presets.get(preset_id or "ey") or self.presets.get("ey")

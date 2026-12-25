@@ -310,11 +310,11 @@ def create_app(root: Path | None = None) -> FastAPI:
         return Response(rgb_to_jpeg_bytes(image), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=120"})
 
     @app.get("/import/inspect")
-    def import_inspect(path: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+    def import_inspect(path: str, previews: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         try:
-            return engine.inspect_folder(path)
-        except FileNotFoundError as exc:
+            return engine.inspect_folder(path, previews)
+        except OSError as exc:
             raise HTTPException(400, detail={"code": "E-ING-01", "message": "Import didn't complete. Files already imported are kept."}) from exc
 
     @app.get("/settings")

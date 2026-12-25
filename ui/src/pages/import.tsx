@@ -1,14 +1,66 @@
 import { useEffect, useRef, useState } from "react"
-import { FolderOpen, CircleCheck, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
+import { FolderOpen, CircleCheck, LoaderCircle, RotateCw, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
 import { Button } from "../components/ui/button.tsx"
 import { copy } from "../copy.ts"
-import { api, waitJob, type Job, type PresetInfo } from "../lib/api.ts"
+import { api, ApiError, waitJob, type Job, type PresetInfo } from "../lib/api.ts"
 import { formatInt } from "../lib/format.ts"
 import { useStatusBar } from "../status.ts"
 
-type Inspect = { count: number; suffix: string; cameras: string[] }
+type Inspect = {
+  count: number
+  suffix: string
+  cameras: string[]
+  formats?: Record<string, number>
+  excluded?: number
+  excluded_jpegs?: number
+  previews?: { name: string; jpeg: string }[]
+}
+
+function ContactSheet({ report }: {report: Inspect | null}) {
+  if (!report?.previews?.length) return null
+  return <div className="import-contact" data-testid="import-contact">
+    {report.previews.map((preview, index) =>
+      <img key={index} src={"data:image/jpeg;base64," + preview.jpeg} alt={preview.name} title={preview.name} />)}
+  </div>
+}
+
+const workflows = [
+  ["import", Images, "Import", "Organize only"],
+  ["cull", Flag, "Cull", "Suggest picks"],
+  ["edit", Sparkles, "Cull & edit", "Review AI edits"],
+] as const
+
+function ProgressSteps({workflow, step}: {workflow: string; step?: string}) {
+  const active = ["predict", "edit", "render"].includes(step || "") ? 2 :
+    ["signals", "grouping", "rank", "pick"].includes(step || "") ? 1 : 0
+  return <ol className="import-steps" aria-label="Workflow progress">
+    {["Import", "Cull", "Edit"].slice(0, workflow === "edit" ? 3 : workflow === "cull" ? 2 : 1).map((title, i) =>
+      <li key={title} aria-current={active === i ? "step" : undefined}>
+        {active > i ? <CircleCheck size={15} /> : active === i ? <LoaderCircle size={15} className="motion-safe:animate-spin" /> : <span/>}
+        {title}
+      </li>)}
+  </ol>
+}
+
+async function followImport(id: string, signal: AbortSignal, update: (job: Job) => void, reconnect: (value: boolean) => void) {
+  let failures = 0
+  while (!signal.aborted) {
+    try {
+      return await waitJob(id, job => {
+        failures = 0
+        reconnect(false)
+        update(job)
+      }, signal)
+    } catch (error) {
+      if (signal.aborted || (error instanceof ApiError && (error.code === "E-JOB" || error.status < 500))) throw error
+      reconnect(true)
+      await new Promise(resolve => setTimeout(resolve, Math.min(4000, 500 * 2 ** failures++)))
+    }
+  }
+  throw signal.reason
+}
 
 export function ImportPage() {
   const navigate = useNavigate()
@@ -22,14 +74,23 @@ export function ImportPage() {
   const [workflow, setWorkflow] = useState("cull")
   const destination = workflow === "edit" ? "edit?review=1" : "cull"
   const pending = useRef<AbortController | null>(null)
-  useEffect(() => () => pending.current?.abort(), [])
+  const sampleRequest = useRef<AbortController | null>(null)
+  const [retry, setRetry] = useState(0)
+  const [loadingSample, setLoadingSample] = useState(false)
+  const [reconnecting, setReconnecting] = useState(false)
+  const [started, setStarted] = useState(false)
+  const [importCount, setImportCount] = useState(0)
+  useEffect(() => () => {
+    pending.current?.abort()
+    sampleRequest.current?.abort()
+  }, [])
   const [imported, setImported] = useState("")
   useEffect(() => {
     if (params.get("sample") === "1") void loadSample()
   }, [params])
   const [inspection, setInspection] = useState<{ path: string; row: Inspect | null } | null>(null)
   const folderPath = path.trim()
-  const inspected = inspection?.path === folderPath
+  const inspected = !!folderPath && inspection?.path === folderPath
   const inspect = inspected ? inspection.row : null
   const [job, setJob] = useState<Job | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -53,11 +114,11 @@ export function ImportPage() {
   }, [])
 
   useEffect(() => {
-    if (!folderPath) return
+    if (!folderPath || loadingSample) return
     const controller = new AbortController()
     const timer = window.setTimeout(
       () =>
-        api<Inspect>(`/import/inspect?path=${encodeURIComponent(folderPath)}`, {signal: controller.signal})
+        api<Inspect>(`/import/inspect?path=${encodeURIComponent(folderPath)}&previews=true`, {signal: controller.signal})
           .then((row) => {
             if (!controller.signal.aborted) setInspection({path: folderPath, row})
           })
@@ -70,22 +131,38 @@ export function ImportPage() {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [folderPath])
+  }, [folderPath, retry, loadingSample])
+
+  function cancelSample() {
+    sampleRequest.current?.abort()
+    setLoadingSample(false)
+  }
 
   async function loadSample() {
+    sampleRequest.current?.abort()
+    const request = new AbortController()
+    sampleRequest.current = request
+    setLoadingSample(true)
     setError("")
-    const sample = await api<{ path: string; name: string }>("/fixtures/sample-shoot").catch(() => null)
-    if (!sample) return setError("Sample photos unavailable. Choose your own folder.")
+    const sample = await api<{ path: string; name: string; exists?: boolean }>("/fixtures/sample-shoot", {signal: request.signal}).catch(() => null)
+    if (request.signal.aborted) return
+    setLoadingSample(false)
+    if (!sample || sample.exists === false) return setError("Sample photos unavailable. Choose your own folder.")
+    setInspection(null)
     setPath(sample.path)
-    setName(sample.name)
+    setName("")
+    setRetry(n => n + 1)
   }
 
   async function browse() {
+    cancelSample()
     setChoose(true)
     setError("")
     try {
       const folder = await api<{ path: string | null }>("/import/choose-folder", { method: "POST" })
       if (folder.path) {
+        setInspection(null)
+        setRetry(n => n + 1)
         setPath(folder.path)
         setName("")
       }
@@ -97,6 +174,9 @@ export function ImportPage() {
   }
 
   async function start() {
+    if (!inspect?.count || loadingSample || choose || pending.current) return
+    setStarted(false)
+    setReconnecting(false)
     setError(null)
     setSkipped([])
     setBusy(true)
@@ -108,9 +188,12 @@ export function ImportPage() {
         method: "POST",
         body: JSON.stringify({ path: path.trim(), name: name.trim() || undefined, preset, workflow }),
       })
-      const done = await waitJob(created.job_id, setJob, request.signal)
       if (request.signal.aborted) return
-      const result = done.result as { shoot_id: string; skipped?: string[] }
+      setStarted(true)
+      const done = await followImport(created.job_id, request.signal, setJob, setReconnecting)
+      if (request.signal.aborted) return
+      const result = done.result as { shoot_id: string; skipped?: string[]; imported: number }
+      setImportCount(result.imported)
       setImported(result.shoot_id)
       if (result.skipped?.length) {
         setSkipped(result.skipped)
@@ -121,27 +204,62 @@ export function ImportPage() {
       if (request.signal.aborted) return
       setError(err instanceof Error ? err.message : "Import didn't complete. Files already imported are kept.")
     } finally {
-      setBusy(false)
+      pending.current = null
+      if (!request.signal.aborted) setBusy(false)
     }
   }
 
   const progress = job ? Math.round((job.progress || 0) * 100) : 0
-  const detected = inspect
-    ? `${formatInt(inspect.count)} ${inspect.suffix}${inspect.cameras.length ? ` · ${inspect.cameras.join(" + ")}` : ""}`
-    : ""
+  const folderName = folderPath.split("/").filter(Boolean).pop()
+  const title = name.trim() || folderName || "Shoot"
+  const formats = inspect?.formats ? Object.entries(inspect.formats).map(([ext,n]) =>
+    n === inspect.count ? ext : `${formatInt(n)} ${ext}`).join(" · ") : inspect?.suffix
+  const ignored = inspect?.excluded_jpegs || 0
+  const others = (inspect?.excluded || 0) - ignored
+
+  if (busy || imported) return (
+    <div className="studio-import import-running">
+      <div className="import-heading">
+        <h1>{busy ? title : "Import complete"}</h1>
+        <p>{busy ? `${formatInt(inspect?.count || 0)} ${inspect?.count === 1 ? "photo" : "photos"} · ${formats}` : title}</p>
+      </div>
+      <ContactSheet report={inspect}/>
+      {busy ? <>
+        <ProgressSteps workflow={workflow} step={job?.step} />
+        <div role="status" className="import-progress">
+          <div><span>{reconnecting ? "Reconnecting to your import…" : job?.message || "Preparing photos…"}</span><span>{progress}%</span></div>
+          <progress className="import-meter" value={progress} max={100} aria-label="Shoot progress" />
+        </div>
+        <div className="import-actions">
+          <Button disabled={!started} data-testid="background-import" onClick={() => navigate("/shoots")}>Continue in background</Button>
+        </div>
+      </> : <>
+        <p className="import-receipt" role="status"><CircleCheck size={17}/>{formatInt(importCount)} {importCount === 1 ? "photo" : "photos"} imported</p>
+        <details className="import-skipped">
+          <summary>{formatInt(skipped.length)} {skipped.length === 1 ? "file" : "files"} skipped</summary>
+          <p>Companion JPEGs, unsupported formats and unreadable files stay in the original folder.</p>
+          <ul>{skipped.slice(0,100).map(file => <li key={file}>{file}</li>)}</ul>
+          {skipped.length > 100 && <p>Showing the first 100 files.</p>}
+        </details>
+        <div className="import-actions">
+          <Button variant="primary" onClick={() => navigate(`/shoots/${imported}/${destination}`)}>Open shoot</Button>
+        </div>
+      </>}
+    </div>
+  )
 
   return (
     <div className="studio-import">
       <div className="import-heading">
         <h1>Import photos</h1>
-        <p className="mt-2 text-[var(--muted)]">Choose a folder of RAW files or JPEGs. Mixed folders import RAW files only.</p>
+        <p>Choose a folder of RAW files or JPEGs. In mixed folders, only RAW files are imported.</p>
       </div>
-      <fieldset disabled={busy || choose || !!imported} className="space-y-5">
+      <fieldset disabled={choose} className="space-y-5">
         <div>
           <div className="mb-2 flex items-center justify-between">
             <label htmlFor="path">Photo folder</label>
             <button className="text-[var(--accent-tint)]" data-testid="use-sample" onClick={() => void loadSample()}>
-              Try sample shoot
+              {loadingSample ? "Loading sample…" : "Try sample shoot"}
             </button>
           </div>
           <div className="flex items-center gap-2">
@@ -152,6 +270,8 @@ export function ImportPage() {
               className="studio-input min-w-0 flex-1"
               value={path}
               onChange={(e) => {
+                cancelSample()
+                if (e.target.value.trim() !== folderPath) setInspection(null)
                 setPath(e.target.value)
                 setError("")
               }}
@@ -161,10 +281,24 @@ export function ImportPage() {
               {choose ? "Choosing…" : "Browse"}
             </Button>
           </div>
-          <div role="status" className="folder-feedback">
-            {folderPath && !busy && (inspect?.count ? <><CircleCheck size={14} /> {detected}</> :
-              inspected ? <span className="text-[var(--warn)]">{inspect ? "No RAW files or JPEGs found in this folder." : "Can’t read this folder. Check the path or use Browse."}</span>
-                : <span className="text-[var(--muted)]">Checking folder…</span>)}
+          <div role="status" className="folder-feedback" data-testid="folder-feedback">
+            {folderPath && !loadingSample && (inspect?.count ?
+              <div className="folder-report">
+                <ContactSheet report={inspect}/>
+                <div>
+                  <strong><CircleCheck size={15}/> {formatInt(inspect.count)} {inspect.count === 1 ? "photo" : "photos"} found</strong>
+                  <p>{[formats, ...inspect.cameras].filter(Boolean).join(" · ")}</p>
+                  {!!inspect.excluded && <p className="folder-exclusions">
+                    {ignored > 0 && `${formatInt(ignored)} ${ignored === 1 ? "JPEG" : "JPEGs"} excluded`}
+                    {ignored > 0 && others > 0 && " · "}
+                    {others > 0 && `${formatInt(others)} other ${others === 1 ? "file" : "files"} excluded`}
+                  </p>}
+                </div>
+              </div>
+              : inspected ? <div className="folder-problem">
+                <span>{inspect ? "No RAW files or JPEGs found in this folder." : "Can’t read this folder. Check the path or use Browse."}</span>
+                <button data-testid="retry-folder" onClick={() => {setInspection(null);setRetry(n => n + 1)}}><RotateCw size={13}/>Retry</button>
+              </div> : <span className="folder-check"><LoaderCircle size={14} className="motion-safe:animate-spin"/>Checking folder…</span>)}
           </div>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -172,9 +306,10 @@ export function ImportPage() {
             Shoot name
             <input
               className="studio-input mt-2 w-full"
-              placeholder={path.split("/").filter(Boolean).pop() || "Folder name"}
+              placeholder={folderName || "Folder name"}
               value={name}
               onChange={(e) => setName(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void start() }}
             />
           </label>
           <label>
@@ -192,13 +327,7 @@ export function ImportPage() {
         <div role="radiogroup" aria-label="Workflow">
           <p className="mb-2">Workflow</p>
           <div className="import-options">
-            {(
-              [
-                ["import", Images, "Import", "Organize only"],
-                ["cull", Flag, "Cull", "Suggest picks"],
-                ["edit", Sparkles, "Cull & edit", "Review AI edits"],
-              ] as const
-            ).map(([id, Icon, title, caption]) => (
+            {workflows.map(([id, Icon, title, caption]) => (
               <label key={id}>
                 <input
                   className="sr-only"
@@ -216,53 +345,13 @@ export function ImportPage() {
           </div>
         </div>
       </fieldset>
-      {busy && (
-        <div className="mt-6" role="status">
-          <div className="mb-2 flex justify-between gap-4 text-xs">
-            <span>{job?.message || "Waiting to start…"}</span>
-            <span className="tabular-nums">{progress}%</span>
-          </div>
-          <progress className="import-meter" value={progress} max={100} aria-label="Shoot progress" />
-        </div>
-      )}
-      {error && (
-        <p className="text-[13px] text-[var(--bad)]" role="alert">
-          {error}
-        </p>
-      )}
-      {skipped.length > 0 && (
-        <p className="text-[13px] text-[var(--warn)]">
-          {skipped.length} {copy["E-ING-02"]}
-        </p>
-      )}
-      <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-[var(--line)] pt-5">
-        <span className="mr-auto flex items-center gap-2 text-xs text-[var(--muted)]">
-          <LockKeyhole size={14} />
-          Originals stay local
-        </span>
-        {busy ? (
-          <Button data-testid="background-import" onClick={() => navigate("/shoots")}>
-            Continue in background
-          </Button>
-        ) : imported ? (
-          <Button variant="primary" onClick={() => navigate(`/shoots/${imported}/${destination}`)}>
-            Open shoot
-          </Button>
-        ) : (
-          <>
-            <Button disabled={busy} variant="ghost" onClick={() => navigate("/shoots")}>
-              Cancel
-            </Button>
-            <Button
-              data-testid="start-import"
-              variant="primary"
-              disabled={!path.trim() || busy || choose || !inspect?.count}
-              onClick={() => void start()}
-            >
-              {workflow === "edit" ? "Import, cull & edit" : workflow === "cull" ? "Import & cull" : "Import"}
-            </Button>
-          </>
-        )}
+      {error && <p className="mt-4 text-[13px] text-[var(--bad)]" role="alert">{error}</p>}
+      <div className="import-actions">
+        <span><LockKeyhole size={14} />Originals stay local</span>
+        <Button variant="ghost" onClick={() => navigate("/shoots")}>Cancel</Button>
+        <Button data-testid="start-import" variant="primary" disabled={loadingSample || choose || !inspect?.count} onClick={() => void start()}>
+          {workflow === "edit" ? "Import, cull & edit" : workflow === "cull" ? "Import & cull" : "Import"}
+        </Button>
       </div>
     </div>
   )
