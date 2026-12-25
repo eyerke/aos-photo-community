@@ -190,3 +190,32 @@ def test_soft_alternate_with_another_partner_remains_available():
     pick_groups(frames, 2)
     assert all(f["pick"] == 1 for f in frames)
     assert len(select_top_n(frames, [[], []], n=2)) == 2
+
+
+def test_small_dark_suit_gets_fill_without_extra_global_exposure():
+    from aos_engine.pipeline import portrait_light
+    image = np.full((200, 400, 3), .9, np.float32)
+    image[:, 100:200] = .35
+    image[:, 200:224] = np.linspace(.0015, .006, 24)[None, :, None]
+    face = dict(main=True, bbox=[.25, 0, .25, 1])
+    original = {"Exposure2012": .1, "Highlights2012": -35}
+    fill = portrait_light(image, [face], original)
+    assert fill["Exposure2012"] == .1 and fill["Highlights2012"] == -35
+    assert 0 < fill["Blacks2012"] <= 28 and 0 < fill["Shadows2012"] <= 44
+    before, after = [apply_develop(image, row, camera="JPEG") for row in (original, fill)]
+    assert after[:, 204:220].mean() > before[:, 204:220].mean()
+    assert after[:, :80].mean() <= before[:, :80].mean() + .01
+
+
+def test_wide_ceremony_requires_agreement_from_distant_faces():
+    from aos_engine.pipeline import portrait_light
+    image = np.full((200, 200, 3), .8, np.float32)
+    image[40:60, 40:60] = .08
+    image[40:60, 80:100] = .09
+    left, right = [dict(main=True, bbox=[x, .2, .1, .1]) for x in (.2, .4)]
+    assert portrait_light(image, [left], {}) == {}
+    fill = portrait_light(image, [left, right], {})
+    assert fill["Shadows2012"] > 0 > fill["Highlights2012"]
+    assert "Exposure2012" not in fill
+    image[40:60, 80:100] = .45
+    assert portrait_light(image, [left, right], {}) == {}

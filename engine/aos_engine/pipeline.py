@@ -218,21 +218,33 @@ def _jpeg_shadow_detail(luma: np.ndarray, sliders: dict) -> dict:
 def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict:
     """Conservative JPEG fill from visible subject detail, independent of the backdrop."""
     regions = []
+    distant = []
     h, w = linear.shape[:2]
     for face in faces:
         box = face.get("bbox")
         if not face.get("main") or not box or len(box) != 4:
             continue
         x, y, a, b = box
-        if min(a*w, b*h) < 32:
+        size = min(a*w, b*h)
+        if size < 12:
             continue
         crop = linear[max(0,int((y+.15*b)*h)):int((y+.85*b)*h),
                       max(0,int((x+.15*a)*w)):int((x+.85*a)*w)]
         if crop.size:
-            regions.append(float(np.percentile(_luma(crop), 80)))
+            samples = regions if size >= 32 else distant
+            samples.append(float(np.percentile(_luma(crop), 80)))
     luma = _luma(linear[::4, ::4])
     if not regions:
-        return _jpeg_shadow_detail(luma, sliders)
+        adjusted = _jpeg_shadow_detail(luma, sliders)
+        # Wide ceremony shots often have no reliable individual meter.
+        # Require agreement from multiple subjects against a bright background.
+        if len(distant) >= 2 and max(distant) < .18 and np.percentile(luma, 95) > .55:
+            adjusted = dict(adjusted)
+            weight = float(np.clip((.18 - max(distant)) / .09, 0, 1))
+            adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), 42 * weight)
+            adjusted["Blacks2012"] = max(adjusted.get("Blacks2012", 0), 24 * weight)
+            adjusted["Highlights2012"] = min(adjusted.get("Highlights2012", 0), -24 * weight)
+        return adjusted
     adjusted = dict(sliders)
     # Use the diffuse highlights, not the mean complexion. Protect a couple
     # lit unevenly by limiting global exposure when one face is already bright.
@@ -260,10 +272,14 @@ def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict
             adjusted["Highlights2012"] = min(sliders.get("Highlights2012", 0), -32 * compression)
     # If the face already has diffuse light, open the textured bottom end
     # without adding exposure to the face or lifting the black floor.
-    if diffuse > .12 and max(regions) < .55:
-        detail = float(np.mean((luma > .001) & (luma < .008)))
-        if detail > .025:
-            adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), min(42., 260 * detail))
+    detail = float(np.mean((luma > .001) & (luma < .008)))
+    if detail > .01 and max(regions) < .55:
+        # A suit can occupy only a few percent of a bright wedding frame.
+        # A smooth ramp avoids a visible jump between adjacent compositions.
+        weight = float(np.clip((detail - .01) / .035, 0, 1))
+        adjusted["Blacks2012"] = max(adjusted.get("Blacks2012", 0), 28 * weight)
+        adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), 44 * weight)
+        adjusted["Highlights2012"] = min(adjusted.get("Highlights2012", 0), -18 * weight)
     if deficit > 0:
         adjusted["Exposure2012"] = max(sliders.get("Exposure2012", 0), .63 * deficit * headroom)
         adjusted["Shadows2012"] = max(adjusted.get("Shadows2012", 0), 25 * deficit)
