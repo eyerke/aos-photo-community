@@ -1,0 +1,35 @@
+/* Keep content from showing through the inspector padding as it scrolls. */
+.studio-inspector .studio-tools {box-shadow:0 -10px 0 0 var(--panel)}
+.adjustment-toolbar {display:flex;align-items:center;gap:3px;padding-block:6px;border-top:1px solid var(--line)}
+.adjustment-toolbar button,.adjustment-empty {display:flex;align-items:center;justify-content:center;gap:7px;height:29px;min-width:30px;border-radius:6px;font-size:12px;color:var(--muted)}
+.adjustment-toolbar button:first-child {padding-inline:8px}
+.adjustment-toolbar button:first-child span {font-variant-numeric:tabular-nums;font-size:11px;color:var(--accent-tint)}
+.adjustment-toolbar button[aria-pressed=true] {background:var(--accent-soft);color:var(--accent-tint)}
+.adjustment-toolbar button:disabled {opacity:.4}
+.adjustment-toolbar button:enabled:hover,.adjustment-empty:hover {color:var(--ink);background:var(--hover)}
+.adjustment-toolbar [role=status] {margin-left:auto;padding-right:6px;color:var(--muted);font-size:11px}
+.adjustment-toolbar [role=status]:not(:empty) {animation:save-delay .28s step-end}
+@keyframes save-delay {from{opacity:0}to{opacity:1}}
+.adjustment-empty {width:100%;margin-block:4px 12px;color:var(--accent-tint)}
+.adjustment-section {display:flex;align-items:center;gap:8px;text-align:left;width:100%;padding-block:11px;border-top:1px solid var(--line);font-size:12px;color:var(--ink);font-weight:500}
+.adjustment-section svg {margin-left:auto;color:var(--muted)}
+.adjustment-section[aria-expanded=false] svg {transform:rotate(-90deg)}
+.adjustment-section span {font-size:11px;color:var(--accent-tint)}
+.adjustment-section:hover,.adjustment-section:hover svg {color:var(--accent-tint)}
+.studio-inspector .studio-slider {margin-bottom:6px}
+.studio-inspector .studio-slider>span:nth-child(2) {height:20px}
+.studio-inspector .studio-slider>span:last-child {font-size:11px;top:auto;bottom:100%;background:var(--raised);font-variant-numeric:tabular-nums}
+.studio-slider [role=alert] {color:var(--warn)}
+.studio-slider .adjustment-value {width:86px;height:24px;line-height:22px;text-align:right;padding-inline:6px;border:1px solid transparent;border-radius:5px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.studio-slider[data-changed=true] .adjustment-value {color:var(--accent-tint)}
+.studio-slider .adjustment-value:enabled:hover {background:var(--hover);color:var(--ink)}
+.studio-slider .adjustment-value:focus {border-color:var(--accent-tint);background:var(--base);outline:none;color:var(--ink)}
+.studio-slider .adjustment-value[aria-invalid=true] {border-color:var(--warn)}
+.studio-slider .ai-position {position:absolute;top:50%;width:2px;height:9px;border-radius:2px;transform:translate(-50%,-50%);background:var(--accent-tint);pointer-events:none}
+.studio-inspector .studio-slider button {width:24px;height:24px}
+.adjustment-groups button:focus-visible {outline:2px solid var(--accent-tint);outline-offset:-2px}
+@media(pointer:coarse),(max-width:799px) {
+  .studio-inspector .studio-slider>span:nth-child(2) {height:28px}
+  .studio-inspector .studio-slider .slider-thumb {width:14px;height:14px}
+  .studio-slider .adjustment-value,.studio-inspector .studio-slider button,.adjustment-toolbar button {min-height:30px}
+}

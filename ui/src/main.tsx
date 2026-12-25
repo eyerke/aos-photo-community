@@ -13,6 +13,7 @@ import "./styles/workspace.css"
 import "./styles/review.css"
 import "./styles/library.css"
 import "./styles/import.css"
+import "./styles/adjustments.css"
 import { installRangeFill } from "./lib/range-fill.ts"
 
 installRangeFill()

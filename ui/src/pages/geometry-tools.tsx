@@ -37,37 +37,8 @@ export function GeometryPanel({
   onResetCrop?: () => void
   onUndoHeal?: () => void
 }) {
-  const [angle, setAngle] = useState(recipe.angle)
-  const timer = useRef<number | null>(null)
-  const recipeRef = useRef(recipe)
-  useLayoutEffect(() => { recipeRef.current = recipe }, [recipe])
-  const [baseAngle, setBaseAngle] = useState(recipe.angle)
-  if (baseAngle !== recipe.angle) {
-    setBaseAngle(recipe.angle)
-    setAngle(recipe.angle)
-  }
-  useEffect(
-    () => () => {
-      if (timer.current) window.clearTimeout(timer.current)
-    },
-    [],
-  )
-
-  function commitAngle(next: number, immediate: boolean) {
-    const clamped = clamp(next, -45, 45)
-    setAngle(clamped)
-    const apply = () => onCommit({ ...recipeRef.current, angle: clamped })
-    if (timer.current) window.clearTimeout(timer.current)
-    if (immediate) {
-      timer.current = null
-      apply()
-      return
-    }
-    timer.current = window.setTimeout(() => {
-      timer.current = null
-      apply()
-    }, 180)
-  }
+  // The editor coalesces geometry changes per photo and tracks pending saves.
+  const {angle} = recipe
 
   if (mode === "heal") {
     return (
@@ -183,11 +154,8 @@ export function GeometryPanel({
           onPointerDown={() => onDragging(true)}
           onPointerUp={() => onDragging(false)}
           onPointerCancel={() => onDragging(false)}
-          onChange={(event) => commitAngle(Number(event.target.value), false)}
-          onBlur={(event) => {
-            onDragging(false)
-            commitAngle(Number(event.target.value), true)
-          }}
+          onChange={event => onCommit({...recipe, angle: clamp(Number(event.target.value), -45, 45)})}
+          onBlur={() => onDragging(false)}
         />
       </label>
       <div className="flex flex-wrap gap-1.5">

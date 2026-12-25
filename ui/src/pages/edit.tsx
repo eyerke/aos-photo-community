@@ -2,10 +2,10 @@ import { useLibraryPlace } from "../lib/library.ts"
 import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
 import { PhotoCritique } from "../components/PhotoCritique.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
-import { PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
+import { Undo2, Redo2, ChevronDown, PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
 import { ProofSheet } from "../edit/ProofSheet.tsx"
 import * as Slider from "@radix-ui/react-slider"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 
 import { ColorGradingPanel } from "../components/ColorGradingPanel.tsx"
@@ -76,6 +76,9 @@ const COPY_GROUPS: { id: string; label: string; names: string[] }[] = [
   { id: "color", label: "Color", names: COLOR },
 ]
 
+type Adjustment = {name: string; value: number | null}
+type Change = {before: Adjustment; after: Adjustment}
+
 type ViewMode = "after" | "before" | "split" | "side"
 type Clip = { sliders: string[]; values: Record<string, number> }
 
@@ -143,7 +146,11 @@ function EditWorkspace() {
   const [straightenDrag, setStraightenDrag] = useState(false)
   const [savingColor, setSavingGrade] = useState(false)
   const [savingLocal, setSavingLocal] = useState(false)
-  const savingGrade = savingColor || savingLocal
+  const [pendingWrites, setPendingWrites] = useState(0)
+  const [modifiedOnly, setModifiedOnly] = useState(false)
+  const [collapsed, setCollapsed] = useState<string[]>([])
+  const writes = useRef(new Map<string, Promise<Prediction>>())
+  const savingGrade = savingColor || savingLocal || pendingWrites > 0
   const [localRevisions, setLocalRevisions] = useState<Record<string, number>>({})
   const [looksOpen, setLooksOpen] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -172,10 +179,9 @@ function EditWorkspace() {
   const [copyTouch, setCopyTouch] = useState(false)
   const [syncCrop, setSyncCrop] = useState(true)
   const [syncTouch, setSyncTouch] = useState(false)
-  const history = useRef<{ past: Record<string, number>[]; future: Record<string, number>[] }>({ past: [], future: [] })
+  const history = useRef<{ past: Change[]; future: Change[] }>({ past: [], future: [] })
   const dragPan = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
-  const geoTimer = useRef<number | null>(null)
-  const geoGen = useRef(0)
+  const geometry = useRef(new Map<string, symbol>())
   const predGen = useRef(0)
   const healPast = useRef<CropRecipe["spots"][]>([])
   const [splitPlace, setSplitPlace] = useState<FitPlacement | null>(null)
@@ -190,6 +196,9 @@ function EditWorkspace() {
   const showAfter = view === "after" || view === "split" || view === "side"
   const stageTool: "adjust" | "crop" | "heal" = tool === "crop" || tool === "heal" ? tool : "adjust"
   // Only invalidate the edited photo when a local adjustment is committed.
+  function refreshPhoto(id: string) {
+    setLocalRevisions(prev => ({...prev, [id]:(prev[id] ?? 0)+1}))
+  }
   const renderRevision = (id: string) => rev + (localRevisions[id] ?? 0)
   const afterSrc = tool === "color" && colorSrc ? colorSrc : activeId ? renderUrl(activeId, "after", renderRevision(activeId), tool !== "crop") : ""
 
@@ -203,9 +212,13 @@ function EditWorkspace() {
   }
 
   async function loadPrediction(id: string) {
+    if (liveId.current && liveId.current !== id) return
     const gen = ++predGen.current
-    const detail = await api<Frame & { faces?: { main: boolean; bbox: FaceBox }[]; prediction: Prediction | null }>(`/frames/${id}`)
+    // Returning to a frame must read its last completed adjustment.
+    await writes.current.get(id)
     if (gen !== predGen.current) return
+    const detail = await api<Frame & { faces?: { main: boolean; bbox: FaceBox }[]; prediction: Prediction | null }>(`/frames/${id}`)
+    if (gen !== predGen.current || liveId.current !== id) return
     setFaceBoxes((detail.faces ?? []).filter(f => f.main && f.bbox?.length === 4 &&
       f.bbox.every(Number.isFinite) && f.bbox[2] > 0 && f.bbox[3] > 0)
       .map(f => f.bbox).sort((a,b) => a[0] - b[0]))
@@ -257,6 +270,7 @@ function EditWorkspace() {
   const [shownFrame, setShownFrame] = useState(frameId)
   if (shownFrame !== frameId) {
     setShownFrame(frameId)
+    setModifiedOnly(false)
     setCompareFaces(false)
     setFaceBoxes([])
     setSplitPlace(null)
@@ -267,6 +281,7 @@ function EditWorkspace() {
 
   useEffect(() => {
     if (!frameId) return
+    healPast.current = []
     history.current = { past: [], future: [] }
     sessionStorage.setItem("aos-active-frame", frameId)
     void loadPrediction(frameId).catch((err: Error) => setError(err.message))
@@ -281,49 +296,45 @@ function EditWorkspace() {
   }
 
   useEffect(() => {
-    if (geoTimer.current) return
+    if (activeId && geometry.current.has(activeId)) return
     setRecipe(recipeFrom(prediction?.crop))
   }, [activeId, prediction?.prediction_id, prediction?.crop])
 
-  useEffect(
-    () => () => {
-      if (geoTimer.current) window.clearTimeout(geoTimer.current)
-    },
-    [],
-  )
-
-  function commitGeometry(next: CropRecipe) {
-    if (!activeId) return
-    if (tool === "heal") healPast.current.push(recipe.spots)
+  // Reserve the photo's place in the write queue immediately. Coalesce
+  // drag events for that photo only, even if the user moves to another one.
+  function commitGeometry(next: CropRecipe, remember = true) {
+    const id = activeId
+    if (!id || prediction?.frame_id !== id) return
+    if (remember && tool === "heal") healPast.current.push(recipe.spots)
     setRecipe(next)
-    const gen = ++geoGen.current
-    if (geoTimer.current) window.clearTimeout(geoTimer.current)
-    geoTimer.current = window.setTimeout(() => {
-      geoTimer.current = null
-      void (async () => {
-        try {
-          const updated = await api<Prediction>(`/frames/${activeId}/geometry`, {
-            method: "POST",
-            body: JSON.stringify({
-              aspect: next.aspect,
-              portrait: next.portrait,
-              angle: next.angle,
-              rotation: next.rotation,
-              flip_h: next.flip_h,
-              flip_v: next.flip_v,
-              crop: next.crop,
-              spots: next.spots,
-            }),
-          })
-          if (gen !== geoGen.current) return
+    const ticket = Symbol()
+    geometry.current.set(id, ticket)
+    const delay = new Promise<void>(resolve => window.setTimeout(resolve, 160))
+    const pending = writes.current.get(id) ?? Promise.resolve(prediction)
+    const task = pending.then(async current => {
+      await delay
+      if (geometry.current.get(id) !== ticket) return current
+      let updated = current
+      try {
+        const {aspect, portrait, angle, rotation, flip_h, flip_v, crop, spots} = next
+        updated = await api<Prediction>(`/frames/${id}/geometry`, {
+          method: "POST",
+          body: JSON.stringify({aspect, portrait, angle, rotation, flip_h, flip_v, crop, spots}),
+        })
+      } catch (err) {
+        setError((frames?.find(f => f.id === id)?.filename ?? "Crop") + " · " + (err instanceof Error ? err.message : "The crop did not save."))
+      }
+      if (geometry.current.get(id) === ticket) {
+        geometry.current.delete(id)
+        if (updated !== current) refreshPhoto(id)
+        if (liveId.current === id) {
+          setRecipe(recipeFrom(updated.crop))
           setPrediction(updated)
-          setRev((value) => value + 1)
-        } catch (err) {
-          if (gen !== geoGen.current) return
-          setError(err instanceof Error ? err.message : "The crop did not save.")
         }
-      })()
-    }, 200)
+      }
+      return updated
+    })
+    void trackWrite(id, task)
   }
 
   function swapOrientation() {
@@ -335,6 +346,7 @@ function EditWorkspace() {
     function onShortcut(event: Event) {
       if (document.querySelector('[role="dialog"]')) return
       const name = (event as CustomEvent<string>).detail
+      if (pendingWrites && ["copy-edits","paste-edits","sync-edits","write","apply-scene","apply-selection"].includes(name)) return
       if (name === "run-edit") void runEdit()
       if (name === "write") void exportXmp()
       if (name === "apply-scene") void applyScene()
@@ -462,7 +474,7 @@ function EditWorkspace() {
         write_xmp: true,
       }),
     })
-    if (activeId) await loadPrediction(activeId)
+    if (!opts.quiet && activeId) await loadPrediction(activeId)
     setRev((value) => value + 1)
     const files = result.xmp_files?.length ?? 0
     if (!opts.quiet) {
@@ -478,92 +490,74 @@ function EditWorkspace() {
     return result
   }
 
-  function snapshotValues(): Record<string, number> {
-    const values: Record<string, number> = {}
-    for (const row of prediction?.sliders || []) values[row.name] = row.value
-    return values
+  function undoEdit() {
+    const change = history.current.past.at(-1)
+    if (change) return saveSlider(change.before, "undo")
+    setNotice("Nothing to undo.")
   }
 
-  async function applyValues(values: Record<string, number>) {
-    const id = frameId || activeId
-    if (!id) return
-    for (const [name, value] of Object.entries(values)) {
-      const current = prediction?.sliders.find(row => row.name === name)
-      if (!current || current.locked || current.value === value) continue
-      await api(`/shoots/${shootId}/overrides`, {
-        method: "POST",
-        body: JSON.stringify({ frame_id: id, slider: name, value }),
-      })
-    }
-    await loadPrediction(id)
-    setRev((current) => current + 1)
+  function redoEdit() {
+    const change = history.current.future.at(-1)
+    if (change) return saveSlider(change.after, "redo")
+    setNotice("Nothing to redo.")
   }
 
-  async function undoEdit() {
-    const prev = history.current.past.pop()
-    if (!prev) {
-      setNotice("Nothing to undo.")
-      return
-    }
-    history.current.future.push(snapshotValues())
-    try {
-      await applyValues(prev)
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    }
-  }
-
-  async function redoEdit() {
-    const next = history.current.future.pop()
-    if (!next) {
-      setNotice("Nothing to redo.")
-      return
-    }
-    history.current.past.push(snapshotValues())
-    try {
-      await applyValues(next)
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    }
-  }
-
-  async function commit(row: SliderRow, value: number) {
-    const id = frameId || activeId
-    if (!id) return
-    history.current.past.push(snapshotValues())
-    history.current.future = []
-    try {
-      const updated = await api<Prediction>(`/shoots/${shootId}/overrides`, {
-        method: "POST",
-        body: JSON.stringify({ frame_id: id, slider: row.name, value }),
-      })
-      setPrediction(updated)
-      setRev((current) => current + 1)
-      setError(null)
-      if (autoSync && selected.length >= 2) {
-        const others = selected.filter((item) => item !== id)
-        if (others.length) await pushEdits({ sourceId: id, frameIds: others, sliders: [row.name], quiet: true })
+  // Serialize writes per photo. A late reply may update its own history but
+  // must never replace the values or preview of a different photo.
+  async function saveSlider(edit: Adjustment, action: "set" | "undo" | "redo" = "set") {
+    const id = activeId
+    if (!id || !prediction || prediction.frame_id !== id) return
+    const pending = writes.current.get(id)
+    if (pending && action !== "set") return
+    const stack = history.current
+    const {name, value} = edit
+    const task = (pending ?? Promise.resolve(prediction)).then(async current => {
+      const row = current.sliders.find(item => item.name === name)
+      if (!row || row.locked) return current
+      const wasAI = row.override == null && row.value === row.predicted
+      if (action === "set" && (row.value === value || (value === null && wasAI))) return current
+      try {
+        const updated = await api<Prediction>(value === null ? `/frames/${id}/reset-slider` : `/shoots/${shootId}/overrides`, {
+          method: "POST",
+          body: JSON.stringify(value === null ? {slider:name} : {frame_id:id, slider:name, value}),
+        })
+        if (action === "undo") stack.future.push(stack.past.pop()!)
+        else if (action === "redo") stack.past.push(stack.future.pop()!)
+        else {
+          stack.past.push({before: {name, value: wasAI ? null : row.value}, after: edit})
+          stack.future = []
+        }
+        refreshPhoto(id)
+        if (liveId.current === id) {
+          setPrediction(updated)
+          setError(null)
+        }
+        if (autoSync && action === "set" && value !== null && selected.length >= 2) {
+          const others = selected.filter(item => item !== id)
+          try {
+            if (others.length) await pushEdits({sourceId:id, frameIds:others, sliders:[name], quiet:true})
+          } catch {
+            setError("Adjustment saved. Couldn’t sync the other photos.")
+          }
+        }
+        return updated
+      } catch (err) {
+        const file = frames?.find(f => f.id === id)?.filename
+        setError([file, err instanceof Error ? err.message : copy["E-EDT-01"]].filter(Boolean).join(" · "))
+        return current
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    }
+    })
+    await trackWrite(id, task)
   }
 
-  async function resetOne(name: string) {
-    const id = frameId || activeId
-    if (!id) return
+  async function trackWrite(id: string, task: Promise<Prediction>) {
+    setPendingWrites(n => n + 1)
+    writes.current.set(id, task)
     try {
-      const next = await api<Prediction>(`/frames/${id}/reset-slider`, {
-        method: "POST",
-        body: JSON.stringify({ slider: name }),
-      })
-      setPrediction(next)
-      setRev((value) => value + 1)
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
+      await task
+    } finally {
+      if (writes.current.get(id) === task) writes.current.delete(id)
+      setPendingWrites(n => n - 1)
     }
   }
 
@@ -572,6 +566,8 @@ function EditWorkspace() {
     if (!id) return
     try {
       const next = await api<Prediction>(`/frames/${id}/reset-raw`, { method: "POST" })
+      if (liveId.current !== id) return
+      history.current = {past: [], future: []}
       setPrediction(next)
       setLocalAdjust(current => ({ ...current, face_light: next.local?.face_light ?? 0 }))
       setRev((value) => value + 1)
@@ -587,6 +583,8 @@ function EditWorkspace() {
     if (!id) return
     try {
       const next = await api<Prediction>(`/frames/${id}/reset`, { method: "POST" })
+      if (liveId.current !== id) return
+      history.current = {past: [], future: []}
       setPrediction(next)
       setLocalAdjust(current => ({ ...current, face_light: next.local?.face_light ?? 0 }))
       setRev((value) => value + 1)
@@ -869,7 +867,7 @@ function EditWorkspace() {
   const localQueue = useRef(Promise.resolve())
   const localVersion = useRef(0)
   const liveId = useRef(activeId)
-  useEffect(() => { liveId.current = activeId }, [activeId])
+  useLayoutEffect(() => { liveId.current = activeId }, [activeId])
   async function applyLocalAdjust(next: LocalAdjust) {
     const id = frameId || activeId
     if (!id || !prediction) {
@@ -892,7 +890,7 @@ function EditWorkspace() {
     localQueue.current = save.then(() => {}, () => {})
     try {
       const remote = await save
-      setLocalRevisions(prev => ({...prev, [id]:(prev[id] ?? 0)+1}))
+      refreshPhoto(id)
       if (version !== localVersion.current || id !== liveId.current) return
       setLocalAdjust({
         face_light: Number(remote.local.face_light) || 0,
@@ -1069,6 +1067,9 @@ function EditWorkspace() {
     setPicked(picked.includes(name) ? picked.filter((item) => item !== name) : [...picked, name])
   }
 
+  const changed = new Set(prediction?.sliders.filter(row =>
+    GROUPS.some(([,names]) => names.includes(row.name)) && Math.abs(row.value - row.predicted) > 0.0001
+  ).map(row => row.name))
   const clamped = (prediction?.sliders || []).filter((row) => row.clamped)
   const histogramSrc = activeId && view === "before" ? renderUrl(activeId, "before", rev) : afterSrc
   const chooserNames = namesOnFrame()
@@ -1345,10 +1346,10 @@ function EditWorkspace() {
           <h2 className="text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>
           {activeId && prediction && tool === "adjust" && (
             <div className="flex gap-3">
-              <button className="text-[12px] text-[var(--muted)]" disabled={savingLocal} data-testid="reset-ai" onClick={() => void resetAi()}>
+              <button className="text-[12px] text-[var(--muted)]" disabled={savingGrade} data-testid="reset-ai" onClick={() => void resetAi()}>
                 Reset to AI
               </button>
-              <button className="text-[12px] text-[var(--muted)]" disabled={savingLocal} data-testid="reset-raw" onClick={() => void resetRaw()}>
+              <button className="text-[12px] text-[var(--muted)]" disabled={savingGrade} data-testid="reset-raw" onClick={() => void resetRaw()}>
                 Reset to original
               </button>
             </div>
@@ -1504,41 +1505,34 @@ function EditWorkspace() {
             onUndoHeal={() => {
               const prev = healPast.current.pop()
               const next = { ...recipe, spots: prev ?? recipe.spots.slice(0, -1) }
-              setRecipe(next)
-              if (!activeId) return
-              void api<Prediction>(`/frames/${activeId}/geometry`, {
-                method: "POST",
-                body: JSON.stringify({
-                  aspect: next.aspect,
-                  portrait: next.portrait,
-                  angle: next.angle,
-                  rotation: next.rotation,
-                  flip_h: next.flip_h,
-                  flip_v: next.flip_v,
-                  crop: next.crop,
-                  spots: next.spots,
-                }),
-              })
-                .then((updated) => {
-                  setPrediction(updated)
-                  setRev((value) => value + 1)
-                })
-                .catch((err: Error) => setError(err.message || "The crop did not save."))
+              commitGeometry(next, false)
             }}
           />
         )}
-        {tool === "adjust" && <div className="space-y-4">
+        {tool === "adjust" && prediction && <div className="adjustment-groups">
+          <div className="adjustment-toolbar">
+            <button type="button" aria-pressed={modifiedOnly} onClick={() => setModifiedOnly(!modifiedOnly)}
+              title="Show only adjustments that differ from AI">Changed <span>{changed.size}</span></button>
+            <span role="status">{pendingWrites > 0 ? "Saving…" : ""}</span>
+            <button aria-label="Undo adjustment" title="Undo adjustment" disabled={savingGrade || !history.current.past.length} onClick={() => void undoEdit()}><Undo2 size={15}/></button>
+            <button aria-label="Redo adjustment" title="Redo adjustment" disabled={savingGrade || !history.current.future.length} onClick={() => void redoEdit()}><Redo2 size={15}/></button>
+          </div>
+          {modifiedOnly && !changed.size && <button className="adjustment-empty" onClick={() => setModifiedOnly(false)}>No changes · Show all sliders</button>}
           {GROUPS.map(([title, names]) => {
-            const rows = names
-              .map((name) => (prediction?.sliders || []).find((row) => row.name === name))
-              .filter((row): row is SliderRow => Boolean(row))
+            const rows = names.map(name => prediction.sliders.find(row => row.name === name))
+              .filter((row): row is SliderRow => !!row && (!modifiedOnly || changed.has(row.name)))
             if (!rows.length) return null
+            const closed = collapsed.includes(title)
+            const count = rows.filter(row => changed.has(row.name)).length
             return (
               <section key={title}>
-                <h3 className="mb-2 text-[11px] text-[var(--faint)]">{title}</h3>
-                <div className="space-y-3">
-                  {rows.map((row) => (
-                    <SliderField key={activeId + row.name} row={row} onCommit={(value) => void commit(row, value)} onReset={() => void resetOne(row.name)} />
+                <button className="adjustment-section" aria-expanded={!closed}
+                  onClick={() => setCollapsed(closed ? collapsed.filter(key => key !== title) : [...collapsed, title])}>
+                  {title}{count > 0 && <span>{count}</span>}<ChevronDown size={14}/>
+                </button>
+                <div hidden={closed}>
+                  {rows.map(row => (
+                    <SliderField key={activeId + row.name} row={row} onCommit={value => saveSlider({name:row.name, value})} />
                   ))}
                 </div>
               </section>
@@ -1762,7 +1756,7 @@ function EditWorkspace() {
         onGroups={setSelectiveGroups}
         onConfirm={() => void confirmSelective()}
       />
-      {proofOpen && !!frames?.length && <ProofSheet shootId={shootId} rev={rev} selected={selected}
+      {proofOpen && !!frames?.length && <ProofSheet shootId={shootId} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}
         close={() => setProofOpen(false)}
         edit={id => {
           setProofOpen(false)
@@ -1810,95 +1804,100 @@ function EditWorkspace() {
   )
 }
 
-function SliderField({ row, onCommit, onReset }: { row: SliderRow; onCommit: (value: number) => void; onReset: () => void }) {
-  const [value, setValue] = useState(row.value)
-  const timer = useRef<number | null>(null)
-  const [savedValue, setSavedValue] = useState(row.value)
-  if (savedValue !== row.value) {
-    setSavedValue(row.value)
-    setValue(row.value)
-  }
-  useEffect(
-    () => () => {
-      if (timer.current) window.clearTimeout(timer.current)
-    },
-    [],
-  )
-  const step = row.name === "Exposure2012" ? 0.05 : row.name === "Temperature" ? 50 : 1
+// Numeric entry can go outside the suggested style band, within the engine's
+// legal limits. Dragging keeps the finer scale of the current style.
+function SliderField({row, onCommit}: {row: SliderRow; onCommit: (value: number | null) => Promise<void>}) {
+  const [preview, setPreview] = useState<number>()
+  const [draft, setDraft] = useState<string>()
+  const sequence = useRef(0)
+  const cancel = useRef(false)
+  const label = LABELS[row.name] || row.name
+  const value = preview ?? row.value
+  const exposure = row.name === "Exposure2012"
+  const temp = row.name === "Temperature"
+  const [low, high] = exposure ? [-5, 5] : temp ? [2000, 50000] : row.name === "Tint" ? [-150, 150] : [-100, 100]
+  const min = Math.min(row.band_lo, row.value)
+  const max = Math.max(row.band_hi, row.value)
+  const step = exposure ? 0.01 : temp ? 10 : 1
+  const digits = exposure ? 2 : 0
+  const display = (n: number) => formatSlider(row.name, Number(n.toFixed(digits)))
+  const raw = String(Number(value.toFixed(digits)))
   const delta = value - row.predicted
+  const text = draft?.trim().replace("−", "-").replace(/\s*(?:EV|K)$/i, "") ?? ""
+  const normalized = temp && /^\d{1,2},\d{3}$/.test(text) ? text.replace(",", "") : text.replace(",", ".")
+  const parsed = /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(normalized) ? Number(normalized) : NaN
+  const invalid = draft !== undefined && (!draft.trim() || !Number.isFinite(parsed) || parsed < low || parsed > high)
+  const marker = 100 * Math.max(0, Math.min(1, (row.predicted - min) / (max - min || 1)))
 
-  function live(next: number) {
-    setValue(next)
-    if (timer.current) window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => {
-      timer.current = null
-      onCommit(next)
-    }, 180)
-  }
-
-  function finish(next: number) {
-    if (timer.current) window.clearTimeout(timer.current)
-    timer.current = null
-    setValue(next)
-    onCommit(next)
+  function save(next: number | null) {
+    const token = ++sequence.current
+    setPreview(next ?? row.predicted)
+    void onCommit(next).finally(() => {
+      if (sequence.current === token) setPreview(undefined)
+    })
   }
 
   return (
-    <div className="studio-slider" data-changed={Math.abs(delta) > 0.0001} data-slider={row.name}
-      onDoubleClick={(event) => {
-        if (!row.locked && !(event.target as HTMLElement).closest("button")) {
-          if (timer.current) window.clearTimeout(timer.current)
-          onReset()
-        }
-      }}>
-      <span className="flex items-center justify-between gap-2 text-[12px]">
-        <span title={row.locked || String(row.source || "").startsWith("manual") ? copy["T-LOCK-01"] : row.clamped ? "Held at the edge of its range." : undefined}>
-          {LABELS[row.name] || row.name}
-          {row.locked ? " · Locked" : ""}
-          {row.clamped ? " •" : ""}
+    <div className="studio-slider" data-changed={Math.abs(delta) > 0.0001} data-slider={row.name}>
+      <span className="flex items-center justify-between gap-2">
+        <span title={row.locked ? copy["T-LOCK-01"] : "Double-click to reset to AI"}
+          onDoubleClick={() => { if (!row.locked) save(null) }}>
+          {label}{row.locked ? " · Locked" : ""}
         </span>
-        <span className="flex items-center gap-2">
-          <span className="num text-[var(--muted)]">{formatSlider(row.name, value)}</span>
-          <button
-            type="button"
-            className="text-[10px] uppercase tracking-wide text-[var(--faint)] hover:text-[var(--ink)]"
-            title={`Reset to AI · ${formatSlider(row.name, row.predicted)}`}
-            aria-label={`Reset ${LABELS[row.name] || row.name} to AI`}
-            data-testid={`reset-${row.name}`}
-            disabled={row.locked}
-            onClick={(event) => {
-              event.stopPropagation()
-              if (timer.current) window.clearTimeout(timer.current)
-              onReset()
+        <span className="flex items-center gap-1">
+          <input className="adjustment-value num" type="text" inputMode="decimal"
+            aria-label={label + " value"} aria-invalid={invalid} disabled={row.locked}
+            title={`Enter a value from ${low} to ${high}`}
+            value={draft ?? display(value)}
+            onFocus={event => {
+              cancel.current = false
+              setDraft(raw)
+              const input = event.currentTarget
+              requestAnimationFrame(() => { if (document.activeElement === input) input.select() })
             }}
-          >
-            <RotateCcw size={12} />
+            onChange={event => setDraft(event.target.value)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === "Escape" || event.key === "Enter") {
+                event.preventDefault()
+                event.stopPropagation()
+                if (event.key === "Enter" && invalid) return
+                cancel.current = event.key === "Escape"
+                event.currentTarget.blur()
+              }
+              if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                event.preventDefault()
+                const increment = (event.shiftKey ? 10 : 1) * step * (event.key === "ArrowUp" ? 1 : -1)
+                setDraft(String(Number(Math.max(low, Math.min(high, (invalid ? value : parsed) + increment)).toFixed(digits))))
+              }
+            }}
+            onBlur={() => {
+              if (!cancel.current && draft !== undefined && !invalid && parsed !== Number(raw)) save(Number(parsed.toFixed(digits)))
+              setDraft(undefined)
+            }}
+          />
+          <button type="button" title={`Reset to AI · ${display(row.predicted)}`}
+            aria-label={`Reset ${label} to AI`} data-testid={`reset-${row.name}`}
+            disabled={row.locked} onClick={() => save(null)}>
+            <RotateCcw size={13} />
           </button>
         </span>
       </span>
-      <Slider.Root
-        className="relative mt-1 flex h-5 items-center"
-        min={row.band_lo}
-        max={row.band_hi}
-        step={step}
-        value={[value]}
-        disabled={row.locked}
-        data-testid={row.name === "Exposure2012" ? "exposure-slider" : undefined}
-        onValueChange={(next) => live(next[0] ?? value)}
-        onValueCommit={(next) => finish(next[0] ?? value)}
-      >
+      <Slider.Root className="relative flex items-center touch-none"
+        min={min} max={max} step={step} value={[value]} disabled={row.locked || min === max}
+        data-testid={exposure ? "exposure-slider" : undefined}
+        onValueChange={next => setPreview(next[0])}
+        onValueCommit={next => save(next[0])}
+        onPointerCancel={() => setPreview(undefined)}>
         <Slider.Track className="relative h-1 flex-1 rounded bg-[var(--line)]">
           <Slider.Range className="absolute h-full rounded bg-[var(--accent)]" />
+          {Math.abs(delta) > 0.0001 && <i className="ai-position" style={{left:`${marker}%`}}/>}
         </Slider.Track>
-        <Slider.Thumb className="slider-thumb" aria-valuetext={formatSlider(row.name, value)} aria-label={LABELS[row.name] || row.name} />
+        <Slider.Thumb className="slider-thumb" aria-valuetext={display(value)} aria-label={label} />
       </Slider.Root>
-      <span className="mt-0.5 flex justify-between gap-2 text-[10px] text-[var(--faint)]" data-testid={`delta-${row.name}`}>
-        <span>
-          AI {formatSlider(row.name, row.predicted)} · {formatDelta(row.name, delta)}
-        </span>
-        <span>
-          {formatSlider(row.name, row.band_lo)} – {formatSlider(row.name, row.band_hi)}
-        </span>
+      <span className="justify-between gap-2" data-testid={`delta-${row.name}`}>
+        {invalid ? <span role="alert">Enter a number from {low} to {high}</span> :
+          <><span>AI {display(row.predicted)}</span><span>{formatDelta(row.name, delta)}</span></>}
       </span>
     </div>
   )
