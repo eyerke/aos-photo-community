@@ -1,0 +1,3 @@
+# Local QA evidence includes non-public filenames. Keep it out of source archives.
+RECEIPTS.md export-ignore
+engine/tests/test_private_raws.py export-ignore

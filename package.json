@@ -1,0 +1,13 @@
+{
+  "name": "aos-photo",
+  "private": true,
+  "scripts": {
+    "engine": "AOS_ENGINE_TOKEN=${AOS_ENGINE_TOKEN:-aos-dev-token} AOS_ENGINE_PORT=${AOS_ENGINE_PORT:-18921} ./engine/.venv/bin/python -m aos_engine",
+    "ui": "AOS_ENGINE_TOKEN=${AOS_ENGINE_TOKEN:-aos-dev-token} npm run dev --prefix ui",
+    "test:engine": "./engine/.venv/bin/pytest -q --tb=short",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0"
+  }
+}

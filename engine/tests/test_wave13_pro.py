@@ -1,0 +1,170 @@
+"""Wave 13: eye-zoom, burst survey, tone curves, XMP round-trip, selective sync."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import numpy as np
+
+from aos_engine.pipeline import apply_develop
+from aos_engine.xmp import parse_tone_curves, render_xmp
+from aos_photo.curves import apply_tone_curves, identity_curves, is_identity, preset_curves, spline_lut
+from aos_photo.xmp import attach_curves, curves_equal, read_curves
+
+FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "raws" / "sample-shoot"
+TOKEN = {"Authorization": "Bearer test-token"}
+
+
+def _wait(client, job_id: str, timeout: float = 180) -> dict:
+    deadline = time.time() + timeout
+    last = {}
+    while time.time() < deadline:
+        last = client.get(f"/jobs/{job_id}", headers=TOKEN).json()
+        if last.get("status") in {"done", "error"}:
+            return last
+        time.sleep(0.4)
+    raise AssertionError(f"job timed out: {last}")
+
+
+def _import_sample(client) -> tuple[str, list[dict]]:
+    created = client.post("/shoots", headers=TOKEN, json={"path": str(FIXTURES), "name": "Wave 13 sample"})
+    assert created.status_code == 200
+    job = _wait(client, created.json()["job_id"])
+    assert job["status"] == "done", job
+    shoot_id = job["result"]["shoot_id"]
+    frames = client.get(f"/shoots/{shoot_id}/frames", headers=TOKEN).json()["frames"]
+    return shoot_id, frames
+
+
+def test_linear_curve_is_identity():
+    lut = spline_lut([(0, 0), (255, 255)])
+    assert lut.shape == (256,)
+    assert abs(float(lut[0]) - 0.0) < 1e-5
+    assert abs(float(lut[255]) - 1.0) < 1e-5
+    assert abs(float(lut[128]) - 128 / 255) < 0.01
+    image = np.linspace(0, 1, 12, dtype=np.float32).reshape(2, 2, 3)
+    out = apply_tone_curves(image, identity_curves())
+    assert np.allclose(out, image, atol=1e-5)
+    assert is_identity(identity_curves())
+
+
+def test_medium_contrast_curve_moves_midtones():
+    image = np.full((8, 8, 3), 0.25, dtype=np.float32)
+    curved = apply_tone_curves(image, preset_curves("medium-contrast"))
+    assert float(curved.mean()) < float(image.mean())
+    developed = apply_develop(
+        np.full((8, 8, 3), 0.18, dtype=np.float32),
+        {"Exposure2012": 0, "Temperature": 5500, "Tint": 0, **preset_curves("strong-contrast")},
+        5500,
+        0,
+    )
+    plain = apply_develop(np.full((8, 8, 3), 0.18, dtype=np.float32), {"Exposure2012": 0, "Temperature": 5500, "Tint": 0}, 5500, 0)
+    assert not np.allclose(developed, plain, atol=1e-4)
+
+
+def test_xmp_curve_round_trip(tmp_path):
+    curves = preset_curves("matte-film")
+    sliders = attach_curves({"Exposure2012": 0.15, "Contrast2012": 8}, curves)
+    text = render_xmp(sliders, {"rating": 3}, "ey@1", "prd_test")
+    parsed = parse_tone_curves(text)
+    assert parsed["ToneCurvePV2012"][0].startswith("0,")
+    path = tmp_path / "round.xmp"
+    path.write_text(text, encoding="utf-8")
+    assert curves_equal(read_curves(path), curves)
+    raw = tmp_path / "frame.ARW"
+    raw.write_bytes(b"raw-bytes")
+    before = raw.read_bytes()
+    path.write_text(text, encoding="utf-8")
+    assert raw.read_bytes() == before
+
+
+def test_pro_routes_require_token(client):
+    denied = client.get("/frames/missing/eye-zoom")
+    assert denied.status_code == 401
+
+
+def test_eye_zoom_burst_curves_and_sync(client):
+    shoot_id, frames = _import_sample(client)
+    culled = _wait(client, client.post(f"/shoots/{shoot_id}/cull", headers=TOKEN, json={"sensitivity": 0.5, "keepers_per_group": 1}).json()["job_id"])
+    assert culled["status"] == "done", culled
+    edited = _wait(client, client.post(f"/shoots/{shoot_id}/edit", headers=TOKEN, json={"preset": "ey"}).json()["job_id"])
+    assert edited["status"] == "done", edited
+
+    frame_id = frames[0]["id"]
+    zoom = client.get(f"/frames/{frame_id}/eye-zoom", headers=TOKEN)
+    assert zoom.status_code == 200, zoom.text
+    payload = zoom.json()
+    assert payload["frame_id"] == frame_id
+    assert "crops" in payload
+    if payload["detected"]:
+        crop = payload["crops"][0]
+        assert "sharpness" in crop
+        assert "eyes_open" in crop
+        assert "expression" in crop
+        face = client.get(crop["face_url"], headers=TOKEN)
+        eye = client.get(crop["eye_url"], headers=TOKEN)
+        assert face.status_code == 200
+        assert eye.status_code == 200
+        assert face.headers["content-type"].startswith("image/")
+    else:
+        assert payload["message"] == "No faces detected"
+
+    survey = client.get(f"/shoots/{shoot_id}/burst-survey", headers=TOKEN, params={"frame_id": frame_id})
+    assert survey.status_code == 200, survey.text
+    body = survey.json()
+    assert body["count"] >= 2
+    assert body["frames"][0]["sharpness"] is not None
+    picked = client.post(
+        f"/shoots/{shoot_id}/burst-survey/pick-best",
+        headers=TOKEN,
+        json={"frame_id": frame_id, "frame_ids": [row["id"] for row in body["frames"][:2]]},
+    )
+    assert picked.status_code == 200, picked.text
+    best = picked.json()["best_id"]
+    after = {row["id"]: row for row in client.get(f"/shoots/{shoot_id}/frames", headers=TOKEN).json()["frames"]}
+    assert after[best]["pick"] == 1
+    undone = client.post(f"/shoots/{shoot_id}/burst-survey/undo", headers=TOKEN)
+    assert undone.status_code == 200, undone.text
+
+    curve = client.put(
+        f"/frames/{frame_id}/tone-curve",
+        headers=TOKEN,
+        json={"preset": "medium-contrast", "channel": "luma"},
+    )
+    assert curve.status_code == 200, curve.text
+    assert curve.json()["identity"] is False
+    written = client.post("/write_xmp", headers=TOKEN, json={"shoot_id": shoot_id, "beside": False})
+    assert written.status_code == 200, written.text
+    files = written.json().get("files") or []
+    assert files
+    sidecar = Path(files[0])
+    text = sidecar.read_text(encoding="utf-8")
+    assert "ToneCurvePV2012" in text
+    raw_path = Path(frames[0]["path"])
+    assert raw_path.is_file()
+    assert raw_path.stat().st_size == frames[0]["file_size"]
+
+    other = frames[1]["id"]
+    synced = client.post(
+        f"/shoots/{shoot_id}/selective-sync",
+        headers=TOKEN,
+        json={
+            "source_id": frame_id,
+            "frame_ids": [other],
+            "groups": {
+                "exposure_tone": True,
+                "white_balance": False,
+                "presence": False,
+                "tone_curve": True,
+                "hsl": False,
+                "crop_straighten": False,
+                "local_masks": False,
+                "heal": False,
+            },
+        },
+    )
+    assert synced.status_code == 200, synced.text
+    assert other in synced.json()["applied"]
+    copied = client.get(f"/frames/{other}/tone-curve", headers=TOKEN).json()
+    assert copied["identity"] is False

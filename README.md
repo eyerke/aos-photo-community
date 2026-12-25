@@ -1,0 +1,176 @@
+# AOS Photo
+
+[![CI](https://github.com/eyerke/aos-photo-community/actions/workflows/ci.yml/badge.svg)](https://github.com/eyerke/aos-photo-community/actions/workflows/ci.yml)
+
+**Free, open-source photo culling and editing for Apple Silicon.** Sort a shoot, learn a style from Lightroom edits and deliver JPEGs, TIFFs or XMP sidecars. The local workflow runs offline without an account, subscription, API key or per-photo charge.
+
+## Optional photo critique · bring your own key
+
+1. Open **Settings → Providers** and enter your own OpenAI API key. You can also enter it directly in the critique window.
+2. In **Edit**, open **More edit actions → Photo critique**. Check the preview before sending it.
+3. Choose **Send one preview to OpenAI** for feedback on light, color and composition. The suggestions leave your edits unchanged.
+
+Each confirmed request uses your OpenAI API account and may cost money. AOS sends one JPEG preview up to 1,024 pixels on the long edge with EXIF removed. The original file, name and catalog stay local. AOS requests `store: false`. [OpenAI data controls and retention](https://developers.openai.com/api/docs/guides/your-data) still apply. Only send images you have permission to share.
+
+**Forget key** clears the in-memory key. Reloading or quitting also clears it. If you entered a key in a previous build, rotate it because copies of the old database may retain it.
+
+## Download
+
+**[Download the latest Mac app](https://github.com/eyerke/aos-photo-community/releases/latest)**
+
+1. Open [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/latest).
+2. Download **AOS-Photo-macOS-arm64.dmg** and **SHA256SUMS.txt**.
+3. Check the download:
+
+   ```bash
+   shasum -a 256 -c SHA256SUMS.txt
+   ```
+
+4. Open the disk image, drag `AOS Photo.app` to `/Applications`, and launch it.
+
+The Mac app is Apple Silicon, macOS 14 or newer. It bundles the engine. Python and Node are not required.
+
+**Build verification.** Check the release notes for signing status. Community builds may be ad-hoc signed and lack Apple notarization. Verify the checksum before installing or build from source.
+
+## Run from a checkout
+
+Mac or Linux, with Python and Node:
+
+```bash
+git clone https://github.com/eyerke/aos-photo-community.git
+cd aos-photo-community
+./setup.sh && ./start.sh
+```
+
+`make setup` is `./setup.sh`. `make run` is `./start.sh`.
+
+`./setup.sh` creates `engine/.venv`, installs the Python package and the UI packages, and imports the sample shoot when your library is empty. `./start.sh` starts the engine and the UI, waits until the engine answers `/health`, and opens [http://127.0.0.1:43123](http://127.0.0.1:43123). Ctrl+C stops both.
+
+## Requirements
+
+| | |
+| --- | --- |
+| Mac app | Apple Silicon, macOS 14 or newer |
+| Local run | macOS 13 or newer, or Linux |
+| Python | 3.11 or newer. This checkout is tested on 3.12. |
+| Node | 20 or newer, for the browser dev UI. This checkout is tested on Node 22. |
+| ExifTool | Optional for a checkout. The Mac app bundles ExifTool. Without it, previews fall back to LibRaw. |
+
+## Sixty seconds
+
+1. **Import a folder.** After `./start.sh`, open the library. If setup imported **Sample shoot**, open it. To bring in your own raws, open Import, paste a folder, and start the import. **Try sample shoot** fills the path of the sample shoot at `tests/fixtures/raws/sample-shoot` when you want that folder again.
+2. **Cull.** `P` picks, `X` rejects, `U` clears the flag. `1`–`5` set stars. `6`–`9` set red, yellow, green, and blue. `Space` opens the loupe. `C` compares the selection. `N` surveys (`F` does the same). `D` opens Edit.
+3. **Train your own style.** See [Train Your Own AI Editing Style](#train-your-own-ai-editing-style).
+4. **Portrait Touch-Up.** On Edit, open **Touch Up**. The five controls are Acne Removal, Smooth Skin, Whiten Teeth, Eye Pop, and Hair Flyaways. Hold `\` or Space to compare. **Save Retouched Copy** writes a new file next to the original. The original is not overwritten. With no API key the touch-up runs locally.
+5. **Export finals.** On Edit, write XMP sidecars for Lightroom, or export JPEG or TIFF.
+
+## Train Your Own AI Editing Style
+
+The app can fit slider models from **your** Lightroom edits. Nothing is uploaded.
+
+1. Export or write Lightroom `.xmp` sidecars next to the raws you already edited.
+2. From a checkout, with `./setup.sh` already done:
+
+   ```bash
+   ./scripts/train-my-style.sh /path/to/shoots
+   ```
+
+   Nested shoot folders are fine. You need at least 8 edited frames. Each sidecar should include Exposure or Temperature.
+
+3. Restart with the directory the script prints:
+
+   ```bash
+   AOS_BRAIN_DIR="/path/it/printed" ./start.sh
+   ```
+
+The shipped brain in `engine/models/brains` stays in place. Your personal weights stay under your data directory. Do not commit catalogs, sidecars, feature tables, or personal weights. `.gitignore` already excludes `*.lrcat`, private fixture folders, and `personal-brain/`.
+
+`AOS_BRAIN_SOURCE=fixture` trains the small synthetic brain into the data directory instead.
+
+## Architecture
+
+```
+AOS Photo.app  (Tauri shell)
+  ├─ serves the Vite UI on 127.0.0.1
+  ├─ proxies /engine and attaches the bearer token
+  └─ starts the frozen Python sidecar on 127.0.0.1
+        ├─ cull ranker (LightGBM) + blur / eyes / duplicates
+        ├─ per-slider LightGBM heads
+        ├─ RAW decode (LibRaw; Core Image on a Mac when available)
+        └─ XMP / JPEG / TIFF export
+```
+
+A checkout uses the same engine over localhost. The browser UI is the development harness. The Mac app is the product.
+
+- Engine binds `127.0.0.1` only.
+- Every route except `GET /health` needs the bearer token.
+- The page never sees the token. The Vite proxy and the Mac shell attach it.
+- The only hosted feature in the UI is optional OpenAI photo critique. Portrait retouching runs locally.
+
+Engine details: [docs/API.md](docs/API.md). Mac packaging: [docs/BUILD-macOS.md](docs/BUILD-macOS.md). Open-source notes: [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md). Benchmarks: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+## Benchmarks
+
+Measured wall-clock numbers for cold start, RAW decode and thumbnails, AI cull, AI edit plus preview, full-res JPEG plus XMP, and peak memory are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). The published table is from a CPU Linux VM. Record your own machine with:
+
+```bash
+./engine/.venv/bin/python scripts/benchmark.py --markdown
+```
+
+JSON: `./engine/.venv/bin/python scripts/benchmark.py --json`. Apple Silicon: same Markdown command after `./setup.sh`.
+
+## Build the Mac app
+
+On an Apple Silicon Mac:
+
+```bash
+bash scripts/build-macos.sh
+```
+
+That writes an `.app` and a `.dmg`. Leave the `APPLE_*` variables unset for an ad-hoc signed open-source build. Set them together to Developer ID sign and notarize. GitHub Releases are built by `.github/workflows/release.yml` on a `v*` tag. See [docs/BUILD-macOS.md](docs/BUILD-macOS.md).
+
+On Linux, `bash scripts/check-packaging.sh` freezes the engine, runs the shell tests, and checks health, auth, and shutdown. It does not produce a `.dmg`.
+
+## Troubleshooting
+
+**An external drive or another folder will not import on macOS.** Mount the disk first. If the app or Terminal still cannot read it, allow the app under System Settings → Privacy & Security → Files and Folders. A disk outside your home folder often also needs Full Disk Access for `AOS Photo` or for Terminal. Grant access, quit the app, and open it again.
+
+**Where is the sample shoot?** `tests/fixtures/raws/sample-shoot`. These are CC0 files, not private client photographs. `./setup.sh` imports them when the library has no shoots. Set `AOS_DATA_DIR` before setup if you want the library somewhere other than `./data`. On macOS the engine default is `~/Library/Application Support/AOS Photo`.
+
+**`./start.sh` says it is already running.** Something is already serving the UI. Open [http://127.0.0.1:43123](http://127.0.0.1:43123). Ctrl+C in the terminal that started it shuts the engine and the UI down together.
+
+**Port already in use.** Stop the other process, or start with `AOS_ENGINE_PORT` and `AOS_UI_PORT` set to free ports. The default pair is engine `18921` and UI `43123`.
+
+## What the app does
+
+Import a folder of raws, cull, edit the ten main sliders, and write XMP that Lightroom can read. JPEG and TIFF export is a full-resolution develop render. It is an approximation of Lightroom, not Adobe’s pixels. The review preview stays half-size.
+
+Culling is a LightGBM ranker plus blur, closed-eye, and duplicate checks. Slider suggestions are per-slider LightGBM models. A personal train replaces those slider models for the directory you point `AOS_BRAIN_DIR` at, and leaves the shipped cull ranker in place when that file is in the tree.
+
+## Tests
+
+Pull requests and pushes to `main` run [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on `ubuntu-latest`:
+
+- Engine: `cd engine && python -m pytest -q`
+- UI: `cd ui && npm run typecheck && npm run lint && npm test && npm run build`
+- Mac shell: `cargo clippy --all-targets -- -D warnings` and `cargo test --locked` in `src-tauri`
+- Packaging: `bash scripts/check-packaging.sh`, `bash scripts/verify-release-dmg.sh --self-test`, `bash scripts/prepare-public-release.sh`, and `ruby -c packaging/homebrew/aos-photo.rb`
+- Launch site: `site/index.html`, `site/styles.css`, and `site/app.js` exist, with no broken local asset refs
+
+The Apple Silicon `.dmg` builds on the standard `macos-15` runner in [`.github/workflows/macos-desktop.yml`](.github/workflows/macos-desktop.yml) and [`.github/workflows/release.yml`](.github/workflows/release.yml). An optional manual GitHub Pages workflow publishes `site/` from [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+
+```bash
+./engine/.venv/bin/pytest -q --tb=short
+cd ui && npx tsc -b --pretty false
+bash scripts/check-packaging.sh
+```
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+Slider weights trained on a private catalog are not required to open the app. Client photos, catalogs, and feature tables do not belong in git.

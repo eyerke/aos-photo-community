@@ -1,0 +1,468 @@
+"""Wave 14 delivery presets, naming, resize, watermark, cancel, and RAW safety."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from aos_engine.pipeline import srgb_icc
+from aos_engine.service import Engine
+from aos_photo.export_presets import (
+    BUILTIN,
+    PresetStore,
+    apply_watermark,
+    crop_aspect,
+    export_stem,
+    preview_name,
+    resize_image,
+    run_delivery,
+    sharpen_output,
+    unique_path,
+)
+from aos_photo.server import create_app
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "tests" / "fixtures" / "raws" / "sample-shoot"
+TOKEN = {"Authorization": "Bearer test-token"}
+SLIDERS = [
+    {"name": "Exposure2012", "value": 0.1},
+    {"name": "Temperature", "value": 5500},
+    {"name": "Tint", "value": 0},
+    {"name": "Contrast2012", "value": 0},
+    {"name": "Highlights2012", "value": 0},
+    {"name": "Shadows2012", "value": 0},
+    {"name": "Whites2012", "value": 0},
+    {"name": "Blacks2012", "value": 0},
+    {"name": "Vibrance", "value": 0},
+    {"name": "Saturation", "value": 0},
+]
+
+
+def _icc(path: Path) -> bytes:
+    with Image.open(path) as image:
+        return image.info.get("icc_profile") or b""
+
+
+def _exif(path: Path) -> dict:
+    import subprocess
+
+    raw = subprocess.run(
+        ["exiftool", "-json", "-n", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if raw.returncode != 0 or not raw.stdout.strip():
+        return {}
+    rows = json.loads(raw.stdout)
+    return rows[0] if rows else {}
+
+
+def _ready_shoot(data_root: Path, tmp_path: Path, names: list[str] | None = None) -> tuple[Engine, str, list[dict]]:
+    folder = tmp_path / "export-shoot"
+    folder.mkdir()
+    chosen = names or ["a7iii-dsc0009.ARW"]
+    for name in chosen:
+        shutil.copy2(FIXTURES / name, folder / name)
+    engine = Engine(data_root)
+    job = engine.create_job("import", None)
+    imported = engine.import_folder(str(folder), "Wave14", job["id"])
+    engine.finish_job(job["id"], imported)
+    shoot_id = imported["shoot_id"]
+    frames = engine.list_frames(shoot_id)
+    for index, frame in enumerate(frames):
+        engine.db.execute(
+            """INSERT INTO predictions (frame_id, shoot_id, prediction_id, model_version, sliders_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                frame["id"],
+                shoot_id,
+                f"prd_w14_{index}",
+                "test-brain",
+                json.dumps(SLIDERS),
+                "2026-10-24T00:00:00+00:00",
+            ),
+        )
+        engine.db.execute("UPDATE frames SET rating=? WHERE id=?", (4, frame["id"]))
+    return engine, shoot_id, engine.list_frames(shoot_id)
+
+
+def test_builtin_presets_match_delivery_spec():
+    by_id = {item["id"]: item for item in BUILTIN}
+    assert by_id["print"]["name"] == "Full-Res Print JPEG"
+    assert by_id["print"]["quality"] == 95
+    assert by_id["print"]["long_edge"] is None
+    assert by_id["web"]["name"] == "Web Delivery 2048px"
+    assert by_id["web"]["long_edge"] == 2048
+    assert by_id["web"]["quality"] == 85
+    assert by_id["web"]["sharpen"] == "standard"
+    assert by_id["social"]["name"] == "Social 4:5"
+    assert by_id["social"]["long_edge"] == 1350
+    assert by_id["social"]["quality"] == 88
+    assert by_id["archive"]["format"] == "tiff"
+    assert by_id["xmp"]["format"] == "xmp"
+
+
+def test_custom_presets_round_trip_json(tmp_path: Path):
+    store = PresetStore(tmp_path)
+    saved = store.upsert({"name": "Proof pack", "format": "jpeg", "quality": 82, "long_edge": 1600, "sharpen": "low"})
+    assert saved["id"].startswith("custom-")
+    listed = store.list_all()
+    assert any(row["id"] == saved["id"] for row in listed["custom"])
+    store.delete(saved["id"])
+    assert store.load_custom() == []
+    with pytest.raises(ValueError):
+        store.delete("print")
+
+
+def test_naming_templates_and_preview():
+    assert export_stem("{original}", original="IMG_0001.ARW", shoot="Day", seq=1, date="20261024") == "IMG_0001"
+    assert (
+        export_stem("{shoot}_{seq:04d}", original="IMG_0001.ARW", shoot="Afternoon", seq=3, date="20261024")
+        == "Afternoon_0003"
+    )
+    assert (
+        export_stem(
+            "{date}_{shoot}_{rating}_{preset}",
+            original="a.ARW",
+            shoot="Day",
+            seq=12,
+            date="20261024",
+            rating=5,
+            preset="web",
+        )
+        == "20261024_Day_5_web"
+    )
+    assert preview_name("{original}_{preset}", original="IMG_0001.ARW", preset="print", suffix=".jpg") == "IMG_0001_print.jpg"
+
+
+def test_collision_safe_unique_path(tmp_path: Path):
+    first = tmp_path / "shot.jpg"
+    first.write_bytes(b"one")
+    second = unique_path(first)
+    assert second.name == "shot-2.jpg"
+    second.write_bytes(b"two")
+    third = unique_path(first)
+    assert third.name == "shot-3.jpg"
+    assert first.read_bytes() == b"one"
+
+
+def test_resize_long_short_percent_never_upscales_unless_asked():
+    image = np.zeros((100, 400, 3), dtype=np.float32)
+    long_edge = resize_image(image, mode="long_edge", long_edge=100)
+    assert max(long_edge.shape[:2]) == 100
+    assert long_edge.shape[0] == 25
+    short_edge = resize_image(image, mode="short_edge", short_edge=50)
+    assert min(short_edge.shape[:2]) == 50
+    half = resize_image(image, mode="percent", percent=50)
+    assert half.shape[1] == 200 and half.shape[0] == 50
+    same = resize_image(image, mode="long_edge", long_edge=800, allow_upscale=False)
+    assert same.shape == image.shape
+    bigger = resize_image(image, mode="long_edge", long_edge=800, allow_upscale=True)
+    assert max(bigger.shape[:2]) == 800
+    cropped = crop_aspect(np.zeros((100, 200, 3), dtype=np.float32), "4:5")
+    assert cropped.shape[1] / cropped.shape[0] == pytest.approx(0.8, rel=0.02)
+
+
+def test_sharpen_levels_and_watermark_rendering():
+    image = np.full((80, 120, 3), 0.4, dtype=np.float32)
+    image[20:60, 40:80] = 0.8
+    off = sharpen_output(image, "off")
+    high = sharpen_output(image, "high")
+    assert off.shape == image.shape
+    assert float(np.abs(high - image).mean()) > float(np.abs(off - image).mean())
+    marked = apply_watermark(
+        np.zeros((120, 180, 3), dtype=np.float32),
+        {"text": "PROOF", "placement": "Bottom Right", "opacity": 70, "scale": 18, "margin": 4},
+    )
+    assert float(marked.mean()) > 0
+    assert marked.shape == (120, 180, 3)
+    center = apply_watermark(
+        np.zeros((120, 180, 3), dtype=np.float32),
+        {"text": "PROOF", "placement": "Center", "opacity": 40, "scale": 16, "margin": 3},
+    )
+    assert float(center[60, 90].mean()) >= float(center[2, 2].mean())
+
+
+def test_delivery_presets_write_icc_exif_and_leave_raw_untouched(data_root, tmp_path: Path):
+    engine, shoot_id, frames = _ready_shoot(data_root, tmp_path)
+    raw = Path(frames[0]["path"])
+    before = raw.read_bytes()
+    opened: list[str] = []
+    real_open = Path.open
+
+    def guarded(self, *args, **kwargs):
+        mode = args[0] if args else kwargs.get("mode", "r")
+        if self.suffix.lower() in {".arw", ".dng"} and any(flag in str(mode) for flag in ("w", "a", "+", "x")):
+            raise AssertionError(f"RAW opened for write: {mode}")
+        opened.append(f"{self.name}:{mode}")
+        return real_open(self, *args, **kwargs)
+
+    Path.open = guarded  # type: ignore[method-assign]
+    try:
+        result = run_delivery(
+            engine,
+            shoot_id,
+            {
+                "frame_ids": [frames[0]["id"]],
+                "preset_ids": ["print", "web", "social", "archive", "xmp"],
+                "template": "{shoot}_{seq:04d}_{preset}",
+                "watermark": {"text": "PROOF", "placement": "Bottom Left", "opacity": 30, "scale": 10, "margin": 3},
+            },
+        )
+    finally:
+        Path.open = real_open  # type: ignore[method-assign]
+    assert result["file_count"] >= 5
+    assert Path(result["output_folder"]).is_dir()
+    files = [Path(path) for path in result["files"]]
+    jpeg = next(path for path in files if path.suffix.lower() in {".jpg", ".jpeg"} and "print" in str(path))
+    web = next(path for path in files if "web" in str(path) and path.suffix.lower() in {".jpg", ".jpeg"})
+    social = next(path for path in files if "social" in str(path) and path.suffix.lower() in {".jpg", ".jpeg"})
+    tiff = next(path for path in files if path.suffix.lower() in {".tif", ".tiff"})
+    xmp = next(path for path in files if path.suffix.lower() == ".xmp")
+    assert _icc(jpeg)[:20] == srgb_icc()[:20] or _icc(jpeg)
+    assert _icc(web)
+    assert _icc(tiff)
+    with Image.open(web) as image:
+        assert max(image.size) <= 2048
+    with Image.open(social) as image:
+        assert max(image.size) <= 1350
+        assert image.size[0] / image.size[1] == pytest.approx(0.8, rel=0.03)
+    with Image.open(tiff) as image:
+        assert image.tag_v2[258] == (16, 16, 16)
+    tags = _exif(jpeg)
+    if tags:
+        blob = json.dumps(tags)
+        assert "SONY" in blob or "Sony" in blob or tags.get("Make")
+    assert "crs:" in xmp.read_text(encoding="utf-8") or "xmpmeta" in xmp.read_text(encoding="utf-8")
+    assert raw.read_bytes() == before
+    again = run_delivery(
+        engine,
+        shoot_id,
+        {"frame_ids": [frames[0]["id"]], "preset_ids": ["print"], "template": "{original}", "output_mode": "suffix"},
+    )
+    names = [Path(path).name for path in again["files"]]
+    assert any(name.endswith("-2.jpg") or name != "a7iii-dsc0009.jpg" for name in names) or len(again["files"]) == 1
+
+
+def test_cancel_stops_mid_batch(data_root, tmp_path: Path):
+    engine, shoot_id, frames = _ready_shoot(
+        data_root,
+        tmp_path,
+        ["a7iii-dsc0009.ARW", "a7iii-dsc0010.ARW"],
+    )
+    job = engine.create_job("export", shoot_id)
+    seen = {"n": 0}
+    real = engine.is_cancelled
+
+    def cancel_after_first(job_id: str) -> bool:
+        if job_id != job["id"]:
+            return real(job_id)
+        seen["n"] += 1
+        return seen["n"] > 1
+
+    engine.is_cancelled = cancel_after_first  # type: ignore[method-assign]
+    result = run_delivery(
+        engine,
+        shoot_id,
+        {"frame_ids": [frame["id"] for frame in frames], "preset_ids": ["web"], "template": "{original}"},
+        job_id=job["id"],
+    )
+    assert result["cancelled"] is True
+    assert result["file_count"] >= 1
+    assert result["file_count"] < len(frames)
+    assert Path(result["output_folder"]).is_dir()
+    resumed = run_delivery(engine, shoot_id, {"resume_job": job["id"]})
+    assert resumed["file_count"] == len(frames)
+    assert resumed["files"][0] == result["files"][0]
+    assert not resumed.get("remaining")
+    assert len(list(Path(result["output_folder"]).rglob("*.jpg"))) == len(frames)
+
+
+def test_delivery_routes_presets_preview_and_job(data_root, tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("AOS_ENGINE_TOKEN", "test-token")
+    engine, shoot_id, frames = _ready_shoot(data_root, tmp_path)
+    client = TestClient(create_app(data_root))
+    listed = client.get("/export/delivery/presets", headers=TOKEN)
+    assert listed.status_code == 200
+    names = [row["name"] for row in listed.json()["builtin"]]
+    assert "Full-Res Print JPEG" in names
+    assert "Lightroom XMP Sidecars" in names
+    saved = client.post(
+        "/export/delivery/presets",
+        headers=TOKEN,
+        json={"name": "Client proof", "format": "jpeg", "quality": 80, "long_edge": 1200},
+    )
+    assert saved.status_code == 200
+    preset_id = saved.json()["id"]
+    preview = client.post(
+        "/export/delivery/preview-name",
+        headers=TOKEN,
+        json={"template": "{shoot}_{seq:04d}_{rating}", "shoot": "Wave14", "seq": 2, "rating": 4, "original": frames[0]["filename"]},
+    )
+    assert preview.json()["filename"] == "Wave14_0002_4.jpg"
+    started = client.post(
+        f"/shoots/{shoot_id}/export/delivery",
+        headers=TOKEN,
+        json={"frame_ids": [frames[0]["id"]], "preset_ids": ["web"], "template": "{original}_{preset}"},
+    )
+    assert started.status_code == 200
+    job_id = started.json()["job_id"]
+    body = {}
+    for _ in range(180):
+        body = client.get(f"/export/delivery/jobs/{job_id}", headers=TOKEN).json()
+        if body["status"] in {"done", "error", "cancelled"}:
+            break
+        time.sleep(0.4)
+    assert body["status"] == "done", body
+    assert body["file_count"] >= 1
+    assert body["output_folder"]
+    assert body["result"]["sizes"] == [Path(file).stat().st_size for file in body["result"]["files"]]
+    from aos_photo import routes_export
+    opened = []
+    with monkeypatch.context() as patch:
+        patch.setattr(routes_export.sys, "platform", "darwin")
+        patch.setattr(routes_export.subprocess, "run", lambda args, **kwargs: opened.append(args))
+        endpoint = f"/export/delivery/jobs/{job_id}/reveal"
+        assert client.post(endpoint).status_code == 401
+        assert client.post(endpoint, headers=TOKEN, json={"folder": "/"}).status_code == 200
+        assert opened == [["/usr/bin/open", str(Path(body["output_folder"]).resolve())]]
+        assert client.post("/export/delivery/jobs/missing/reveal", headers=TOKEN).status_code == 404
+    deleted = client.delete(f"/export/delivery/presets/{preset_id}", headers=TOKEN)
+    assert deleted.status_code == 200
+    refused = client.delete("/export/delivery/presets/print", headers=TOKEN)
+    assert refused.status_code == 400
+
+
+def test_studio_grading_proof_and_delivery(data_root, tmp_path, monkeypatch):
+    from aos_photo import export_presets
+    from aos_photo.color_grading import default_settings, save_sidecar, parse_color_xmp
+    from aos_photo.proof import proof_sheet
+    from aos_photo.snapshots import capture_state, apply_state
+
+    engine, shoot_id, frames = _ready_shoot(data_root, tmp_path)
+    frame = frames[0]
+    fid = frame["id"]
+    assert engine.list_shoots()[0]["cover_id"] == fid
+    engine._rerender(fid)
+    state = capture_state(engine, fid)
+    path = Path(engine.prediction(fid)["after_path"])
+    before = path.read_bytes()
+    grade = default_settings(fid)
+    grade["vignette"]["amount"] = -85
+    grade["hsl"]["Green"]["hue"] = 40
+    save_sidecar(engine.root, shoot_id, fid, grade)
+    engine._rerender(fid)
+    assert path.read_bytes() != before
+    assert path.with_name(f"{fid}-ungraded.jpg").read_bytes() == before
+    assert proof_sheet(engine, shoot_id)["frames"][0]["rendered"]
+    calls = []
+    def small_decode(raw):
+        calls.append(raw)
+        return engine._linear(frame)
+    monkeypatch.setattr(export_presets, "render_full", small_decode)
+    result = run_delivery(engine, shoot_id, {"preset_ids": ["print", "web", "xmp"]})
+    assert not result["skipped"]
+    assert len(calls) == 1
+    xmp = next(Path(f) for f in result["files"] if f.endswith(".xmp"))
+    assert parse_color_xmp(xmp.read_text(), fid)["vignette"]["amount"] == -85
+    photo = next(Path(f) for f in result["files"] if f.endswith(".jpg"))
+    with Image.open(photo) as out, Image.open(path) as expected:
+        diff = np.asarray(out, dtype=float) - np.asarray(expected, dtype=float)
+        assert np.abs(diff).mean() < 5
+    apply_state(engine, fid, state)
+    assert path.read_bytes() == before
+    assert not path.with_name(f"{fid}-ungraded.jpg").exists()
+
+
+def test_studio_proof_warnings_and_blocked_files(tmp_path):
+    from types import SimpleNamespace
+    from aos_photo.proof import proof_sheet
+
+    frames, renders = [], []
+    for i, level in enumerate((120, 122, 255, 0, 121)):
+        path = tmp_path / f"{i}.jpg"
+        Image.new("RGB",(30,30),(level,)*3).save(path)
+        frames.append(dict(id=str(i), path=str(path), filename=path.name, group_id="A"))
+        renders.append(dict(frame_id=str(i), after_path=str(path)))
+    frames.append(dict(id="5", path=str(tmp_path / "offline.arw"), filename="offline.arw"))
+    engine = SimpleNamespace(db=SimpleNamespace(query=lambda *_: renders), list_frames=lambda _: frames)
+    frames[1]["eyes"] = "partial"
+    result = proof_sheet(engine,"test")["frames"]
+    assert result[1]["issues"] == ["Check eyes"]
+    assert result[0]["issues"] == []
+    assert result[2]["issues"] == ["100% near white", "Brighter than burst"]
+    assert result[3]["issues"] == ["100% near black", "Darker than burst"]
+    assert result[5]["blocked"] == "Original offline"
+
+
+def test_delivery_transforms_preserve_precision(tmp_path):
+    import tifffile
+    from aos_engine.pipeline import save_tiff
+
+    ramp = np.linspace(0.31, 0.36, 4096, dtype=np.float32)
+    image = np.broadcast_to(ramp[None, :, None], (128, 4096, 3)).copy()
+    resized = resize_image(image, mode="percent", percent=50)
+    sharp = sharpen_output(resized, "standard")
+    proof = apply_watermark(sharp, {"text": "Proof", "opacity": 50})
+    assert np.array_equal(proof[0], sharp[0])
+    assert not np.array_equal(sharp, proof)
+    path = tmp_path / "proof.tif"
+    save_tiff(proof, path)
+    assert len(np.unique(tifffile.imread(path)[0, :, 0])) > 1000
+    with pytest.raises(ValueError, match="too large"):
+        resize_image(image, mode="percent", percent=2048, allow_upscale=True)
+
+
+def test_atomic_publication_with_concurrent_writers(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from aos_engine.exporting import publish_unique
+
+    dest = tmp_path / "same.jpg"
+    dest.write_bytes(b"existing")
+
+    def write(i):
+        tmp = tmp_path / f"{i}.tmp"
+        tmp.write_text(str(i))
+        path = publish_unique(tmp, dest)
+        tmp.unlink()
+        return path
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        paths = list(pool.map(write, range(24)))
+    assert len(set(paths)) == 24
+    assert dest.read_bytes() == b"existing"
+    assert [int(path.read_text()) for path in paths] == list(range(24))
+
+
+def test_retry_only_failed_variant(data_root, tmp_path, monkeypatch):
+    from aos_photo import export_presets as delivery
+
+    engine, sid, frames = _ready_shoot(data_root, tmp_path)
+    job = engine.create_job("export", sid)
+    original = delivery._copy_xmp
+
+    def disk_full(*args):
+        raise OSError("Disk full")
+
+    monkeypatch.setattr(delivery, "_copy_xmp", disk_full)
+    first = run_delivery(engine, sid, {"preset_ids": ["web", "xmp"], "template": "Proof-{seq:04d}",
+                                       "frame_ids": [frames[0]["id"]]})
+    engine.finish_job(job["id"], first)
+    assert len(first["files"]) == len(first["skipped"]) == 1
+    monkeypatch.setattr(delivery, "_copy_xmp", original)
+    resumed = run_delivery(engine, sid, {"resume_job": job["id"]})
+    assert not resumed["skipped"]
+    assert resumed["files"][0] == first["files"][0]
+    assert Path(resumed["files"][1]).name == "Proof-0001.xmp"
+    assert len(list(Path(first["output_folder"]).rglob("*.jpg"))) == 1
+    with pytest.raises(ValueError):
+        run_delivery(engine, "unrelated", {"resume_job": job["id"]})

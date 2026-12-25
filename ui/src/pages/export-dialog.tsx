@@ -1,0 +1,699 @@
+import { useEffect, useMemo, useState } from "react"
+
+import { Button } from "../components/ui/button.tsx"
+import { Input } from "../components/ui/input.tsx"
+import { Modal } from "../components/ui/dialog.tsx"
+import { CircleCheck, Copy, FolderOpen } from "lucide-react"
+import { PhotoThumb } from "../components/PhotoThumb.tsx"
+import { api, previewUrl, type Frame } from "../lib/api.ts"
+
+export type ExportPreset = {
+  id: string
+  name: string
+  format: string
+  quality: number | null
+  long_edge: number | null
+  short_edge?: number | null
+  percent?: number | null
+  resize_mode?: string
+  sharpen: string | number
+  xmp: boolean
+  aspect?: string | null
+  builtin?: boolean
+}
+
+type DeliveryJob = {
+  job_id: string
+  finder?: boolean
+  status: string
+  progress: number
+  message?: string
+  completed: number
+  total: number
+  current_filename: string
+  preset_name: string
+  output_folder: string
+  file_count: number
+  result?: {
+    output_folder?: string
+    file_count?: number
+    count?: number
+    files?: string[]
+    sizes?: (number | null)[]
+    skipped?: { filename?: string; frame_id: string; preset: string; error: string }[]
+    remaining?: [string, string, string | null][]
+    cancelled?: boolean
+  }
+}
+
+const PLACEMENTS = ["Bottom Right", "Bottom Left", "Bottom Center", "Center"] as const
+const SHARPEN = ["Preset", "Off", "Low", "Standard", "High"] as const
+const RESIZE_MODES = [
+  { id: "none", label: "Use preset" },
+  { id: "long_edge", label: "Long edge" },
+  { id: "short_edge", label: "Short edge" },
+  { id: "percent", label: "Percent" },
+] as const
+
+const PRESET_TEST: Record<string, string> = {
+  print: "export-preset-print",
+  web: "export-preset-web",
+  social: "export-preset-social",
+  archive: "export-preset-archive",
+  xmp: "export-preset-xmp",
+}
+
+function safeToken(value: string) {
+  const text = (value || "").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "")
+  return text || "photo"
+}
+
+function previewFilename(
+  template: string,
+  vars: { original: string; shoot: string; seq: number; date: string; rating: number | string; preset: string },
+) {
+  const chosen = template || "{original}"
+  const seq = Math.max(0, vars.seq)
+  let stem = chosen.replace(/\{seq(?::0?(\d+)d)?\}/g, (_all, width) => (width ? String(seq).padStart(Number(width), "0") : String(seq)))
+  const original = vars.original.replace(/\.[^.]+$/, "")
+  const values: Record<string, string> = {
+    "{original}": safeToken(original),
+    "{shoot}": safeToken(vars.shoot),
+    "{date}": safeToken(vars.date),
+    "{rating}": safeToken(String(vars.rating ?? 0)),
+    "{preset}": safeToken(vars.preset),
+    "{seq4}": String(seq).padStart(4, "0"),
+    "{seq3}": String(seq).padStart(3, "0"),
+  }
+  for (const [key, value] of Object.entries(values)) stem = stem.split(key).join(value)
+  return safeToken(stem.replace(/__/g, "_"))
+}
+
+function describePreset(item: ExportPreset) {
+  if (item.format === "xmp") return "Lightroom sidecar, no pixel rewrite"
+  const edge = item.long_edge ? `${item.long_edge}px long edge` : item.short_edge ? `${item.short_edge}px short edge` : "full resolution"
+  const quality = item.format === "tiff" ? "16-bit TIFF" : `JPEG ${item.quality}`
+  const extra = [item.sharpen && item.sharpen !== "off" && item.sharpen !== 0 ? "screen sharpen" : "", item.aspect ? item.aspect : "", item.xmp ? "with XMP" : ""]
+    .filter(Boolean)
+    .join(", ")
+  return `${quality}, sRGB, ${edge}${extra ? `, ${extra}` : ""}`
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  const unit = bytes >= 1024 ** 3 ? 3 : bytes >= 1024 ** 2 ? 2 : 1
+  return `${(bytes / 1024 ** unit).toFixed(1)} ${["B", "KB", "MB", "GB"][unit]}`
+}
+
+function DeliveryReceipt({ job, frames, shoot }: { job: DeliveryJob; frames: string[]; shoot: string }) {
+  const files = job.result?.files ?? []
+  const sizes = job.result?.sizes ?? []
+  const bytes = sizes.reduce<number>((total, size) => total + (size ?? 0), 0)
+  const [expanded, setExpanded] = useState(false)
+  return <>
+    <div className="flex items-center gap-4 py-3">
+      <div className="flex shrink-0 gap-1">
+        {frames.slice(0, 3).map(id => <div key={id} className="size-16 overflow-hidden rounded-md bg-black/40">
+          <PhotoThumb src={previewUrl(id)} className="size-full" />
+        </div>)}
+      </div>
+      <div className="min-w-0">
+        <h3 className="truncate text-base font-medium tracking-tight text-[var(--ink)]">{shoot}</h3>
+        <p role="status" className="mt-1 flex items-center gap-1.5 text-xs text-[var(--accent-tint)]" data-testid="export-summary">
+          <CircleCheck size={15} aria-hidden />{job.file_count} {job.file_count === 1 ? "file" : "files"} · {bytes ? formatSize(bytes) : "Saved"}
+        </p>
+      </div>
+    </div>
+    <ul className="my-3 max-h-56 divide-y divide-[var(--line)] overflow-auto border-y border-[var(--line)] text-xs">
+      {files.slice(0, expanded ? files.length : 50).map((file, i) =>
+        <li className="flex items-center gap-3 py-2.5" key={file}>
+          <span className="w-12 shrink-0 rounded bg-white/5 py-1 text-center text-[10px] font-semibold tracking-wide">{file.split(".").pop()?.toUpperCase()}</span>
+          <span className="min-w-0 flex-1 truncate text-[var(--ink)]" title={file}>{file.slice(job.output_folder.length + 1)}</span>
+          <span className="num shrink-0">{sizes[i] != null ? formatSize(sizes[i]) : ""}</span>
+        </li>)}
+      {!expanded && files.length > 50 && <li><Button size="sm" variant="ghost" onClick={() => setExpanded(true)}>Show all {files.length} files</Button></li>}
+    </ul>
+    <details className="text-xs">
+      <summary className="cursor-pointer">Folder location</summary>
+      <p className="mt-2 select-all break-all">{job.output_folder}</p>
+    </details>
+  </>
+}
+
+export function ExportDialog({
+  open,
+  shootId,
+  frameIds,
+  onOpenChange,
+  onExported,
+  onError,
+}: {
+  open: boolean
+  shootId: string
+  frameIds: string[]
+  onOpenChange: (open: boolean) => void
+  onExported: (file: string, skipped: number) => void
+  onError: (message: string) => void
+}) {
+  const [builtin, setBuiltin] = useState<ExportPreset[]>([])
+  const [custom, setCustom] = useState<ExportPreset[]>([])
+  const [selected, setSelected] = useState<string[]>(["print"])
+  const [template, setTemplate] = useState("{original}")
+  const [resizeMode, setResizeMode] = useState("none")
+  const [resizeValue, setResizeValue] = useState("2048")
+  const [allowUpscale, setAllowUpscale] = useState(false)
+  const [sharpen, setSharpen] = useState<(typeof SHARPEN)[number]>("Preset")
+  const [text, setText] = useState("")
+  const [placement, setPlacement] = useState<(typeof PLACEMENTS)[number]>("Bottom Right")
+  const [opacity, setOpacity] = useState(28)
+  const [scale, setScale] = useState(12)
+  const [margin, setMargin] = useState(3)
+  const [busy, setBusy] = useState(false)
+  const [jobId, setJobId] = useState<string | null>(null)
+  const [job, setJob] = useState<DeliveryJob | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [sample, setSample] = useState({ original: "IMG_0001.ARW", shoot: "Shoot", date: "20261024", rating: 0 })
+  const [customName, setCustomName] = useState("")
+  const frameKey = frameIds.join(",")
+  const [previous, setPrevious] = useState<{job_id: string; remaining: number} | null>(null)
+  const [stopping, setStopping] = useState(false)
+  const invalidSize = resizeMode !== "none" && (!Number.isFinite(Number(resizeValue)) ||
+    Number(resizeValue) <= 0 || (resizeMode !== "percent" && !Number.isInteger(Number(resizeValue))))
+
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    const ids = new Set(frameKey.split(","))
+    void api<{job_id: string; remaining: number; frame_ids: string[]}>(`/shoots/${shootId}/export/unfinished`)
+      .then(last => {
+        if (active && last.remaining && last.frame_ids.length === ids.size && last.frame_ids.every(id => ids.has(id))) {
+          setPrevious(last)
+        }
+      }).catch(() => undefined)
+    return () => { active = false }
+  }, [open, shootId, frameKey])
+
+  useEffect(() => {
+    if (!open) return
+    api<{ builtin: ExportPreset[]; custom: ExportPreset[] }>("/export/delivery/presets")
+      .then((payload) => {
+        setBuiltin(payload.builtin || [])
+        setCustom(payload.custom || [])
+      })
+      .catch((err: Error) => setLoadError(err.message || "Export presets did not load."))
+    void Promise.all([
+      api<{ name?: string; shot_at?: string | null }>(`/shoots/${shootId}`),
+      api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`),
+    ])
+      .then(([shoot, payload]) => {
+        const ids = new Set(frameKey.split(","))
+        const frame = (payload.frames || []).find((item) => ids.has(item.id)) || payload.frames?.[0]
+        const date = String(shoot.shot_at || frame?.captured_at || "").slice(0, 10).replace(/-/g, "") || "undated"
+        setSample({
+          original: frame?.filename || "IMG_0001.ARW",
+          shoot: shoot.name || "Shoot",
+          date,
+          rating: frame?.rating || 0,
+        })
+      })
+      .catch(() => undefined)
+  }, [open, shootId, frameKey])
+
+  const chosen = [...builtin, ...custom].filter((item) => selected.includes(item.id))
+  const preview = useMemo(() => {
+    const preset = chosen[0]?.id || selected[0] || "print"
+    const ext = chosen[0]?.format === "tiff" ? ".tif" : chosen[0]?.format === "xmp" ? ".xmp" : ".jpg"
+    const suffix = selected.length === 1 && !template.includes("{preset}") ? "_"+preset : ""
+    return `${previewFilename(template, { ...sample, seq: 1, preset })}${suffix}${ext}`
+  }, [template, sample, chosen, selected])
+
+  function togglePreset(id: string) {
+    setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
+  }
+
+  async function saveCustom() {
+    if (!customName.trim()) return
+    try {
+      const saved = await api<ExportPreset>("/export/delivery/presets", {
+        method: "POST",
+        body: JSON.stringify({
+          name: customName.trim(),
+          format: "jpeg",
+          quality: 90,
+          resize_mode: resizeMode,
+          long_edge: resizeMode === "long_edge" ? Number(resizeValue) || null : null,
+          short_edge: resizeMode === "short_edge" ? Number(resizeValue) || null : null,
+          percent: resizeMode === "percent" ? Number(resizeValue) || null : null,
+          sharpen: sharpen === "Preset" ? "standard" : sharpen.toLowerCase(),
+        }),
+      })
+      setCustom((rows) => [...rows.filter((row) => row.id !== saved.id), saved])
+      setSelected((rows) => (rows.includes(saved.id) ? rows : [...rows, saved.id]))
+      setCustomName("")
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not save that preset.")
+    }
+  }
+
+  async function removeCustom(id: string) {
+    try {
+      await api(`/export/delivery/presets/${id}`, { method: "DELETE" })
+      setCustom((rows) => rows.filter((row) => row.id !== id))
+      setSelected((rows) => rows.filter((item) => item !== id))
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not delete that preset.")
+    }
+  }
+
+  async function poll(id: string) {
+    while (true) {
+      const next = await api<DeliveryJob>(`/export/delivery/jobs/${id}`)
+      setJob(next)
+      if (next.status === "done" || next.status === "cancelled" || next.status === "error") return next
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+
+  }
+
+  async function confirm(resume?: string) {
+    if (!frameIds.length) {
+      onError("Choose a photo to export.")
+      return
+    }
+    if (!resume && !selected.length) {
+      onError("Choose at least one export preset.")
+      return
+    }
+    setBusy(true)
+    setJobId(null)
+    setJob(null)
+    setPrevious(null)
+    setLoadError(null)
+    setStopping(false)
+    try {
+      const watermark = text.trim()
+        ? { text: text.trim(), placement, opacity, scale, margin }
+        : undefined
+      const resize =
+        resizeMode === "none"
+          ? undefined
+          : {
+              mode: resizeMode,
+              long_edge: resizeMode === "long_edge" ? Number(resizeValue) || undefined : undefined,
+              short_edge: resizeMode === "short_edge" ? Number(resizeValue) || undefined : undefined,
+              percent: resizeMode === "percent" ? Number(resizeValue) || undefined : undefined,
+              allow_upscale: allowUpscale,
+            }
+      const started = await api<{ job_id: string }>(`/shoots/${shootId}/export/delivery`, {
+        method: "POST",
+        body: JSON.stringify(resume ? { resume_job: resume } : {
+          frame_ids: frameIds,
+          preset_ids: selected,
+          template,
+          output_mode: selected.length > 1 ? "subfolder" : "suffix",
+          resize,
+          sharpen: sharpen === "Preset" ? undefined : sharpen.toLowerCase(),
+          watermark,
+        }),
+      })
+      setJobId(started.job_id)
+      const done = await poll(started.job_id)
+      if (done.status === "cancelled") {
+        setLoadError(`Cancelled. ${done.file_count} ${done.file_count === 1 ? "file" : "files"} written before stopping.`)
+        return
+      }
+      if (done.status === "error" || !done.file_count) {
+        const message = done.status === "error" ? done.message || "Export failed." : "No files written. Check the skipped photos below."
+        setLoadError(message)
+        onError(message)
+        return
+      }
+      const file = done.file_count === 1 ? done.result?.files?.[0] : done.output_folder
+      onExported(file || done.output_folder, done.result?.skipped?.length ?? 0)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Export failed."
+      setLoadError(message)
+      onError(message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function stopJob() {
+    if (!jobId) return
+    try {
+      setStopping(true)
+      await api(`/export/delivery/jobs/${jobId}/cancel`, { method: "POST" })
+    } catch (err) {
+      setStopping(false)
+      onError(err instanceof Error ? err.message : "Could not cancel export.")
+    }
+  }
+
+  const remaining = job?.result?.remaining?.length ?? 0
+  const finished = !busy && job?.status === "done" && job.file_count > 0 && !job.result?.skipped?.length
+  const progressPct = job?.total ? Math.round((job.completed / job.total) * 100) : Math.round((job?.progress || 0) * 100)
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={value => { if (!busy) onOpenChange(value) }}
+      title={finished ? "Export complete" : "Export"}
+      xl={!finished}
+      wide={finished}
+      testId="export-dialog"
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1" data-testid="export-progress">
+            {finished && <Button variant="ghost" size="sm" onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
+            {!finished && (busy || job) && (
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
+                  <span className="truncate">
+                    {job?.completed ?? 0} / {job?.total ?? frameIds.length * Math.max(1, selected.length)}
+                    {job?.current_filename ? ` · ${job.current_filename}` : ""}
+                    {job?.preset_name ? ` · ${job.preset_name}` : ""}
+                  </span>
+                  <span className="num shrink-0">{progressPct}%</span>
+                </div>
+                <div className="h-1 overflow-hidden rounded-full bg-[var(--hover)]" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="h-full rounded-full bg-[var(--accent-tint)]" style={{ width: `${progressPct}%` }} />
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 justify-end gap-2">
+            {busy ? (
+              <Button data-testid="export-cancel-job" disabled={!jobId || stopping} onClick={() => void stopJob()}>
+                {stopping ? "Stopping…" : "Cancel"}
+              </Button>
+            ) : (
+              <Button onClick={() => onOpenChange(false)}>{job ? "Close" : "Cancel"}</Button>
+            )}
+            {!busy && job && remaining > 0 ? (
+              <Button variant="primary" data-testid="export-resume" onClick={() => void confirm(job.job_id)}>
+                {job.status === "cancelled" ? "Resume" : "Retry"} {remaining}
+              </Button>
+            ) : finished ? <>
+              <Button variant={job.finder ? "outline" : "primary"} onClick={() => {
+              void navigator.clipboard.writeText(job.output_folder).then(()=>setCopied(true)).catch(()=>setLoadError("Select the folder path to copy it."))
+              }}><Copy size={14} aria-hidden />{copied ? "Copied" : "Copy folder path"}</Button>
+              {job.finder && <Button variant="primary" data-testid="export-reveal" onClick={() => {
+                setLoadError(null)
+                void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })
+                  .catch(() => setLoadError("Finder couldn't open this folder. Check the folder location below."))
+              }}><FolderOpen size={16} aria-hidden />Open in Finder</Button>}
+            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || !selected.length || invalidSize} onClick={() => void confirm()}>
+              {busy ? "Exporting…" : `Export ${frameIds.length}`}
+            </Button>}
+          </div>
+        </div>
+      }
+    >
+      {!busy && !job && previous && <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-[var(--hover)] p-3 text-xs">
+        <span>{previous.remaining} unfinished from your last export</span>
+        <Button size="sm" data-testid="export-restore" onClick={() => void confirm(previous.job_id)}>Resume previous export</Button>
+      </div>}
+      {loadError && <p role="alert" className="text-[var(--bad)]">{loadError}</p>}
+      {!!job?.result?.skipped?.length && <details open className="mb-3 text-[var(--warn)]">
+        <summary>{job.result.skipped.length} skipped</summary>
+        <ul className="max-h-28 overflow-y-auto">{job.result.skipped.map((skip, index) =>
+          <li key={index}>{skip.filename || skip.frame_id} · {skip.preset} · {skip.error}</li>)}</ul>
+      </details>}
+      {!busy && job && remaining > 0 ? <div className="py-4 text-sm text-[var(--muted)]">
+        <p>Continue with the same settings and numbering. Completed files stay in place.</p>
+        <p className="mt-2 select-all break-all text-xs">{job.output_folder}</p>
+        <Button className="mt-4" size="sm" onClick={() => { setJob(null); setLoadError(null) }}>Start a new export</Button>
+      </div> : finished ? <DeliveryReceipt job={job} frames={frameIds} shoot={sample.shoot} /> : <fieldset disabled={busy}>
+      <p className="text-[12px] text-[var(--muted)]">{frameIds.length} {frameIds.length === 1 ? "photo" : "photos"} · {selected.length} {selected.length === 1 ? "preset" : "presets"}</p>
+      <div className="mt-4 grid gap-6 md:grid-cols-2">
+        <section>
+          <h3 className="text-[12px] font-medium text-[var(--ink)]">Presets</h3>
+          <div className="mt-1.5 grid gap-1.5">
+            {builtin.map((item) => (
+              <label
+                key={item.id}
+                data-testid={PRESET_TEST[item.id] || `export-preset-${item.id}`}
+                className={`flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-1.5 text-left text-[12px] ${selected.includes(item.id) ? "border-[var(--accent)] bg-white/5" : "border-[var(--line)]"}`}
+              >
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={selected.includes(item.id)}
+                  onChange={() => togglePreset(item.id)}
+                />
+                <span>
+                  <span className="font-medium text-[var(--ink)]">{item.name}</span>
+                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">{describePreset(item)}</span>
+                </span>
+              </label>
+            ))}
+            {custom.map((item) => (
+              <div
+                key={item.id}
+                data-testid={`export-preset-${item.id}`}
+                className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-[12px] ${selected.includes(item.id) ? "border-[var(--accent)] bg-white/5" : "border-[var(--line)]"}`}
+              >
+                <input type="checkbox" className="mt-0.5" checked={selected.includes(item.id)} onChange={() => togglePreset(item.id)} />
+                <span className="min-w-0 flex-1">
+                  <span className="font-medium text-[var(--ink)]">{item.name}</span>
+                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">Custom · {describePreset(item)}</span>
+                </span>
+                <button type="button" className="text-[11px] text-[var(--faint)]" data-testid={`export-preset-delete-${item.id}`} onClick={() => void removeCustom(item.id)}>
+                  Delete
+                </button>
+              </div>
+            ))}
+          </div>
+          <details className="studio-disclosure mt-3"><summary>Save as a preset</summary>
+          <div className="mt-2 flex gap-2">
+            <Input data-testid="export-custom-name" className="h-8" value={customName} placeholder="Save current as preset" onChange={(event) => setCustomName(event.target.value)} />
+            <Button size="sm" data-testid="export-custom-save" disabled={!customName.trim() || invalidSize} onClick={() => void saveCustom()}>
+              Save
+            </Button>
+          </div>
+          </details>
+        </section>
+        <section className="grid gap-2">
+          <label className="block text-[12px] text-[var(--faint)]">
+            File name
+            <Input data-testid="export-template" className="mt-1 h-8" value={template} onChange={(event) => setTemplate(event.target.value)} />
+          </label>
+          <p className="truncate text-[12px] text-[var(--accent-tint)]" data-testid="export-filename-preview">
+            {preview}
+          </p>
+          <details className="studio-disclosure"><summary>Size & sharpening{resizeMode !== "none" || sharpen !== "Preset" ? " · Custom" : ""}</summary>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[12px] text-[var(--faint)]">
+              Resize
+              <select
+                data-testid="export-resize-mode"
+                className="mt-1 h-8 w-full rounded-md border border-[var(--line)] bg-black/30 px-2 text-[12px] text-[var(--ink)]"
+                value={resizeMode}
+                onChange={(event) => {
+                  const mode = event.target.value
+                  if (mode === "percent") setResizeValue("100")
+                  else if (resizeMode === "percent") setResizeValue("2048")
+                  setResizeMode(mode)
+                }}
+              >
+                {RESIZE_MODES.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-[12px] text-[var(--faint)]">
+              {resizeMode === "percent" ? "Size (%)" : "Size (px)"}
+              <Input aria-invalid={invalidSize} inputMode="decimal" data-testid="export-resize-value" className="mt-1 h-8" value={resizeValue} disabled={resizeMode === "none"} onChange={(event) => setResizeValue(event.target.value)} />
+            </label>
+          </div>
+          {invalidSize && <p role="alert" className="text-xs text-[var(--warn)]">{resizeMode === "percent" ? "Enter a positive percentage." : "Enter a whole number of pixels above zero."}</p>}
+          <label className="flex items-center gap-2 text-[12px] text-[var(--muted)]">
+            <input data-testid="export-allow-upscale" type="checkbox" checked={allowUpscale} onChange={(event) => setAllowUpscale(event.target.checked)} />
+            Allow upscale
+          </label>
+          <div>
+            <p className="text-[12px] text-[var(--faint)]">Output sharpen</p>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {SHARPEN.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  data-testid={`export-sharpen-${item.toLowerCase()}`}
+                  className={`h-7 rounded-md border px-2 text-[11px] ${sharpen === item ? "border-[var(--accent)] text-[var(--ink)]" : "border-[var(--line)] text-[var(--muted)]"}`}
+                  onClick={() => setSharpen(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          </div>
+          </details>
+          <details className="studio-disclosure"><summary>Watermark{text.trim() ? " · On" : ""}</summary><div className="grid gap-3">
+          <Input data-testid="watermark-text" className="h-8" value={text} placeholder="Optional text" onChange={(event) => setText(event.target.value)} />
+          <select
+            data-testid="watermark-anchor"
+            className="h-8 w-full rounded-md border border-[var(--line)] bg-black/30 px-2 text-[12px] text-[var(--ink)]"
+            value={placement}
+            onChange={(event) => setPlacement(event.target.value as (typeof PLACEMENTS)[number])}
+          >
+            {PLACEMENTS.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+          <label className="block text-[11px] text-[var(--muted)]">
+            <span className="flex justify-between text-[var(--faint)]">
+              Opacity <span className="num">{opacity}%</span>
+            </span>
+            <input data-testid="watermark-opacity" className="mt-1 w-full" type="range" min={5} max={80} value={opacity} onChange={(event) => setOpacity(Number(event.target.value))} />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[11px] text-[var(--muted)]">
+              <span className="flex justify-between text-[var(--faint)]">
+                Scale <span className="num">{scale}%</span>
+              </span>
+              <input data-testid="watermark-scale" className="mt-1 w-full" type="range" min={4} max={40} value={scale} onChange={(event) => setScale(Number(event.target.value))} />
+            </label>
+            <label className="block text-[11px] text-[var(--muted)]">
+              <span className="flex justify-between text-[var(--faint)]">
+                Margin <span className="num">{margin}%</span>
+              </span>
+              <input data-testid="watermark-margin" className="mt-1 w-full" type="range" min={1} max={12} value={margin} onChange={(event) => setMargin(Number(event.target.value))} />
+            </label>
+          </div>
+          </div></details>
+        </section>
+      </div>
+      </fieldset>}
+    </Modal>
+  )
+}
+
+export function ExportPresetsSection() {
+  const [builtin, setBuiltin] = useState<ExportPreset[] | null>(null)
+  const [custom, setCustom] = useState<ExportPreset[]>([])
+  const [name, setName] = useState("")
+  const [format, setFormat] = useState("jpeg")
+  const [quality, setQuality] = useState(90)
+  const [longEdge, setLongEdge] = useState("")
+  const [sharpen, setSharpen] = useState("off")
+  const [xmp, setXmp] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  function load() {
+    void api<{ builtin: ExportPreset[]; custom: ExportPreset[] }>("/export/delivery/presets")
+      .then((payload) => {
+        setBuiltin(payload.builtin || [])
+        setCustom(payload.custom || [])
+      })
+      .catch((err: Error) => setError(err.message || "Export presets did not load."))
+  }
+
+  useEffect(load, [])
+
+  async function save() {
+    setError(null)
+    setMessage(null)
+    try {
+      const saved = await api<ExportPreset>("/export/delivery/presets", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          format,
+          quality,
+          long_edge: longEdge ? Number(longEdge) : null,
+          resize_mode: longEdge ? "long_edge" : "none",
+          sharpen,
+          xmp,
+        }),
+      })
+      setMessage(`Saved ${saved.name}.`)
+      setName("")
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save that preset.")
+    }
+  }
+
+  async function remove(id: string) {
+    setError(null)
+    try {
+      await api(`/export/delivery/presets/${id}`, { method: "DELETE" })
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete that preset.")
+    }
+  }
+
+  return (
+    <section className="mt-10" data-testid="export-presets">
+      <h2 className="text-[18px] font-medium">Export delivery</h2>
+      <p className="mt-1 text-[13px] text-[var(--muted)]">Sizes used by the Export dialog. Built-in presets stay. A custom one is stored with this library.</p>
+      {error && <p className="mt-3 text-[13px] text-[var(--bad)]">{error}</p>}
+      {builtin === null && !error && <p className="mt-3 text-[13px] text-[var(--muted)]">Loading export presets…</p>}
+      <ul className="mt-3 divide-y divide-[var(--line)] text-[13px]">
+        {(builtin || []).map((item) => (
+          <li key={item.id} className="py-2" data-testid={`delivery-${item.id}`}>
+            <span className="text-[var(--ink)]">{item.name}</span>
+            <span className="mt-0.5 block text-[12px] text-[var(--faint)]">{describePreset(item)}</span>
+          </li>
+        ))}
+        {custom.map((item) => (
+          <li key={item.id} className="flex items-center justify-between gap-3 py-2">
+            <span>
+              <span className="text-[var(--ink)]">{item.name}</span>
+              <span className="mt-0.5 block text-[12px] text-[var(--faint)]">Custom · {describePreset(item)}</span>
+            </span>
+            <Button size="sm" data-testid={`delivery-delete-${item.id}`} onClick={() => void remove(item.id)}>
+              Delete
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <h3 className="mt-5 text-[13px] font-medium">Custom preset</h3>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <Input data-testid="custom-preset-name" value={name} placeholder="Name" onChange={(event) => setName(event.target.value)} />
+        <select
+          data-testid="custom-preset-format"
+          className="h-9 rounded-md border border-[var(--line)] bg-black/30 px-2 text-[13px]"
+          value={format}
+          onChange={(event) => setFormat(event.target.value)}
+        >
+          <option value="jpeg">JPEG</option>
+          <option value="tiff">TIFF</option>
+          <option value="xmp">XMP</option>
+        </select>
+        <Input data-testid="custom-preset-quality" type="number" min={1} max={100} value={quality} onChange={(event) => setQuality(Number(event.target.value))} />
+        <Input data-testid="custom-preset-edge" value={longEdge} placeholder="Long edge px, blank for full" onChange={(event) => setLongEdge(event.target.value)} />
+      </div>
+      <label className="mt-2 flex items-center gap-2 text-[12px] text-[var(--muted)]">
+        <input data-testid="custom-preset-xmp" type="checkbox" checked={xmp} onChange={(event) => setXmp(event.target.checked)} />
+        Write an XMP sidecar with the file
+      </label>
+      <label className="mt-2 block text-[12px] text-[var(--muted)]">
+        Screen sharpen
+        <select
+          data-testid="custom-preset-sharpen"
+          className="mt-1 h-9 w-full rounded-md border border-[var(--line)] bg-black/30 px-2 text-[13px]"
+          value={sharpen}
+          onChange={(event) => setSharpen(event.target.value)}
+        >
+          <option value="off">Off</option>
+          <option value="low">Low</option>
+          <option value="standard">Standard</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+      {message && <p className="mt-2 text-[13px] text-[var(--good)]">{message}</p>}
+      <Button className="mt-3" data-testid="custom-preset-save" disabled={!name.trim()} onClick={() => void save()}>
+        Save preset
+      </Button>
+    </section>
+  )
+}

@@ -1,0 +1,239 @@
+.cg-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.cg-section-tabs,
+.cg-hsl-tabs,
+.cg-wheel-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cg-tab {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #101012;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.cg-tab[aria-selected="true"],
+.cg-tab.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.cg-block {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #101012;
+  padding: 8px;
+}
+
+.cg-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.cg-block-head h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.cg-reset {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cg-reset:hover {
+  color: var(--accent-tint);
+}
+
+.cg-channel {
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+.cg-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 36px 18px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+
+.cg-row:last-child {
+  margin-bottom: 0;
+}
+
+.cg-pip {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px #0008;
+}
+
+.cg-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cg-value {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ink);
+  text-align: right;
+}
+
+.cg-mini-reset {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cg-mini-reset:hover {
+  color: var(--ink);
+  background: #1b1b1e;
+}
+
+.cg-slider {
+  width: 100%;
+  min-width: 0;
+}
+
+.cg-wheels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.cg-wheel-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.cg-wheel-card span {
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.cg-wheel {
+  position: relative;
+  width: 100%;
+  max-width: 72px;
+  aspect-ratio: 1 / 1;
+  border-radius: 999px;
+  border: 1px solid #2a2a30;
+  background:
+    radial-gradient(circle at center, #1a1a1d 0 18%, transparent 19%),
+    conic-gradient(from 90deg, #e23b3b, #e2c13b, #3bb54a, #3bb5b5, #3b6fe2, #b53be2, #e23b8a, #e23b3b);
+  box-shadow: inset 0 0 0 8px #0c0c0e;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.cg-wheel-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 999px;
+  border: 1.5px solid #f2f0ec;
+  background: #111;
+  box-shadow: 0 0 0 1px #000a;
+  pointer-events: none;
+}
+
+.cg-readout {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cg-readout label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.cg-readout input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #0c0c0e;
+  color: var(--ink);
+  font-size: 11px;
+  padding: 0 6px;
+}
+
+.cg-effects label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cg-effects label:last-child {
+  margin-bottom: 0;
+}
+
+.cg-effects .cg-slider {
+  grid-column: 1 / -1;
+}
+
+.cg-status {
+  margin: 0;
+  font-size: 11px;
+  color: var(--faint);
+}

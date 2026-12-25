@@ -1,0 +1,765 @@
+"""Pro export presets, naming templates, resize, sharpen, and watermark.
+
+Built-in delivery sizes stay in this module. Custom presets are a JSON file
+under the library root. Pixels stay in this process. RAW files are read for
+decode and metadata copy; they are never opened for write.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from aos_engine.exporting import export_image, publish_unique
+from aos_engine.export_presets import composite_stamp
+from aos_engine.geometry import apply_geometry, is_identity, normalize_recipe
+from aos_engine.pipeline import _atomic_image_path, apply_develop
+from aos_engine.raw_decode import render_full
+
+BUILTIN = [
+    {
+        "id": "print",
+        "name": "Full-Res Print JPEG",
+        "format": "jpeg",
+        "quality": 95,
+        "resize_mode": "none",
+        "long_edge": None,
+        "short_edge": None,
+        "percent": None,
+        "sharpen": "off",
+        "icc": "srgb",
+        "xmp": False,
+        "builtin": True,
+    },
+    {
+        "id": "web",
+        "name": "Web Delivery 2048px",
+        "format": "jpeg",
+        "quality": 85,
+        "resize_mode": "long_edge",
+        "long_edge": 2048,
+        "short_edge": None,
+        "percent": None,
+        "sharpen": "standard",
+        "icc": "srgb",
+        "xmp": False,
+        "builtin": True,
+    },
+    {
+        "id": "social",
+        "name": "Social 4:5",
+        "format": "jpeg",
+        "quality": 88,
+        "resize_mode": "long_edge",
+        "long_edge": 1350,
+        "short_edge": None,
+        "percent": None,
+        "sharpen": "low",
+        "aspect": "4:5",
+        "icc": "srgb",
+        "xmp": False,
+        "builtin": True,
+    },
+    {
+        "id": "archive",
+        "name": "Archival 16-bit TIFF",
+        "format": "tiff",
+        "quality": None,
+        "resize_mode": "none",
+        "long_edge": None,
+        "short_edge": None,
+        "percent": None,
+        "sharpen": "off",
+        "icc": "srgb",
+        "xmp": False,
+        "builtin": True,
+    },
+    {
+        "id": "xmp",
+        "name": "Lightroom XMP Sidecars",
+        "format": "xmp",
+        "quality": None,
+        "resize_mode": "none",
+        "long_edge": None,
+        "short_edge": None,
+        "percent": None,
+        "sharpen": "off",
+        "icc": None,
+        "xmp": True,
+        "builtin": True,
+    },
+]
+
+TEMPLATES = [
+    "{original}",
+    "{shoot}_{seq:04d}",
+    "{date}_{shoot}_{seq:04d}",
+    "{original}_{preset}",
+    "{shoot}_{rating}_{seq:04d}",
+]
+
+SHARPEN = {
+    "off": 0.0,
+    "low": 0.28,
+    "standard": 0.48,
+    "high": 0.78,
+}
+
+PLACEMENTS = {
+    "bottom right": "se",
+    "bottom left": "sw",
+    "bottom center": "s",
+    "center": "center",
+    "se": "se",
+    "sw": "sw",
+    "s": "s",
+    "br": "se",
+    "bl": "sw",
+    "bc": "s",
+}
+
+_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_SEQ = re.compile(r"\{seq(?::0?(\d+)d)?\}")
+_PROGRESS: dict[str, dict] = {}
+_PROGRESS_LOCK = threading.Lock()
+RAW_SUFFIXES = {".arw", ".cr2", ".cr3", ".nef", ".nrw", ".raf", ".dng", ".rw2", ".orf", ".sr2", ".pef", ".srw"}
+
+
+def builtin_ids() -> set[str]:
+    return {item["id"] for item in BUILTIN}
+
+
+def preset_by_id(preset_id: str, custom: list[dict] | None = None) -> dict:
+    for item in list(custom or []) + BUILTIN:
+        if item.get("id") == preset_id:
+            return dict(item)
+    raise KeyError(preset_id)
+
+
+def safe_token(value: str) -> str:
+    text = _SAFE.sub("-", (value or "").strip())
+    return text.strip("-._") or "photo"
+
+
+def export_stem(
+    template: str,
+    *,
+    original: str,
+    shoot: str,
+    seq: int,
+    date: str,
+    rating: int | str | None = 0,
+    preset: str = "",
+) -> str:
+    """Fill a naming template. Unknown braces are dropped after substitution."""
+    chosen = template if template else "{original}"
+    seq_n = max(0, int(seq))
+    rating_text = "0" if rating in (None, "") else str(int(rating) if str(rating).isdigit() else rating)
+
+    def seq_replace(match: re.Match[str]) -> str:
+        width = int(match.group(1) or 0)
+        return f"{seq_n:0{width}d}" if width else str(seq_n)
+
+    stem = _SEQ.sub(seq_replace, chosen)
+    values = {
+        "{original}": safe_token(Path(original).stem),
+        "{shoot}": safe_token(shoot),
+        "{date}": safe_token(date),
+        "{rating}": safe_token(rating_text),
+        "{preset}": safe_token(preset) if preset else "",
+        "{seq4}": f"{seq_n:04d}",
+        "{seq3}": f"{seq_n:03d}",
+    }
+    for key, value in values.items():
+        stem = stem.replace(key, value)
+    stem = safe_token(stem.replace("__", "_"))
+    return stem or "photo"
+
+
+def preview_name(
+    template: str,
+    *,
+    original: str = "IMG_0001.ARW",
+    shoot: str = "Shoot",
+    seq: int = 1,
+    date: str = "20261024",
+    rating: int | str | None = 0,
+    preset: str = "print",
+    suffix: str = ".jpg",
+) -> str:
+    stem = export_stem(
+        template,
+        original=original,
+        shoot=shoot,
+        seq=seq,
+        date=date,
+        rating=rating,
+        preset=preset,
+    )
+    ext = suffix if suffix.startswith(".") else f".{suffix}"
+    return f"{stem}{ext}"
+
+
+def unique_path(dest: Path) -> Path:
+    """Never overwrite. Collisions become name-2, name-3, …"""
+    dest = Path(dest)
+    if not dest.exists():
+        return dest
+    stem, suffix = dest.stem, dest.suffix
+    index = 2
+    while True:
+        candidate = dest.with_name(f"{stem}-{index}{suffix}")
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def crop_aspect(image: np.ndarray, aspect: str | None) -> np.ndarray:
+    """Center-crop to an aspect such as 4:5. Original pixels stay unstretched."""
+    if not aspect or ":" not in str(aspect):
+        return image
+    wide, tall = str(aspect).split(":", 1)
+    try:
+        target = float(wide) / float(tall)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return image
+    if target <= 0:
+        return image
+    height, width = image.shape[:2]
+    current = width / max(height, 1)
+    if abs(current - target) < 0.002:
+        return image
+    if current > target:
+        new_w = max(1, int(round(height * target)))
+        left = max(0, (width - new_w) // 2)
+        return image[:, left : left + new_w]
+    new_h = max(1, int(round(width / target)))
+    top = max(0, (height - new_h) // 2)
+    return image[top : top + new_h, :]
+
+
+def resize_image(
+    image: np.ndarray,
+    *,
+    mode: str | None = None,
+    long_edge: int | None = None,
+    short_edge: int | None = None,
+    percent: float | None = None,
+    allow_upscale: bool = False,
+) -> np.ndarray:
+    """Resize by long edge, short edge, or percent. Upscale only when asked."""
+    height, width = image.shape[:2]
+    chosen = (mode or "none").lower().replace("-", "_")
+    scale = 1.0
+    if chosen in {"long_edge", "long"} and long_edge:
+        longest = max(height, width)
+        scale = float(long_edge) / float(longest)
+    elif chosen in {"short_edge", "short"} and short_edge:
+        shortest = min(height, width)
+        scale = float(short_edge) / float(shortest)
+    elif chosen in {"percent", "percentage"} and percent:
+        scale = float(percent) / 100.0
+    elif long_edge and chosen in {"none", ""}:
+        longest = max(height, width)
+        if longest > int(long_edge) or allow_upscale:
+            scale = float(long_edge) / float(longest)
+    if scale <= 0:
+        return image
+    if scale > 1.0 and not allow_upscale:
+        return image
+    if abs(scale - 1.0) < 1e-6:
+        return image
+    new_w = max(1, int(round(width * scale)))
+    new_h = max(1, int(round(height * scale)))
+    if new_w == width and new_h == height:
+        return image
+    if new_w * new_h > max(120_000_000, width * height) or max(new_w, new_h) > 65535:
+        raise ValueError("Requested output is too large. Reduce the resize value.")
+    method = cv2.INTER_AREA if scale < 1 else cv2.INTER_LANCZOS4
+    resized = cv2.resize(image, (new_w, new_h), interpolation=method)
+    return np.clip(resized, 0, 1, out=resized)
+
+
+def sharpen_level(name: str | float | int | None) -> float:
+    if name is None or name is False:
+        return 0.0
+    if isinstance(name, (int, float)) and not isinstance(name, bool):
+        return max(0.0, float(name))
+    key = str(name).strip().lower()
+    if key in SHARPEN:
+        return SHARPEN[key]
+    try:
+        return max(0.0, float(key))
+    except ValueError:
+        return 0.0
+
+
+def sharpen_output(image: np.ndarray, level: str | float | int | None) -> np.ndarray:
+    """Subtle unsharp mask. Off leaves the frame untouched."""
+    amount = sharpen_level(level)
+    if amount <= 0:
+        return image
+    percent = int(round(min(180.0, max(20.0, amount * 160.0))))
+    radius = 1.1 if amount < 0.6 else 1.4
+    detail = cv2.GaussianBlur(image, (0, 0), radius)
+    np.subtract(image, detail, out=detail)
+    for start in range(0, image.shape[0], 256):
+        strip = detail[start:start+256]
+        strip[np.abs(strip) < 2 / 255] = 0
+    detail *= percent / 100
+    detail += image
+    return np.clip(detail, 0, 1, out=detail)
+
+
+def _font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    candidates = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+    )
+    for path in candidates:
+        if Path(path).is_file():
+            return ImageFont.truetype(path, size=max(8, int(size)))
+    try:
+        return ImageFont.load_default(size=max(8, int(size)))
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def apply_watermark(image: np.ndarray, mark: dict | None) -> np.ndarray:
+    """Subtle text watermark. Opacity is clamped to 5–80% when a mark is drawn."""
+    if not mark:
+        return image
+    text = str(mark.get("text") or "").strip()
+    if not text:
+        return image
+    opacity = float(mark.get("opacity", 28))
+    opacity = min(80.0, max(5.0, opacity)) / 100.0
+    scale = min(40.0, max(4.0, float(mark.get("scale", 12)))) / 100.0
+    margin_pct = min(12.0, max(0.5, float(mark.get("margin", 3)))) / 100.0
+    height, width = image.shape[:2]
+    target = max(12, int(min(width, height) * scale))
+    font = _font(target)
+    draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+    bbox = draw.textbbox((0, 0), text, font=font)
+    stamp_w = max(1, bbox[2] - bbox[0] + 8)
+    stamp_h = max(1, bbox[3] - bbox[1] + 8)
+    stamp = Image.new("RGBA", (stamp_w, stamp_h), (0, 0, 0, 0))
+    ImageDraw.Draw(stamp).text((4 - bbox[0], 4 - bbox[1]), text, fill=(255, 255, 255, 255), font=font)
+    raw_anchor = str(mark.get("placement") or mark.get("anchor") or "Bottom Right")
+    anchor = PLACEMENTS.get(raw_anchor.strip().lower(), "se")
+    margin = int(min(width, height) * margin_pct)
+    if anchor == "center":
+        pos = ((width - stamp.width) // 2, (height - stamp.height) // 2)
+    elif anchor == "sw":
+        pos = (margin, height - stamp.height - margin)
+    elif anchor == "s":
+        pos = ((width - stamp.width) // 2, height - stamp.height - margin)
+    else:
+        pos = (width - stamp.width - margin, height - stamp.height - margin)
+    return composite_stamp(image, stamp, pos, opacity)
+
+
+class PresetStore:
+    """Custom export presets on disk as JSON. Built-ins are never deleted."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.path = self.root / "export-presets.json"
+
+    def load_custom(self) -> list[dict]:
+        if not self.path.is_file():
+            return []
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        rows = payload.get("custom") if isinstance(payload, dict) else payload
+        if not isinstance(rows, list):
+            return []
+        return [dict(row) for row in rows if isinstance(row, dict) and row.get("id")]
+
+    def save_custom(self, rows: list[dict]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps({"custom": rows}, indent=2), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def list_all(self) -> dict:
+        custom = self.load_custom()
+        return {
+            "builtin": [dict(item) for item in BUILTIN],
+            "custom": custom,
+            "templates": list(TEMPLATES),
+            "sharpen": list(SHARPEN),
+            "placements": ["Bottom Right", "Bottom Left", "Bottom Center", "Center"],
+        }
+
+    def upsert(self, body: dict) -> dict:
+        name = str(body.get("name") or "").strip()
+        if not name:
+            raise ValueError("A preset needs a name.")
+        preset_id = str(body.get("id") or "").strip()
+        if preset_id in builtin_ids():
+            raise ValueError("Built-in presets stay as they are.")
+        if not preset_id:
+            preset_id = "custom-" + safe_token(name).lower()
+        fmt = str(body.get("format") or "jpeg").lower()
+        if fmt in {"jpg", "jpeg"}:
+            fmt = "jpeg"
+        elif fmt in {"tif", "tiff"}:
+            fmt = "tiff"
+        elif fmt == "xmp":
+            fmt = "xmp"
+        else:
+            raise ValueError("Export format is jpeg, tiff, or xmp.")
+        item = {
+            "id": preset_id,
+            "name": name,
+            "format": fmt,
+            "quality": None if fmt != "jpeg" else int(body.get("quality") or 90),
+            "resize_mode": str(body.get("resize_mode") or ("long_edge" if body.get("long_edge") else "none")),
+            "long_edge": int(body["long_edge"]) if body.get("long_edge") else None,
+            "short_edge": int(body["short_edge"]) if body.get("short_edge") else None,
+            "percent": float(body["percent"]) if body.get("percent") else None,
+            "sharpen": str(body.get("sharpen") or "off"),
+            "aspect": str(body["aspect"]) if body.get("aspect") else None,
+            "icc": "srgb" if fmt != "xmp" else None,
+            "xmp": bool(body.get("xmp") or fmt == "xmp"),
+            "builtin": False,
+        }
+        custom = [row for row in self.load_custom() if row.get("id") != preset_id]
+        custom.append(item)
+        self.save_custom(custom)
+        return item
+
+    def delete(self, preset_id: str) -> dict:
+        if preset_id in builtin_ids():
+            raise ValueError("Built-in presets cannot be deleted.")
+        custom = self.load_custom()
+        kept = [row for row in custom if row.get("id") != preset_id]
+        if len(kept) == len(custom):
+            raise KeyError(preset_id)
+        self.save_custom(kept)
+        return {"deleted": preset_id, "custom": kept}
+
+
+def set_progress(job_id: str, **fields) -> dict:
+    with _PROGRESS_LOCK:
+        row = dict(_PROGRESS.get(job_id) or {})
+        row.update(fields)
+        row["job_id"] = job_id
+        _PROGRESS[job_id] = row
+        return dict(row)
+
+
+def clear_progress(job_id: str) -> None:
+    with _PROGRESS_LOCK:
+        _PROGRESS.pop(job_id, None)
+
+
+def get_progress(job_id: str) -> dict | None:
+    with _PROGRESS_LOCK:
+        row = _PROGRESS.get(job_id)
+        return dict(row) if row else None
+
+
+def _open_raw_readonly(path: Path) -> None:
+    """Confirm the RAW can be read. The handle is closed before decode."""
+    raw = Path(path)
+    if raw.suffix.lower() not in RAW_SUFFIXES:
+        return
+    with raw.open("rb") as handle:
+        handle.read(16)
+
+
+def _render_developed(engine, frame: dict) -> np.ndarray | None:
+    pred = engine.prediction(frame["id"])
+    if not pred:
+        return None
+    raw_path = Path(frame["path"])
+    _open_raw_readonly(raw_path)
+    linear = None
+    patch = engine.db.query_one(
+        "SELECT out_path FROM blink_patches WHERE hero_frame_id=? AND undone_at IS NULL ORDER BY created_at DESC LIMIT 1",
+        (frame["id"],),
+    )
+    if patch and patch.get("out_path") and Path(patch["out_path"]).is_file():
+        try:
+            from aos_engine.blinkfix import read_linear_tiff
+
+            linear = read_linear_tiff(patch["out_path"])
+        except OSError:
+            linear = None
+    if linear is None and frame.get("preview_only"):
+        return None
+    if linear is None:
+        linear = render_full(raw_path)
+    values = engine._develop_values(frame["id"], pred)
+    rendered = apply_develop(
+        linear,
+        values,
+        frame.get("as_shot_temp") or 5500,
+        frame.get("as_shot_tint") or 0,
+        camera=frame.get("camera"),
+    )
+    recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
+    rendered = engine._apply_local(rendered, pred)
+    rendered = apply_geometry(rendered, recipe)
+    del linear
+    return engine._grade(frame, rendered)
+
+
+def _preset_resize(preset: dict, override: dict | None) -> dict:
+    body = dict(override or {})
+    mode = body.get("mode") or body.get("resize_mode") or preset.get("resize_mode") or "none"
+    return {
+        "mode": mode,
+        "long_edge": body.get("long_edge", preset.get("long_edge")),
+        "short_edge": body.get("short_edge", preset.get("short_edge")),
+        "percent": body.get("percent", preset.get("percent")),
+        "allow_upscale": bool(body.get("allow_upscale", False)),
+    }
+
+
+def _copy_xmp(engine, shoot_id: str, frame: dict, dest_dir: Path, stem: str) -> Path | None:
+    text = engine.write_xmp(shoot_id, delivery_frame=frame).get("text")
+    if not text:
+        return None
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{stem}.xmp"
+    tmp = _atomic_image_path(dest)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        return publish_unique(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -> dict:
+    """Export one or more presets. Each preset writes to its own folder."""
+    previous = {}
+    if body.get("resume_job"):
+        previous = engine.get_job(str(body["resume_job"])) or {}
+        if (previous.get("shoot_id") != shoot_id or previous.get("kind") != "export"
+                or previous.get("status") not in {"done", "cancelled"}):
+            raise ValueError("This export cannot be resumed.")
+        previous = previous.get("result") or {}
+        if not previous.get("remaining") or "plan" not in previous:
+            raise ValueError("No unfinished files to export.")
+        body = previous["plan"]
+    store = PresetStore(engine.root)
+    custom = store.load_custom()
+    preset_ids = body.get("preset_ids") or body.get("presets") or []
+    if isinstance(preset_ids, str):
+        preset_ids = [preset_ids]
+    if not preset_ids and body.get("preset"):
+        preset_ids = [body.get("preset")]
+    if not preset_ids:
+        preset_ids = ["print"]
+    presets = previous.get("settings") or [preset_by_id(str(item), custom) for item in dict.fromkeys(preset_ids)]
+    frames = engine.list_frames(shoot_id)
+    frame_ids = body.get("frame_ids")
+    if frame_ids is not None:
+        wanted = set(frame_ids)
+        frames = [frame for frame in frames if frame["id"] in wanted]
+    shoot = engine.get_shoot(shoot_id) or {}
+    date = str(shoot.get("shot_at") or "")[:10].replace("-", "") or "undated"
+    template = str(body.get("template") or "{original}")
+    output_mode = str(body.get("output_mode") or "subfolder")
+    watermark = body.get("watermark") if isinstance(body.get("watermark"), dict) else None
+    resize_override = body.get("resize") if isinstance(body.get("resize"), dict) else None
+    sharpen_override = body.get("sharpen")
+    export_root = Path(engine.root) / "exports" / shoot_id
+    export_root.mkdir(parents=True, exist_ok=True)
+    order = previous.get("order") or [frame["id"] for frame in frames]
+    by_id = {frame["id"]: frame for frame in frames}
+    pending = {(item[0], item[1]): item[2] for item in previous.get("remaining", [])}
+    if not previous:
+        pending = {(fid, preset["id"]): None for fid in order for preset in presets}
+    if any(fid not in by_id for fid, _ in pending):
+        raise ValueError("A photo in this export is no longer in the shoot.")
+    total = max(1, len(order) * len(presets))
+    completed = total - len(pending)
+    written: list[str] = list(previous.get("files") or [])
+    skipped: list[dict] = []
+    cancelled = False
+
+    def tick(filename: str, preset_name: str) -> None:
+        message = f"{completed} / {total} · {filename} · {preset_name}"
+        payload = {
+            "completed": completed,
+            "total": total,
+            "current_filename": filename,
+            "preset_name": preset_name,
+            "output_folder": str(export_root),
+            "file_count": len(written),
+            "status": "running",
+            "message": message,
+        }
+        if job_id:
+            set_progress(job_id, **payload)
+            engine.update_job(
+                job_id,
+                progress=completed / total,
+                step="export",
+                message=message,
+            )
+
+    if job_id:
+        set_progress(
+            job_id,
+            completed=0,
+            total=total,
+            current_filename="",
+            preset_name=presets[0]["name"],
+            output_folder=str(export_root),
+            file_count=0,
+            status="running",
+            message=f"0 / {total}",
+        )
+
+    for index, fid in enumerate(order, start=1):
+        frame = by_id.get(fid)
+        # Develop once per photo and keep only this frame across delivery variants.
+        master = None
+        for preset in presets:
+            key = (fid, preset["id"])
+            if key not in pending:
+                continue
+            folder = export_root / safe_token(preset["id"]) if output_mode != "suffix" or len(presets) > 1 else export_root
+            filename = str(frame.get("filename") or frame["id"])
+            if job_id and engine.is_cancelled(job_id):
+                cancelled = True
+                break
+            tick(filename, preset["name"])
+            stem = export_stem(
+                template,
+                original=filename,
+                shoot=str(shoot.get("name") or "shoot"),
+                seq=index,
+                date=date,
+                rating=frame.get("rating") or 0,
+                preset=preset["id"],
+            )
+            if output_mode == "suffix" and "{preset}" not in template:
+                stem = f"{stem}_{safe_token(preset['id'])}"
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                if preset.get("format") == "xmp" or pending[key]:
+                    stem = pending[key] or stem
+                    path = _copy_xmp(engine, shoot_id, frame, folder, stem)
+                    if path is None:
+                        skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
+                    else:
+                        written.append(str(path))
+                        del pending[key]
+                else:
+                    if master is None:
+                        master = _render_developed(engine, frame)
+                    rendered = master
+                    if rendered is None:
+                        skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
+                    else:
+                        aspect = preset.get("aspect")
+                        current = normalize_recipe(
+                            (engine.prediction(frame["id"]) or {}).get("crop")
+                            if isinstance((engine.prediction(frame["id"]) or {}).get("crop"), dict)
+                            else None
+                        )
+                        if aspect and (is_identity(current) or current.get("aspect") in {"original", "free", None}):
+                            rendered = crop_aspect(rendered, str(aspect))
+                        resize = _preset_resize(preset, resize_override)
+                        rendered = resize_image(
+                            rendered,
+                            mode=str(resize.get("mode") or "none"),
+                            long_edge=int(resize["long_edge"]) if resize.get("long_edge") else None,
+                            short_edge=int(resize["short_edge"]) if resize.get("short_edge") else None,
+                            percent=float(resize["percent"]) if resize.get("percent") else None,
+                            allow_upscale=bool(resize.get("allow_upscale")),
+                        )
+                        level = sharpen_override if sharpen_override not in (None, "") else preset.get("sharpen")
+                        rendered = sharpen_output(rendered, level)
+                        rendered = apply_watermark(rendered, watermark)
+                        fmt = "tiff" if preset.get("format") == "tiff" else "jpeg"
+                        ext = "tif" if fmt == "tiff" else "jpg"
+                        dest = folder / f"{stem}.{ext}"
+                        quality = int(preset.get("quality") or 95)
+                        path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality, preserve_existing=True)
+                        written.append(str(path))
+                        if preset.get("xmp"):
+                            pending[key] = path.stem
+                            extra = _copy_xmp(engine, shoot_id, frame, folder, path.stem)
+                            if not extra:
+                                raise OSError("Could not stage the XMP sidecar")
+                            written.append(str(extra))
+                        del pending[key]
+                        del rendered
+            except Exception as exc:
+                skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": str(exc) or "could not write"})
+            completed += 1
+            tick(filename, preset["name"])
+            if job_id and engine.is_cancelled(job_id):
+                cancelled = True
+                break
+        if cancelled:
+            break
+
+    sizes = []
+    for file in written:
+        try:
+            sizes.append(Path(file).stat().st_size)
+        except OSError:
+            sizes.append(None)
+    result = {
+        "sizes": sizes,
+        "cancelled": cancelled,
+        "files": written,
+        "count": len(written),
+        "file_count": len(written),
+        "skipped": skipped,
+        "output_folder": str(export_root),
+        "presets": [item["id"] for item in presets],
+        "completed": completed,
+        "total": total,
+    }
+    if pending:
+        result.update(plan=body, settings=presets, order=order,
+                      remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()])
+    if job_id:
+        status = "cancelled" if cancelled else "done"
+        message = (
+            f"Cancelled after {len(written)} files"
+            if cancelled
+            else f"{len(written)} files in {export_root}"
+        )
+        set_progress(
+            job_id,
+            completed=completed,
+            total=total,
+            current_filename="",
+            preset_name="",
+            output_folder=str(export_root),
+            file_count=len(written),
+            status=status,
+            message=message,
+            result=result,
+        )
+        if cancelled:
+            engine.update_job(
+                job_id,
+                status="cancelled",
+                step="cancelled",
+                message=message,
+                result_json=json.dumps(result),
+                progress=completed / total,
+            )
+    return result

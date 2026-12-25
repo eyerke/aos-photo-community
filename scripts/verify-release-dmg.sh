@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+# Verify a published AOS Photo Apple Silicon disk image.
+#
+#   bash scripts/verify-release-dmg.sh path/to/AOS-Photo-macOS-arm64.dmg
+#   bash scripts/verify-release-dmg.sh path/to/AOS-Photo-macOS-arm64.dmg --checksums SHA256SUMS.txt
+#   bash scripts/verify-release-dmg.sh --self-test
+#
+# On macOS the image is mounted read-only, then detached on EXIT. On Linux,
+# or with --self-test, the script checks its own syntax and SHA-256 matching
+# against a temporary file so the release gate can run without hdiutil.
+set -euo pipefail
+
+SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+EXPECTED_VERSION="1.0.0"
+EXPECTED_BUNDLE_ID="app.aos.photo"
+APP_NAME="AOS Photo.app"
+DMG_NAME="AOS-Photo-macOS-arm64.dmg"
+ENGINE_REL="Contents/Resources/engine/aos-engine"
+DINO_REL="Contents/Resources/engine/_internal/models/backbones/dinov2_vits14.onnx"
+YUNET_REL="Contents/Resources/engine/_internal/models/backbones/face_detection_yunet_2023mar.onnx"
+
+DMG_PATH=""
+CHECKSUMS_PATH=""
+SELF_TEST=0
+MOUNT_POINT=""
+WORKDIR=""
+
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/verify-release-dmg.sh DMG_PATH [--checksums SHA256SUMS.txt]
+       bash scripts/verify-release-dmg.sh --self-test
+       bash scripts/verify-release-dmg.sh --help
+
+Verify an AOS Photo Apple Silicon disk image.
+
+  DMG_PATH                 Path to AOS-Photo-macOS-arm64.dmg
+  --checksums FILE         SHA256SUMS.txt from the same GitHub Release
+  --self-test              bash -n plus a SHA-256 match against a temp file
+  --help                   Show this help
+
+On macOS the script mounts the image read-only, checks AOS Photo.app,
+CFBundleShortVersionString 1.0.0, the frozen aos-engine sidecar, DINOv2
+and YuNet, then reports codesign and spctl. The image is always detached.
+On Linux, or with --self-test, only the syntax and checksum self-test run.
+EOF
+}
+
+fail() {
+  echo "verify-release-dmg: $*" >&2
+  exit 1
+}
+
+sha256_file() {
+  local path="$1"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$path" | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$path" | awk '{print $1}'
+  else
+    fail "need shasum or sha256sum"
+  fi
+}
+
+expected_hash_from_sums() {
+  local sums="$1"
+  local dmg="$2"
+  local base
+  base="$(basename "$dmg")"
+  python3 - "$sums" "$base" "$DMG_NAME" <<'PY'
+import sys
+from pathlib import Path
+
+sums = Path(sys.argv[1])
+wanted = {sys.argv[2], sys.argv[3]}
+text = sums.read_text(encoding="utf-8")
+fallback = None
+matches = []
+for raw in text.splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        continue
+    parts = line.split()
+    if len(parts) < 2:
+        continue
+    digest = parts[0].lower()
+    name = parts[-1].lstrip("*")
+    name = Path(name).name
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        continue
+    if fallback is None:
+        fallback = digest
+    if name in wanted:
+        matches.append(digest)
+if len(matches) == 1:
+    print(matches[0])
+elif len(matches) > 1 and len(set(matches)) == 1:
+    print(matches[0])
+elif fallback and len([ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]) == 1:
+    print(fallback)
+else:
+    raise SystemExit(f"no SHA-256 line for {sys.argv[2]} in {sums}")
+PY
+}
+
+verify_checksum() {
+  local dmg="$1"
+  local sums="$2"
+  [[ -f "$dmg" ]] || fail "disk image not found: $dmg"
+  [[ -f "$sums" ]] || fail "checksum file not found: $sums"
+  local actual expected
+  actual="$(sha256_file "$dmg")"
+  expected="$(expected_hash_from_sums "$sums" "$dmg")"
+  if [[ "$actual" != "$expected" ]]; then
+    fail "SHA-256 mismatch for $(basename "$dmg"): got $actual, expected $expected"
+  fi
+  echo "SHA-256 matches $sums ($actual)"
+}
+
+cleanup() {
+  if [[ -n "${MOUNT_POINT}" ]]; then
+    if command -v hdiutil >/dev/null 2>&1; then
+      hdiutil detach "$MOUNT_POINT" -quiet >/dev/null 2>&1 || \
+        hdiutil detach "$MOUNT_POINT" -force -quiet >/dev/null 2>&1 || true
+    fi
+    rmdir "$MOUNT_POINT" >/dev/null 2>&1 || rm -rf "$MOUNT_POINT"
+    MOUNT_POINT=""
+  fi
+  if [[ -n "${WORKDIR}" ]]; then
+    rm -rf "$WORKDIR"
+    WORKDIR=""
+  fi
+}
+
+plist_value() {
+  local plist="$1"
+  local key="$2"
+  /usr/libexec/PlistBuddy -c "Print :${key}" "$plist"
+}
+
+find_bundled_file() {
+  local app="$1"
+  local relative="$2"
+  local fallback_name="$3"
+  local candidate="$app/$relative"
+  if [[ -e "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  local found
+  found="$(find "$app" -name "$fallback_name" -print | head -1 || true)"
+  if [[ -n "$found" ]]; then
+    printf '%s\n' "$found"
+    return 0
+  fi
+  return 1
+}
+
+report_tool() {
+  local label="$1"
+  shift
+  local output status
+  set +e
+  output="$("$@" 2>&1)"
+  status=$?
+  set -e
+  if [[ "$status" -eq 0 ]]; then
+    echo "${label}: PASS"
+  else
+    echo "${label}: FAIL (exit ${status})"
+  fi
+  if [[ -n "$output" ]]; then
+    printf '%s\n' "$output"
+  fi
+  return 0
+}
+
+verify_macos_dmg() {
+  local dmg="$1"
+  [[ "$(uname -s)" == "Darwin" ]] || fail "macOS disk image checks need Darwin"
+  command -v hdiutil >/dev/null 2>&1 || fail "hdiutil is required on macOS"
+  [[ -f "$dmg" ]] || fail "disk image not found: $dmg"
+
+  MOUNT_POINT="$(mktemp -d "${TMPDIR:-/tmp}/aos-photo-dmg.XXXXXX")"
+  trap cleanup EXIT
+  hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_POINT" "$dmg" >/dev/null
+
+  local app="$MOUNT_POINT/$APP_NAME"
+  [[ -d "$app" ]] || fail "$APP_NAME is missing from the disk image"
+
+  local plist="$app/Contents/Info.plist"
+  [[ -f "$plist" ]] || fail "Info.plist is missing from $APP_NAME"
+
+  local version bundle_id
+  version="$(plist_value "$plist" CFBundleShortVersionString)"
+  bundle_id="$(plist_value "$plist" CFBundleIdentifier)"
+  [[ "$version" == "$EXPECTED_VERSION" ]] || fail "CFBundleShortVersionString is ${version}, expected ${EXPECTED_VERSION}"
+  [[ "$bundle_id" == "$EXPECTED_BUNDLE_ID" ]] || fail "CFBundleIdentifier is ${bundle_id}, expected ${EXPECTED_BUNDLE_ID}"
+  echo "bundle: $APP_NAME $version ($bundle_id)"
+
+  local engine dino yunet
+  engine="$(find_bundled_file "$app" "$ENGINE_REL" "aos-engine")" || fail "frozen engine sidecar aos-engine is missing"
+  [[ -f "$engine" ]] || fail "frozen engine sidecar is not a file: $engine"
+  [[ -x "$engine" ]] || fail "frozen engine sidecar is not executable: $engine"
+  echo "sidecar: $engine"
+
+  dino="$(find_bundled_file "$app" "$DINO_REL" "dinov2_vits14.onnx")" || fail "DINOv2 model dinov2_vits14.onnx is missing"
+  yunet="$(find_bundled_file "$app" "$YUNET_REL" "face_detection_yunet_2023mar.onnx")" || fail "YuNet model face_detection_yunet_2023mar.onnx is missing"
+  [[ -f "$dino" ]] || fail "DINOv2 model is not a file: $dino"
+  [[ -f "$yunet" ]] || fail "YuNet model is not a file: $yunet"
+  echo "models: DINOv2 and YuNet present"
+
+  report_tool "codesign --verify --deep --strict" codesign --verify --deep --strict --verbose=2 "$app"
+  report_tool "spctl --assess" spctl --assess --type execute --verbose=4 "$app"
+
+  echo "macOS disk image checks finished"
+}
+
+run_self_test() {
+  bash -n "$SCRIPT_PATH"
+  WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/aos-photo-verify.XXXXXX")"
+  trap cleanup EXIT
+  local payload="$WORKDIR/$DMG_NAME"
+  local sums="$WORKDIR/SHA256SUMS.txt"
+  printf 'aos-photo-release-self-test\n' > "$payload"
+  local digest
+  digest="$(sha256_file "$payload")"
+  printf '%s  %s\n' "$digest" "$DMG_NAME" > "$sums"
+  verify_checksum "$payload" "$sums"
+
+  printf '%s  %s\n' "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" "$DMG_NAME" > "$sums"
+  if (verify_checksum "$payload" "$sums") >/dev/null 2>&1; then
+    fail "self-test expected a SHA-256 mismatch to fail"
+  fi
+  echo "self-test passed"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --self-test)
+      SELF_TEST=1
+      shift
+      ;;
+    --checksums)
+      [[ $# -ge 2 ]] || fail "--checksums needs a SHA256SUMS.txt path"
+      CHECKSUMS_PATH="$2"
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      fail "unknown argument: $1"
+      ;;
+    *)
+      if [[ -n "$DMG_PATH" ]]; then
+        fail "unexpected extra argument: $1"
+      fi
+      DMG_PATH="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ "$SELF_TEST" -eq 1 || "$(uname -s)" != "Darwin" ]]; then
+  run_self_test
+  exit 0
+fi
+
+[[ -n "$DMG_PATH" ]] || {
+  usage >&2
+  exit 1
+}
+
+if [[ -n "$CHECKSUMS_PATH" ]]; then
+  verify_checksum "$DMG_PATH" "$CHECKSUMS_PATH"
+fi
+
+verify_macos_dmg "$DMG_PATH"

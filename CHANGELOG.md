@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to AOS Photo are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
+
+## [1.0.0] - 2026-12-22
+
+First public Mac release of AOS Photo: a local cull, edit, and export app for Apple Silicon. Photographs stay on disk. There is no core language model and no per-photo cloud fee.
+
+App version **1.0.0**. Engine version **1.227.0**. Shipped slider brain `lgbm-personal-catalog-1.227.0`. Cull ranker **1.4.0**.
+
+### Added
+
+#### Local AI culling
+
+- LightGBM LambdaRank keep / reject, plus blur, closed-eye, and near-duplicate checks.
+- Face and eye state from macOS Vision when it imports, then MediaPipe FaceLandmarker when that task file is present, then MIT OpenCV YuNet (`face_detection_yunet_2023mar.onnx`), then an OpenCV frontal cascade.
+- Closed eyes are a review reason and a yellow label, not a hard reject on their own.
+- Exposure-bracket protection: frames separated by luma or by shutter (same aperture and ISO, about 0.7 stop or more) stay out of the near-duplicate reject path. A bracket burst can keep the reason `Kept: exposure bracket`.
+- Cull shortcuts follow a Lightroom / Capture One desk: `P` pick, `X` reject, `U` unflag, `1`–`5` stars, `6`–`9` color labels.
+
+#### Local AI editing
+
+- Per-slider LightGBM heads for the main develop controls, then a consistency pass. Manual values stay on top of the prediction.
+- Style Intensity from **0% to 150%**. 100% is the predicted look. 0% is the neutral base (tone at 0, white balance at camera as-shot). Intensity rescales the look without running the model again. Temperature moves in mired.
+- Four curated editorial starter presets, plus the built-in starter profile and Natural:
+  - Clean Editorial
+  - Warm Film
+  - True-to-Life Wedding
+  - Crisp Monochrome
+- 1-click **Match Look**: pick a reference frame and push the other selected frames toward its luminance, highlight and shadow roll, white-balance bias, saturation, and contrast, written as bounded Lightroom-compatible sliders.
+- **Auto-Straighten**: Canny edges and a probabilistic Hough vote for horizon and vertical architecture. Correction is Lightroom `CropAngle`, clamped to ±7°. Low-confidence or near-level frames stay at 0°.
+- **Face-aware Smart Crop**: YuNet (or cascade) boxes, expanded for hair and chin, placed in a preset window (`rule-of-thirds`, `headshot`, `4:5`, `3:2`, `1:1`). No faces falls back to a centered aspect crop.
+- Halo-free local **Subject / Background / Skin** masks. Masks start from face boxes, grow into a person region, and are refined with a guided filter so the edge follows luminance. Subject lift, background darken, and skin warmth / smooth stay inside those masks.
+- Personal style training from the photographer's own Lightroom XMP sidecars (`./scripts/train-my-style.sh`). Personal weights stay under the data directory.
+
+#### Darkroom UI
+
+- Zero-stretch photo stage: contain-fit, original aspect, no cover crop on the review image.
+- Bottom filmstrip on Cull and Edit.
+- Lightroom / Capture One shortcuts for cull, loupe, compare, survey, crop (`R`), spot heal (`Q`), hold `\` for Before, copy / paste / sync adjustments, and lights-out (`Shift+Tab`). Press `?` for the map.
+- Portrait Touch-Up runs locally when no API key is set. Optional bring-your-own-key cloud retouch stays off unless a key is provided. **Save Retouched Copy** writes a new file and leaves the original alone.
+
+#### RAW render, color, and XMP
+
+- Import accepts camera RAW suffixes LibRaw can open, including ARW, CR2, CR3, NEF, NRW, RAF, DNG, RW2, ORF, SR2, PEF, SRW, RWL, 3FR, FFF, and IIQ. Hidden names and macOS AppleDouble `._` files are skipped.
+- Decode through rawpy / LibRaw. On a Mac, Core Image `CIRAWFilter` is preferred when Quartz imports.
+- EXIF orientations **1–8** applied to the display raster. Portrait frames stay portrait.
+- Embedded ICC profiles (Display P3, Adobe RGB, camera JPEG) convert to sRGB with Little CMS through Pillow `ImageCms`. Untagged files are treated as sRGB. Export JPEGs are tagged with an sRGB ICC profile.
+- Fitted Sony base curves ship for ILCE-7M3 and ILCE-7RM2. Other bodies use the LibRaw decode path.
+- Full Lightroom XMP round-trip: Camera Raw develop sliders, white balance, tone curve, HSL, crop, rating, label, and pick. A rewrite keeps tags the app does not own, including unknown namespaces, local masks, and history. Default write is the app staging folder. Writing beside the raw is opt-in.
+- JPEG and TIFF export is a full-resolution develop render. It is an approximation of Lightroom, not Adobe's pixels. The review preview stays half-size.
+- RAW files are never modified.
+
+#### Mac app and packaging
+
+- Frozen Python FastAPI engine inside **AOS Photo.app**. Python and Node are not required to run the Mac app.
+- Apple Silicon `.dmg` (`AOS-Photo-macOS-arm64.dmg`) for macOS 12 or newer.
+- Tauri shell serves the UI on `127.0.0.1`, proxies `/engine`, and attaches the bearer token the page never sees.
+- Engine binds loopback only. Every route except `GET /health` needs the token.
+- GitHub Actions builds an ad-hoc signed unsigned `.dmg` when Apple signing secrets are unset. Developer ID signing and notarization run when those secrets are set.
+- The freeze requires the shipped brain, DINOv2 backbone, YuNet detector, and Sony base curves.
+- The shell installs the native macOS menu, stops the frozen engine on quit, window close, and panic, and ships `scripts/prepare-public-release.sh` for a single-commit public export.
+
+#### Benchmarks
+
+- Reproducible harness: `scripts/benchmark.py` on the public CC0 sample shoot.
+- Stages: cold start to `/health`, RAW decode and thumbnail, AI cull, AI edit plus preview, full-res JPEG plus XMP, and peak RSS.
+- `--json` and `--markdown` output. `--synthetic-batch N` hard-links the three sample ARWs to scale the working set.
+- Published table in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) is a CPU Linux VM measurement. Quote Apple Silicon only after running the same command on that Mac.
+
+### Privacy
+
+- Engine data on macOS lives in `~/Library/Application Support/AOS Photo` unless `AOS_DATA_DIR` is set.
+- Client photographs, catalogs, sidecars, and personal brains do not belong in git.
+- The public sample shoot is three CC0 Sony ARW files from raw.pixls.us.
+
+### Known limits
+
+- JPEG / TIFF export is not a Lightroom pixel match.
+- Open-source GitHub `.dmg` builds are not notarized unless signing secrets are configured. Gatekeeper needs Control-click → Open. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+- Core Image RAW on a Mac still needs a side-by-side check against the embedded JPEG and a Lightroom export.

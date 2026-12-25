@@ -1,0 +1,243 @@
+"""HTTP routes for the Wave 14 delivery engine.
+
+Auth matches the rest of the local engine: bearer token or access_token query.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+
+from aos_photo.export_presets import PresetStore, clear_progress, get_progress, preview_name, run_delivery, set_progress
+
+router = APIRouter(tags=["export-delivery"])
+_POOL = ThreadPoolExecutor(max_workers=2)
+
+
+def _authorized(request: Request, authorization: str | None, access_token: str | None) -> None:
+    token = request.app.state.token
+    bearer = None
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization.split(" ", 1)[1].strip()
+    if bearer == token or access_token == token:
+        return
+    raise HTTPException(status_code=401, detail={"code": "E-AUTH", "message": "Engine token missing or wrong."})
+
+
+def _engine(request: Request):
+    return request.app.state.engine
+
+
+def _store(request: Request) -> PresetStore:
+    return PresetStore(_engine(request).root)
+
+
+@router.get("/export/delivery/presets")
+def list_presets(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    return _store(request).list_all()
+
+
+@router.post("/export/delivery/presets")
+def save_preset(
+    request: Request,
+    body: dict | None = None,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    try:
+        return _store(request).upsert(body or {})
+    except ValueError as exc:
+        raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
+
+
+@router.delete("/export/delivery/presets/{preset_id}")
+def delete_preset(
+    preset_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    try:
+        return _store(request).delete(preset_id)
+    except KeyError:
+        raise HTTPException(404, detail={"code": "E-EXP", "message": "That export preset isn't saved."}) from None
+    except ValueError as exc:
+        raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
+
+
+@router.post("/export/delivery/preview-name")
+def name_preview(
+    request: Request,
+    body: dict | None = None,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    body = body or {}
+    suffix = str(body.get("suffix") or ".jpg")
+    name = preview_name(
+        str(body.get("template") or "{original}"),
+        original=str(body.get("original") or "IMG_0001.ARW"),
+        shoot=str(body.get("shoot") or "Shoot"),
+        seq=int(body.get("seq") or 1),
+        date=str(body.get("date") or "20261024"),
+        rating=body.get("rating") if body.get("rating") is not None else 0,
+        preset=str(body.get("preset") or "print"),
+        suffix=suffix,
+    )
+    return {"filename": name, "template": body.get("template") or "{original}"}
+
+
+@router.get("/shoots/{shoot_id}/export/unfinished")
+def unfinished_delivery(
+    shoot_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    engine = _engine(request)
+    last = engine.db.query_one(
+        "SELECT id FROM jobs WHERE shoot_id=? AND kind='export' ORDER BY rowid DESC LIMIT 1",
+        (shoot_id,),
+    )
+    job = engine.get_job(last["id"]) if last else None
+    result = (job or {}).get("result") or {}
+    if not job or job["status"] not in {"done", "cancelled"} or not result.get("remaining"):
+        return {}
+    return {"job_id": job["id"], "frame_ids": result["order"], "remaining": len(result["remaining"])}
+
+
+@router.post("/shoots/{shoot_id}/export/delivery")
+def start_delivery(
+    shoot_id: str,
+    request: Request,
+    body: dict | None = None,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    engine = _engine(request)
+    if not engine.get_shoot(shoot_id):
+        raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+    payload = body or {}
+    job = engine.create_job("export", shoot_id)
+
+    set_progress(job["id"], status="running")
+
+    def work():
+        try:
+            result = run_delivery(engine, shoot_id, payload, job_id=job["id"])
+            if result.get("cancelled") or engine.is_cancelled(job["id"]):
+                return
+            engine.finish_job(job["id"], result)
+        except Exception as exc:
+            if engine.is_cancelled(job["id"]):
+                set_progress(job["id"], status="cancelled")
+                return
+            engine.fail_job(job["id"], f"{type(exc).__name__}: {exc}")
+
+        finally:
+            clear_progress(job["id"])
+
+    _POOL.submit(work)
+    return {"job_id": job["id"]}
+
+
+@router.get("/export/delivery/jobs/{job_id}")
+def delivery_job(
+    job_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    engine = _engine(request)
+    live = get_progress(job_id) or {}
+    row = engine.get_job(job_id)
+    if not row:
+        raise HTTPException(404, detail={"code": "E-JOB", "message": "That job doesn't exist."})
+    result = row.get("result") if isinstance(row.get("result"), dict) else live.get("result")
+    return {
+        "job_id": job_id,
+        "finder": sys.platform == "darwin",
+        # cancel_job marks the row immediately. Wait for the current file to
+        # finish before offering resume so it is never written twice.
+        "status": "stopping" if row.get("status") == "cancelled" and not result and live.get("status") == "running" else row.get("status"),
+        "progress": row.get("progress") or 0,
+        "step": row.get("step"),
+        "message": row.get("error") or live.get("message") or row.get("message"),
+        "error": row.get("error"),
+        "completed": live.get("completed", (result or {}).get("completed", 0)),
+        "total": live.get("total", (result or {}).get("total", 0)),
+        "current_filename": live.get("current_filename") or "",
+        "preset_name": live.get("preset_name") or "",
+        "output_folder": (result or {}).get("output_folder") or live.get("output_folder") or "",
+        "file_count": (result or {}).get("file_count") or live.get("file_count") or 0,
+        "result": result,
+    }
+
+
+@router.post("/export/delivery/jobs/{job_id}/cancel")
+def cancel_delivery(
+    job_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    _authorized(request, authorization, access_token)
+    engine = _engine(request)
+    try:
+        row = engine.cancel_job(job_id)
+    except KeyError:
+        raise HTTPException(404, detail={"code": "E-JOB", "message": "That job doesn't exist."}) from None
+    live = get_progress(job_id) or {}
+    return {
+        "job_id": job_id,
+        "status": row.get("status"),
+        "cancelled": True,
+        "completed": live.get("completed", 0),
+        "total": live.get("total", 0),
+        "output_folder": live.get("output_folder") or "",
+        "file_count": live.get("file_count") or 0,
+    }
+
+
+@router.post("/export/delivery/jobs/{job_id}/reveal")
+def reveal_delivery(
+    job_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    """Only reveal this job's own completed export directory in Finder."""
+    _authorized(request, authorization, access_token)
+    engine = _engine(request)
+    job = engine.get_job(job_id) or {}
+    result = job.get("result") or {}
+    if job.get("kind") != "export" or not result.get("file_count") or not job.get("shoot_id"):
+        raise HTTPException(404, "No delivery available.")
+    root = (Path(engine.root) / "exports").resolve()
+    folder = (root / job["shoot_id"]).resolve()
+    saved = result.get("output_folder")
+    if (not saved or folder.parent != root or folder.name != job["shoot_id"]
+            or not folder.is_dir() or Path(saved).resolve() != folder):
+        raise HTTPException(404, "Export folder unavailable.")
+    if sys.platform != "darwin":
+        raise HTTPException(400, "Finder requires macOS.")
+    try:
+        subprocess.run(["/usr/bin/open", str(folder)], check=True, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        raise HTTPException(500, "Could not open Finder.") from None
+    return {"opened": True}

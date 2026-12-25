@@ -1,0 +1,358 @@
+"""Non-destructive crop, straighten, flips, and spot heal.
+
+Heal spots are fractions of the cropped frame the preview shows. Orientation
+and straighten run first, then the crop, then the heal. The raw file is never
+written. Numpy and Pillow only.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+from PIL import Image
+
+ASPECTS: dict[str, tuple[float, float] | None] = {
+    "original": None,
+    "free": None,
+    "1:1": (1.0, 1.0),
+    "4:5": (4.0, 5.0),
+    "5:7": (5.0, 7.0),
+    "2:3": (2.0, 3.0),
+    "3:2": (3.0, 2.0),
+    "16:9": (16.0, 9.0),
+}
+
+
+def empty_recipe() -> dict[str, Any]:
+    return {
+        "aspect": "original",
+        "portrait": False,
+        "angle": 0.0,
+        "rotation": 0,
+        "flip_h": False,
+        "flip_v": False,
+        "crop": None,
+        "spots": [],
+        "user": False,
+    }
+
+
+def _clamp(value: float, lo: float, hi: float) -> float:
+    return min(hi, max(lo, float(value)))
+
+
+def normalize_recipe(raw: dict | None) -> dict[str, Any]:
+    """A recipe the renderer can apply. Unknown aspects become Original."""
+    base = empty_recipe()
+    if not isinstance(raw, dict):
+        return base
+    aspect = str(raw.get("aspect") or "original")
+    if aspect not in ASPECTS:
+        aspect = "original"
+    rotation = int(raw.get("rotation") or 0) % 360
+    if rotation not in {0, 90, 180, 270}:
+        rotation = (round(rotation / 90) * 90) % 360
+    crop = raw.get("crop")
+    box = None
+    if isinstance(crop, dict):
+        left = _clamp(crop.get("left", 0), 0, 1)
+        top = _clamp(crop.get("top", 0), 0, 1)
+        right = _clamp(crop.get("right", 1), 0, 1)
+        bottom = _clamp(crop.get("bottom", 1), 0, 1)
+        if right - left > 0.01 and bottom - top > 0.01:
+            box = {"left": left, "top": top, "right": right, "bottom": bottom}
+    spots = []
+    for spot in raw.get("spots") or []:
+        if not isinstance(spot, dict):
+            continue
+        spots.append(
+            {
+                "id": str(spot.get("id") or len(spots) + 1),
+                "x": _clamp(spot.get("x", 0.5), 0, 1),
+                "y": _clamp(spot.get("y", 0.5), 0, 1),
+                "r": _clamp(spot.get("r", 0.02), 0.004, 0.25),
+                "feather": _clamp(spot.get("feather", 0.45), 0, 1),
+                "sx": None if spot.get("sx") is None else _clamp(spot.get("sx"), 0, 1),
+                "sy": None if spot.get("sy") is None else _clamp(spot.get("sy"), 0, 1),
+            }
+        )
+    base.update(
+        {
+            "aspect": aspect,
+            "portrait": bool(raw.get("portrait")),
+            "angle": _clamp(raw.get("angle", 0), -45, 45),
+            "rotation": rotation,
+            "flip_h": bool(raw.get("flip_h")),
+            "flip_v": bool(raw.get("flip_v")),
+            "crop": box,
+            "spots": spots,
+            "user": bool(raw.get("user")),
+        }
+    )
+    return base
+
+
+def is_identity(recipe: dict | None) -> bool:
+    item = normalize_recipe(recipe)
+    full = item["crop"] is None or (
+        item["crop"]["left"] <= 0.001
+        and item["crop"]["top"] <= 0.001
+        and item["crop"]["right"] >= 0.999
+        and item["crop"]["bottom"] >= 0.999
+    )
+    return (
+        item["aspect"] in {"original", "free"}
+        and not item["portrait"]
+        and abs(item["angle"]) < 0.05
+        and item["rotation"] == 0
+        and not item["flip_h"]
+        and not item["flip_v"]
+        and not item["spots"]
+        and full
+    )
+
+
+def oriented_size(width: int, height: int, recipe: dict) -> tuple[int, int]:
+    if int(recipe.get("rotation") or 0) % 180 == 90:
+        return height, width
+    return width, height
+
+
+def crop_box(width: int, height: int, recipe: dict) -> tuple[int, int, int, int]:
+    """Pixel box on the oriented frame. Right and bottom are exclusive."""
+    recipe = normalize_recipe(recipe)
+    width = max(1, int(width))
+    height = max(1, int(height))
+    ratio = ASPECTS[recipe["aspect"]]
+    if recipe["aspect"] == "free" and recipe["crop"]:
+        box = recipe["crop"]
+        x0 = int(round(box["left"] * width))
+        y0 = int(round(box["top"] * height))
+        x1 = int(round(box["right"] * width))
+        y1 = int(round(box["bottom"] * height))
+    elif ratio is None:
+        return 0, 0, width, height
+    else:
+        rw, rh = ratio
+        if recipe["portrait"]:
+            rw, rh = rh, rw
+        target = rw / rh
+        current = width / max(1, height)
+        if current > target:
+            crop_h = height
+            crop_w = max(1, int(round(height * target)))
+        else:
+            crop_w = width
+            crop_h = max(1, int(round(width / target)))
+        x0 = max(0, (width - crop_w) // 2)
+        y0 = max(0, (height - crop_h) // 2)
+        x1 = min(width, x0 + crop_w)
+        y1 = min(height, y0 + crop_h)
+        return x0, y0, x1, y1
+    x0 = min(max(0, x0), width - 1)
+    y0 = min(max(0, y0), height - 1)
+    x1 = min(width, max(x0 + 1, x1))
+    y1 = min(height, max(y0 + 1, y1))
+    return x0, y0, x1, y1
+
+
+def crop_fractions(width: int, height: int, recipe: dict) -> dict[str, float | bool]:
+    """Lightroom crop edges on the oriented frame, plus the straighten angle."""
+    recipe = normalize_recipe(recipe)
+    ow, oh = oriented_size(width, height, recipe)
+    x0, y0, x1, y1 = crop_box(ow, oh, recipe)
+    return {
+        "CropLeft": x0 / ow,
+        "CropTop": y0 / oh,
+        "CropRight": x1 / ow,
+        "CropBottom": y1 / oh,
+        "CropAngle": recipe["angle"],
+        "StraightenAngle": recipe["angle"],
+        "HasCrop": True,
+    }
+
+
+def tiff_orientation(recipe: dict) -> int:
+    """EXIF orientation for quarter-turns and axis flips. Straighten stays CropAngle.
+
+    ``apply_geometry`` rotates first, then flips. The eight EXIF codes cover
+    every combination of those two steps.
+    """
+    recipe = normalize_recipe(recipe)
+    rot = recipe["rotation"]
+    flip_h = recipe["flip_h"]
+    flip_v = recipe["flip_v"]
+    if rot == 0 and not flip_h and not flip_v:
+        return 1
+    if rot == 0 and flip_h and not flip_v:
+        return 2
+    if rot == 180 and not flip_h and not flip_v:
+        return 3
+    if rot == 0 and not flip_h and flip_v:
+        return 4
+    if rot == 180 and flip_h and not flip_v:
+        return 4
+    if rot == 180 and not flip_h and flip_v:
+        return 2
+    if rot == 90 and not flip_h and not flip_v:
+        return 8
+    if rot == 270 and not flip_h and not flip_v:
+        return 6
+    if rot == 90 and flip_h and not flip_v:
+        return 7
+    if rot == 270 and flip_h and not flip_v:
+        return 5
+    if rot == 90 and not flip_h and flip_v:
+        return 5
+    if rot == 270 and not flip_h and flip_v:
+        return 7
+    if flip_h and flip_v and rot == 0:
+        return 3
+    if flip_h and flip_v and rot == 180:
+        return 1
+    if flip_h and flip_v and rot == 90:
+        return 6
+    if flip_h and flip_v and rot == 270:
+        return 8
+    return 1
+
+
+def recipe_from_lightroom(sliders: dict, orientation: int | None = None) -> dict[str, Any]:
+    recipe = empty_recipe()
+    if "CropAngle" in sliders:
+        recipe["angle"] = _clamp(sliders["CropAngle"], -45, 45)
+    elif "StraightenAngle" in sliders:
+        recipe["angle"] = _clamp(sliders["StraightenAngle"], -45, 45)
+    if all(name in sliders for name in ("CropLeft", "CropTop", "CropRight", "CropBottom")):
+        recipe["aspect"] = "free"
+        recipe["crop"] = {
+            "left": float(sliders["CropLeft"]),
+            "top": float(sliders["CropTop"]),
+            "right": float(sliders["CropRight"]),
+            "bottom": float(sliders["CropBottom"]),
+        }
+    mapping = {
+        2: {"flip_h": True},
+        3: {"rotation": 180},
+        4: {"flip_v": True},
+        5: {"rotation": 90, "flip_v": True},
+        6: {"rotation": 270},
+        7: {"rotation": 90, "flip_h": True},
+        8: {"rotation": 90},
+    }
+    extra = mapping.get(int(orientation) if orientation else 1)
+    if extra:
+        recipe.update(extra)
+    recipe["user"] = not is_identity(recipe)
+    return normalize_recipe(recipe)
+
+
+def _as_float(image: np.ndarray) -> np.ndarray:
+    array = np.asarray(image)
+    if array.ndim == 2:
+        array = np.repeat(array[..., None], 3, axis=2)
+    if array.dtype == np.uint8:
+        array = array.astype(np.float32) / 255.0
+    else:
+        array = array.astype(np.float32)
+        if float(np.nanmax(array)) > 1.5:
+            array = array / 255.0
+    return np.clip(array, 0, 1)
+
+
+def _rotate_free(image: np.ndarray, degrees: float) -> np.ndarray:
+    planes = []
+    for channel in range(image.shape[2]):
+        plane = Image.fromarray(np.ascontiguousarray(image[..., channel]), mode="F")
+        turned = plane.rotate(degrees, resample=Image.BICUBIC, expand=True, fillcolor=0)
+        planes.append(np.asarray(turned, dtype=np.float32))
+    return np.clip(np.stack(planes, axis=-1), 0, 1)
+
+
+def _patch_variance(image: np.ndarray, x: float, y: float, radius: float) -> float:
+    h, w = image.shape[:2]
+    r = max(1, int(round(radius)))
+    x0 = int(round(x)) - r
+    y0 = int(round(y)) - r
+    if x0 < 0 or y0 < 0 or x0 + 2 * r >= w or y0 + 2 * r >= h:
+        return 1e9
+    patch = image[y0 : y0 + 2 * r, x0 : x0 + 2 * r]
+    luma = 0.2126 * patch[..., 0] + 0.7152 * patch[..., 1] + 0.0722 * patch[..., 2]
+    return float(luma.var())
+
+
+def suggest_source(image: np.ndarray, x: float, y: float, radius: float) -> tuple[float, float]:
+    """A nearby smooth patch. The spot itself is not a candidate."""
+    h, w = image.shape[:2]
+    best: tuple[float, float] | None = None
+    best_score = 1e9
+    for step in range(8):
+        theta = step * math.pi / 4
+        sx = x + math.cos(theta) * radius * 2.5
+        sy = y + math.sin(theta) * radius * 2.5
+        score = _patch_variance(image, sx, sy, radius)
+        if score < best_score:
+            best_score = score
+            best = (sx, sy)
+    if best is None:
+        return min(w - 1.0, x + radius * 2.5), y
+    return best
+
+
+def _blend_spot(image: np.ndarray, spot: dict) -> None:
+    h, w = image.shape[:2]
+    long_side = float(max(h, w))
+    radius = max(1.5, float(spot["r"]) * long_side)
+    cx = float(spot["x"]) * (w - 1)
+    cy = float(spot["y"]) * (h - 1)
+    if spot.get("sx") is None or spot.get("sy") is None:
+        sx, sy = suggest_source(image, cx, cy, radius)
+    else:
+        sx = float(spot["sx"]) * (w - 1)
+        sy = float(spot["sy"]) * (h - 1)
+    r = int(math.ceil(radius))
+    feather = max(0.08, float(spot["feather"]))
+    y0 = max(0, int(round(cy)) - r)
+    y1 = min(h, int(round(cy)) + r + 1)
+    x0 = max(0, int(round(cx)) - r)
+    x1 = min(w, int(round(cx)) + r + 1)
+    if y1 <= y0 or x1 <= x0:
+        return
+    yy = np.arange(y0, y1)[:, None]
+    xx = np.arange(x0, x1)[None, :]
+    dist = np.hypot(xx - cx, yy - cy) / radius
+    edge = np.clip((1.0 - dist) / feather, 0, 1)
+    alpha = (edge * edge * (3 - 2 * edge))[..., None].astype(np.float32)
+    src_y = np.clip(np.rint(sy + (yy - cy)).astype(int), 0, h - 1)
+    src_x = np.clip(np.rint(sx + (xx - cx)).astype(int), 0, w - 1)
+    borrowed = image[src_y, src_x]
+    image[y0:y1, x0:x1] = image[y0:y1, x0:x1] * (1 - alpha) + borrowed * alpha
+
+
+def apply_geometry(image: np.ndarray, recipe: dict | None) -> np.ndarray:
+    """Orient, straighten, crop, then heal. Identity recipes return a copy.
+
+    A spot's x and y are fractions of the cropped preview, so a click on the
+    Edit image lands on the same pixels the export uses.
+    """
+    work = _as_float(image)
+    recipe = normalize_recipe(recipe)
+    if is_identity(recipe):
+        return work
+    turns = recipe["rotation"] // 90
+    if turns:
+        work = np.rot90(work, k=turns)
+    if recipe["flip_h"]:
+        work = work[:, ::-1, :]
+    if recipe["flip_v"]:
+        work = work[::-1, :, :]
+    if abs(recipe["angle"]) >= 0.05:
+        work = _rotate_free(work, -float(recipe["angle"]))
+    work = np.ascontiguousarray(work)
+    x0, y0, x1, y1 = crop_box(work.shape[1], work.shape[0], recipe)
+    work = np.ascontiguousarray(work[y0:y1, x0:x1])
+    for spot in recipe["spots"]:
+        _blend_spot(work, spot)
+    return work

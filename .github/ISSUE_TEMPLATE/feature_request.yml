@@ -1,0 +1,84 @@
+name: Feature request
+description: Propose a photographer-facing improvement that still keeps files on disk.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        AOS Photo is a local MIT desktop editor. Requests that need a cloud upload, a hosted catalog, or a non-MIT / non-Apache dependency are out of scope.
+
+        Do not attach client photographs or catalogs. Describe the workflow instead.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: The shoot, cull, edit, or export moment that is slow, missing, or wrong today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should the app do? Name the screen (Import, Cull, Edit, Export) and any shortcut if you have one in mind.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Import
+        - Cull
+        - Edit / develop
+        - Geometry (straighten, crop, heal)
+        - Looks, intensity, Match Look, masks
+        - XMP / Lightroom / Capture One
+        - Export
+        - Mac app / packaging
+        - Performance
+        - Docs
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: camera
+    attributes:
+      label: Camera body and RAW format
+      description: Optional. Example `Fujifilm X-T5 RAF`. Helps if the request is camera-specific.
+      placeholder: "Sony A7R II ARW"
+
+  - type: dropdown
+    id: chip
+    attributes:
+      label: Chip you care about
+      options:
+        - Apple M1
+        - Apple M2
+        - Apple M3
+        - Apple M4
+        - Any Apple Silicon
+        - Linux checkout too
+        - Not hardware-specific
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds you use today
+      description: Lightroom, Capture One, a manual crop, or skipping the step.
+
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      options:
+        - label: This can stay fully local. No photograph upload.
+          required: true
+        - label: I am not asking to commit private catalogs, client raws, or personal trained weights.
+          required: true

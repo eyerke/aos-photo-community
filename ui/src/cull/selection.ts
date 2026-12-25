@@ -1,0 +1,102 @@
+import { useEffect, useState } from "react"
+import type { Frame } from "../lib/api.ts"
+export type V2CullState = "picked" | "extra" | "mine" | "look" | "not" | "rej"
+
+export const V2_STATE_META: Record<
+  V2CullState,
+  { label: string; dotColor: string; opacity: number; hollow: boolean; textColor: string }
+> = {
+  picked: { label: "Picked", dotColor: "#3E9B78", opacity: 1, hollow: false, textColor: "#58A8A8" },
+  extra: { label: "Extra", dotColor: "#A1A1AA", opacity: 1, hollow: true, textColor: "#A1A1AA" },
+  mine: { label: "Your pick", dotColor: "#58A8A8", opacity: 1, hollow: false, textColor: "#58A8A8" },
+  look: { label: "Needs a look", dotColor: "#D8A24A", opacity: 1, hollow: false, textColor: "#D8A24A" },
+  not: { label: "Not picked", dotColor: "#71717A", opacity: 0.55, hollow: false, textColor: "#A1A1AA" },
+  rej: { label: "Rejected", dotColor: "#C85A53", opacity: 0.55, hollow: false, textColor: "#C85A53" },
+}
+
+export function decisionSummary(frame: Frame) {
+  const notes = (frame.reasons || []).filter(note => {
+    if (frame.pick !== 1 && note.startsWith("Kept")) return false
+    if (frame.pick === 1 && /^(Rejected|Alternate)/.test(note)) return false
+    return true
+  })
+  if (frame.locked_manual) return frame.pick === 1 ? "Manual pick" : frame.pick === -1 ? "Manual rejection" : "Locked"
+  return notes.join(" · ") || (frame.pick === 1 ? "Selected" : frame.pick === -1 ? "Outside selection" : "Unrated")
+}
+
+export function frameV2Meta(
+  frame: Frame,
+  groupFrames: Frame[],
+  infantMode = false,
+): {
+  state: V2CullState
+  rankLabel: string
+  rankIndex: number
+  groupSize: number
+  reasonChip: string
+  positiveReason: boolean
+} {
+  const sorted = [...groupFrames].sort((a, b) => (b.cull_score ?? -Infinity) - (a.cull_score ?? -Infinity))
+  const idx = Math.max(
+    0,
+    sorted.findIndex((item) => item.id === frame.id),
+  )
+  const groupSize = Math.max(1, sorted.length)
+  const rankLabel = infantMode ? "Review" : groupSize === 1 ? "Solo" : `${idx + 1} of ${groupSize}`
+
+  if (infantMode && !frame.locked_manual) {
+    return {
+      state: "look",
+      rankLabel: "Review",
+      rankIndex: idx + 1,
+      groupSize,
+      reasonChip: "Your call",
+      positiveReason: false,
+    }
+  }
+
+  let state: V2CullState = "not"
+  if (frame.locked_manual && frame.pick === 1) state = "mine"
+  else if (frame.pick === 1 && idx === 0) state = "picked"
+  else if (frame.pick === 1) state = "extra"
+  else if (frame.pick === -1 && (frame.locked_manual || frame.duplicate_of || frame.misfire)) state = "rej"
+  else if (frame.label === "Yellow" || frame.eyes === "partial") state = "look"
+  else if (frame.pick === -1 && (frame.eyes === "closed" || frame.blur)) state = "rej"
+  else if (frame.pick === -1) state = "not"
+  else state = "look"
+
+  let reasonChip = "Not selected"
+  let positiveReason = frame.pick === 1
+  if (frame.locked_manual) reasonChip = frame.pick === 1 ? "Your pick" : frame.pick === -1 ? "Your rejection" : "Locked"
+  else if (frame.duplicate_of) reasonChip = "Duplicate"
+  else if (frame.misfire) reasonChip = "Misfire"
+  else if (frame.eyes === "closed") reasonChip = "Eyes closed"
+  else if (frame.blur) reasonChip = "Soft focus"
+  else if (frame.eyes === "partial") reasonChip = "Check eyes"
+  else if (frame.exposure_badge === "overexposed") reasonChip = "Bright exposure"
+  else if (frame.exposure_badge === "underexposed") reasonChip = "Dark exposure"
+  else if (frame.pick === 1 && frame.eyes === "open") reasonChip = "Eyes open"
+  else if (frame.pick === 1) reasonChip = groupSize > 1 && idx === 0 ? "Top in burst" : "Selected"
+  else if (state === "look") reasonChip = groupSize > 1 ? "Alternate" : "Review"
+  if (!frame.locked_manual && (frame.blur || frame.eyes === "closed" || frame.eyes === "partial" ||
+      frame.exposure_badge === "overexposed" || frame.exposure_badge === "underexposed")) positiveReason = false
+
+  return { state, rankLabel, rankIndex: idx + 1, groupSize, reasonChip, positiveReason }
+}
+
+export function useCullSelection(shootId: string) {
+  const key = `aos-select:${shootId}`
+  const [selected, setSelected] = useState<string[]>(() => {
+    try {
+      const raw = sessionStorage.getItem(key)
+      const parsed = raw ? (JSON.parse(raw) as unknown) : []
+      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : []
+    } catch {
+      return []
+    }
+  })
+  useEffect(() => {
+    sessionStorage.setItem(key, JSON.stringify(selected))
+  }, [key, selected])
+  return [selected, setSelected] as const
+}

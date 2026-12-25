@@ -1,0 +1,106 @@
+"""Exercise the packaged engine on an isolated library, without opening user photos."""
+import argparse
+import json
+import hashlib
+import shutil
+import secrets
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from PIL import Image
+
+from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job, working_set
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("--frames", type=int, default=3)
+    parser.add_argument("--jpeg-folder", type=Path, help="Use isolated copies of public JPEG fixtures")
+    args = parser.parse_args()
+    if args.frames < 3:
+        parser.error("Use at least three frames.")
+    app = args.app.resolve()
+    subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
+    resources = app / "Contents/Resources"
+    port = free_port()
+    token = secrets.token_urlsafe(36)
+
+    def request(route, body=None):
+        status, result = http_call(port, "GET" if body is None else "POST", route, token, body)
+        if status != 200 or not isinstance(result, dict):
+            raise RuntimeError(f"{route} returned {status}")
+        return result
+
+    with tempfile.TemporaryDirectory(prefix="aos-release-") as tmp:
+        root = Path(tmp)
+        source = root / "samples"
+        originals = {}
+        dimensions = {}
+        if args.jpeg_folder:
+            source.mkdir()
+            for path in args.jpeg_folder.iterdir():
+                if path.is_file() and path.suffix.lower() in (".jpg", ".jpeg"):
+                    copy = Path(shutil.copyfile(path, source / path.name))
+                    originals[copy] = hashlib.sha256(copy.read_bytes()).digest()
+                    with Image.open(copy) as im:
+                        dimensions[copy.name] = sorted(im.size)
+            if len(originals) != args.frames:
+                parser.error("Expected --frames JPEG samples in the specified folder")
+        else:
+            working_set(args.frames, source)
+        env = dict(AOS_DATA_DIR=str(root / "library"), AOS_ENGINE_TOKEN=token, AOS_ENGINE_PORT=str(port),
+                   HOME=tmp, OMP_NUM_THREADS="1", PATH=f"{resources}/exiftool:/usr/bin:/bin")
+        start = time.monotonic()
+        with (root / "engine.log").open("w") as log:
+            proc = subprocess.Popen([resources / "engine/aos-engine"], cwd=root, env=env,
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            wait_healthy(port, proc, 90)
+            boot = time.monotonic()
+            job = request("/shoots", {"path": str(source), "workflow": "edit"})
+            sid = wait_job(port, token, job["job_id"], 600)["shoot_id"]
+            frames = request(f"/shoots/{sid}/proof")["frames"]
+            if len(frames) != args.frames or not all(f["rendered"] for f in frames):
+                raise RuntimeError("Missing edited previews")
+            proof = time.monotonic()
+            print(f"Verified {len(frames)} edited previews", flush=True)
+            checked = set()
+            for fmt, selected in (("jpeg", frames), ("tiff", frames[:1])):
+                for i in range(0, len(selected), 6):
+                    batch = selected[i:i+6]
+                    result = request("/export", {"shoot_id": sid, "format": fmt, "frame_ids": [f["id"] for f in batch]})
+                    if result["skipped"] or len(result["files"]) != len(batch):
+                        raise RuntimeError(f"Incomplete {fmt} delivery")
+                    for path in result["files"]:
+                        with Image.open(path) as image:
+                            image.load()
+                            if image.format.lower() != fmt or not image.info.get("icc_profile") or (not originals and max(image.size) < 5000):
+                                raise RuntimeError(f"Invalid full resolution {fmt}")
+                            if fmt == "tiff" and image.tag_v2[258] != (16, 16, 16):
+                                raise RuntimeError("Invalid TIFF bit depth")
+                        checked.add(path)
+            for path, digest in originals.items():
+                if hashlib.sha256(path.read_bytes()).digest() != digest:
+                    raise RuntimeError("JPEG source modified during export")
+            if originals:
+                sizes = []
+                for path in checked:
+                    with Image.open(path) as image:
+                        if image.format == "JPEG":
+                            sizes.append(sorted(image.size))
+                if sorted(sizes) != sorted(dimensions.values()):
+                    raise RuntimeError("JPEG dimensions changed during export")
+            if len(checked) != len(frames) + 1:
+                raise RuntimeError("Output filename collision")
+            print(json.dumps({"sample_frames": len(frames), "verified_files": len(checked),
+                              "boot_seconds": round(boot-start, 2), "import_to_proof_seconds": round(proof-boot, 2),
+                              "export_and_check_seconds": round(time.monotonic()-proof, 2)}))
+        finally:
+            stop_engine(proc)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,659 @@
+import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
+import { useEffect, useMemo, useRef, useState } from "react"
+
+import { PhotoThumb } from "../components/PhotoThumb.tsx"
+import { friendlyCamera } from "../lib/camera.ts"
+import { previewUrl, type Frame } from "../lib/api.ts"
+import { readNaturalSize } from "../lib/image.ts"
+import { burstItems, containNormBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
+import { prefetchUrls } from "./prefetch.ts"
+
+const LABEL_COLOR: Record<string, string> = {
+  Red: "#e06a5f",
+  Yellow: "#e6c07b",
+  Green: "#5fb98a",
+  Blue: "#8eb4e8",
+}
+
+export function InfoOverlay({ frame }: { frame: Frame }) {
+  const reason = decisionSummary(frame)
+  return (
+    <div
+      data-testid="info-overlay"
+      className="pointer-events-none absolute left-3 top-3 z-10 max-w-sm rounded-lg border border-[var(--line)] bg-black/80 px-3 py-2 text-[12px] text-[var(--ink)]"
+    >
+      <p className="font-medium">{frame.filename}</p>
+      <p className="mt-1 text-[var(--muted)]">
+        {friendlyCamera(frame.camera) || "Camera unknown"}
+        {frame.lens ? ` · ${frame.lens}` : ""}
+      </p>
+      <p className="num mt-1 text-[var(--muted)]">
+        {frame.iso != null ? `ISO ${frame.iso}` : "ISO —"}
+        {" · "}
+        {frame.shutter || "—"}
+        {" · "}
+        {frame.aperture != null ? `f/${frame.aperture}` : "f/—"}
+        {" · "}
+        {frame.focal != null ? `${frame.focal}mm` : "—"}
+      </p>
+      <p className="mt-1">
+        Score {frame.cull_score != null ? frame.cull_score.toFixed(2) : "—"}
+        {" · "}
+        Focus {frame.focus != null ? frame.focus.toFixed(2) : "—"}
+        {frame.blur ? " · Soft" : " · Sharp"}
+        {" · "}
+        {frame.eyes === "open" ? "Eyes open" : frame.eyes === "closed" ? "Eyes closed" : frame.eyes === "partial" ? "Eyes partial" : frame.eyes === "no_faces" ? "No face" : "Eyes unknown"}
+      </p>
+      <p className="mt-1 text-[var(--muted)]">{reason}</p>
+    </div>
+  )
+}
+
+export type OverlayBox = { id: string; bbox: number[]; color: string }
+
+type ZoomProps = {
+  src: string
+  alt: string
+  testId?: string
+  mode: ZoomMode
+  custom: { scale: number; panX: number; panY: number }
+  onCustom: (next: { scale: number; panX: number; panY: number }) => void
+  onMode: (mode: ZoomMode) => void
+  zoomToken: number
+  nudge: { factor: number; id: number } | null
+  imageW?: number | null
+  imageH?: number | null
+  boxes?: OverlayBox[]
+  faceToken?: number
+  faceBox?: number[] | null
+}
+
+export function ZoomStage({ src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceToken, faceBox }: ZoomProps) {
+  const box = useRef<HTMLDivElement>(null)
+  const photo = useRef<HTMLImageElement>(null)
+  const cursor = useRef({ x: 200, y: 160 })
+  const drag = useRef<{ x: number; y: number; panX: number; panY: number; scale: number } | null>(null)
+  const [view, setView] = useState({ w: 800, h: 600 })
+  // Sensor width/height are often landscape even when the preview JPEG is portrait.
+  // Placement waits for the decoded pixels so a portrait frame is never forced into a landscape box.
+  const [natural, setNatural] = useState({ w: 0, h: 0 })
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    const node = box.current
+    if (!node) return
+    const measure = () => {
+      if (node.clientWidth > 0 && node.clientHeight > 0) setView({ w: node.clientWidth, h: node.clientHeight })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    setNatural({ w: 0, h: 0 })
+    setFailed(false)
+    const image = photo.current
+    const size = readNaturalSize(image)
+    if (size) setNatural(size)
+    else if (image) {
+      void image.decode().then(() => {
+        const next = readNaturalSize(image)
+        if (next) setNatural(next)
+      }).catch(() => undefined)
+    }
+  }, [src])
+
+  const ready = natural.w > 0 && natural.h > 0
+  const placed = placedImage(mode, custom.scale, custom.panX, custom.panY, view.w, view.h, ready ? natural.w : 1, ready ? natural.h : 1)
+
+  useEffect(() => {
+    if (!zoomToken) return
+    if (mode === "100" || (mode === "custom" && Math.abs(custom.scale - 1) < 0.02)) {
+      onMode("fit")
+      return
+    }
+    const ratio = 1 / (placed.scale || 1)
+    const next = zoomToward(placed.scale, placed.panX, placed.panY, cursor.current.x, cursor.current.y, ratio)
+    onCustom({ scale: 1, panX: next.panX, panY: next.panY })
+    onMode("custom")
+    // The token is the trigger. placed is read at the moment Z is pressed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoomToken])
+
+  useEffect(() => {
+    if (!faceToken || !faceBox || faceBox.length < 4) return
+    const next = faceZoom(view.w, view.h, natural.w, natural.h, faceBox)
+    onCustom(next)
+    onMode("custom")
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [faceToken])
+
+  useEffect(() => {
+    if (!nudge) return
+    const rect = box.current?.getBoundingClientRect()
+    const x = rect ? cursor.current.x : view.w / 2
+    const y = rect ? cursor.current.y : view.h / 2
+    const next = zoomToward(placed.scale, placed.panX, placed.panY, x, y, nudge.factor)
+    onCustom(next)
+    onMode("custom")
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nudge])
+
+  useEffect(() => {
+    const node = box.current
+    if (!node) return
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const rect = node.getBoundingClientRect()
+      const x = event.clientX - rect.left
+      const y = event.clientY - rect.top
+      cursor.current = { x, y }
+      const factor = event.deltaY < 0 ? 1.1 : 0.9
+      const next = zoomToward(placed.scale, placed.panX, placed.panY, x, y, factor)
+      onCustom(next)
+      onMode("custom")
+    }
+    node.addEventListener("wheel", onWheel, { passive: false })
+    return () => node.removeEventListener("wheel", onWheel)
+  }, [onCustom, onMode, placed.panX, placed.panY, placed.scale])
+
+  return (
+    <div
+      ref={box}
+      data-photo-stage=""
+      className="photo-stage relative h-full min-h-0 w-full overflow-hidden bg-black"
+      style={{ touchAction: "none" }}
+      onDoubleClick={() => onMode("fit")}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return
+        drag.current = { x: event.clientX, y: event.clientY, panX: placed.panX, panY: placed.panY, scale: placed.scale }
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={(event) => {
+        const rect = box.current?.getBoundingClientRect()
+        if (rect) cursor.current = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+        if (!drag.current) return
+        onCustom({
+          scale: drag.current.scale,
+          panX: drag.current.panX + (event.clientX - drag.current.x),
+          panY: drag.current.panY + (event.clientY - drag.current.y),
+        })
+        onMode("custom")
+      }}
+      onPointerUp={() => {
+        drag.current = null
+      }}
+    >
+      <img
+        ref={photo}
+        src={src}
+        alt={alt}
+        data-testid={testId}
+        data-photo-img=""
+        draggable={false}
+        decoding="async"
+        className={`loupe-photo absolute left-0 top-0 ${failed ? "invisible" : ""}`}
+        style={
+          ready
+            ? { transform: `translate(${placed.panX}px, ${placed.panY}px)`, width: placed.width, height: placed.height, objectFit: "contain" }
+            : { inset: 0, width: "100%", height: "100%", objectFit: "contain" }
+        }
+        onLoad={(event) => {
+          const size = readNaturalSize(event.currentTarget)
+          if (size) setNatural(size)
+        }}
+        onError={() => setFailed(true)}
+      />
+      {failed && (
+        <span className="photo-missing" data-testid="photo-missing">
+          Preview isn't available.
+        </span>
+      )}
+      {ready &&
+        (boxes || []).map((box) =>
+          box.bbox && box.bbox.length >= 4 ? (
+            <span
+              key={box.id}
+              data-testid="blink-box"
+              className="pointer-events-none absolute border-2"
+              style={{
+                borderColor: box.color,
+                left: placed.panX + box.bbox[0] * placed.width,
+                top: placed.panY + box.bbox[1] * placed.height,
+                width: Math.max(2, box.bbox[2] * placed.width),
+                height: Math.max(2, box.bbox[3] * placed.height),
+              }}
+            />
+          ) : null,
+        )}
+    </div>
+  )
+}
+
+type GridProps = {
+  frames: Frame[]
+  columns: number
+  stacking: boolean
+  expanded: ReadonlySet<string>
+  selected: ReadonlySet<string>
+  focusId: string | null
+  infantMode?: boolean
+  onOpen: (id: string) => void
+  onSelectFocus?: (id: string) => void
+  onMeta: (id: string) => void
+  onShift: (id: string) => void
+  onToggleStack: (groupId: string) => void
+  onColumns: (delta: number) => void
+}
+
+export function CullGrid({
+  frames,
+  columns: preferredColumns,
+  stacking,
+  expanded,
+  selected,
+  focusId,
+  infantMode = false,
+  onOpen,
+  onSelectFocus,
+  onMeta,
+  onShift,
+  onToggleStack,
+  onColumns,
+}: GridProps) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState(800)
+  const [width, setWidth] = useState(960)
+  const [scrollTop, setScrollTop] = useState(0)
+  const items = useMemo(() => burstItems(frames, expanded, stacking), [frames, expanded, stacking])
+  const groupLookup = useMemo(() => {
+    const map = new Map<string, Frame[]>()
+    for (const f of frames) {
+      const k = f.group_id || f.id
+      map.set(k, [...(map.get(k) || []), f])
+    }
+    return map
+  }, [frames])
+  const columns = Math.min(preferredColumns, Math.max(1, Math.floor((width - 12) / 152)))
+  const cell = Math.max(100, (width - 12 * (columns - 1) - 24) / columns)
+  const rowHeight = Math.round(Math.min(cell * 2/3, Math.max(160,viewport - 72)) + 54)
+  const rowCount = Math.ceil(items.length / columns)
+  const range = virtualRange(scrollTop, Math.max(viewport, 1), rowHeight, rowCount)
+
+  useEffect(() => {
+    const node = scroller.current
+    if (!node) return
+    const measure = () => {
+      if (node.clientHeight > 0) setViewport(node.clientHeight)
+      if (node.clientWidth > 0) setWidth(node.clientWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const node = scroller.current
+    if (!node) return
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      onColumns(event.deltaY < 0 ? -1 : 1)
+    }
+    node.addEventListener("wheel", onWheel, { passive: false })
+    return () => node.removeEventListener("wheel", onWheel)
+  }, [onColumns])
+
+  useEffect(() => {
+    if (!focusId || !scroller.current) return
+    const index = items.findIndex((item) => (item.kind === "frame" ? item.frame.id === focusId : item.frames[0]?.id === focusId))
+    if (index < 0) return
+    const row = Math.floor(index / columns)
+    const top = row * rowHeight
+    const node = scroller.current
+    if (top < node.scrollTop) node.scrollTop = top
+    else if (top + rowHeight > node.scrollTop + node.clientHeight) node.scrollTop = top - node.clientHeight + rowHeight
+  }, [columns, focusId, items, rowHeight])
+
+  useEffect(() => {
+    const index = frames.findIndex((frame) => frame.id === focusId)
+    const start = Math.max(0, index)
+    prefetchUrls(frames.slice(start, start + 6).map((frame) => previewUrl(frame.id)))
+  }, [focusId, frames])
+
+  const slice = items.slice(range.start * columns, range.end * columns)
+  const rows: (typeof slice)[] = []
+  for (let index = 0; index < slice.length; index += columns) rows.push(slice.slice(index, index + columns))
+
+  return (
+    <div
+      ref={scroller}
+      data-testid="cull-grid"
+      role="grid"
+      className="h-full min-h-0 flex-1 overflow-auto px-3 pb-4 pt-3"
+      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+    >
+      <div style={{ height: range.total, position: "relative" }}>
+        <div style={{ position: "absolute", top: range.offset, left: 0, right: 0 }} className="grid gap-3">
+          {rows.map((row, rowIndex) => (
+            <div key={range.start + rowIndex} className="grid gap-3" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, height: rowHeight - 12 }}>
+              {row.map((item) => {
+                if (item.kind === "stack") {
+                  const cover = item.frames[0]
+                  return (
+                    <button
+                      key={item.groupId}
+                      type="button"
+                      data-testid="burst-stack"
+                      className="overflow-hidden rounded-lg border border-[var(--line)] bg-[#141416] text-left"
+                      onClick={() => onToggleStack(item.groupId)}
+                    >
+                      <PhotoThumb src={previewUrl(cover.id)} eager />
+                      <div className="px-2.5 py-2 text-[12px]">
+                        <span className="num">{item.frames.length}</span> in this burst
+                        <span className="mt-1 block text-[11px] text-[var(--faint)]">Expand</span>
+                      </div>
+                    </button>
+                  )
+                }
+                const frame = item.frame
+                const focused = frame.id === focusId
+                const picked = selected.has(frame.id)
+                const groupFrames = groupLookup.get(frame.group_id || frame.id) || [frame]
+                const v2 = frameV2Meta(frame, groupFrames, infantMode)
+                const stMeta = V2_STATE_META[v2.state]
+
+                return (
+                  <button
+                    key={frame.id}
+                    type="button"
+                    role="gridcell"
+                    data-testid="cull-tile"
+                    data-focused={focused ? "true" : "false"}
+                    className={`min-w-0 overflow-hidden rounded-md border bg-[#141416] text-left transition-colors ${
+                      picked
+                        ? "border-[#58A8A8] ring-1 ring-[#58A8A8]"
+                        : focused
+                          ? "border-[#1F7A7A] ring-1 ring-[#1F7A7A]"
+                          : "border-[var(--line)]"
+                    }`}
+                    aria-label={`Frame ${frame.filename}, ${stMeta.label}, ${v2.reasonChip}`}
+                    onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey) {
+                        onMeta(frame.id)
+                        return
+                      }
+                      if (event.shiftKey) {
+                        onShift(frame.id)
+                        return
+                      }
+                      onSelectFocus?.(frame.id)
+                      onOpen(frame.id)
+                    }}
+                    onDoubleClick={() => onOpen(frame.id)}
+                  >
+                    <span className="relative block" style={{ opacity: stMeta.opacity, height: rowHeight - 54 }}>
+                      <PhotoThumb className="h-full" src={previewUrl(frame.id)} eager={focused} />
+                      {/* Top-left Cull v2 State Pill */}
+                      <span
+                        className="absolute left-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-[#F4F4F6] backdrop-blur-sm"
+                        data-testid="cull-state-pill"
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={
+                            stMeta.hollow
+                              ? { border: `1.25px solid ${stMeta.dotColor}`, background: "transparent" }
+                              : { background: stMeta.dotColor }
+                          }
+                        />
+                        {stMeta.label}
+                      </span>
+                      {v2.groupSize > 1 && <span
+                        className="num absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-[#A1A1AA] backdrop-blur-sm"
+                        data-testid="cull-group-chip"
+                        onClick={(event) => {
+                          if (v2.groupSize > 1 && frame.group_id) {
+                            event.stopPropagation()
+                            onToggleStack(frame.group_id)
+                          }
+                        }}
+                      >
+                        {v2.rankLabel}
+                      </span>}
+                      {frame.is_retouched_copy ? (
+                        <span
+                          className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px] text-white"
+                          data-testid="retouched-badge"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            if (frame.parent_photo_id) onOpen(frame.parent_photo_id)
+                          }}
+                        >
+                          Retouched Copy
+                        </span>
+                      ) : null}
+                      {frame.label && LABEL_COLOR[frame.label] && (
+                        <span className="absolute bottom-2 right-2 h-2 w-2 rounded-full" style={{ background: LABEL_COLOR[frame.label] }} />
+                      )}
+                      {stacking && frame.group_id && expanded.has(frame.group_id) && (
+                        <span
+                          className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px]"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            if (frame.group_id) onToggleStack(frame.group_id)
+                          }}
+                        >
+                          Collapse
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex h-10 items-center gap-2 px-3 text-xs">
+                      <span className="truncate text-[var(--muted)]" data-testid="cull-filename">{frame.filename}</span>
+                      {frame.rating ? <span className="ml-auto text-[var(--warn)]">{"★".repeat(Math.min(5, Math.max(0,frame.rating)))}</span> : null}
+                      {(!v2.positiveReason || v2.groupSize > 1) && <span className="ml-auto truncate" style={{color:frame.pick !== -1 && (frame.eyes === "closed" || frame.eyes === "partial") ? "var(--warn)" : stMeta.textColor}} data-testid="cull-reason">{v2.reasonChip}</span>}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function Filmstrip({
+  frames,
+  activeId,
+  selected,
+  onOpen,
+  onMeta,
+  editFrames,
+  srcFor,
+}: {
+  frames: Frame[]
+  activeId: string
+  selected: ReadonlySet<string>
+  onOpen: (id: string, index: number, event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void
+  onMeta: (id: string) => void
+  editFrames?: boolean
+  srcFor?: (frame: Frame) => string
+}) {
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = strip.current?.querySelector<HTMLElement>("[data-active='true']")
+    node?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" })
+  }, [activeId, frames.length])
+  return (
+    <div ref={strip} className="filmstrip" data-testid="filmstrip">
+      {frames.map((item, index) => (
+        <button
+          key={item.id}
+          type="button"
+          data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
+          data-selected={selected.has(item.id) ? "true" : "false"}
+          data-active={item.id === activeId ? "true" : "false"}
+          className="filmstrip-slot"
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey) onMeta(item.id)
+            else onOpen(item.id, index, event)
+          }}
+        >
+          <PhotoThumb src={srcFor ? srcFor(item) : previewUrl(item.id)} className="h-full w-full" eager={item.id === activeId} />
+          {item.is_retouched_copy ? (
+            <span className="absolute bottom-0 left-0 right-0 truncate bg-black/75 text-[9px] text-white" data-testid="retouched-badge">
+              Retouched Copy
+            </span>
+          ) : null}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+type StageProps = {
+  frames: Frame[]
+  mode: ZoomMode
+  custom: { scale: number; panX: number; panY: number }
+  onCustom: (next: { scale: number; panX: number; panY: number }) => void
+  onMode: (mode: ZoomMode) => void
+  zoomToken: number
+  nudge: { factor: number; id: number } | null
+  info: boolean
+  faceToken?: number
+  faceBox?: number[] | null
+}
+
+export function CompareView({ frames, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceToken, faceBox }: StageProps) {
+  return (
+    <div className={`grid min-h-0 flex-1 ${frames.length > 2 ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`} data-testid="compare-view">
+      {frames.map((frame, index) => (
+        <div key={frame.id} className="relative min-h-0 min-w-0 overflow-hidden border border-[var(--line)]" data-photo-stage="">
+          <ZoomStage
+            src={previewUrl(frame.id, "full")}
+            alt={frame.filename}
+            testId={index === 0 ? "loupe-image" : undefined}
+            imageW={frame.width}
+            imageH={frame.height}
+            mode={mode}
+            custom={custom}
+            onCustom={onCustom}
+            onMode={setZoomModeSafe(onMode)}
+            zoomToken={zoomToken}
+            nudge={nudge}
+            faceToken={faceToken}
+            faceBox={faceBox}
+          />
+          {info && <InfoOverlay frame={frame} />}
+          <p className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-0.5 text-[11px]">{frame.filename}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function setZoomModeSafe(onMode: (mode: ZoomMode) => void) {
+  return onMode
+}
+
+function BurstThumb({ frame, onOpen }: { frame: Frame; onOpen: (id: string) => void }) {
+  const [hot, setHot] = useState(false)
+  const [natural, setNatural] = useState({ w: 0, h: 0 })
+  const [cell, setCell] = useState({ w: 1, h: 1 })
+  const host = useRef<HTMLSpanElement>(null)
+  const blinks = frame.blink_faces || []
+
+  useEffect(() => {
+    const node = host.current
+    if (!node) return
+    const measure = () => {
+      if (node.clientWidth > 0 && node.clientHeight > 0) setCell({ w: node.clientWidth, h: node.clientHeight })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <button type="button" className="min-w-0 overflow-hidden rounded border border-[var(--line)] text-left" onClick={() => onOpen(frame.id)}>
+      <span ref={host} className="relative block min-h-0 min-w-0 overflow-hidden">
+        <PhotoThumb src={previewUrl(frame.id)} onNatural={setNatural} />
+        {hot &&
+          natural.w > 0 &&
+          blinks.map((face, index) => {
+            if (!face.bbox || face.bbox.length < 4) return null
+            const mapped = containNormBox(cell.w, cell.h, natural.w, natural.h, face.bbox)
+            return (
+              <span
+                key={`${frame.id}-${index}`}
+                data-testid="blink-box"
+                className="pointer-events-none absolute border-2 border-red-500"
+                style={{
+                  left: mapped.left,
+                  top: mapped.top,
+                  width: mapped.width,
+                  height: mapped.height,
+                }}
+              />
+            )
+          })}
+      </span>
+      <span className="flex items-center justify-between gap-1 px-1 py-1">
+        <span className="truncate text-[11px]">{frame.filename}</span>
+        <span
+          data-testid="eye-badge"
+          className="shrink-0 rounded bg-white/10 px-1 text-[10px]"
+          onMouseEnter={() => setHot(true)}
+          onMouseLeave={() => setHot(false)}
+        >
+          {eyeShort(frame.eyes)}
+        </span>
+      </span>
+    </button>
+  )
+}
+
+function eyeShort(eyes: string | null | undefined) {
+  if (eyes === "open") return "Open"
+  if (eyes === "closed") return "Blink"
+  if (eyes === "partial") return "Partial"
+  if (eyes === "no_faces") return "No face"
+  return "Eyes ?"
+}
+
+export function SurveyView({ frames, active, onOpen, boxes, ...stage }: StageProps & { active: Frame; onOpen: (id: string) => void; boxes?: OverlayBox[] }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="survey-view">
+      <div className="relative min-h-0 flex-1" data-photo-stage="">
+        <ZoomStage
+          src={previewUrl(active.id, "full")}
+          alt={active.filename}
+          testId="loupe-image"
+          mode="fit"
+          custom={stage.custom}
+          onCustom={stage.onCustom}
+          onMode={stage.onMode}
+          zoomToken={0}
+          nudge={null}
+          imageW={active.width}
+          imageH={active.height}
+          boxes={boxes}
+          faceToken={stage.faceToken}
+          faceBox={stage.faceBox}
+        />
+        {stage.info && <InfoOverlay frame={active} />}
+      </div>
+      <div className="grid grid-cols-2 gap-2 border-t border-[var(--line)] p-2 sm:grid-cols-4">
+        {frames.slice(0, 8).map((frame) => (
+          <BurstThumb key={frame.id} frame={frame} onOpen={onOpen} />
+        ))}
+      </div>
+    </div>
+  )
+}

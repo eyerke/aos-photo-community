@@ -1,0 +1,113 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+import { burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
+import { cullCommand } from "./keys.ts"
+
+test("columns stay between 2 and 12", () => {
+  assert.equal(clampColumns(1), 2)
+  assert.equal(clampColumns(4.4), 4)
+  assert.equal(clampColumns(12.8), 12)
+  assert.equal(clampColumns(Number.NaN), 4)
+})
+
+test("virtual window covers an 854-frame shoot without drawing every row", () => {
+  const columns = 4
+  const frames = 854
+  const rows = Math.ceil(frames / columns)
+  const rowHeight = 220
+  const viewport = 800
+  const range = virtualRange(0, viewport, rowHeight, rows, 3)
+  assert.equal(range.start, 0)
+  assert.ok(range.end < rows)
+  assert.ok(range.end * columns < frames)
+  const mid = virtualRange(rowHeight * 40, viewport, rowHeight, rows, 3)
+  assert.ok(mid.start > 30)
+  assert.ok(mid.end - mid.start < 15)
+  assert.equal(range.total, rows * rowHeight)
+})
+
+test("zoom keeps the cursor point fixed", () => {
+  const next = zoomToward(1, 0, 0, 100, 50, 2)
+  assert.equal(next.scale, 2)
+  assert.equal(next.panX, -100)
+  assert.equal(next.panY, -50)
+})
+
+test("fit letterboxes a portrait frame inside the window", () => {
+  const scale = fitScale(800, 600, 400, 800)
+  assert.equal(scale, 0.75)
+  const placed = placedImage("fit", 1, 0, 0, 800, 600, 400, 800)
+  assert.equal(placed.width, 300)
+  assert.equal(placed.height, 600)
+  assert.ok(placed.panX > 0)
+})
+
+test("containBox never stretches a portrait or a landscape frame", () => {
+  const portrait = containBox(400, 400, 800, 1200)
+  assert.ok(Math.abs(portrait.width / portrait.height - 800 / 1200) < 1e-9)
+  assert.ok(portrait.height <= 400)
+  assert.ok(portrait.width < 400)
+  const landscape = containBox(400, 400, 1200, 800)
+  assert.ok(Math.abs(landscape.width / landscape.height - 1200 / 800) < 1e-9)
+  assert.ok(landscape.width <= 400)
+  assert.ok(landscape.height < 400)
+})
+
+test("thumb overlays follow the letterboxed photo, not the square cell", () => {
+  const box = containNormBox(100, 100, 50, 100, [0, 0, 1, 1])
+  assert.equal(box.width, 50)
+  assert.equal(box.height, 100)
+  assert.equal(box.left, 25)
+  assert.equal(box.top, 0)
+})
+
+test("burst stacks collapse until expanded", () => {
+  const frames = [
+    { id: "a", group_id: "g1" },
+    { id: "b", group_id: "g1" },
+    { id: "c", group_id: null },
+  ]
+  const stacked = burstItems(frames, new Set(), true)
+  assert.equal(stacked.length, 2)
+  assert.equal(stacked[0].kind, "stack")
+  const open = burstItems(frames, new Set(["g1"]), true)
+  assert.equal(open.length, 3)
+  assert.equal(open.every((item) => item.kind === "frame"), true)
+})
+
+test("face zoom centers a normalized box without stretching", () => {
+  const next = faceZoom(800, 600, 1600, 1200, [0.42, 0.22, 0.08, 0.1])
+  assert.ok(next.scale > 1)
+  const cx = (0.42 + 0.04) * 1600
+  const cy = (0.22 + 0.05) * 1200
+  assert.ok(Math.abs(next.panX + cx * next.scale - 400) < 0.01)
+  assert.ok(Math.abs(next.panY + cy * next.scale - 300) < 0.01)
+  assert.equal(firstFaceBox({ blink_faces: [{ bbox: [0.1, 0.2, 0.3, 0.4] }] })?.[2], 0.3)
+  assert.equal(firstFaceBox({ blink_faces: [] }), null)
+})
+
+test("cull keys match the Photo Mechanic map", () => {
+  assert.deepEqual(cullCommand({ key: "p" }, "loupe"), { type: "pick" })
+  assert.deepEqual(cullCommand({ key: "x" }, "grid"), { type: "reject" })
+  assert.deepEqual(cullCommand({ key: "u" }, "loupe"), { type: "unflag" })
+  assert.deepEqual(cullCommand({ key: "4" }, "grid"), { type: "rate", stars: 4 })
+  assert.deepEqual(cullCommand({ key: "6" }, "loupe"), { type: "label", color: "Red" })
+  assert.deepEqual(cullCommand({ key: "7" }, "loupe"), { type: "label", color: "Yellow" })
+  assert.deepEqual(cullCommand({ key: "9" }, "loupe"), { type: "label", color: "Blue" })
+  assert.deepEqual(cullCommand({ key: "ArrowRight", alt: true }, "loupe"), { type: "next-group" })
+  assert.deepEqual(cullCommand({ key: "g" }, "loupe"), { type: "grid" })
+  assert.deepEqual(cullCommand({ key: "Escape" }, "compare"), { type: "grid" })
+  assert.deepEqual(cullCommand({ key: "z" }, "loupe"), { type: "zoom" })
+  assert.deepEqual(cullCommand({ key: "c" }, "grid"), { type: "compare" })
+  assert.deepEqual(cullCommand({ key: "f" }, "loupe"), { type: "face-focus" })
+  assert.deepEqual(cullCommand({ key: "F" }, "grid"), { type: "face-focus" })
+  assert.deepEqual(cullCommand({ key: "n" }, "grid"), { type: "survey" })
+  assert.deepEqual(cullCommand({ key: "N" }, "loupe"), { type: "survey" })
+  assert.deepEqual(cullCommand({ key: "i" }, "grid"), { type: "info" })
+  assert.deepEqual(cullCommand({ key: "CapsLock" }, "grid"), { type: "auto-advance" })
+  assert.deepEqual(cullCommand({ key: "=", meta: true, code: "Equal" }, "grid"), { type: "columns", delta: -1 })
+  assert.deepEqual(cullCommand({ key: "-", meta: true, code: "Minus" }, "grid"), { type: "columns", delta: 1 })
+  assert.deepEqual(cullCommand({ key: "=", meta: true, code: "Equal" }, "loupe"), { type: "zoom-by", factor: 1.25 })
+  assert.equal(cullCommand({ key: "p", meta: true }, "grid"), null)
+})

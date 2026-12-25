@@ -1,0 +1,39 @@
+import * as Dialog from "@radix-ui/react-dialog"
+import type { ReactNode } from "react"
+
+export function Modal({
+  open,
+  onOpenChange,
+  title,
+  children,
+  footer,
+  wide,
+  xl,
+  testId,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  children: ReactNode
+  footer?: ReactNode
+  wide?: boolean
+  xl?: boolean
+  testId?: string
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          data-testid={testId}
+          className={`fixed left-1/2 top-1/2 z-50 flex max-h-[min(86vh,820px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--raised)] p-5 shadow-2xl ${xl ? "w-[min(980px,calc(100vw-2rem))]" : wide ? "w-[min(720px,calc(100vw-2rem))]" : "w-[min(520px,calc(100vw-2rem))]"}`}
+        >
+          <Dialog.Title className="shrink-0 text-[15px] font-medium tracking-tight">{title}</Dialog.Title>
+          <div className="mt-3 min-h-0 flex-1 overflow-auto text-[13px] leading-relaxed text-[var(--muted)]">{children}</div>
+          {footer ? <div className="mt-4 shrink-0">{footer}</div> : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}

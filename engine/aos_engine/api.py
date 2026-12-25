@@ -1,0 +1,1217 @@
+"""Local HTTP API. Token auth on every route except /health.
+
+D-15: the spec lists eight routes (§12.3) and leaves the rest open. This module
+is the proposal. Semantics of cull, edit, consistency, and XMP follow the spec;
+the extra routes cover the screens the spec's route list doesn't name.
+See docs/API.md.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+
+from aos_engine import __version__
+from aos_engine.catalog import CatalogError, inventory
+from aos_engine.config import APP_VERSION, ENGINE_VERSION, engine_token, fixture_shoot_dir, pairing_target
+from aos_engine.service import Engine, _render_camera
+
+_POOL = ThreadPoolExecutor(max_workers=4)
+
+
+def _cull_version(engine) -> str:
+    """The cull file shipped beside the slider head. It is not the slider version."""
+    named = engine.brain().manifest.get("cull_ranker")
+    if isinstance(named, str) and named.strip():
+        return named.strip()
+    return engine.brain().version
+
+
+def create_app(root: Path | None = None) -> FastAPI:
+    engine = Engine(root)
+    token = engine_token()
+    app = FastAPI(title="AOS Photo Engine", version=ENGINE_VERSION)
+    app.state.engine = engine
+    # One RAW pipeline at a time keeps memory bounded while browsing another shoot.
+    imports = ThreadPoolExecutor(max_workers=1, thread_name_prefix="photo-import")
+    active_imports: dict[str, str] = {}
+    app.state.token = token
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception):
+        return JSONResponse(
+            status_code=500,
+            content={"detail": {"code": "E-ENG", "message": "The engine hit an unexpected error. No changes were saved."}},
+        )
+
+    def authorized(authorization: str | None, access_token: str | None) -> None:
+        bearer = None
+        if authorization and authorization.lower().startswith("bearer "):
+            bearer = authorization.split(" ", 1)[1].strip()
+        if bearer == token or access_token == token:
+            return
+        raise HTTPException(status_code=401, detail={"code": "E-AUTH", "message": "Engine token missing or wrong."})
+
+    def guard(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)) -> Engine:
+        authorized(authorization, access_token)
+        return engine
+
+    @app.get("/shoots/{shoot_id}/proof")
+    def proof(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail="Shoot not found")
+        from aos_photo.proof import proof_sheet
+        return proof_sheet(engine, shoot_id)
+
+    @app.get("/health")
+    def health():
+        model = "unavailable"
+        try:
+            if engine._brain is not None:
+                model = engine._brain.version
+            else:
+                from aos_engine.brains import resolve_brain_dir, _manifest_of
+
+                manifest = _manifest_of(resolve_brain_dir(engine.root)) or {}
+                model = manifest.get("version") or model
+        except Exception:
+            model = "unavailable"
+        return {"ok": True, "engine": ENGINE_VERSION, "app": APP_VERSION, "model": model, "platform": "mac-apple-silicon"}
+
+    def _xmp_write(shoot_id: str, beside: bool) -> dict:
+        try:
+            result = engine.write_xmp(shoot_id, beside=beside)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail={"code": "E-ENG", "message": "XMP write failed. RAW files were not changed."},
+            ) from exc
+        if result.get("code") == "E-ENG" and not result.get("files_updated"):
+            raise HTTPException(
+                status_code=500,
+                detail={"code": "E-ENG", "message": result.get("message") or "XMP write failed. RAW files were not changed."},
+            )
+        return result
+
+    def _spawn(kind: str, shoot_id: str | None, work) -> dict:
+        job = engine.create_job(kind, shoot_id)
+
+        def run():
+            try:
+                result = work(job["id"])
+                engine.finish_job(job["id"], result if isinstance(result, dict) else {"ok": True})
+            except Exception as exc:
+                if engine.is_cancelled(job["id"]):
+                    return
+                engine.fail_job(job["id"], f"{type(exc).__name__}: {exc}")
+
+        _POOL.submit(run)
+        return {"job_id": job["id"]}
+
+    @app.post("/train")
+    def train(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        action = (body or {}).get("action") or "start"
+        try:
+            return engine.train_action(action)
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-TRN", "message": str(exc)}) from exc
+
+    @app.get("/status")
+    def status(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return engine.engine_status()
+
+    @app.post("/predict_cull")
+    def predict_cull(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        shoot_id = body.get("shoot_id")
+        if not shoot_id or not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        sensitivity = float(body.get("sensitivity", 0.5))
+        keepers = int(body.get("keepers_per_group", 1))
+        return _spawn("cull", shoot_id, lambda job_id: engine.cull(shoot_id, sensitivity, keepers, job_id))
+
+    @app.post("/predict_sliders")
+    def predict_sliders(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        shoot_id = body.get("shoot_id")
+        if not shoot_id or not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        preset_id = body.get("preset") or "ey"
+        version = body.get("version")
+        try:
+            from aos_engine.intensity import parse_intensity
+
+            intensity = parse_intensity(body.get("intensity", 1.0))
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": str(exc)}) from exc
+        return _spawn("edit", shoot_id, lambda job_id: engine.edit(shoot_id, preset_id, version, job_id, intensity=intensity))
+
+    @app.post("/write_xmp")
+    def write_xmp_root(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        shoot_id = body.get("shoot_id")
+        if not shoot_id:
+            raise HTTPException(400, detail={"code": "E-XMP", "message": "shoot_id is required."})
+        return _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+
+    @app.post("/export")
+    def export_root(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        shoot_id = body.get("shoot_id")
+        if not shoot_id:
+            raise HTTPException(400, detail={"code": "E-EXP", "message": "shoot_id is required."})
+        fmt = (body.get("format") or "xmp").lower()
+        if fmt == "xmp":
+            return _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+        if fmt not in {"jpeg", "jpg", "tiff", "tif"}:
+            raise HTTPException(400, detail={"code": "E-EXP", "message": "Export is xmp, jpeg, or tiff. xmp is the Lightroom round-trip."})
+        return engine.export_frames(shoot_id, body.get("frame_ids"), "jpeg" if fmt in {"jpeg", "jpg"} else "tiff")
+
+    @app.get("/frames/{frame_id}/critique")
+    def critique_preview(frame_id: str, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from aos_engine.critique import preview
+        return JSONResponse(preview(engine, frame_id), headers={"Cache-Control": "no-store"})
+
+    @app.post("/frames/{frame_id}/critique")
+    def request_critique(frame_id: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from aos_engine.critique import critique
+        return JSONResponse(critique(engine, frame_id, body), headers={"Cache-Control": "no-store"})
+
+    @app.get("/providers")
+    def providers_list(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {"providers": engine.list_providers(), "retouch_mode": engine.retouch_mode()}
+
+    @app.post("/providers")
+    def providers_change(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        action = body.get("action") or "add"
+        try:
+            if action == "add":
+                return engine.add_provider(body)
+            if action == "remove":
+                return engine.remove_provider(body.get("id") or "")
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-PRV", "message": str(exc)}) from exc
+        raise HTTPException(400, detail={"code": "E-PRV", "message": "Provider action is add or remove."})
+
+    @app.get("/job/{job_id}")
+    def job_status(job_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        row = engine.get_job(job_id)
+        if not row:
+            raise HTTPException(404, detail={"code": "E-JOB", "message": "That job doesn't exist."})
+        return row
+
+    @app.post("/job/{job_id}")
+    def job_action(job_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        action = (body or {}).get("action") or "status"
+        if action == "status":
+            row = engine.get_job(job_id)
+            if not row:
+                raise HTTPException(404, detail={"code": "E-JOB", "message": "That job doesn't exist."})
+            return row
+        if action == "cancel":
+            try:
+                return engine.cancel_job(job_id)
+            except KeyError:
+                raise HTTPException(404, detail={"code": "E-JOB", "message": "That job doesn't exist."}) from None
+        raise HTTPException(400, detail={"code": "E-JOB", "message": "Job action is status or cancel."})
+
+    @app.get("/version")
+    def version(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {
+            "app": APP_VERSION,
+            "engine": __version__,
+            "model": engine.brain().version,
+            "pairing_target": pairing_target(),
+            "pairing_gate": False,
+            "license": "MIT",
+            "platform": "mac-apple-silicon",
+            "providers": ["CPUExecutionProvider"],
+            "platform_note": "The product is a Mac app on Apple Silicon. This process is the local engine. The browser UI is a test harness when it is not running inside the Mac app.",
+        }
+
+    @app.get("/fixtures/sample-shoot")
+    def sample_shoot(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        path = fixture_shoot_dir()
+        return {"path": str(path), "exists": path.is_dir(), "name": path.name}
+
+    @app.post("/import/choose-folder")
+    def choose_folder(authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        import subprocess
+        import sys
+        if sys.platform != "darwin":
+            raise HTTPException(400, detail={"message": "Paste the folder path on this computer."})
+        try:
+            chosen = subprocess.run(
+                ["/usr/bin/osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a photo folder")'],
+                capture_output=True, text=True, timeout=180, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise HTTPException(503, detail={"message": "Folder picker unavailable. Paste a path instead."}) from None
+        if chosen.returncode and "-128" not in chosen.stderr:
+            raise HTTPException(503, detail={"message": "Folder picker unavailable. Paste a path instead."})
+        return {"path": chosen.stdout.rstrip("\n") if not chosen.returncode else None}
+
+    @app.get("/frames/{frame_id}/looks/{preset_id}")
+    def look_preview(frame_id: str, preset_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.pipeline import apply_develop
+        from aos_engine.raw_decode import _resize_linear
+        from aos_photo.color_grading import rgb_to_jpeg_bytes
+        from fastapi.responses import Response
+
+        frame = engine.get_frame(frame_id)
+        preset = engine.presets.get(preset_id)
+        if not frame or not preset:
+            raise HTTPException(404, detail="Photo or preset unavailable")
+        linear = engine._linear(frame)
+        if linear is None:
+            raise HTTPException(422, detail="No photo preview available")
+        camera = _render_camera(frame)
+        values = preset["base_preset"]
+        if camera == "JPEG":
+            # As in the editor, allow for the camera's existing JPEG tone curve.
+            values = dict(values)
+            values["Exposure2012"] = .2 * float(values.get("Exposure2012") or 0)
+            for key in ("Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"):
+                values[key] = .3 * float(values.get(key) or 0)
+        image = apply_develop(_resize_linear(linear, 520), values,
+                              frame.get("as_shot_temp") or 5500, frame.get("as_shot_tint") or 0,
+                              camera=camera)
+        return Response(rgb_to_jpeg_bytes(image), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=120"})
+
+    @app.get("/import/inspect")
+    def import_inspect(path: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.inspect_folder(path)
+        except FileNotFoundError as exc:
+            raise HTTPException(400, detail={"code": "E-ING-01", "message": "Import didn't complete. Files already imported are kept."}) from exc
+
+    @app.get("/settings")
+    def get_settings(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {
+            "data_location": str(engine.root),
+            "preview_cache_bytes": engine.cache_bytes(),
+            "pairing_target": pairing_target(),
+            "app": APP_VERSION,
+            "engine": ENGINE_VERSION,
+            "models": [
+                {"id": "cull-lambdarank", "version": _cull_version(engine), "provider": "lightgbm"},
+                {"id": "slider-huber", "version": engine.brain().version, "provider": "lightgbm"},
+            ],
+            "license": "MIT",
+            "platform": "mac-apple-silicon",
+            "retouch_mode": engine.retouch_mode(),
+            "fast_mode": False,
+            "blinkfix_enabled": engine.blinkfix_enabled(),
+        }
+
+    @app.put("/settings")
+    def put_settings(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        if "blinkfix_enabled" in body:
+            engine.set_blinkfix_enabled(bool(body.get("blinkfix_enabled")))
+        return {
+            "blinkfix_enabled": engine.blinkfix_enabled(),
+            "data_location": str(engine.root),
+        }
+
+    @app.post("/cache/clear")
+    def clear_cache(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        running = engine.db.query("SELECT id FROM jobs WHERE status='running' LIMIT 1")
+        if running:
+            raise HTTPException(409, detail={"code": "E-JOB", "message": "Clear preview cache is disabled while a job is running."})
+        return engine.clear_preview_cache()
+
+    @app.get("/logs")
+    def logs(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return PlainTextResponse(engine.tail_logs() or "(no log lines yet)")
+
+    @app.get("/presets")
+    def list_presets(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {"presets": engine.presets.list()}
+
+    @app.post("/presets/custom")
+    def save_custom_preset(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        try:
+            return engine.presets.save_custom(str(body.get("name") or "Custom look"), body.get("sliders") or {}, body.get("source_id"))
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-PRS-01", "message": str(exc)}) from exc
+
+    @app.post("/presets/import-json")
+    def import_preset_json(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.presets.import_json(body or {})
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-PRS-01", "message": str(exc)}) from exc
+
+    @app.get("/personal-style")
+    def personal_style(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return engine.personal_style_status()
+
+    @app.post("/personal-style/train")
+    def personal_style_train(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        folder = str(body.get("path") or "")
+        if not folder:
+            raise HTTPException(400, detail={"code": "E-TRN-01", "message": "Choose a folder of raw files with Lightroom .xmp sidecars."})
+        return _spawn("personal-style", None, lambda job_id: engine.train_personal_style(folder, job_id))
+
+    @app.post("/personal-style/activate")
+    def personal_style_activate(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.activate_personal_style(str((body or {}).get("source") or "shipped"))
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-TRN-01", "message": str(exc)}) from exc
+
+    @app.get("/presets/{preset_id}")
+    def get_preset(preset_id: str, version: str | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        preset = engine.presets.get(preset_id, version)
+        if not preset:
+            raise HTTPException(404, detail={"code": "E-PRS-01", "message": "This style file is damaged or wasn't signed."})
+        return preset
+
+    @app.get("/presets/{preset_id}/versions")
+    def preset_versions(preset_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {"versions": engine.presets.versions(preset_id)}
+
+    @app.post("/presets/{preset_id}/duplicate")
+    def duplicate(preset_id: str, body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.presets.duplicate(preset_id, body.get("id") or f"{preset_id}-copy", body.get("name") or "Copy")
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-PRS-01", "message": "This style file is damaged or wasn't signed."})
+
+    @app.post("/presets/{preset_id}/rollback")
+    def rollback(preset_id: str, body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        version = body.get("version")
+        versions = engine.presets.versions(preset_id)
+        if not any(item["version"] == version for item in versions):
+            raise HTTPException(404, detail={"code": "E-PRS-01", "message": "That version isn't in the history."})
+        for item in versions:
+            item["status"] = "active" if item["version"] == version else "retained"
+            engine.presets.save(item)
+        return engine.presets.get(preset_id, version)
+
+    @app.post("/presets/train")
+    def train(body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        """Grade a catalog and register a preset shell. Does not fit new heads.
+
+        Real head training needs the photographer's catalogs and is not claimed
+        here. The active EY version is left unchanged (E-TRN-01 contract).
+        """
+        guard(authorization, access_token)
+        catalog = body.get("catalog")
+        if not catalog:
+            raise HTTPException(400, detail={"code": "EM-CAT-01", "message": "Choose one or more Lightroom catalogs (.lrcat) to learn from."})
+        try:
+            report = inventory(catalog, engine.root / "datasets")
+        except CatalogError as exc:
+            raise HTTPException(400, detail={"code": exc.code, "message": exc.message})
+        hand = report["edit_types"]["hand"]
+        if hand >= 6000:
+            grade = "Master"
+        elif hand >= 2000:
+            grade = "Standard"
+        elif hand >= 500:
+            grade = "Starter"
+        elif hand >= 20:
+            grade = "Kickstart"
+        else:
+            grade = None
+        if grade is None:
+            raise HTTPException(400, detail={"code": "EM-STY-01", "message": "No hand-edited photos found. Start from a built-in style and edit 20 photos to teach it."})
+        return {
+            "status": "graded",
+            "grade": grade,
+            "active_version_unchanged": True,
+            "inventory": report,
+            "note": "Heads were not retrained. EY 1.0.0 stays the active preset.",
+        }
+
+    @app.post("/presets/{preset_id}/export")
+    def export_preset(preset_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            folder = engine.presets.export_dir(preset_id, engine.root / "exports" / "presets")
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-PRS-01", "message": "This style file is damaged or wasn't signed."})
+        return {"path": str(folder)}
+
+    @app.post("/presets/import")
+    def import_preset(body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        path = Path(body.get("path") or "")
+        manifest = path / "manifest.json"
+        if not manifest.exists():
+            raise HTTPException(400, detail={"code": "E-PRS-01", "message": "This style file is damaged or wasn't signed."})
+        preset = json.loads(manifest.read_text(encoding="utf-8"))
+        for name in ("base_preset", "targets", "habits"):
+            file = path / f"{name}.json"
+            if file.exists():
+                preset[name] = json.loads(file.read_text(encoding="utf-8"))
+        if not preset.get("base_preset") or not preset.get("targets"):
+            raise HTTPException(400, detail={"code": "E-PRS-01", "message": "This style file is damaged or wasn't signed."})
+        preset["signed"] = False
+        preset["status"] = "active"
+        return engine.presets.save(preset)
+
+    @app.get("/presets/{preset_id}/json")
+    def export_preset_json(preset_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.presets.as_json(preset_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-PRS-01", "message": "This style file is damaged or wasn't signed."})
+
+    @app.delete("/presets/{preset_id}")
+    def delete_preset(preset_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.presets.delete(preset_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-PRS-01", "message": "This style file is damaged or wasn't signed."})
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-PRS-01", "message": str(exc)}) from exc
+
+    @app.post("/inventory")
+    def inventory_route(body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return inventory(body.get("catalog") or "", engine.root / "datasets")
+        except CatalogError as exc:
+            raise HTTPException(400, detail={"code": exc.code, "message": exc.message})
+
+    @app.post("/shoots")
+    def create_shoot(body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        folder = body.get("path")
+        if not isinstance(folder, str) or not folder.strip() or not Path(folder).expanduser().is_dir():
+            raise HTTPException(400, detail={"code": "E-ING-01", "message": "Import didn't complete. Files already imported are kept."})
+        if body.get("name") is not None and not isinstance(body["name"], str):
+            raise HTTPException(400, detail="Enter a shoot name.")
+        workflow = body.get("workflow", "import")
+        if workflow not in ("import", "cull", "edit"):
+            raise HTTPException(400, detail="Unknown import workflow")
+        preset = body.get("preset") or "ey"
+        if not isinstance(preset, str) or engine.presets.get(preset) is None:
+            raise HTTPException(400, detail="Choose an available profile.")
+        job_id = engine.create_job("import")["id"]
+        active_imports[job_id] = body.get("name") or Path(folder).name
+
+        def run():
+            try:
+                if engine.is_cancelled(job_id):
+                    return
+                result = engine.prepare_shoot(folder, body.get("name"), job_id, preset, workflow)
+                engine.finish_job(job_id, result)
+                if not result.get("skipped"):
+                    active_imports.pop(job_id, None)
+            except Exception as exc:
+                if not engine.is_cancelled(job_id):
+                    engine.fail_job(job_id, str(exc))
+            finally:
+                if engine.is_cancelled(job_id):
+                    active_imports.pop(job_id, None)
+
+        imports.submit(run)
+        return {"job_id": job_id}
+
+    @app.get("/imports")
+    def import_activity(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        items = []
+        for job_id, name in active_imports.copy().items():
+            row = engine.get_job(job_id)
+            if row and row["status"] != "cancelled":
+                items.append({**{k: row[k] for k in ("id", "shoot_id", "status", "step", "progress", "message")},
+                              "name": name, "skipped": len(row.get("result", {}).get("skipped", []))})
+        return {"items": items}
+
+    @app.delete("/imports/{job_id}")
+    def dismiss_import(job_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        row = engine.get_job(job_id)
+        if row and row["status"] == "running":
+            raise HTTPException(409, detail="Import still running.")
+        active_imports.pop(job_id, None)
+        return {"ok": True}
+
+    @app.get("/shoots")
+    def shoots(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {"shoots": engine.list_shoots()}
+
+    @app.get("/shoots/{shoot_id}")
+    def shoot(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        row = engine.get_shoot(shoot_id)
+        if not row:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        return row
+
+    @app.get("/shoots/{shoot_id}/frames")
+    def frames(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {"frames": engine.list_frames(shoot_id)}
+
+    @app.post("/shoots/{shoot_id}/frames/{frame_id}/swap-alternate")
+    def swap_alternate(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.swap_alternate(shoot_id, frame_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."})
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-BLK", "message": str(exc)})
+
+    @app.post("/shoots/{shoot_id}/frames/{frame_id}/blinkfix")
+    def blinkfix(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        if not engine.blinkfix_enabled():
+            raise HTTPException(409, detail={"code": "E-BLK", "message": "Fix Blink is turned off. Enable it in Settings."})
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        job = engine.create_job("blinkfix", shoot_id)
+
+        def run():
+            try:
+                engine.update_job(job["id"], progress=0.2, step="blinkfix", message="Checking the burst donor")
+                if engine.is_cancelled(job["id"]):
+                    return
+                result = engine.blinkfix(shoot_id, frame_id)
+                engine.finish_job(job["id"], result)
+            except Exception as exc:
+                if engine.is_cancelled(job["id"]):
+                    return
+                engine.fail_job(job["id"], str(exc))
+
+        _POOL.submit(run)
+        return {"job_id": job["id"]}
+
+    @app.delete("/blink-patches/{patch_id}")
+    def undo_blink_patch(patch_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.undo_blink_patch(patch_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-BLK", "message": "That blink fix isn't in the library."})
+
+    @app.get("/blink-patches/{patch_id}/proof")
+    def blink_proof(patch_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        row = engine.blink_patch(patch_id)
+        path = row.get("proof_path") if row else None
+        if not path or not Path(path).is_file() or row.get("undone_at"):
+            raise HTTPException(404, detail={"code": "E-BLK", "message": "That blink fix isn't in the library."})
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.post("/shoots/{shoot_id}/cull")
+    def cull(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        job = engine.create_job("cull", shoot_id)
+
+        def run():
+            try:
+                result = engine.cull(shoot_id, float(body.get("sensitivity", 0.5)), int(body.get("keepers_per_group", 1)), job["id"])
+                engine.finish_job(job["id"], result)
+            except Exception as exc:
+                engine.fail_job(job["id"], str(exc))
+
+        _POOL.submit(run)
+        return {"job_id": job["id"]}
+
+    @app.post("/shoots/{shoot_id}/select-top")
+    def select_top(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        try:
+            n = int(body.get("n", 100))
+        except (TypeError, ValueError):
+            raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Select top N needs a number of photos."})
+        if n < 1:
+            raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Select top N needs at least one photo."})
+        try:
+            return engine.select_top(shoot_id, n, exact=body.get("exact") is True,
+                                     preview=body.get("preview") is True)
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-CUL-01", "message": str(exc)})
+
+    @app.post("/shoots/{shoot_id}/edit")
+    def edit(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        ids = body.get("frame_ids")
+        if "frame_ids" in body and (not isinstance(ids, list) or not ids or
+                                    not all(isinstance(fid, str) and fid for fid in ids)):
+            raise HTTPException(400, detail="Select at least one photo.")
+        preset_id = body.get("preset") or body.get("preset_id") or "ey"
+        version = body.get("version")
+        try:
+            from aos_engine.intensity import parse_intensity
+
+            intensity = parse_intensity(body.get("intensity", 1.0))
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": str(exc)}) from exc
+
+        job = engine.create_job("edit", shoot_id)
+
+        def run():
+            try:
+                result = engine.edit(shoot_id, preset_id, version, job["id"], intensity=intensity, frame_ids=ids)
+                engine.finish_job(job["id"], result)
+            except Exception as exc:
+                engine.fail_job(job["id"], f"{type(exc).__name__}: {exc}")
+
+        _POOL.submit(run)
+        return {"job_id": job["id"]}
+
+    @app.post("/shoots/{shoot_id}/undo")
+    def undo(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.undo_to_ingest(shoot_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+
+    @app.get("/shoots/{shoot_id}/consistency")
+    def consistency(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            report = engine.consistency(shoot_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-CON-01", "message": "Consistency couldn't be calculated."})
+        if not engine.predictions_for(shoot_id):
+            report["empty"] = "EM-CON-01"
+        return report
+
+    @app.post("/shoots/{shoot_id}/lighting-groups/{group_id}/match")
+    def match_lighting(shoot_id: str, group_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.match_lighting_group(shoot_id, group_id, (body or {}).get("reference_id"))
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-CON-01", "message": "That lighting group isn't in this shoot."})
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-CON-01", "message": str(exc)}) from exc
+
+    @app.post("/shoots/{shoot_id}/lighting-groups/{group_id}/smooth")
+    def smooth_lighting(shoot_id: str, group_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        try:
+            return engine.smooth_lighting_group(
+                shoot_id,
+                group_id,
+                exposure=float(body.get("exposure", 0.55)),
+                white_balance=float(body.get("white_balance", 0.55)),
+            )
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-CON-01", "message": "That lighting group isn't in this shoot."})
+
+    @app.post("/shoots/{shoot_id}/lighting-groups/undo")
+    def undo_lighting(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.undo_lighting_group(shoot_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-CON-01", "message": "Consistency couldn't be calculated."})
+
+    @app.get("/shoots/{shoot_id}/kickstart")
+    def kickstart(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return engine.kickstart(shoot_id)
+
+    @app.post("/shoots/{shoot_id}/style-offset")
+    def style_offset(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.apply_style_offset(shoot_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-STY-01", "message": str(exc)})
+
+    @app.post("/shoots/{shoot_id}/kickstart/apply")
+    def kickstart_apply(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.apply_kickstart(shoot_id)
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-KS-01", "message": str(exc)})
+
+    @app.get("/shoots/{shoot_id}/constraints")
+    def get_constraints(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return engine.get_constraints(shoot_id)
+
+    @app.put("/shoots/{shoot_id}/constraints")
+    def put_constraints(shoot_id: str, body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return engine.set_constraints(shoot_id, body.get("locks") or {}, body.get("base") or {}, body.get("seed_ids") or [])
+
+    @app.post("/shoots/{shoot_id}/overrides")
+    def overrides(shoot_id: str, body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            value = float(body["value"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Slider value must be a finite number."})
+        if value != value or value in {float("inf"), float("-inf")}:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Slider value must be a finite number."})
+        try:
+            return engine.override(
+                body["frame_id"],
+                body["slider"],
+                value,
+                body.get("scope") or "frame",
+                body.get("phase") or "after",
+                body.get("frame_ids"),
+            )
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-EDT-01", "message": "Editing didn't complete. No changes were saved."})
+        except RuntimeError:
+            raise HTTPException(400, detail={"code": "EM-EDT-01", "message": "This shoot hasn't been edited yet."})
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": str(exc)}) from exc
+
+    @app.post("/frames/{frame_id}/reset")
+    def reset(frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.reset_overrides(frame_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-EDT-01", "message": "Editing didn't complete. No changes were saved."})
+
+    @app.post("/frames/{frame_id}/reset-slider")
+    def reset_slider(frame_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        name = str(body.get("slider") or "")
+        if not name:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Name the slider to reset."})
+        try:
+            return engine.reset_slider(frame_id, name)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-EDT-01", "message": "Editing didn't complete. No changes were saved."})
+
+    @app.post("/frames/{frame_id}/geometry")
+    def geometry(frame_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.set_geometry(frame_id, body or {})
+        except KeyError as exc:
+            raise HTTPException(404, detail={"code": "E-GEO", "message": "That frame has no edit to crop."}) from exc
+
+    @app.post("/shoots/{shoot_id}/frames/{frame_id}/auto-straighten")
+    def auto_straighten_frame(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.auto_straighten(shoot_id, frame_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."}) from None
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-GEO", "message": str(exc)}) from exc
+
+    @app.post("/shoots/{shoot_id}/auto-straighten")
+    def auto_straighten_shoot(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        frame_ids = body.get("frame_ids")
+        try:
+            return engine.auto_straighten_shoot(shoot_id, [str(item) for item in frame_ids] if isinstance(frame_ids, list) else None)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."}) from None
+
+    @app.post("/shoots/{shoot_id}/frames/{frame_id}/smart-crop")
+    def smart_crop_frame(shoot_id: str, frame_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        try:
+            return engine.smart_crop_frame(shoot_id, frame_id, preset=str(body.get("preset") or "rule-of-thirds"))
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."}) from None
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-GEO", "message": str(exc)}) from exc
+
+    @app.post("/shoots/{shoot_id}/smart-crop")
+    def smart_crop_shoot(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        frame_ids = body.get("frame_ids")
+        try:
+            return engine.smart_crop_shoot(
+                shoot_id,
+                preset=str(body.get("preset") or "rule-of-thirds"),
+                frame_ids=[str(item) for item in frame_ids] if isinstance(frame_ids, list) else None,
+            )
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."}) from None
+
+    @app.post("/shoots/{shoot_id}/intensity")
+    def set_intensity(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        try:
+            from aos_engine.intensity import parse_intensity
+
+            intensity = parse_intensity(body.get("intensity", 1.0))
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": str(exc)}) from exc
+        frame_ids = body.get("frame_ids")
+        try:
+            return engine.set_intensity(shoot_id, intensity, [str(item) for item in frame_ids] if isinstance(frame_ids, list) else None)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."}) from None
+
+    @app.post("/shoots/{shoot_id}/match-look")
+    def match_look(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        reference_id = str(body.get("reference_id") or body.get("reference") or "")
+        if not reference_id:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Match Look needs a reference frame."})
+        frame_ids = body.get("frame_ids")
+        try:
+            return engine.match_look(
+                shoot_id,
+                reference_id,
+                [str(item) for item in frame_ids] if isinstance(frame_ids, list) else None,
+                use_edited=bool(body.get("use_edited", True)),
+            )
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."}) from None
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": str(exc)}) from exc
+
+    @app.post("/shoots/{shoot_id}/frames/{frame_id}/local-adjust")
+    def local_adjust(shoot_id: str, frame_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.set_local_adjust(shoot_id, frame_id, body or {})
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."}) from None
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": str(exc)}) from exc
+
+    @app.post("/frames/{frame_id}/reset-raw")
+    def reset_raw(frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.reset_raw(frame_id)
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-EDT-01", "message": "Editing didn't complete. No changes were saved."})
+
+    @app.post("/shoots/{shoot_id}/sync-edits")
+    def sync_edits(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        source = str(body.get("source_id") or "")
+        frame_ids = body.get("frame_ids") or []
+        sliders = body.get("sliders") or []
+        if not source or not isinstance(frame_ids, list) or not frame_ids or not isinstance(sliders, list) or not sliders:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Sync needs a source frame, the other frames, and the sliders."})
+        try:
+            return engine.sync_edits(
+                shoot_id,
+                source,
+                [str(item) for item in frame_ids],
+                [str(item) for item in sliders],
+                mode=str(body.get("mode") or "absolute"),
+                values=body.get("values") if isinstance(body.get("values"), dict) else None,
+                write_xmp=bool(body.get("write_xmp", True)),
+            )
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        except RuntimeError as exc:
+            raise HTTPException(400, detail={"code": "E-EDT-01", "message": str(exc)})
+
+    @app.post("/frames/{frame_id}/flag")
+    def flag(frame_id: str, body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        label = body.get("label") if "label" in body else None
+        if label is not None:
+            label = str(label).strip()
+        try:
+            return engine.set_flag(
+                frame_id,
+                pick=body.get("pick"),
+                rating=body.get("rating"),
+                label=label,
+                locked=True,
+            )
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-CUL-01", "message": "Culling didn't complete. Your previous picks are unchanged."})
+
+    @app.get("/frames/{frame_id}")
+    def frame(frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        row = engine.get_frame(frame_id)
+        if not row:
+            raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."})
+        pred = engine.prediction(frame_id)
+        row["prediction"] = pred
+        return row
+
+    @app.get("/frames/{frame_id}/preview")
+    def preview(
+        frame_id: str,
+        tier: str = "screen",
+        authorization: str | None = Header(default=None),
+        access_token: str | None = Query(default=None),
+    ):
+        guard(authorization, access_token)
+        path = engine.full_preview(frame_id) if tier == "full" else engine.screen_preview(frame_id)
+        if not path or not Path(path).exists():
+            raise HTTPException(404, detail={"code": "T-THM-01", "message": "Preview isn't available."})
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/frames/{frame_id}/render")
+    def render(
+        frame_id: str,
+        which: str = "after",
+        geometry: str = "1",
+        authorization: str | None = Header(default=None),
+        access_token: str | None = Query(default=None),
+    ):
+        guard(authorization, access_token)
+        pred = engine.prediction(frame_id)
+        if not pred:
+            raise HTTPException(404, detail={"code": "EM-EDT-01", "message": "This shoot hasn't been edited yet."})
+        path = pred.get("before_path") if which == "before" else pred.get("after_path")
+        if which != "before" and str(geometry) in {"0", "false", "plain"}:
+            frame = engine.get_frame(frame_id) or {}
+            plain = engine.root / "renders" / str(frame.get("shoot_id") or "") / f"{frame_id}-after-plain.jpg"
+            if plain.is_file():
+                path = str(plain)
+        if not path or not Path(path).exists():
+            raise HTTPException(404, detail={"code": "E-EDT-01", "message": "Editing didn't complete. No changes were saved."})
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.post("/shoots/{shoot_id}/write-plan")
+    def write_plan(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return engine.write_plan(shoot_id)
+
+    @app.post("/shoots/{shoot_id}/write-xmp")
+    def write_xmp(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        return _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+
+    @app.post("/shoots/{shoot_id}/export")
+    def export_route(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        fmt = (body.get("format") or "xmp").lower()
+        if fmt == "xmp":
+            return _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+        if fmt not in {"jpeg", "jpg", "tiff", "tif"}:
+            raise HTTPException(400, detail={"code": "E-EXP", "message": "Export is xmp, jpeg, or tiff."})
+        try:
+            return engine.export_frames(
+                shoot_id,
+                body.get("frame_ids"),
+                "jpeg" if fmt in {"jpeg", "jpg"} else "tiff",
+                preset_id=body.get("preset"),
+                template=body.get("template") or "{original}",
+                prefix=body.get("prefix") or "",
+                watermark=body.get("watermark"),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
+
+    @app.get("/export-presets")
+    def export_presets(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return engine.export_presets()
+
+    @app.post("/export-presets")
+    def save_export_preset(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        try:
+            return engine.save_export_preset(body or {})
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
+
+    @app.post("/shoots/{shoot_id}/xmp/sync")
+    def xmp_sync(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        body = body or {}
+        try:
+            action = str(body.get("action") or "read")
+            if action == "write":
+                result = _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+                result["action"] = "write"
+                return result
+            return engine.xmp_sync(shoot_id, action, beside=bool(body.get("beside", False)))
+        except KeyError as exc:
+            raise HTTPException(404, detail={"code": "E-XMP", "message": "That shoot isn't in the library."}) from exc
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-XMP", "message": str(exc)}) from exc
+
+    @app.post("/photos/{photo_id}/retouch/prepare")
+    def retouch_prepare(photo_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.lumen import prepare_photo
+
+        body = body or {}
+        if body.get("provider") not in (None, "local"):
+            raise HTTPException(400, "Portrait touch-up is local only.")
+        try:
+            return prepare_photo(engine, photo_id, face=body.get("face", "all"), provider="local")
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-RET", "message": "That photo isn't in the library."}) from None
+        except FileNotFoundError as exc:
+            raise HTTPException(404, detail={"code": "E-RET", "message": str(exc)}) from exc
+        except Exception as exc:
+            raise HTTPException(400, detail={"code": "E-RET", "message": str(exc) or "Portrait Touch-Up could not prepare this photo."}) from exc
+
+    @app.get("/photos/{photo_id}/retouch/layers/{layer_name}")
+    def retouch_layer(photo_id: str, layer_name: str, face: str | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.lumen import layer_file
+
+        try:
+            path = layer_file(photo_id, layer_name, face or "all")
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-RET", "message": "That touch-up layer is not one of the five tools."}) from None
+        except FileNotFoundError:
+            raise HTTPException(404, detail={"code": "E-RET", "message": "Prepare Portrait Touch-Up before reading layers."}) from None
+        return FileResponse(path, media_type="image/png")
+
+    @app.post("/photos/{photo_id}/retouch/save-copy")
+    def retouch_save_copy(photo_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.lumen import save_retouched_copy
+
+        body = body or {}
+        try:
+            return save_retouched_copy(
+                engine,
+                photo_id,
+                recipe=body.get("recipe") or body,
+                face=body.get("face", "all"),
+                fmt=body.get("format") or "jpg",
+            )
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-RET", "message": "That photo isn't in the library."}) from None
+        except (FileNotFoundError, RuntimeError) as exc:
+            raise HTTPException(400, detail={"code": "E-RET", "message": str(exc)}) from exc
+
+    @app.post("/shoots/{shoot_id}/retouch/batch")
+    def retouch_batch(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.lumen import batch_retouch
+
+        try:
+            return batch_retouch(engine, shoot_id, body or {})
+        except KeyError:
+            raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."}) from None
+        except (FileNotFoundError, RuntimeError) as exc:
+            raise HTTPException(400, detail={"code": "E-RET", "message": str(exc)}) from exc
+
+    @app.post("/shoots/{shoot_id}/retouch")
+    def retouch(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        """Q13 is a v1.x stub. It never blocks import, cull, sliders, or XMP."""
+        guard(authorization, access_token)
+        mode = engine.retouch_mode()
+        if mode == "off":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "Q13",
+                    "message": "Retouch is a v1.x stub and the local-or-BYOK toggle is off. The core flow does not use it.",
+                    "shoot_id": shoot_id,
+                    "mode": mode,
+                },
+            )
+        return {
+            "stub": True,
+            "version": "v1.x",
+            "mode": mode,
+            "shoot_id": shoot_id,
+            "message": "Retouch is stubbed. No pixels were read, sent, or written.",
+        }
+
+    @app.get("/jobs/{job_id}")
+    def job(job_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        row = engine.get_job(job_id)
+        if not row:
+            raise HTTPException(404, detail={"code": "E-JOB", "message": "That job doesn't exist."})
+        return row
+
+    @app.get("/jobs/{job_id}/events")
+    def job_events(job_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+
+        def stream():
+            last = None
+            for _ in range(600):
+                row = engine.get_job(job_id)
+                if row is None:
+                    yield "event: error\ndata: missing\n\n"
+                    return
+                payload = json.dumps({"status": row["status"], "progress": row["progress"], "step": row["step"], "message": row["message"], "error": row["error"]})
+                if payload != last:
+                    yield f"data: {payload}\n\n"
+                    last = payload
+                if row["status"] in {"done", "error", "cancelled"}:
+                    return
+                time.sleep(0.3)
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
+    return app

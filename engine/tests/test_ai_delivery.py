@@ -1,0 +1,136 @@
+"""Production culling and mixed-light editing regressions."""
+import numpy as np
+import pytest
+from PIL import Image
+
+from aos_engine.cull import assign_dino_clusters, mark_duplicates, pick_groups, select_top_n
+from aos_engine.pipeline import apply_develop, protect_highlights, scene_consistency
+
+
+def test_blink_alternative_survives_duplicate_filter(tmp_path):
+    path = tmp_path / "burst.jpg"
+    Image.new("RGB", (64, 64), "white").save(path)
+    shared = dict(group_id="b", preview_path=str(path), faces=[{"main": True, "person_key": "a"}])
+    closed = dict(shared, id="a", filename="a.jpg", eyes="closed", open_eye_alternate_id="b",
+                  rank_score=1.1, focus=130)
+    opened = dict(shared, id="b", filename="b.jpg", eyes="open", rank_score=1.0, focus=125)
+    mark_duplicates([closed, opened])
+    pick_groups([closed, opened], 1)
+    assert opened["pick"] == 1 and not opened["duplicate_of"]
+    assert closed["label"] == "Yellow"
+    assert any("open-eye" in note for note in closed["reasons"])
+
+
+def test_locked_keep_counts_and_locked_reject_cannot_displace_a_keeper(tmp_path):
+    path = tmp_path / "burst.jpg"
+    Image.new("RGB", (64, 64), "gray").save(path)
+    locked = dict(id="a", filename="a", locked_manual=True, pick=-1, focus=100, preview_path=str(path))
+    frame = dict(id="b", filename="b", focus=50, preview_path=str(path))
+    mark_duplicates([locked, frame])
+    pick_groups([locked, frame], 1)
+    assert frame["pick"] == 1 and locked["pick"] == -1
+    locked["pick"] = 1
+    pick_groups([locked, frame], 1)
+    assert frame["pick"] == -1 and locked["pick"] == 1
+
+
+def test_top_n_avoids_misfires_and_preserves_locked_selections():
+    frames = [dict(id="a", misfire=True, cull_score=9), dict(id="b", cull_score=1),
+              dict(id="c", pick=1, locked_manual=True, cull_score=-1)]
+    assert select_top_n(frames, [[], [], []], n=3) == ["c", "b"]
+
+
+def test_cluster_crosses_block_boundary_without_absorbing_brackets():
+    frames = [{"mean_luma": 0.2, "focus": i} for i in range(258)]
+    vectors = np.eye(258, dtype=np.float32)
+    vectors[256:] = vectors[0]
+    frames[-1]["mean_luma"] = 0.6
+    assign_dino_clusters(frames, vectors)
+    assert frames[0]["dup_cluster_size"] == 2 and frames[0]["dup_loser"]
+    assert frames[-1]["dup_cluster_size"] == 1 and frames[-1]["dino_nn"] == 1
+
+
+def test_indoor_and_daylight_keep_distinct_white_balance():
+    temps = [3200, 3250, 6400, 6450]
+    frames = [dict(scene_id="same", as_shot_temp=t) for t in temps]
+    predictions = [{"raw": {"Temperature": t, "Tint": 0, "Exposure2012": 0.5}} for t in temps]
+    output = scene_consistency(frames, predictions, {})
+    assert [r["anchored"]["Temperature"] for r in output] == pytest.approx(temps, abs=20)
+    assert [r["anchor_values"]["Temperature"] for r in output] == [3225, 3225, 6425, 6425]
+
+
+def test_highlight_guard_only_reduces_recoverable_lift():
+    image = np.broadcast_to(np.linspace(0, .25, 240, dtype=np.float32)[None, :, None], (160, 240, 3)).copy()
+    style = dict(Exposure2012=1., Contrast2012=52, Whites2012=12, Highlights2012=-25)
+    reduction = protect_highlights(image, style, {})
+    assert 0 < reduction <= 0.6
+    before = apply_develop(image, style)
+    after = apply_develop(image, dict(style, Exposure2012=1-reduction))
+    assert (after.min(axis=2) >= .975).mean() < (before.min(axis=2) >= .975).mean()
+    assert protect_highlights(image * 0.01, style, {}) == 0
+    assert protect_highlights(np.ones_like(image), style, {}) == 0
+
+
+@pytest.mark.parametrize("change,joined", [({}, True), ({"eyes": "open"}, False),
+                                             ({"locked_manual": True}, False),
+                                             ({"captured_at": "2025-01-01T12:03:00"}, False)])
+def test_static_retakes(tmp_path, change, joined):
+    from aos_engine.cull import link_static_repeats
+    path = tmp_path / "detail.png"
+    Image.fromarray(np.arange(4096, dtype=np.uint8).reshape(64, 64)).save(path)
+    frames = [dict(preview_path=str(path), eyes="no_faces", group_id=str(i), scene_id="s",
+                   captured_at=f"2025-01-01T12:00:{i*35:02d}") for i in range(2)]
+    frames[1].update(change)
+    link_static_repeats(frames, 0.5)
+    assert (frames[0]["group_id"] == frames[1]["group_id"]) == joined
+
+
+def test_flash_changes_exposure_without_splitting_shared_wb():
+    frames = [dict(scene_id="s", mean_luma=y, as_shot_temp=5000, as_shot_tint=0)
+              for y in (.22, .24, .62, .66)]
+    rows = [dict(raw=dict(Exposure2012=ev, Temperature=k, Tint=2))
+            for ev, k in [(1, 5000), (.8, 5000), (-.6, 5200), (-.5, 5200)]]
+    out = scene_consistency(frames, rows, {})
+    assert [r["anchored"]["Exposure2012"] for r in out] == pytest.approx([.945, .855, -.5725, -.5275])
+    assert all(r["anchor_values"]["Temperature"] == 5100 for r in out)
+
+
+def test_green_and_magenta_light_share_kelvin_but_keep_tints():
+    frames = [dict(scene_id="s", as_shot_temp=5000, as_shot_tint=t) for t in (-20, 20)]
+    rows = [dict(raw=dict(Temperature=5000, Tint=t, Exposure2012=.1)) for t in (-20, 20)]
+    assert [r["anchored"]["Tint"] for r in scene_consistency(frames, rows, {})] == [-20, 20]
+
+
+def test_target_is_reversible_and_never_locks_automated_choices(tmp_path, monkeypatch):
+    from aos_engine.service import Engine
+    import aos_engine.service as service
+    monkeypatch.setattr(service, "resolve_embedding", lambda *args, **kwargs: {})
+    engine = Engine(tmp_path)
+    engine.db.execute("INSERT INTO shoots(id,name,path,status,created_at) VALUES ('s','','','culled','')")
+    engine.db.executemany("""INSERT INTO frames
+        (id,shoot_id,filename,path,cull_score,pick,locked_manual,duplicate_of,misfire)
+        VALUES (?,'s',?,'',?,?,?,?,?)""", [
+        ("a","a",1,1,1,None,0), ("b","b",9,-1,1,None,0), ("c","c",7,1,0,None,0),
+        ("d","d",6,1,0,None,0), ("e","e",10,-1,0,"c",0), ("f","f",8,-1,0,None,1)])
+    def picks():
+        return {f["id"] for f in engine.list_frames("s") if f["pick"] == 1}
+    assert engine.select_top("s", 1, preview=True)["removed"] == 2
+    assert picks() == {"a", "c", "d"}
+    engine.select_top("s", 1)
+    assert picks() == {"a"}
+    engine.select_top("s", 2, exact=True)
+    assert picks() == {"a", "c"}
+    with pytest.raises(RuntimeError):
+        engine.select_top("s", 4, exact=True)
+    assert picks() == {"a", "c"}
+    engine.select_top("s", 6)
+    assert picks() == {"a", "c", "d"}
+    assert engine.get_frame("d")["locked_manual"] == 0
+    assert engine.get_frame("d")["user_pick"] is None
+
+
+def test_unique_photos_fill_quota_unused_by_duplicates():
+    frames = [dict(id=str(i), scene_id="a" if i < 3 else "b", cull_score=10-i) for i in range(6)]
+    vectors = np.eye(6)
+    vectors[1:3] = vectors[0]
+    assert set(select_top_n(frames, vectors, n=4)) == {"0", "3", "4", "5"}

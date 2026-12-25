@@ -1,0 +1,281 @@
+// AOS Photo desktop shell.
+//
+// Release builds serve the Vite UI on 127.0.0.1 and proxy /engine to the
+// Python sidecar, attaching the bearer token the page never sees.
+// Debug builds (`cargo tauri dev`) start the same sidecar and open the Vite
+// dev server, which proxies /engine itself.
+//
+// The sidecar is a frozen binary when one is bundled. A debug build may fall
+// back to a local virtualenv. A packaged app does not.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod bookmarks;
+mod engine;
+mod error;
+#[cfg(target_os = "macos")]
+mod macos;
+mod menu;
+mod paths;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod power;
+mod proxy;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::Manager;
+use tauri::RunEvent;
+use tauri::WebviewUrl;
+use tauri::WebviewWindowBuilder;
+use tauri::WindowEvent;
+use url::Url;
+
+use crate::engine::{boot, load_token, BootRequest, EngineSupervisor};
+use crate::error::Msg;
+use crate::paths::{data_dir_from, exiftool_dir, fixture_dir, locate_engine, Launch, LaunchQuery};
+use crate::proxy::{Proxy, ProxyConfig};
+
+struct ShellState {
+    engine: Mutex<Option<EngineSupervisor>>,
+    proxy: Mutex<Option<Proxy>>,
+}
+
+struct DataDir(PathBuf);
+
+#[tauri::command]
+fn pick_folder(app: tauri::AppHandle, data: tauri::State<'_, DataDir>) -> Result<bookmarks::PickedFolder, String> {
+    pick_folder_inner(&app, &data.0)
+}
+
+#[cfg(target_os = "macos")]
+fn pick_folder_inner(app: &tauri::AppHandle, data_dir: &Path) -> Result<bookmarks::PickedFolder, String> {
+    macos::pick_folder_on_main(app, data_dir.to_path_buf())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pick_folder_inner(_app: &tauri::AppHandle, _data_dir: &Path) -> Result<bookmarks::PickedFolder, String> {
+    Err("native-picker-unavailable".into())
+}
+
+#[tauri::command]
+fn refresh_bookmarks(data: tauri::State<'_, DataDir>) -> Result<bookmarks::RefreshReport, String> {
+    refresh_bookmarks_inner(&data.0)
+}
+
+#[cfg(target_os = "macos")]
+fn refresh_bookmarks_inner(data_dir: &Path) -> Result<bookmarks::RefreshReport, String> {
+    macos::refresh_stored(data_dir)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn refresh_bookmarks_inner(_data_dir: &Path) -> Result<bookmarks::RefreshReport, String> {
+    Ok(bookmarks::RefreshReport {
+        refreshed: 0,
+        failed: 0,
+        platform: "fallback",
+    })
+}
+
+impl ShellState {
+    fn shutdown(&self) {
+        if let Ok(mut engine) = self.engine.lock() {
+            if let Some(engine) = engine.as_mut() {
+                engine.shutdown();
+            }
+        }
+        if let Ok(mut proxy) = self.proxy.lock() {
+            proxy.take();
+        }
+    }
+}
+
+fn shutdown_shell(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<ShellState>() {
+        state.shutdown();
+    }
+}
+
+fn main() {
+    engine::install_panic_hook();
+    tauri::Builder::default()
+        .menu(menu::native_menu)
+        .invoke_handler(tauri::generate_handler![pick_folder, refresh_bookmarks])
+        .setup(|app| {
+            launch(app).map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building AOS Photo")
+        .run(|app, event| match event {
+            RunEvent::Exit | RunEvent::ExitRequested { .. } => shutdown_shell(app),
+            RunEvent::WindowEvent {
+                event: WindowEvent::CloseRequested { .. },
+                ..
+            } => {
+                shutdown_shell(app);
+                // A photo window is the whole app. Closing it must not leave
+                // the frozen engine running with no UI.
+                app.exit(0);
+            }
+            _ => {}
+        });
+}
+
+fn launch(app: &mut tauri::App) -> Result<(), Msg> {
+    let debug_build = cfg!(debug_assertions);
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let data_dir = data_dir_from(
+        std::env::var("AOS_DATA_DIR").ok().as_deref(),
+        &home,
+        cfg!(target_os = "macos"),
+    );
+    std::fs::create_dir_all(data_dir.join("logs"))?;
+    let shell_log = data_dir.join("logs").join("shell.log");
+    // Resolve stored folders before the engine boots so it sees the new paths.
+    #[cfg(target_os = "macos")]
+    {
+        match macos::refresh_stored(&data_dir) {
+            Ok(report) => engine::append_log(
+                &shell_log,
+                &format!("bookmarks refreshed={} failed={}", report.refreshed, report.failed),
+            )?,
+            Err(err) => engine::append_log(&shell_log, &format!("bookmark refresh: {err}"))?,
+        }
+    }
+    let token = load_token(&data_dir, debug_build)?;
+    let port = std::env::var("AOS_ENGINE_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(paths::DEFAULT_PORT);
+    // A .app under a Cargo target directory can be mistaken for a dev
+    // executable. Resolve it from Contents/MacOS before any checkout paths.
+    let bundle = std::env::current_exe().ok().and_then(|exe| paths::mac_resources(&exe));
+    if let Some(dir) = bundle.as_deref() {
+        for relative in ["engine/aos-engine", "ui/index.html", "exiftool/exiftool"] {
+            if !dir.join(relative).is_file() {
+                return Err(Msg::new(format!("The app is missing {relative}. Reinstall AOS Photo.")));
+            }
+        }
+    }
+    let resource_dir = bundle.or_else(|| app.path().resource_dir().ok());
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let launch_plan = locate_engine(&LaunchQuery {
+        engine_bin: std::env::var("AOS_ENGINE_BIN").ok().as_deref(),
+        engine_python: std::env::var("AOS_ENGINE_PYTHON").ok().as_deref(),
+        allow_system_python: debug_build
+            || std::env::var("AOS_ALLOW_SYSTEM_PYTHON").ok().as_deref() == Some("1"),
+        resource_dir: resource_dir.as_deref(),
+        repo_root: &repo_root,
+    });
+    let fixture = fixture_dir(
+        resource_dir.as_deref(),
+        &repo_root,
+        std::env::var("AOS_FIXTURE_DIR").ok().as_deref(),
+    );
+    let exiftool = exiftool_dir(resource_dir.as_deref(), &repo_root);
+    let timeout = std::env::var("AOS_ENGINE_HEALTH_TIMEOUT_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| Duration::from_secs(60));
+
+    let engine = match launch_plan {
+        Launch::Missing(message) => {
+            engine::append_log(&shell_log, &message)?;
+            if !debug_build {
+                return Err(Msg::new(message));
+            }
+            None
+        }
+        other => Some(boot(BootRequest {
+            data_dir: &data_dir,
+            launch: other,
+            port,
+            token: token.clone(),
+            fixture_dir: fixture.as_deref(),
+            exiftool_dir: exiftool.as_deref(),
+            health_timeout: timeout,
+        })?),
+    };
+
+    if let Some(engine) = engine.as_ref() {
+        if !engine.ready {
+            let message = if engine.note.is_empty() {
+                "The engine did not become healthy. See logs/shell.log and logs/sidecar.log.".into()
+            } else {
+                engine.note.clone()
+            };
+            engine::append_log(&shell_log, &message)?;
+            return Err(Msg::new(message));
+        }
+    }
+
+    let engine_port = engine.as_ref().map(|item| item.port).unwrap_or(port);
+    let note = engine
+        .as_ref()
+        .map(|item| item.note.clone())
+        .unwrap_or_else(|| "engine binary missing; dev window only".into());
+    engine::append_log(&shell_log, &note)?;
+    // The engine writes power-activity.json. The shell mirrors it in this process.
+    #[cfg(target_os = "macos")]
+    macos::spawn_power_watcher(data_dir.clone());
+
+    let (window_url, proxy) = if debug_build {
+        let url =
+            std::env::var("AOS_DEV_URL").unwrap_or_else(|_| "http://127.0.0.1:43123".to_string());
+        (url, None)
+    } else {
+        let dist = ui_dist(resource_dir.as_deref(), &repo_root)?;
+        let started = Proxy::start(ProxyConfig {
+            engine_port,
+            token,
+            dist,
+            shell_log: shell_log.clone(),
+        })?;
+        let url = format!("http://127.0.0.1:{}/", started.port());
+        (url, Some(started))
+    };
+    engine::append_log(&shell_log, &format!("window {window_url}"))?;
+    eprintln!("AOS Photo {note}");
+    eprintln!("AOS Photo window {window_url}");
+
+    let parsed = Url::parse(&window_url).map_err(|err| Msg::new(format!("window url: {err}")))?;
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
+        .title("AOS Photo")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(1100.0, 720.0)
+        .resizable(true)
+        .center()
+        .build()
+        .map_err(|err| Msg::new(err.to_string()))?;
+
+    app.manage(DataDir(data_dir));
+    app.manage(ShellState {
+        engine: Mutex::new(engine),
+        proxy: Mutex::new(proxy),
+    });
+    Ok(())
+}
+
+fn ui_dist(resource_dir: Option<&Path>, repo_root: &Path) -> Result<PathBuf, Msg> {
+    if let Some(resource) = resource_dir {
+        let bundled = resource.join("ui");
+        if bundled.join("index.html").is_file() {
+            return Ok(bundled);
+        }
+    }
+    let dev = repo_root.join("ui").join("dist");
+    if dev.join("index.html").is_file() {
+        return Ok(dev);
+    }
+    Err(Msg::new(
+        "UI build is missing. scripts/build-macos.sh builds ui/ before packaging.",
+    ))
+}

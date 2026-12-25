@@ -1,0 +1,290 @@
+"""Blink swap linking, the open-eye alternate, and the linear blink-fix gate."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from aos_engine.blinkfix import ABORT, estimate_alignment, fix_blink_arrays, quality_gate
+from aos_engine.cull import pick_groups
+from aos_engine.cull_features import BLINK_FEATURES, blink_feature_vector
+from aos_engine.faces import Face, assign_open_eye_alternates, detect_faces, eye_state, faces_from_boxes, link_faces
+from aos_engine.service import Engine
+
+AUTH = {"Authorization": "Bearer test-token"}
+
+
+def _face(idx: int, box, score: float, key: str | None = None, sharp: float = 1.0) -> dict:
+    return {
+        "face_idx": idx,
+        "bbox": list(box),
+        "eye_open_score": score,
+        "eye_sharpness": sharp,
+        "main": True,
+        "person_key": key,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0,
+        "landmarks": np.zeros((4, 3)).tolist(),
+    }
+
+
+def test_detect_faces_blank_and_known_box():
+    blank = np.zeros((96, 96, 3), dtype=np.uint8)
+    found = detect_faces(blank)
+    assert found is not None
+    assert found == []
+    assert eye_state(found) == "no_faces"
+    assert eye_state(None) == "cant_tell"
+
+    canvas = np.full((120, 120, 3), 210, dtype=np.uint8)
+    canvas[46:58, 36:48] = 15
+    canvas[46:58, 72:84] = 15
+    faces = faces_from_boxes(canvas, [(20, 16, 80, 90)])
+    assert len(faces) == 1
+    assert isinstance(faces[0], Face)
+    assert faces[0].main is True
+    assert faces[0].eye_open_score >= 0.55
+    assert faces[0].eye_sharpness >= 0
+    assert eye_state(faces) == "open"
+
+
+def test_link_faces_keeps_a_person_and_drops_a_far_one():
+    near = _face(0, (0.40, 0.30, 0.20, 0.30), 0.2)
+    same = _face(0, (0.42, 0.31, 0.20, 0.30), 0.9)
+    far = _face(1, (0.05, 0.05, 0.10, 0.10), 0.9)
+    group = [
+        {"id": "a", "filename": "a.jpg", "group_id": "B0007", "width": 1000, "captured_at": "2026-01-01T00:00:00", "faces": [near]},
+        {"id": "b", "filename": "b.jpg", "group_id": "B0007", "width": 1000, "captured_at": "2026-01-01T00:00:01", "faces": [same, far]},
+    ]
+    link_faces(group)
+    assert group[0]["faces"][0]["person_key"] == "B0007:p1"
+    assert group[1]["faces"][0]["person_key"] == "B0007:p1"
+    assert group[1]["faces"][1]["person_key"] == "B0007:p2"
+
+
+def test_open_eye_alternate_and_all_blink_reason():
+    hero = {
+        "id": "hero",
+        "filename": "h.jpg",
+        "group_id": "B0007",
+        "eyes": "closed",
+        "rank_score": 0.2,
+        "faces": [_face(0, (0.4, 0.3, 0.2, 0.3), 0.1, "B0007:p1", sharp=1)],
+    }
+    donor = {
+        "id": "donor",
+        "filename": "d.jpg",
+        "group_id": "B0007",
+        "eyes": "open",
+        "rank_score": 0.9,
+        "faces": [_face(0, (0.4, 0.3, 0.2, 0.3), 0.8, "B0007:p1", sharp=4)],
+    }
+    assign_open_eye_alternates([hero, donor])
+    assert hero["open_eye_alternate_id"] == "donor"
+    assert hero["blink_faces"][0]["donor_frame_id"] == "donor"
+    assert hero["patchable"] is False
+    assert hero["has_open_alt"] == 1
+    vector = blink_feature_vector(hero)
+    assert vector.shape == (len(BLINK_FEATURES),)
+    assert vector[BLINK_FEATURES.index("share_main_closed")] == 1
+
+    both = [
+        {"id": "1", "filename": "1.jpg", "group_id": "B0001", "eyes": "closed", "rank_score": 1, "blur": 0, "all_blink": True},
+        {"id": "2", "filename": "2.jpg", "group_id": "B0001", "eyes": "closed", "rank_score": 0.2, "blur": 0, "all_blink": True},
+    ]
+    pick_groups(both, keepers_per_group=1)
+    assert any(reason == "AllBlink" for reason in both[0]["reasons"])
+    assert both[0]["pick"] == 1
+
+
+def test_patchable_when_no_frame_is_fully_open():
+    hero = {
+        "id": "hero",
+        "eyes": "closed",
+        "rank_score": 0.4,
+        "faces": [
+            _face(0, (0.2, 0.2, 0.2, 0.3), 0.1, "B0001:p1"),
+            _face(1, (0.6, 0.2, 0.2, 0.3), 0.9, "B0001:p2"),
+        ],
+    }
+    donor = {
+        "id": "donor",
+        "eyes": "closed",
+        "rank_score": 0.8,
+        "faces": [
+            _face(0, (0.2, 0.2, 0.2, 0.3), 0.9, "B0001:p1", sharp=3),
+            _face(1, (0.6, 0.2, 0.2, 0.3), 0.1, "B0001:p2"),
+        ],
+    }
+    assign_open_eye_alternates([hero, donor])
+    assert hero["open_eye_alternate_id"] == "donor"
+    assert hero["patchable"] is True
+
+
+def _seed_pair(engine: Engine, root: Path) -> None:
+    preview = root / "previews" / "sht" / "hero.jpg"
+    preview.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (160, 160), (140, 130, 120)).save(preview, quality=90)
+    donor_preview = root / "previews" / "sht" / "donor.jpg"
+    Image.new("RGB", (160, 160), (140, 130, 120)).save(donor_preview, quality=90)
+    engine.db.execute(
+        "INSERT INTO shoots (id, name, path, status, frame_count, created_at) VALUES (?,?,?,?,?,?)",
+        ("sht", "Blink", "/tmp/blink", "culled", 2, "2026-10-24T00:00:00+00:00"),
+    )
+    engine.db.execute(
+        """INSERT INTO frames (
+            id, shoot_id, filename, path, preview_path, preview_only, sort_index, group_id, eyes, pick, rating,
+            open_eye_alternate_id, blink_faces_json, patchable, captured_at, width, height
+        ) VALUES (?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            "hero",
+            "sht",
+            "hero.ARW",
+            "/tmp/missing-hero.ARW",
+            str(preview),
+            0,
+            "B0007",
+            "closed",
+            1,
+            5,
+            "donor",
+            json.dumps([{"face_idx": 0, "person_key": "B0007:p1", "bbox": [0.25, 0.2, 0.5, 0.6], "eye_open_score": 0.1, "donor_frame_id": "donor"}]),
+            1,
+            "2026-10-24T00:00:00+00:00",
+            160,
+            160,
+        ),
+    )
+    engine.db.execute(
+        """INSERT INTO frames (
+            id, shoot_id, filename, path, preview_path, preview_only, sort_index, group_id, eyes, pick, rating, captured_at, width, height
+        ) VALUES (?,?,?,?,?,1,?,?,?,?,?,?,?,?)""",
+        (
+            "donor",
+            "sht",
+            "donor.ARW",
+            "/tmp/missing-donor.ARW",
+            str(donor_preview),
+            1,
+            "B0007",
+            "open",
+            -1,
+            2,
+            "2026-10-24T00:00:01+00:00",
+            160,
+            160,
+        ),
+    )
+    for frame_id, score in (("hero", 0.1), ("donor", 0.9)):
+        engine.db.execute(
+            """INSERT INTO faces (frame_id, shoot_id, face_idx, person_key, bbox_json, yaw, pitch, roll, eye_open, eye_sharp, main, backend)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (frame_id, "sht", 0, "B0007:p1", json.dumps([0.25, 0.2, 0.5, 0.6]), 0, 0, 0, score, 2, 1, "test"),
+        )
+
+
+def test_swap_alternate_records_override_and_audit(client, data_root):
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    response = client.post("/shoots/sht/frames/hero/swap-alternate", headers=AUTH)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["frame"]["pick"] == -1
+    assert body["frame"]["rating"] == 2
+    assert body["alternate"]["pick"] == 1
+    assert body["alternate"]["rating"] == 5
+    listed = client.get("/shoots/sht/frames", headers=AUTH).json()["frames"]
+    hero = next(row for row in listed if row["id"] == "hero")
+    assert hero["blink_faces"][0]["donor_frame_id"] == "donor"
+    assert hero["open_eye_alternate_id"] == "donor"
+    assert hero["patchable"] is True
+    shoot = client.get("/shoots/sht", headers=AUTH).json()
+    assert shoot["counts"]["closed"] == 1
+    assert shoot["counts"]["patchable"] == 1
+    overrides = engine.db.query("SELECT slider, scope FROM overrides WHERE shoot_id=?", ("sht",))
+    assert {row["slider"] for row in overrides} == {"pick", "rating"}
+    assert overrides[0]["scope"] == "swap-alternate"
+    audit = engine.db.query("SELECT action FROM audit WHERE action='swap-alternate'")
+    assert audit
+
+
+def _landmarks(width: int, height: int, shift=(0.0, 0.0)) -> np.ndarray:
+    box = (int(0.25 * width + shift[0]), int(0.2 * height + shift[1]), int(0.5 * width), int(0.6 * height))
+    image = np.zeros((height, width, 3), dtype=np.uint8)
+    return faces_from_boxes(image, [box])[0].landmarks
+
+
+def test_alignment_and_quality_gate():
+    hero_pts = _landmarks(160, 160)
+    donor_pts = _landmarks(160, 160, shift=(8, 4))
+    aligned = estimate_alignment(donor_pts[np.array([6, 197, 4, 54, 284]), :2], hero_pts[np.array([6, 197, 4, 54, 284]), :2])
+    assert aligned["ok"] is True
+    assert aligned["rms"] <= 1.5
+
+    image = np.full((160, 160, 3), 0.45, dtype=np.float32)
+    passed = fix_blink_arrays(image, image, hero_pts, hero_pts, recheck=lambda _image: 0.9, bbox=(0.25, 0.2, 0.5, 0.6))
+    assert passed["ok"] is True
+    assert passed["image"] is not None
+    assert passed["gate"]["eyes_ok"] is True
+    assert passed["gate"]["delta_e"] < 3
+
+    failed = fix_blink_arrays(image, image, hero_pts, hero_pts, recheck=lambda _image: 0.2, bbox=(0.25, 0.2, 0.5, 0.6))
+    assert failed["ok"] is False
+    assert failed["message"] == ABORT
+    assert failed["image"] is None
+
+    hero = np.full((80, 80, 3), 0.4, dtype=np.float32)
+    bad = hero.copy()
+    bad[30:50, 30:50] = 0.0
+    mask = np.zeros((80, 80), dtype=np.float32)
+    mask[28:52, 28:52] = 1
+    gate = quality_gate(hero, bad, mask, recheck=lambda _image: 0.9)
+    assert gate["ok"] is False
+
+
+def test_blinkfix_job_and_undo(client, data_root, monkeypatch):
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    off = client.post("/shoots/sht/frames/hero/blinkfix", headers=AUTH)
+    assert off.status_code == 409
+
+    turned = client.put("/settings", headers=AUTH, json={"blinkfix_enabled": True})
+    assert turned.status_code == 200
+    assert turned.json()["blinkfix_enabled"] is True
+
+    def fake_detect(image):
+        height, width = image.shape[:2]
+        faces = faces_from_boxes(image, [(int(width * 0.25), int(height * 0.2), int(width * 0.5), int(height * 0.6))])
+        for face in faces:
+            face.eye_open_score = 0.9
+        return faces
+
+    monkeypatch.setattr("aos_engine.faces.detect_faces", fake_detect)
+    started = client.post("/shoots/sht/frames/hero/blinkfix", headers=AUTH)
+    assert started.status_code == 200, started.text
+    job_id = started.json()["job_id"]
+    last = {}
+    for _ in range(50):
+        last = client.get(f"/jobs/{job_id}", headers=AUTH).json()
+        if last["status"] in {"done", "error"}:
+            break
+    assert last["status"] == "done", last
+    assert last["result"]["ok"] is True
+    patch_id = last["result"]["patch_id"]
+    proof = client.get(f"/blink-patches/{patch_id}/proof", headers=AUTH)
+    assert proof.status_code == 200
+    assert proof.headers["content-type"].startswith("image/jpeg")
+    tif = Path(engine.blink_patch(patch_id)["out_path"])
+    assert tif.name.endswith("_blinkfix.tif")
+    assert tif.is_file()
+
+    undone = client.delete(f"/blink-patches/{patch_id}", headers=AUTH)
+    assert undone.status_code == 200
+    assert undone.json()["undone_at"]
+    assert client.get(f"/blink-patches/{patch_id}/proof", headers=AUTH).status_code == 404
+    assert tif.is_file()
+    listed = client.get("/shoots/sht/frames", headers=AUTH).json()["frames"]
+    hero = next(row for row in listed if row["id"] == "hero")
+    assert hero["blink_patch"] is None

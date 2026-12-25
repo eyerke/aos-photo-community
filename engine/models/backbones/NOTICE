@@ -1,0 +1,14 @@
+DINOv2 ViT-S/14 ONNX weights (dinov2_vits14.onnx)
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Upstream project: https://github.com/facebookresearch/dinov2
+Upstream license: Apache License 2.0. The license text is LICENSE in this directory.
+
+This file is an ONNX export (PyTorch 2.1) of the ViT-S/14 backbone.
+Input name: pixel_values. Output name: last_hidden_state, shape [batch, 257, 384]
+(one class token plus 16 by 16 patches of 14 pixels on a 224 pixel image, 384 dimensions).
+Size: 88459888 bytes.
+sha256: 83141175ec78b4ff9a2bb58a4c7c264ba0054d1c2e122e5a8114b79a8d4179ea
+
+OpenCLIP weights are not included.

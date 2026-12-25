@@ -1,0 +1,103 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
+
+import { containBox } from "../cull/geometry.ts"
+import { cn } from "../lib/cn.ts"
+import { readNaturalSize } from "../lib/image.ts"
+
+export type FitPlacement = {
+  left: number
+  top: number
+  width: number
+  height: number
+  naturalW: number
+  naturalH: number
+}
+
+type Props = {
+  src: string
+  alt: string
+  testId?: string
+  className?: string
+  imgClassName?: string
+  style?: CSSProperties
+  onError?: () => void
+  onPlacement?: (placement: FitPlacement | null) => void
+  children?: ReactNode
+}
+
+/**
+ * Fit a photograph into the stage with a uniform scale.
+ * Width and height always come from the decoded pixels, never from a guessed box.
+ */
+export function FitPhoto(props: Props) {
+  return <FittedImage key={props.src} {...props} />
+}
+
+function FittedImage({ src, alt, testId, className, imgClassName, style, onError, onPlacement, children }: Props) {
+  const box = useRef<HTMLDivElement>(null)
+  const photo = useRef<HTMLImageElement>(null)
+  const placementCb = useRef(onPlacement)
+  const [view, setView] = useState({ w: 0, h: 0 })
+  const [natural, setNatural] = useState({ w: 0, h: 0 })
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    placementCb.current = onPlacement
+  }, [onPlacement])
+
+  useEffect(() => {
+    const node = box.current
+    if (!node) return
+    const measure = () => {
+      if (node.clientWidth > 0 && node.clientHeight > 0) setView({ w: node.clientWidth, h: node.clientHeight })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  const placed = useMemo(() => natural.w > 0 && view.w > 0 ? containBox(view.w, view.h, natural.w, natural.h) : null, [natural,view])
+
+  useEffect(() => {
+    if (!placed) {
+      placementCb.current?.(null)
+      return
+    }
+    placementCb.current?.({ ...placed, naturalW: natural.w, naturalH: natural.h })
+  }, [placed, natural.w, natural.h])
+
+  return (
+    <div ref={box} className={cn("fit-photo", className)} style={style} data-photo-stage="">
+      <img
+        ref={photo}
+        src={src}
+        alt={alt}
+        data-testid={testId}
+        data-photo-img=""
+        draggable={false}
+        decoding="async"
+        className={cn("fit-photo-img", imgClassName, failed && "invisible")}
+        style={
+          placed
+            ? { left: placed.left, top: placed.top, width: placed.width, height: placed.height }
+            : { left: 0, top: 0, width: "100%", height: "100%" }
+        }
+        onLoad={(event) => {
+          const size = readNaturalSize(event.currentTarget)
+          if (size) setNatural(size)
+        }}
+        onError={() => {
+          setFailed(true)
+          onError?.()
+        }}
+      />
+      {failed && (
+        <span className="photo-missing" data-testid="photo-missing">
+          Preview isn't available.
+        </span>
+      )}
+      {placed && children}
+    </div>
+  )
+}

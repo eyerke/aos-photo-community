@@ -1,0 +1,9 @@
+{
+  "identifier": "default",
+  "description": "Main window. The UI is served on 127.0.0.1 by the shell and does not need shell execute.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
+  },
+  "permissions": ["core:default", "allow-pick-folder", "allow-refresh-bookmarks"]
+}

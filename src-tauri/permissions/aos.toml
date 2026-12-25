@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-pick-folder"
+description = "Open the folder panel and store a bookmark id."
+commands.allow = ["pick_folder"]
+
+[[permission]]
+identifier = "allow-refresh-bookmarks"
+description = "Re-resolve stored folder bookmarks."
+commands.allow = ["refresh_bookmarks"]

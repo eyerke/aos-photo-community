@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AOS Photo — Local AI culling and editing for Mac</title>
+    <meta
+      name="description"
+      content="Local AI culling and editing for Mac. Free offline editing. Optional OpenAI critique with your own key. MIT open source."
+    />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="brand" href="#top">
+          <img src="assets/mark.svg" width="22" height="22" alt="" />
+          <span>AOS Photo</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="#workflow">Workflow</a>
+          <a href="#compare">Compare</a>
+          <a href="#benchmarks">Benchmarks</a>
+          <a href="#shortcuts">Shortcuts</a>
+        </nav>
+        <a class="header-cta" href="https://github.com/eyerke/aos-photo-community/releases/latest">Download</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <p class="kicker">Apple Silicon · macOS 14 or newer</p>
+            <h1>A local darkroom for the whole shoot.</h1>
+            <p class="lede">Local AI culling &amp; editing for Mac. Free offline editing. Optional OpenAI critique with your own key. MIT open source.</p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="https://github.com/eyerke/aos-photo-community/releases/latest">Download for macOS (Apple Silicon)</a>
+              <a class="btn btn-secondary" href="https://github.com/eyerke/aos-photo-community">View on GitHub</a>
+            </div>
+            <p class="badge">v1.0.0 · MIT · macOS Apple Silicon</p>
+            <p class="hero-note">The Mac app bundles the engine. Python and Node are not required.</p>
+          </div>
+
+          <div class="app-frame" aria-hidden="true">
+            <div class="app-titlebar">
+              <div class="traffic"><i></i><i></i><i></i></div>
+              <strong>AOS Photo — Cull</strong>
+            </div>
+            <div class="app-body">
+              <aside class="app-rail">
+                <p class="rail-label">Library</p>
+                <div class="rail-item">Import</div>
+                <div class="rail-item is-active">Cull <span>P X U</span></div>
+                <div class="rail-item">Edit</div>
+                <div class="rail-item">Export</div>
+              </aside>
+              <div class="stage">
+                <div class="stage-photo">
+                  <img src="assets/sample-park.jpg" width="1400" height="936" alt="" />
+                </div>
+                <div class="filmstrip">
+                  <div class="thumb is-active"><img src="assets/thumb-park.jpg" alt="" /></div>
+                  <div class="thumb"><img src="assets/thumb-park-b.jpg" alt="" /></div>
+                  <div class="thumb"><img src="assets/thumb-facade.jpg" alt="" /></div>
+                </div>
+              </div>
+              <aside class="app-side">
+                <p class="side-label">Keepers</p>
+                <div class="slider-row"><span>Pick <b>P</b></span></div>
+                <div class="slider-row"><span>Reject <b>X</b></span></div>
+                <div class="slider-row"><span>Stars <b>1–5</b></span></div>
+                <div class="slider-row"><span>Loupe <b>E</b></span></div>
+                <p class="side-label">Sample shoot</p>
+                <p class="hero-note">Public CC0 frames. Contain-fit, original aspect.</p>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="workflow">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Four stages</p>
+            <h2>Import, cull, edit, then hand the look to Lightroom.</h2>
+            <p>The same pipeline the Mac app ships: a local engine, a darkroom UI, and XMP that Lightroom Classic can read. RAW files are never opened for write.</p>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Workflow stages">
+            <button class="tab" role="tab" id="tab-import" aria-controls="panel-import" aria-selected="true">Import</button>
+            <button class="tab" role="tab" id="tab-cull" aria-controls="panel-cull" aria-selected="false">Cull</button>
+            <button class="tab" role="tab" id="tab-edit" aria-controls="panel-edit" aria-selected="false">Edit</button>
+            <button class="tab" role="tab" id="tab-export" aria-controls="panel-export" aria-selected="false">Export &amp; Lightroom XMP</button>
+          </div>
+
+          <article class="panel" role="tabpanel" id="panel-import" aria-labelledby="tab-import">
+            <div>
+              <h3>Import a folder of raws.</h3>
+              <p>Point the app at a shoot. Hidden names and macOS AppleDouble <code>._</code> files are skipped. Originals stay where they live; the library stores paths.</p>
+              <ul class="cap-list">
+                <li>Camera RAW suffixes LibRaw can open, including ARW, CR2, CR3, NEF, DNG, RAF, and ORF.</li>
+                <li>Decode through rawpy / LibRaw. On a Mac, Core Image <code>CIRAWFilter</code> is preferred when Quartz imports.</li>
+                <li>EXIF orientations 1–8 applied so portrait frames stay portrait.</li>
+                <li>Embedded ICC profiles convert to sRGB. Untagged files are treated as sRGB.</li>
+              </ul>
+            </div>
+            <div class="stage-card">
+              <img src="assets/sample-facade.jpg" width="1400" height="936" alt="CC0 sample frame used for the public AOS Photo shoot" />
+              <div class="stage-meta">Public CC0 sample shoot · three Sony ARW files · never a private client catalog.</div>
+            </div>
+          </article>
+
+          <article class="panel" role="tabpanel" id="panel-cull" aria-labelledby="tab-cull" hidden>
+            <div>
+              <h3>Cull on a Lightroom desk.</h3>
+              <p>A LightGBM LambdaRank keep / reject pass, plus blur, closed-eye, and near-duplicate checks. Closed eyes are a review reason, not a hard reject on their own.</p>
+              <ul class="cap-list">
+                <li>YuNet face and blink detection, with macOS Vision first when it imports, then MediaPipe FaceLandmarker when that task file is present, then an OpenCV cascade.</li>
+                <li>Exposure-bracket protection keeps frames separated by about 0.7 stop or more out of the near-duplicate reject path.</li>
+                <li>Shortcuts: <kbd>P</kbd> pick, <kbd>X</kbd> reject, <kbd>U</kbd> unflag, <kbd>1</kbd>–<kbd>5</kbd> stars, <kbd>C</kbd> compare.</li>
+                <li>Zero-stretch photo stage: contain-fit, original aspect, no cover crop on the review image.</li>
+              </ul>
+            </div>
+            <div class="stage-card">
+              <img src="assets/sample-park.jpg" width="1400" height="936" alt="CC0 park frame from the public sample shoot" />
+              <div class="stage-meta">Cull ranker 1.4.0 · MIT OpenCV YuNet · <code>face_detection_yunet_2023mar.onnx</code></div>
+            </div>
+          </article>
+
+          <article class="panel" role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" hidden>
+            <div>
+              <h3>Edit with a local slider brain.</h3>
+              <p>Per-slider LightGBM heads suggest the main develop controls. Manual values stay on top of the prediction. There is no core language model.</p>
+              <ul class="cap-list">
+                <li>Style Intensity from 0% to 150%. 100% is the predicted look. 0% is the neutral base.</li>
+                <li>Four MIT starter presets: Clean Editorial, Warm Film, True-to-Life Wedding, Crisp Monochrome.</li>
+                <li>Match Look pushes selected frames toward a reference frame’s luminance, roll, white-balance bias, saturation, and contrast.</li>
+                <li>Auto-Straighten writes Lightroom <code>CropAngle</code>, clamped to ±7°. Face-Aware Smart Crop keeps heads and chins inside the window.</li>
+                <li>Local Adjustments: Subject lift, Background darken, and Skin warmth / smooth, held inside guided-filter masks.</li>
+              </ul>
+            </div>
+            <div class="stage-card">
+              <img src="assets/sample-park-b.jpg" width="1400" height="936" alt="Second CC0 park frame from the public sample shoot" />
+              <div class="stage-meta">Slider brain <code>lgbm-personal-catalog-1.227.0</code> · hold <kbd>\</kbd> for Before</div>
+            </div>
+          </article>
+
+          <article class="panel" role="tabpanel" id="panel-export" aria-labelledby="tab-export" hidden>
+            <div>
+              <h3>Write XMP. Keep the RAW untouched.</h3>
+              <p>Default write is the app staging folder. Writing a sidecar beside the raw is opt-in. A rewrite keeps tags the app does not own, including unknown namespaces, local masks, and history.</p>
+              <ul class="cap-list">
+                <li>Lossless Lightroom Classic XMP round-trip: Camera Raw sliders, white balance, tone curve, HSL, crop, rating, label, and pick.</li>
+                <li>Read Metadata from File in Lightroom Classic after the sidecar is written.</li>
+                <li>JPEG and TIFF export is a full-resolution develop render. It is an approximation of Lightroom, not Adobe’s pixels.</li>
+                <li>RAW files are never modified.</li>
+              </ul>
+            </div>
+            <div class="stage-card">
+              <img src="assets/sample-facade.jpg" width="1400" height="936" alt="CC0 facade frame from the public sample shoot" />
+              <div class="stage-meta">Atomic XMP sidecars · sRGB ICC on export JPEGs · review preview stays half-size</div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="compare">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Honest comparison</p>
+            <h2>AOS Photo vs cloud AI editors.</h2>
+            <p>Imagen AI and Aftershoot are typical hosted culling and editing services. The published AOS Photo comparison uses about $0.05 per photo as an example hosted rate. A 2,000-frame wedding at that rate is $100 before revisions.</p>
+          </div>
+          <div class="compare-wrap">
+            <table class="compare">
+              <thead>
+                <tr>
+                  <th scope="col">Topic</th>
+                  <th scope="col">AOS Photo</th>
+                  <th scope="col">Hosted workflows</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Cost</td>
+                  <td data-label="AOS Photo">Free local editing. Optional critiques use your own paid API account.</td>
+                  <td data-label="Cloud AI editors">Per-photo or subscription. About $0.05 / photo as an example hosted rate.</td>
+                </tr>
+                <tr>
+                  <td>Privacy</td>
+                  <td data-label="AOS Photo">Local by default. Only a confirmed preview goes to OpenAI.</td>
+                  <td data-label="Cloud AI editors">Uploads depend on the service and workflow.</td>
+                </tr>
+                <tr>
+                  <td>RAW safety</td>
+                  <td data-label="AOS Photo">Read-only RAWs. Atomic XMP sidecars. Default write is the staging folder; beside the raw is opt-in.</td>
+                  <td data-label="Cloud AI editors">Check the provider’s storage and retention policy.</td>
+                </tr>
+                <tr>
+                  <td>Open source</td>
+                  <td data-label="AOS Photo">MIT. The engine, UI, and shipped weights in this tree are inspectable.</td>
+                  <td data-label="Cloud AI editors">Closed hosted products.</td>
+                </tr>
+                <tr>
+                  <td>Offline use</td>
+                  <td data-label="AOS Photo">Works on airplanes with zero internet after install. Only photo critique requires a connection.</td>
+                  <td data-label="Cloud AI editors">Needs a connection for every batch.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="benchmarks">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Measured, not estimated</p>
+            <h2>Benchmarks and privacy architecture.</h2>
+            <p>Wall-clock numbers from <code>scripts/benchmark.py</code> on the public CC0 sample shoot. These are not Apple Silicon measurements.</p>
+          </div>
+          <p class="bench-note">
+            Measured on a CPU Linux VM: Linux x86_64, 4 logical CPUs, 15.63 GiB RAM, Python 3.12.3. Render backend: rawpy / LibRaw. Three CC0 frames. Peak RSS 5861.14 MB. Quote Apple Silicon only after running the same command on that Mac.
+          </p>
+          <div class="bench-grid">
+            <div class="stat">
+              <span>Cold start</span>
+              <strong>608.234 ms</strong>
+              <em>Process spawn until GET /health returns ok. Median of 3 runs.</em>
+            </div>
+            <div class="stat">
+              <span>AI cull</span>
+              <strong>75.383 ms/frame</strong>
+              <em>226.15 ms wall for 3 frames · 13.2656 frames/sec</em>
+            </div>
+            <div class="stat">
+              <span>Peak RSS</span>
+              <strong>5861.14 MB</strong>
+              <em>Highest engine resident set. Full-res 42 MP decode is the memory peak.</em>
+            </div>
+          </div>
+          <div class="compare-wrap">
+            <table class="bench-table">
+              <thead>
+                <tr>
+                  <th scope="col">Stage</th>
+                  <th scope="col">Frames</th>
+                  <th scope="col">Wall (ms)</th>
+                  <th scope="col">ms/frame</th>
+                  <th scope="col">frames/sec</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>cold_start_health</td>
+                  <td>—</td>
+                  <td>608.234</td>
+                  <td>—</td>
+                  <td>—</td>
+                </tr>
+                <tr>
+                  <td>raw_decode_thumbnail</td>
+                  <td>3</td>
+                  <td>2051.468</td>
+                  <td>683.823</td>
+                  <td>1.4624</td>
+                </tr>
+                <tr>
+                  <td>ai_cull</td>
+                  <td>3</td>
+                  <td>226.15</td>
+                  <td>75.383</td>
+                  <td>13.2656</td>
+                </tr>
+                <tr>
+                  <td>ai_edit_preview</td>
+                  <td>3</td>
+                  <td>6946.225</td>
+                  <td>2315.408</td>
+                  <td>0.4319</td>
+                </tr>
+                <tr>
+                  <td>fullres_jpeg_xmp</td>
+                  <td>3</td>
+                  <td>65534.383</td>
+                  <td>21844.794</td>
+                  <td>0.0458</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="arch">
+            <article class="arch-card">
+              <h3>Tauri shell</h3>
+              <p>AOS Photo.app serves the UI on 127.0.0.1, starts the frozen Python sidecar, and keeps the window on loopback.</p>
+            </article>
+            <article class="arch-card">
+              <h3>Localhost bearer-token proxy</h3>
+              <p>The shell proxies <code>/engine</code> and attaches <code>Authorization: Bearer</code>. The page never sees the token. Every route except GET /health needs it.</p>
+            </article>
+            <article class="arch-card">
+              <h3>Frozen local engine</h3>
+              <p>FastAPI on 127.0.0.1 runs cull, edit, geometry, masks, XMP, and JPEG / TIFF. Photographs, catalogs, and trained weights stay on the machine.</p>
+            </article>
+          </div>
+          <p class="arch-flow">WKWebView UI → same-origin /engine → token proxy → frozen engine on 127.0.0.1. Engine binds loopback only.</p>
+        </div>
+      </section>
+
+      <section class="section" id="shortcuts">
+        <div class="wrap">
+          <div class="section-head">
+            <p class="kicker">Darkroom map</p>
+            <h2>Keyboard shortcuts.</h2>
+            <p>Lightroom / Capture One desk keys from the shipped app. Press <kbd>?</kbd> in AOS Photo for the same map. Search or filter below.</p>
+          </div>
+          <div class="shortcut-toolbar">
+            <input id="shortcut-search" type="search" placeholder="Search shortcuts" aria-label="Search shortcuts" />
+            <select id="shortcut-group" aria-label="Filter shortcut group">
+              <option value="all">All groups</option>
+              <option value="Cull">Cull</option>
+              <option value="View">View</option>
+              <option value="Edit">Edit</option>
+            </select>
+          </div>
+          <table class="shortcut-table">
+            <thead>
+              <tr>
+                <th scope="col">Keys</th>
+                <th scope="col">Action</th>
+                <th scope="col">Where</th>
+                <th scope="col">Group</th>
+              </tr>
+            </thead>
+            <tbody id="shortcut-body"></tbody>
+          </table>
+          <p class="empty" id="shortcut-empty" hidden>No shortcuts match that filter.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <p>AOS Photo v1.0.0 · MIT licensed · Photographs stay on disk.</p>
+        <p>
+          <a href="https://github.com/eyerke/aos-photo-community">GitHub</a>
+          ·
+          <a href="https://github.com/eyerke/aos-photo-community/releases/latest">Releases</a>
+          ·
+          <a href="https://github.com/eyerke/aos-photo-community/blob/main/LICENSE">License</a>
+        </p>
+      </div>
+    </footer>
+    <script src="app.js"></script>
+  </body>
+</html>

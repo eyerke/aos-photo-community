@@ -1,0 +1,2859 @@
+"""Shoot lifecycle: import, cull, edit, override, export, write. Called by the API."""
+
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from aos_engine.brains import Brain
+from aos_engine.config import MODEL_VERSION, PROCESS_VERSION, data_dir
+from aos_engine.consistency import measure
+from aos_engine.cull import assign_dino_clusters, group_frames, link_exact_jpegs, link_static_repeats, mark_duplicates, pick_groups, score_frame, select_top_n
+from aos_engine.faces import assign_open_eye_alternates, link_faces, prime_eye_features
+from aos_engine.embeddings import describe_backend, embed_preview, resolve_embedding
+from aos_engine.db import DB
+from aos_engine.exporting import export_image
+from aos_engine.export_presets import BUILTIN, TEMPLATES, apply_watermark, export_stem, limit_long_edge, preset_by_id, sharpen_screen
+from aos_engine.auto_geometry import detect_straighten, recipe_with_crop, recipe_with_straighten, smart_crop
+from aos_engine.geometry import apply_geometry, crop_fractions, empty_recipe, is_identity, normalize_recipe, tiff_orientation
+from aos_engine.intensity import apply_intensity_rows, parse_intensity
+from aos_engine.local_masks import apply_local_adjustments, normalize_local
+from aos_engine.match_look import MATCH_SLIDERS, match_targets, stats_payload, tonal_stats
+from aos_engine.basecurve import apply_base_render
+from aos_engine.features import FEATURE_NAMES, as_shot_temp_tint, base_render_stats, features_from_preview
+from aos_engine.pipeline import (
+    apply_develop,
+    apply_guardrails,
+    apply_look_intensity,
+    scene_consistency,
+    portrait_light,
+    protect_highlights,
+    estimate_straighten,
+    linear_to_uint8,
+    save_jpeg,
+    sequence_smooth,
+    slider_rows,
+)
+from aos_engine.presets import PresetRegistry
+from aos_engine.raw_decode import (
+    aspect_ratio,
+    camera_model,
+    decode_metadata,
+    extract_preview,
+    finalize_preview,
+    is_frame_file,
+    JPEG_SUFFIXES,
+    load_display_image,
+    render_full,
+    render_linear,
+)
+from aos_engine.presets import RANGES
+from aos_engine.style_offset import KAPPA, shrunk_residual_mean
+from aos_engine.train import signals_from_frame
+from aos_engine.xmp import (
+    apply_develop as apply_xmp_develop,
+    clamp_to_ranges,
+    find_sidecar,
+    read_lightroom_sidecar,
+    render_xmp,
+    sidecar_name,
+    validate_ranges,
+    write_sidecar,
+)
+
+STATUSES = ["ingested", "culled", "edited", "written", "delivered", "learned"]
+
+
+def _within_seconds(left: str | None, right: str | None, limit: float) -> bool:
+    if not left or not right:
+        return False
+    try:
+        a = datetime.fromisoformat(str(left).replace("Z", "+00:00"))
+        b = datetime.fromisoformat(str(right).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return abs((a - b).total_seconds()) <= limit
+
+
+def _stored_face(frame: dict, person_key: str | None) -> dict | None:
+    faces = frame.get("faces") or []
+    if person_key:
+        for face in faces:
+            if face.get("person_key") == person_key:
+                return face
+        return None
+    mains = [face for face in faces if face.get("main")]
+    return mains[0] if mains else (faces[0] if faces else None)
+
+
+def _pose_close(hero: dict, donor: dict, person_key: str | None) -> bool:
+    left = _stored_face(hero, person_key)
+    right = _stored_face(donor, person_key)
+    if not left or not right:
+        return False
+    yaw = abs(float(left.get("yaw") or 0) - float(right.get("yaw") or 0))
+    pitch = abs(float(left.get("pitch") or 0) - float(right.get("pitch") or 0))
+    return yaw < 12 and pitch < 10
+
+
+def _linear_to_u8(image: np.ndarray) -> np.ndarray:
+    linear = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
+    return np.round(np.clip(linear ** (1.0 / 2.2), 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def _detect_for_blink(image: np.ndarray, bbox, detect_faces):
+    """Only use a face that unambiguously overlaps the tracked subject."""
+    if not bbox or len(bbox) != 4:
+        return None
+    x, y, w, h = map(float, bbox)
+    if w <= 0 or h <= 0:
+        return None
+    if max(x, y, w, h) > 1.5:
+        height, width = image.shape[:2]
+        x, y, w, h = x / width, y / height, w / width, h / height
+    candidates = []
+    for face in detect_faces(_linear_to_u8(image)) or []:
+        a, b, c, d = face.bbox
+        area = max(0., min(x+w, a+c) - max(x, a)) * max(0., min(y+h, b+d) - max(y, b))
+        union = w*h + c*d - area
+        if union > 0 and area / union >= .45:
+            candidates.append(face)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _recheck_open(detect_faces, image: np.ndarray, bbox) -> float:
+    face = _detect_for_blink(image, bbox, detect_faces)
+    return float(face.eye_open_score) if face else 0.0
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def _public_provider(item: dict) -> dict:
+    key = str(item.get("key") or "")
+    return {
+        "id": item.get("id"),
+        "kind": item.get("kind"),
+        "label": item.get("label") or item.get("id"),
+        "has_key": bool(key),
+        "key_hint": key[-4:] if key else "",
+    }
+
+
+def _render_camera(frame):
+    return "JPEG" if Path(frame.get("path") or "").suffix.lower() in JPEG_SUFFIXES else frame.get("camera")
+
+
+class Engine:
+    def __init__(self, root: Path | None = None):
+        self.root = Path(root) if root else data_dir()
+        self.root.mkdir(parents=True, exist_ok=True)
+        for child in ("previews", "renders", "features", "presets", "backups/xmp", "datasets", "logs", "sidecars", "exports", "linear"):
+            (self.root / child).mkdir(parents=True, exist_ok=True)
+        self.db = DB(self.root / "app.db")
+        # Older builds stored provider credentials as plaintext. Never reuse them.
+        legacy = self._setting("providers", [])
+        if any("key" in row for row in legacy):
+            self._put_setting("providers", [{k: v for k, v in row.items() if k != "key"} for row in legacy])
+        self.presets = PresetRegistry(self.root / "presets")
+        self.model = None
+        self._brain: Brain | None = None
+        self._cancelled: set[str] = set()
+        self._progress_ranges: dict[str, tuple[float, float]] = {}
+        self._preview_lock = threading.RLock()
+        self._lighting_undo: dict[str, list[dict]] = {}
+        self.log_path = self.root / "logs" / "engine.log"
+
+    def log(self, message: str) -> None:
+        line = f"{_now()} {message}\n"
+        with self.log_path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
+
+    def brain(self) -> Brain:
+        if self._brain is None:
+            self._brain = Brain(self.root)
+        return self._brain
+
+    def is_cancelled(self, job_id: str) -> bool:
+        return job_id in self._cancelled
+
+    def cancel_job(self, job_id: str) -> dict:
+        row = self.get_job(job_id)
+        if not row:
+            raise KeyError(job_id)
+        if row["status"] in {"done", "error", "cancelled"}:
+            return row
+        self._cancelled.add(job_id)
+        self.update_job(job_id, status="cancelled", step="cancelled", message="Cancelled")
+        return self.get_job(job_id) or row
+
+    def set_pre_slider(self, frame_id: str, slider: str, value: float) -> dict:
+        frame = self.get_frame(frame_id)
+        if not frame:
+            raise KeyError(frame_id)
+        current = frame.get("pre_sliders_json") or {}
+        if not isinstance(current, dict):
+            current = {}
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Slider value must be a finite number.") from exc
+        if number != number or number in {float("inf"), float("-inf")}:
+            raise ValueError("Slider value must be a finite number.")
+        if slider in RANGES:
+            lo, hi = RANGES[slider]
+            number = min(max(number, float(lo)), float(hi))
+        current[slider] = number
+        self.db.execute("UPDATE frames SET pre_sliders_json=? WHERE id=?", (json.dumps(current), frame_id))
+        return {"frame_id": frame_id, "phase": "before", "source": "manual-before", "sliders": current}
+
+    def _setting(self, key: str, default):
+        row = self.db.query_one("SELECT value FROM settings WHERE key=?", (key,))
+        if not row or not row.get("value"):
+            return default
+        return json.loads(row["value"])
+
+    def _put_setting(self, key: str, value) -> None:
+        self.db.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, json.dumps(value)),
+        )
+
+    def list_providers(self) -> list[dict]:
+        return [_public_provider(item) for item in self._setting("providers", [])]
+
+    def add_provider(self, body: dict) -> dict:
+        provider_id = (body.get("id") or "").strip()
+        if not provider_id:
+            raise ValueError("Provider id is required.")
+        if body.get("key"):
+            raise ValueError("Provider keys cannot be saved. Use a session key in Settings.")
+        kind = body.get("kind") or "byok"
+        if kind not in {"local", "byok"}:
+            raise ValueError("Provider kind is local or byok.")
+        items = [item for item in self._setting("providers", []) if item.get("id") != provider_id]
+        items.append(
+            {
+                "id": provider_id,
+                "kind": kind,
+                "label": body.get("label") or provider_id,
+
+            }
+        )
+        self._put_setting("providers", items)
+        return _public_provider(items[-1])
+
+    def remove_provider(self, provider_id: str) -> dict:
+        items = [item for item in self._setting("providers", []) if item.get("id") != provider_id]
+        self._put_setting("providers", items)
+        return {"removed": provider_id, "providers": [_public_provider(item) for item in items]}
+
+    def retouch_mode(self) -> str:
+        for item in self._setting("providers", []):
+            if item.get("id") == "retouch":
+                return "byok" if item.get("kind") == "byok" else "local"
+        return "off"
+
+    def train_action(self, action: str) -> dict:
+        if action == "discard":
+            result = self.brain().discard()
+            self._brain = None
+            return {"action": action, "status": "done", **result}
+        if action == "start":
+            manifest = self.brain().refit()
+            return {"action": action, "status": "done", **manifest}
+        if action == "resume":
+            manifest = self.brain().ensure()
+            return {"action": action, "status": "done", **manifest}
+        raise ValueError("Train action must be start, resume, or discard.")
+
+    def engine_status(self) -> dict:
+        import sys
+
+        from aos_engine.config import pairing_target
+        from aos_engine.embeddings import CLIP_DIM, DINO_DIM
+
+        manifest = self.brain().manifest
+        backend = describe_backend(self.root)
+        return {
+            "ok": True,
+            "platform": "mac-apple-silicon",
+            "license": "MIT",
+            "harness": sys.platform != "darwin",
+            "external_ai": "byok",
+            "core_llm": False,
+            "pairing_gate": False,
+            "pairing_target": pairing_target(),
+            "model": self.brain().version,
+            "training": {
+                "data_source": manifest.get("data_source"),
+                "rows_total": manifest.get("rows_total"),
+                "rows_without_pixels": manifest.get("rows_without_pixels"),
+                "rows_used_for_sliders": manifest.get("rows_used_for_sliders"),
+                "note": manifest.get("note"),
+            },
+            "embeddings": {"dinov2": DINO_DIM, "openclip": CLIP_DIM, "backend": backend},
+            "retouch_mode": self.retouch_mode(),
+            "retouch": "v1.x-stub",
+            "export_primary": "xmp",
+        }
+
+    # ----- jobs -----
+    def create_job(self, kind: str, shoot_id: str | None = None) -> dict:
+        job = {
+            "id": _id("job"),
+            "kind": kind,
+            "shoot_id": shoot_id,
+            "status": "running",
+            "progress": 0,
+            "step": "starting",
+            "message": "",
+            "error": None,
+            "result_json": None,
+            "created_at": _now(),
+            "updated_at": _now(),
+        }
+        self.db.execute(
+            """INSERT INTO jobs (id, kind, shoot_id, status, progress, step, message, error, result_json, created_at, updated_at)
+               VALUES (:id, :kind, :shoot_id, :status, :progress, :step, :message, :error, :result_json, :created_at, :updated_at)""",
+            job,
+        )
+        return job
+
+    def update_job(self, job_id: str, **fields) -> None:
+        if "progress" in fields and job_id in self._progress_ranges and "status" not in fields:
+            start, end = self._progress_ranges[job_id]
+            fields["progress"] = start + (end - start) * fields["progress"]
+        fields["updated_at"] = _now()
+        sets = ", ".join(f"{key} = :{key}" for key in fields)
+        fields["id"] = job_id
+        self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", fields)
+
+    def finish_job(self, job_id: str, result: dict) -> None:
+        if job_id in self._cancelled:
+            return
+        self.update_job(job_id, status="done", progress=1, step="done", message="Done", result_json=json.dumps(result))
+
+    def fail_job(self, job_id: str, message: str) -> None:
+        self.update_job(job_id, status="error", step="error", error=message, message=message)
+
+    def get_job(self, job_id: str) -> dict | None:
+        row = self.db.query_one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+        if row and row.get("result_json"):
+            row["result"] = json.loads(row["result_json"])
+        return row
+
+    # ----- shoots -----
+    def list_shoots(self) -> list[dict]:
+        rows = self.db.query("""SELECT shoots.*,
+            (SELECT id FROM frames WHERE shoot_id=shoots.id AND preview_path IS NOT NULL
+             ORDER BY pick DESC, rating DESC, captured_at, id LIMIT 1) AS cover_id
+            FROM shoots ORDER BY created_at DESC""")
+        notice = None
+        ey = self.presets.get("ey")
+        if ey and ey.get("update_notice"):
+            notice = ey["update_notice"]
+        if len(rows) == 1:
+            # Three small previews for a single-shoot library, never the full frame payload.
+            rows[0]["covers"] = [r["id"] for r in self.db.query(
+                "SELECT id FROM frames WHERE shoot_id=? AND preview_path IS NOT NULL ORDER BY captured_at, id LIMIT 3",
+                (rows[0]["id"],))]
+        for row in rows:
+            row["update_notice"] = notice if row.get("preset_id") == "ey" else None
+        return rows
+
+    def get_shoot(self, shoot_id: str) -> dict | None:
+        row = self.db.query_one("SELECT * FROM shoots WHERE id = ?", (shoot_id,))
+        if not row:
+            return None
+        closed = self.db.query_one("SELECT COUNT(*) AS n FROM frames WHERE shoot_id=? AND eyes='closed'", (shoot_id,))
+        patchable = self.db.query_one("SELECT COUNT(*) AS n FROM frames WHERE shoot_id=? AND patchable=1", (shoot_id,))
+        row["counts"] = {
+            "closed": int((closed or {}).get("n") or 0),
+            "patchable": int((patchable or {}).get("n") or 0),
+        }
+        return row
+
+    def list_frames(self, shoot_id: str) -> list[dict]:
+        rows = self.db.query("SELECT * FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename", (shoot_id,))
+        for row in rows:
+            self._decode_frame(row)
+        self._attach_faces(rows)
+        self._attach_blink_patches(rows)
+        return rows
+
+    def get_frame(self, frame_id: str) -> dict | None:
+        row = self.db.query_one("SELECT * FROM frames WHERE id = ?", (frame_id,))
+        if not row:
+            return None
+        self._decode_frame(row)
+        self._attach_faces([row])
+        self._attach_blink_patches([row])
+        return row
+
+    def _decode_frame(self, row: dict) -> dict:
+        for key in ("reasons", "keywords", "wb_rggb", "features_json", "pre_sliders_json", "embedding_json", "inbound_json", "blink_faces_json", "retouch_recipe_json"):
+            if row.get(key) and isinstance(row[key], str):
+                try:
+                    row[key] = json.loads(row[key])
+                except json.JSONDecodeError:
+                    pass
+        blinks = row.get("blink_faces_json")
+        row["blink_faces"] = blinks if isinstance(blinks, list) else []
+        row["patchable"] = bool(row.get("patchable"))
+        row["is_retouched_copy"] = bool(row.get("is_retouched_copy"))
+        row["badge"] = "Retouched Copy" if row["is_retouched_copy"] else None
+        row["aspect_ratio"] = aspect_ratio(row.get("width"), row.get("height"))
+        return row
+
+    def _attach_faces(self, rows: list[dict]) -> None:
+        if not rows:
+            return
+        shoot_id = rows[0].get("shoot_id")
+        stored = self.db.query("SELECT * FROM faces WHERE shoot_id=?", (shoot_id,)) if shoot_id else []
+        grouped: dict[str, list] = {}
+        for face in stored:
+            bbox = face.get("bbox_json")
+            if isinstance(bbox, str):
+                try:
+                    bbox = json.loads(bbox)
+                except json.JSONDecodeError:
+                    bbox = None
+            grouped.setdefault(face["frame_id"], []).append(
+                {
+                    "face_idx": face.get("face_idx"),
+                    "person_key": face.get("person_key"),
+                    "bbox": bbox,
+                    "yaw": face.get("yaw"),
+                    "pitch": face.get("pitch"),
+                    "roll": face.get("roll"),
+                    "eye_open_score": face.get("eye_open"),
+                    "eye_sharpness": face.get("eye_sharp"),
+                    "main": bool(face.get("main")),
+                    "backend": face.get("backend"),
+                }
+            )
+        for row in rows:
+            row["faces"] = grouped.get(row["id"], [])
+
+    def _attach_blink_patches(self, rows: list[dict]) -> None:
+        if not rows:
+            return
+        shoot_id = rows[0].get("shoot_id")
+        patches = (
+            self.db.query(
+                "SELECT * FROM blink_patches WHERE shoot_id=? AND undone_at IS NULL ORDER BY created_at",
+                (shoot_id,),
+            )
+            if shoot_id
+            else []
+        )
+        by_hero: dict[str, dict] = {}
+        for patch in patches:
+            params = patch.get("mask_params_json")
+            if isinstance(params, str):
+                try:
+                    params = json.loads(params)
+                except json.JSONDecodeError:
+                    params = {}
+            by_hero[patch["hero_frame_id"]] = {
+                "id": patch["id"],
+                "donor_frame_id": patch["donor_frame_id"],
+                "person_key": patch.get("person_key"),
+                "region": (params or {}).get("region") if isinstance(params, dict) else None,
+                "proof": f"/blink-patches/{patch['id']}/proof",
+            }
+        for row in rows:
+            row["blink_patch"] = by_hero.get(row["id"])
+
+    def _frame_files(self, root: Path) -> list[Path]:
+        files, jpegs = [], []
+        for path in root.rglob("*"):
+            if any(part.startswith(".") for part in path.relative_to(root).parts):
+                continue
+            if is_frame_file(path):
+                files.append(path)
+            elif path.suffix.lower() in JPEG_SUFFIXES and path.is_file():
+                jpegs.append(path)
+        # Preserve RAW-only behavior on camera cards with companion JPEGs.
+        return sorted(files or jpegs)
+
+    def inspect_folder(self, folder: str) -> dict:
+        root = Path(folder).expanduser()
+        if not root.is_dir():
+            raise FileNotFoundError(folder)
+        files = self._frame_files(root)
+        cameras: list[str] = []
+        for path in files[:12]:
+            model = camera_model(path)
+            if model and model not in cameras:
+                cameras.append(model)
+        suffix = files[0].suffix.lstrip(".").upper() if files else "RAW"
+        return {"count": len(files), "suffix": suffix, "cameras": cameras}
+
+    def prepare_shoot(self, folder, name, job_id, preset_id, workflow):
+        """Keep all stages on one job so navigation cannot interrupt processing."""
+        develop = workflow == "edit"
+        ingest_end = 0.35 if develop else 0.65
+        try:
+            self._progress_ranges[job_id] = (0, ingest_end if workflow != "import" else 1)
+            self.update_job(job_id, step="scan", message="Checking folder")
+            result = self.import_folder(folder, name, job_id, preset_id)
+            sid = result["shoot_id"]
+            if self.is_cancelled(job_id):
+                return result
+            if not result["imported"]:
+                # An unreadable folder should leave a notice, not an empty shoot.
+                self.db.execute("DELETE FROM shoots WHERE id=? AND NOT EXISTS (SELECT 1 FROM frames WHERE shoot_id=?)", (sid, sid))
+                self.update_job(job_id, shoot_id=None)
+                raise ValueError("No photos could be imported. Check the folder and file formats.")
+            if workflow != "import":
+                self._progress_ranges[job_id] = (ingest_end, 0.5 if develop else 1)
+                self.cull(sid, 0.25, 1, job_id)
+            if develop and not self.is_cancelled(job_id):
+                self._progress_ranges[job_id] = (0.5, 1)
+                self.update_job(job_id, progress=0, step="edit", message="Preparing AI edits")
+                preset, version = result["preset"].rsplit("@", 1)
+                self.edit(sid, preset, version, job_id)
+            return result
+        finally:
+            self._progress_ranges.pop(job_id, None)
+
+    def import_folder(self, folder: str, name: str | None, job_id: str, preset_id: str | None = None) -> dict:
+        root = Path(folder).expanduser()
+        if not root.is_dir():
+            raise FileNotFoundError(folder)
+        files = self._frame_files(root)
+        included = set(files)
+        skipped = sorted(
+            str(path.relative_to(root))
+            for path in root.rglob("*")
+            if path.is_file()
+            and path not in included
+            and not any(part.startswith(".") for part in path.relative_to(root).parts)
+        )
+        shoot_id = _id("sht")
+        shoot_name = name or root.name
+        chosen = self.presets.get(preset_id or "ey") or self.presets.get("ey")
+        preset_key = (chosen or {}).get("id") or "ey"
+        preset_version = (chosen or {}).get("version") or "1.0.0"
+        self.db.execute(
+            """INSERT INTO shoots (id, name, path, status, preset_id, preset_version, frame_count, consistency_score, last_ingest_at, created_at)
+               VALUES (?, ?, ?, 'ingested', ?, ?, 0, NULL, ?, ?)""",
+            (shoot_id, shoot_name, str(root), preset_key, preset_version, _now(), _now()),
+        )
+        self.update_job(job_id, shoot_id=shoot_id)
+        feature_rows = []
+        imported = 0
+        preview_only = 0
+        for index, path in enumerate(files):
+            if self.is_cancelled(job_id):
+                return {"cancelled": True, "shoot_id": shoot_id, "imported": imported, "skipped": skipped}
+            self.update_job(job_id, progress=(index / max(1, len(files))), step="import", message=f"Importing… {index} of {len(files)} files")
+            try:
+                if path.stat().st_size <= 0:
+                    skipped.append(str(path.relative_to(root)))
+                    continue
+                before = path.stat().st_mtime_ns
+                info = decode_metadata(path)
+                if path.stat().st_mtime_ns != before or path.stat().st_size != info.file_size:
+                    skipped.append(str(path.relative_to(root)))
+                    continue
+                if info.decode_error and info.decode_error != "preview-only format":
+                    self.log(f"import skipped {path.name}: {info.decode_error}")
+                    skipped.append(str(path.relative_to(root)))
+                    continue
+                frame_id = _id("frm")
+                preview = self.root / "previews" / shoot_id / f"{frame_id}.jpg"
+                jpeg = path.suffix.lower() in JPEG_SUFFIXES
+                if jpeg:
+                    preview.parent.mkdir(parents=True, exist_ok=True)
+                    image = load_display_image(path)
+                    image.thumbnail((1600, 1600))
+                    image.save(preview, quality=95)
+                    got_preview = True
+                else:
+                    got_preview = extract_preview(path, preview)
+                if not got_preview and not info.preview_only:
+                    got_preview = self._render_import_preview(path, preview, info.camera)
+                temp, tint = (5500., 0.) if jpeg else as_shot_temp_tint(info.wb_rggb)
+                meta = {
+                    "aperture": info.aperture,
+                    "shutter": info.shutter,
+                    "iso": info.iso,
+                    "as_shot_temp": temp,
+                    "clip_hi": info.clip_hi,
+                    "clip_lo": info.clip_lo,
+                    "bit_depth": info.bit_depth,
+                    "compressed": info.compressed,
+                }
+                # Training reads the embedded JPEG before the display resize.
+                # Compute the same stats here, then orient and shrink the preview
+                # the grid actually shows.
+                features = None
+                focus = None
+                blur = 0
+                eyes = "cant_tell"
+                embedding = None
+                if got_preview:
+                    features = features_from_preview(str(preview), meta)
+                    # Embed before orient. The display preview is rotated after this.
+                    embedding = embed_preview(str(preview), root=self.root)
+                    measured = {"preview_path": str(preview), "clip_hi": info.clip_hi, "clip_lo": info.clip_lo}
+                    score_frame(measured)
+                    focus = measured.get("focus")
+                    blur = int(measured.get("blur") or 0)
+                    eyes = measured.get("eyes") or "cant_tell"
+                    finalize_preview(preview, 1 if jpeg else info.orientation, 1024)
+                if info.preview_only:
+                    preview_only += 1
+                self.db.execute(
+                    """INSERT INTO frames (
+                        id, shoot_id, filename, path, file_hash, file_size, camera, lens, iso, shutter, aperture, focal,
+                        captured_at, width, height, orientation, bit_depth, compressed, white_level, black_level, wb_rggb,
+                        as_shot_temp, as_shot_tint, preview_only, preview_path, focus_location, release_mode, sequence_number,
+                        eyes, sort_index, edge_risk, clip_hi, clip_lo, features_json
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        frame_id, shoot_id, info.filename, info.path, info.file_hash, info.file_size, info.camera, info.lens,
+                        info.iso, info.shutter, info.aperture, info.focal, info.captured_at, info.width, info.height,
+                        info.orientation, info.bit_depth, 1 if info.compressed else 0, info.white_level, info.black_level,
+                        json.dumps(info.wb_rggb), temp, tint, 1 if info.preview_only else 0,
+                        str(preview) if got_preview else None, info.focus_location, info.release_mode, info.sequence_number,
+                        eyes, index, info.edge_risk, info.clip_hi, info.clip_lo,
+                        json.dumps(features.tolist()) if features is not None else None,
+                    ),
+                )
+                updates: list[str] = []
+                update_args: list = []
+                if focus is not None:
+                    updates += ["focus=?", "blur=?"]
+                    update_args += [focus, blur]
+                if embedding is not None:
+                    updates.append("embedding_json=?")
+                    update_args.append(json.dumps(embedding))
+                if updates:
+                    update_args.append(frame_id)
+                    self.db.execute(f"UPDATE frames SET {', '.join(updates)} WHERE id=?", tuple(update_args))
+                if features is not None:
+                    feature_rows.append({"frame_id": frame_id, "shoot_id": shoot_id, **{FEATURE_NAMES[i]: float(features[i]) for i in range(len(FEATURE_NAMES))}})
+                sidecar = find_sidecar(path)
+                if sidecar is not None:
+                    parsed = read_lightroom_sidecar(sidecar)
+                    if parsed:
+                        try:
+                            from aos_photo.xmp import read_curves
+
+                            parsed["curves"] = read_curves(sidecar)
+                        except Exception:
+                            pass
+                        self._store_inbound(frame_id, parsed)
+                imported += 1
+            except Exception as exc:
+                self.log(f"import skipped {path.name}: {exc}")
+                skipped.append(str(path.relative_to(root)))
+                continue
+        if feature_rows:
+            table = pa.Table.from_pylist(feature_rows)
+            pq.write_table(table, self.root / "features" / f"{shoot_id}.parquet")
+        self.db.execute(
+            """UPDATE shoots SET frame_count = ?, last_ingest_at = ?,
+               shot_at = (SELECT MIN(captured_at) FROM frames WHERE shoot_id = ?)
+               WHERE id = ?""",
+            (imported, _now(), shoot_id, shoot_id),
+        )
+        self.db.execute(
+            "INSERT INTO audit (at, action, detail) VALUES (?, 'import', ?)",
+            (_now(), json.dumps({"shoot_id": shoot_id, "imported": imported, "skipped": skipped})),
+        )
+        preset_ref = f"{preset_key}@{preset_version}"
+        result = {
+            "shoot_id": shoot_id,
+            "imported": imported,
+            "skipped": skipped,
+            "preview_only": preview_only,
+            "preset": preset_ref,
+            "error": "E-ING-02" if skipped else None,
+            "sidecars": self._inbound_count(shoot_id),
+        }
+        self.log(f"imported {imported} into {shoot_id} from {root}")
+        return result
+
+    def undo_to_ingest(self, shoot_id: str) -> dict:
+        shoot = self.get_shoot(shoot_id)
+        if not shoot:
+            raise KeyError(shoot_id)
+        self.db.execute(
+            """UPDATE frames SET group_id=NULL, scene_id=NULL, focus=NULL, blur=NULL, exposure_badge=NULL,
+               misfire=NULL, duplicate_of=NULL, cull_score=NULL, rating=NULL, pick=NULL, label=NULL, reasons=NULL, keywords=NULL
+               WHERE shoot_id=? AND locked_manual=0""",
+            (shoot_id,),
+        )
+        self.db.execute("DELETE FROM predictions WHERE shoot_id=?", (shoot_id,))
+        self.db.execute("DELETE FROM overrides WHERE shoot_id=?", (shoot_id,))
+        self.db.execute("UPDATE shoots SET status='ingested', consistency_score=NULL WHERE id=?", (shoot_id,))
+        return {"shoot_id": shoot_id, "status": "ingested"}
+
+    def cull(self, shoot_id: str, sensitivity: float, keepers_per_group: int, job_id: str) -> dict:
+        frames = self.list_frames(shoot_id)
+        if not frames:
+            raise RuntimeError("This shoot has no frames.")
+        self.update_job(job_id, progress=0.15, step="signals", message="Reading sharpness, blur, and exposure")
+        for frame in frames:
+            if self.is_cancelled(job_id):
+                return {"cancelled": True}
+            if not frame.get("locked_manual"):
+                frame.pop("faces", None)
+                score_frame(frame)
+        self.update_job(job_id, progress=0.4, step="grouping", message="Grouping bursts with DINOv2")
+        brain = self.brain()
+        catalog = (self.get_shoot(shoot_id) or {}).get("name") or ""
+        embeddings = []
+        vectors = []
+        for frame in frames:
+            if self.is_cancelled(job_id):
+                return {"cancelled": True}
+            embedding = resolve_embedding(frame, root=self.root)
+            embeddings.append(embedding)
+            vectors.append(embedding.get("dinov2") or [])
+            features = frame.get("features_json") or []
+            if features:
+                frame["mean_luma"] = float(features[0])
+        ordered = group_frames(frames, sensitivity=sensitivity, vectors=vectors)
+        link_static_repeats(ordered, sensitivity)
+        link_exact_jpegs(ordered)
+        grouped: dict[str, list] = {}
+        for frame in frames:
+            grouped.setdefault(frame.get("group_id") or "B0001", []).append(frame)
+        for members in grouped.values():
+            link_faces(members)
+            prime_eye_features(members)
+        mark_duplicates(frames)
+        self.update_job(job_id, progress=0.65, step="rank", message="Ranking with LambdaRank")
+        assign_dino_clusters(frames, vectors)
+        for start in range(0, len(frames), 256):
+            if self.is_cancelled(job_id):
+                return {"cancelled": True}
+            batch = frames[start:start + 256]
+            inputs = [(f.get("features_json") or [], e, signals_from_frame(f, e, catalog=catalog))
+                      for f, e in zip(batch, embeddings[start:start + 256])]
+            for frame, score, (_, embedding, _) in zip(batch, brain.rank_scores(inputs), inputs):
+                frame["rank_score"] = score
+                frame["embedding_backend"] = embedding.get("backend")
+        for members in grouped.values():
+            assign_open_eye_alternates(members)
+        self.update_job(job_id, progress=0.85, step="pick", message="Deciding keep or reject")
+        pick_groups(frames, keepers_per_group=keepers_per_group)
+        self.db.execute("DELETE FROM faces WHERE shoot_id=?", (shoot_id,))
+        face_rows = []
+        for frame in frames:
+            for face in frame.get("faces") or []:
+                face_rows.append(
+                    (
+                        frame["id"],
+                        shoot_id,
+                        face.get("face_idx"),
+                        face.get("person_key"),
+                        json.dumps(face.get("bbox")),
+                        face.get("yaw"),
+                        face.get("pitch"),
+                        face.get("roll"),
+                        face.get("eye_open_score"),
+                        face.get("eye_sharpness"),
+                        1 if face.get("main") else 0,
+                        face.get("backend"),
+                    )
+                )
+        if face_rows:
+            self.db.executemany(
+                """INSERT INTO faces (frame_id, shoot_id, face_idx, person_key, bbox_json, yaw, pitch, roll, eye_open, eye_sharp, main, backend)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                face_rows,
+            )
+        self.db.executemany(
+            """UPDATE frames SET group_id=?, scene_id=?, eyes=?, focus=?, blur=?, exposure_badge=?, misfire=?,
+               cull_score=?, rating=?, pick=?, label=?, reasons=?, keywords=?,
+               open_eye_alternate_id=?, blink_faces_json=?, patchable=?, duplicate_of=? WHERE id=?
+               AND COALESCE(locked_manual,0)=?""",
+            [(
+                    frame.get("group_id"), frame.get("scene_id"), frame.get("eyes"), frame.get("focus"),
+                    frame.get("blur"), frame.get("exposure_badge"), frame.get("misfire"), frame.get("cull_score"),
+                    frame.get("rating"), frame.get("pick"), frame.get("label"),
+                    json.dumps(frame.get("reasons") or []), json.dumps(frame.get("keywords") or []),
+                    frame.get("open_eye_alternate_id"), json.dumps(frame.get("blink_faces") or []),
+                    1 if frame.get("patchable") else 0, frame.get("duplicate_of"), frame["id"],
+                    int(bool(frame.get("locked_manual"))),
+            ) for frame in frames],
+        )
+        self._advance(shoot_id, "culled")
+        keepers = sum(1 for frame in frames if frame.get("pick") == 1)
+        rejects = sum(1 for frame in frames if frame.get("pick") == -1)
+        review = sum(1 for frame in frames if frame.get("label") == "Yellow")
+        groups = len({frame.get("group_id") for frame in frames if frame.get("group_id")})
+        scenes = len({frame.get("scene_id") for frame in frames if frame.get("scene_id")})
+        return {
+            "shoot_id": shoot_id,
+            "frames": len(frames),
+            "keepers": keepers,
+            "rejects": rejects,
+            "review": review,
+            "groups": groups,
+            "scenes": scenes,
+        }
+
+    def select_top(self, shoot_id: str, n: int = 100, *, exact: bool = False, preview: bool = False) -> dict:
+        """Flag a diverse delivery set. Locked picks stay and count toward ``n``."""
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        frames = self.list_frames(shoot_id)
+        if not frames:
+            raise RuntimeError("This shoot has no frames.")
+        if not any(frame.get("cull_score") is not None for frame in frames):
+            raise RuntimeError("Run cull first. Select top N uses those scores.")
+        locked = [f["id"] for f in frames if f.get("locked_manual") and f.get("pick") == 1]
+        if n < len(locked):
+            raise RuntimeError(f"Choose at least {len(locked)} photos to include your locked picks.")
+        eligible = [f for f in frames if not (f.get("locked_manual") or f.get("duplicate_of") or f.get("misfire"))
+                    and f.get("cull_score") is not None]
+        if exact:
+            if n > len(locked) + len(eligible):
+                raise RuntimeError(f"Only {len(locked) + len(eligible)} photos are eligible. Lower the target.")
+            ranked = sorted(eligible, key=lambda f: f["cull_score"], reverse=True)
+            chosen = locked + [f["id"] for f in ranked[:n-len(locked)]]
+        else:
+            vectors = [(resolve_embedding(f, root=self.root) or {}).get("dinov2") or [] for f in frames]
+            chosen = select_top_n(frames, vectors, n=n)
+        chosen_ids = set(chosen)
+        previous = {f["id"] for f in frames if f.get("pick") == 1}
+        if not preview:
+            # Automated selection must never impersonate a photographer's decision.
+            self.db.executemany(
+                "UPDATE frames SET pick=? WHERE id=? AND COALESCE(locked_manual,0)=0",
+                [(1 if f["id"] in chosen_ids else -1, f["id"]) for f in frames if not f.get("locked_manual")],
+            )
+        per_scene: dict[str, int] = {}
+        for frame in frames:
+            if frame["id"] not in chosen_ids:
+                continue
+            scene = str(frame.get("scene_id") or "S0001")
+            per_scene[scene] = per_scene.get(scene, 0) + 1
+        return {
+            "shoot_id": shoot_id,
+            "n": int(n),
+            "selected": len(chosen),
+            "locked": len(locked),
+            "added": len(chosen_ids - previous),
+            "removed": len(previous - chosen_ids),
+            "preview": preview,
+            "scenes": len(per_scene),
+            "per_scene": per_scene,
+        }
+
+    def set_flag(
+        self,
+        frame_id: str,
+        *,
+        pick: int | None = None,
+        rating: int | None = None,
+        label: str | None = None,
+        locked: bool = True,
+    ) -> dict:
+        frame = self.get_frame(frame_id)
+        if not frame:
+            raise KeyError(frame_id)
+        fields = []
+        args: list = []
+        if pick is not None:
+            fields += ["pick=?", "user_pick=?"]
+            args += [pick, pick]
+        if rating is not None:
+            fields += ["rating=?", "user_rating=?"]
+            args += [rating, rating]
+        if label is not None:
+            # Empty string clears the color. A missing label leaves the stored one alone.
+            fields.append("label=?")
+            args.append(label or None)
+        if locked and fields:
+            fields.append("locked_manual=1")
+        if not fields:
+            return frame
+        args.append(frame_id)
+        self.db.execute(f"UPDATE frames SET {', '.join(fields)} WHERE id=?", tuple(args))
+        return self.get_frame(frame_id)
+
+    def swap_alternate(self, shoot_id: str, frame_id: str) -> dict:
+        """Swap pick and rating with the open-eye alternate. Both frames lock."""
+        hero = self.get_frame(frame_id)
+        if not hero or hero.get("shoot_id") != shoot_id:
+            raise KeyError(frame_id)
+        alt_id = hero.get("open_eye_alternate_id")
+        if not alt_id:
+            raise RuntimeError("This frame has no open-eye alternate.")
+        alt = self.get_frame(alt_id)
+        if not alt or alt.get("shoot_id") != shoot_id:
+            raise KeyError(alt_id)
+        now = _now()
+        pairs = (
+            (hero["id"], alt.get("pick"), hero.get("pick"), alt.get("rating"), hero.get("rating")),
+            (alt["id"], hero.get("pick"), alt.get("pick"), hero.get("rating"), alt.get("rating")),
+        )
+        for fid, pick, previous_pick, rating, previous_rating in pairs:
+            self.db.execute(
+                "UPDATE frames SET pick=?, user_pick=?, rating=?, user_rating=?, locked_manual=1 WHERE id=?",
+                (pick, pick, rating, rating, fid),
+            )
+            self.db.execute(
+                "INSERT INTO overrides (frame_id, shoot_id, slider, value, previous, scope, created_at) VALUES (?,?,?,?,?,?,?)",
+                (fid, shoot_id, "pick", pick, previous_pick, "swap-alternate", now),
+            )
+            self.db.execute(
+                "INSERT INTO overrides (frame_id, shoot_id, slider, value, previous, scope, created_at) VALUES (?,?,?,?,?,?,?)",
+                (fid, shoot_id, "rating", rating, previous_rating, "swap-alternate", now),
+            )
+        self.db.execute(
+            "INSERT INTO audit (at, action, detail) VALUES (?, 'swap-alternate', ?)",
+            (now, json.dumps({"shoot_id": shoot_id, "frame_id": frame_id, "alternate_id": alt_id})),
+        )
+        return {"frame": self.get_frame(hero["id"]), "alternate": self.get_frame(alt["id"])}
+
+    def blinkfix_enabled(self) -> bool:
+        return bool(self._setting("blinkfix_enabled", False))
+
+    def set_blinkfix_enabled(self, enabled: bool) -> bool:
+        self._put_setting("blinkfix_enabled", bool(enabled))
+        return bool(enabled)
+
+    def blinkfix(self, shoot_id: str, frame_id: str) -> dict:
+        """Graft open eyes from the burst donor. A failed gate keeps the original."""
+        from aos_engine.blinkfix import ABORT, fix_blink_arrays, save_patch
+        from aos_engine.faces import detect_faces
+
+        if not self.blinkfix_enabled():
+            raise PermissionError("Fix Blink is turned off.")
+        hero = self.get_frame(frame_id)
+        if not hero or hero.get("shoot_id") != shoot_id:
+            raise KeyError(frame_id)
+        blinks = [item for item in (hero.get("blink_faces") or []) if item.get("donor_frame_id")]
+        if hero.get("eyes") != "closed" or not blinks:
+            return {"ok": False, "message": ABORT, "frame_id": frame_id}
+        image = None
+        alignments = []
+        donor_ids = []
+        gate = None
+        params = None
+        person = blinks[0].get("person_key")
+        face_idx = blinks[0].get("face_idx")
+        for blink in blinks:
+            donor = self.get_frame(str(blink["donor_frame_id"]))
+            if donor is None or donor.get("shoot_id") != shoot_id or donor.get("group_id") != hero.get("group_id"):
+                return {"ok": False, "message": ABORT, "frame_id": frame_id}
+            if not _within_seconds(hero.get("captured_at"), donor.get("captured_at"), 1.5):
+                return {"ok": False, "message": ABORT, "frame_id": frame_id}
+            if not blink.get("person_key") or donor.get("blur") or donor.get("misfire"):
+                return {"ok": False, "message": ABORT, "frame_id": frame_id}
+            if not _pose_close(hero, donor, blink.get("person_key")):
+                return {"ok": False, "message": ABORT, "frame_id": frame_id}
+            donor_face_row = _stored_face(donor, blink.get("person_key"))
+            if donor_face_row is not None and float(donor_face_row.get("eye_open_score") or 0) < 0.65:
+                return {"ok": False, "message": ABORT, "frame_id": frame_id}
+            hero_linear = image if image is not None else self._linear_for_blink(hero)
+            donor_linear = self._linear_for_blink(donor)
+            hero_face = _detect_for_blink(hero_linear, blink.get("bbox"), detect_faces)
+            donor_face = _detect_for_blink(donor_linear, (donor_face_row or {}).get("bbox"), detect_faces)
+            if hero_face is None or donor_face is None or donor_face.eye_open_score < .65:
+                return {"ok": False, "message": ABORT, "frame_id": frame_id}
+            result = fix_blink_arrays(
+                hero_linear,
+                donor_linear,
+                hero_face.landmarks,
+                donor_face.landmarks,
+                bbox=blink.get("bbox") or hero_face.bbox,
+                recheck=lambda patched, box=blink.get("bbox"): _recheck_open(detect_faces, patched, box),
+            )
+            if not result.get("ok") or result.get("image") is None:
+                return {"ok": False, "message": ABORT, "frame_id": frame_id, "gate": result.get("gate")}
+            image = result["image"]
+            alignments.append({"donor_frame_id": donor["id"], "M": result.get("M"), "kind": result.get("kind"), "rms": result.get("rms")})
+            donor_ids.append(donor["id"])
+            gate = result.get("gate")
+            params = result.get("mask_params")
+            person = blink.get("person_key") or person
+            if blink.get("face_idx") is not None:
+                face_idx = blink.get("face_idx")
+        stem = Path(hero.get("filename") or hero["id"]).stem
+        dest_dir = self.root / "blinkfix" / shoot_id
+        tif_path = dest_dir / f"{stem}_blinkfix.tif"
+        jpg_path = dest_dir / f"{stem}_blinkfix.jpg"
+        save_patch(image, tif_path, jpg_path)
+        patch_id = _id("blk")
+        now = _now()
+        self.db.execute(
+            """INSERT INTO blink_patches (
+                id, shoot_id, hero_frame_id, donor_frame_id, person_key, face_idx, M_json, mask_params_json, gate_json, out_path, proof_path, created_at, undone_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL)""",
+            (
+                patch_id,
+                shoot_id,
+                frame_id,
+                donor_ids[0],
+                person,
+                face_idx,
+                json.dumps(alignments),
+                json.dumps(params),
+                json.dumps(gate),
+                str(tif_path),
+                str(jpg_path),
+                now,
+            ),
+        )
+        from aos_engine.receipts import record_blink_patch
+
+        record_blink_patch(
+            {
+                "patch_id": patch_id,
+                "shoot_id": shoot_id,
+                "hero_frame_id": frame_id,
+                "donor_frame_id": donor_ids[0],
+                "person_key": person,
+                "created_at": now,
+                "out_name": tif_path.name,
+            }
+        )
+        self.db.execute(
+            "INSERT INTO audit (at, action, detail) VALUES (?, 'blinkfix', ?)",
+            (now, json.dumps({"patch_id": patch_id, "shoot_id": shoot_id, "frame_id": frame_id, "donor_frame_id": donor_ids[0]})),
+        )
+        return {
+            "ok": True,
+            "message": "",
+            "patch_id": patch_id,
+            "frame_id": frame_id,
+            "donor_frame_id": donor_ids[0],
+            "proof": f"/blink-patches/{patch_id}/proof",
+        }
+
+    def undo_blink_patch(self, patch_id: str) -> dict:
+        row = self.db.query_one("SELECT * FROM blink_patches WHERE id=?", (patch_id,))
+        if not row:
+            raise KeyError(patch_id)
+        now = _now()
+        self.db.execute("UPDATE blink_patches SET undone_at=? WHERE id=?", (now, patch_id))
+        self.db.execute(
+            "INSERT INTO audit (at, action, detail) VALUES (?, 'undo-blinkfix', ?)",
+            (now, json.dumps({"patch_id": patch_id, "hero_frame_id": row.get("hero_frame_id")})),
+        )
+        row["undone_at"] = now
+        return row
+
+    def blink_patch(self, patch_id: str) -> dict | None:
+        return self.db.query_one("SELECT * FROM blink_patches WHERE id=?", (patch_id,))
+
+    def _linear_for_blink(self, frame: dict):
+        """Full-res linear when the RAW decodes. Otherwise the preview, still linear-ish."""
+        from PIL import Image
+
+        path = Path(frame.get("path") or "")
+        if path.is_file() and not frame.get("preview_only"):
+            try:
+                return render_full(path)
+            except Exception as exc:
+                self.log(f"blinkfix decode failed {frame.get('filename')}: {exc}")
+        preview = frame.get("preview_path")
+        if preview and Path(preview).is_file():
+            from aos_engine.raw_decode import load_display_image
+
+            image = np.asarray(load_display_image(Path(preview)), dtype=np.float32) / 255.0
+            return np.clip(image ** 2.2, 0.0, 1.0)
+        raise RuntimeError("Blink fix needs a preview or a RAW that decodes.")
+
+    def _preview_token(self, frame_id: str) -> str:
+        pred = self.prediction(frame_id)
+        if not pred:
+            return "base"
+        payload = {
+            "sliders": [(row.get("name"), row.get("value")) for row in pred.get("sliders") or []],
+            "crop": pred.get("crop") if isinstance(pred.get("crop"), dict) else pred.get("crop_json"),
+            "local": pred.get("local") if isinstance(pred.get("local"), dict) else pred.get("local_json"),
+            "intensity": pred.get("intensity", 1.0),
+            "curves": self._curve_token(frame_id),
+        }
+        return uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(payload, sort_keys=True, default=str)).hex[:12]
+
+    def _grade(self, frame, image, *, review=False):
+        from aos_photo.color_grading import apply_color_pipeline, load_sidecar, settings_are_identity
+        settings = load_sidecar(self.root, frame["shoot_id"], frame["id"])
+        if review:
+            # Keep a clean input for interactive grading so an existing grade is never stacked.
+            base = self.root / "renders" / frame["shoot_id"] / f"{frame['id']}-ungraded.jpg"
+            if not settings_are_identity(settings):
+                save_jpeg(image, base)
+            else:
+                base.unlink(missing_ok=True)
+        if settings_are_identity(settings):
+            return image
+        return apply_color_pipeline(image, settings, frame["id"])
+
+    def _curve_token(self, frame_id: str):
+        try:
+            from aos_photo.routes_pro import load_curves
+
+            return load_curves(self, frame_id)
+        except Exception:
+            return None
+
+    def _develop_values(self, frame_id: str, pred: dict | None) -> dict:
+        values = {row["name"]: row["value"] for row in (pred or {}).get("sliders") or []}
+        try:
+            from aos_photo.routes_pro import load_curves
+
+            values.update(load_curves(self, frame_id))
+        except Exception:
+            pass
+        return values
+
+    def _invalidate_preview_cache(self, frame_id: str, shoot_id: str | None) -> None:
+        folder = self.root / "previews" / (shoot_id or "loose")
+        if not folder.exists():
+            return
+        for path in folder.glob(f"{frame_id}-*"):
+            if path.is_file():
+                path.unlink()
+
+    def screen_preview(self, frame_id: str) -> str | None:
+        """Grid thumbnail. After an edit this is the developed, cropped frame."""
+        frame = self.get_frame(frame_id)
+        if not frame:
+            return None
+        pred = self.prediction(frame_id)
+        if pred:
+            edited = self._developed_preview(frame, long_side=1024, quality=88)
+            if edited:
+                return edited
+        screen = frame.get("preview_path")
+        path = screen if screen and Path(screen).exists() else None
+        if not path:
+            path = self._ensure_screen_preview(frame)
+        if path:
+            self.prefetch_neighbors(frame_id)
+        return path
+
+    def _render_import_preview(self, raw: Path, dest: Path, camera: str | None) -> bool:
+        """Build a grid JPEG when the raw has no embedded preview. The raw is never written."""
+        try:
+            linear = render_linear(raw, long_side=1024)
+            encoded = apply_base_render(linear, camera)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            save_jpeg(encoded, dest, quality=88)
+            return dest.is_file() and dest.stat().st_size > 32
+        except Exception as exc:
+            self.log(f"import preview failed {raw.name}: {exc}")
+            return False
+
+    def _ensure_screen_preview(self, frame: dict) -> str | None:
+        """Rebuild a missing thumbnail from the raw. Used when import had no embedded JPEG."""
+        raw = Path(frame.get("path") or "")
+        if not raw.is_file() or frame.get("preview_only"):
+            return None
+        dest = self.root / "previews" / (frame.get("shoot_id") or "loose") / f"{frame['id']}.jpg"
+        if dest.is_file() and dest.stat().st_size > 32:
+            return str(dest)
+        if self._render_import_preview(raw, dest, _render_camera(frame)):
+            self.db.execute("UPDATE frames SET preview_path=? WHERE id=?", (str(dest), frame["id"]))
+            return str(dest)
+        return None
+
+    def prefetch_neighbors(self, frame_id: str) -> None:
+        """Decode the previous and next frames into the linear cache."""
+        frame = self.get_frame(frame_id)
+        if not frame or not frame.get("shoot_id"):
+            return
+        frames = self.list_frames(frame["shoot_id"])
+        ids = [row["id"] for row in frames]
+        try:
+            index = ids.index(frame_id)
+        except ValueError:
+            return
+        neighbors = [frames[i] for i in (index - 1, index + 1) if 0 <= i < len(frames)]
+
+        def _warm():
+            for neighbor in neighbors:
+                try:
+                    self._linear(neighbor)
+                except Exception as exc:
+                    self.log(f"prefetch failed {neighbor.get('filename')}: {exc}")
+
+        threading.Thread(target=_warm, name="aos-prefetch", daemon=True).start()
+
+    def full_preview(self, frame_id: str) -> str | None:
+        """2048px developed JPEG. Falls back to the screen preview."""
+        frame = self.get_frame(frame_id)
+        if not frame:
+            return None
+        raw = Path(frame.get("path") or "")
+        if raw.is_file() and not frame.get("preview_only"):
+            rendered = self._developed_preview(frame, long_side=2048, quality=90)
+            if rendered:
+                return rendered
+        screen = self.screen_preview(frame_id)
+        if screen:
+            return screen
+        fallback = frame.get("preview_path")
+        return fallback if fallback and Path(fallback).exists() else None
+
+    def _developed_preview(self, frame: dict, *, long_side: int, quality: int) -> str | None:
+        shoot_id = frame.get("shoot_id") or "loose"
+        token = self._preview_token(frame["id"])
+        cache = self.root / "previews" / shoot_id / f"{frame['id']}-{long_side}-{token}.jpg"
+        if cache.exists() and cache.stat().st_size > 32:
+            return str(cache)
+        raw = Path(frame.get("path") or "")
+        pred = self.prediction(frame["id"])
+        self._preview_lock.acquire()
+        try:
+            if cache.exists() and cache.stat().st_size > 32:
+                return str(cache)
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            if raw.is_file() and not frame.get("preview_only"):
+                if long_side <= 1400:
+                    cached = self._linear(frame)
+                    linear = cached if cached is not None else render_linear(raw, long_side=long_side)
+                    if linear is not None and max(linear.shape[:2]) > long_side:
+                        from aos_engine.raw_decode import _resize_linear
+
+                        linear = _resize_linear(linear, long_side)
+                else:
+                    linear = render_linear(raw, long_side=long_side)
+            else:
+                preview = frame.get("preview_path")
+                if not preview or not Path(preview).is_file():
+                    return None
+                from aos_engine.raw_decode import load_display_image
+
+                encoded = np.asarray(load_display_image(Path(preview)), dtype=np.float32) / 255.0
+                linear = np.clip(encoded ** 2.2, 0.0, 1.0)
+            if pred:
+                values = self._develop_values(frame["id"], pred)
+                developed = apply_develop(
+                    linear,
+                    values,
+                    frame.get("as_shot_temp") or 5500,
+                    frame.get("as_shot_tint") or 0,
+                    camera=_render_camera(frame),
+                )
+                developed = self._apply_local(developed, pred)
+                developed = apply_geometry(developed, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
+                developed = self._grade(frame, developed)
+            else:
+                developed = apply_develop(
+                    linear,
+                    {
+                        "Exposure2012": 0,
+                        "Temperature": frame.get("as_shot_temp") or 5500,
+                        "Tint": frame.get("as_shot_tint") or 0,
+                    },
+                    frame.get("as_shot_temp") or 5500,
+                    frame.get("as_shot_tint") or 0,
+                    camera=_render_camera(frame),
+                )
+            save_jpeg(developed, cache, quality=quality)
+            return str(cache)
+        except Exception as exc:
+            self.log(f"preview failed {frame.get('filename')}: {exc}")
+            return None
+        finally:
+            self._preview_lock.release()
+
+    def edit(self, shoot_id: str, preset_id: str, version: str | None, job_id: str, intensity: float = 1.0, *, frame_ids: list[str] | None = None) -> dict:
+        preset = self.presets.get(preset_id, version)
+        if preset is None:
+            raise KeyError(preset_id)
+        frames = self.list_frames(shoot_id)
+        if not frames:
+            raise RuntimeError("This shoot has no frames.")
+        partial = frame_ids is not None
+        if partial:
+            requested = set(frame_ids)
+            if not requested or not requested.issubset({f["id"] for f in frames}):
+                raise ValueError("Choose photos from this shoot.")
+            frames = [f for f in frames if f["id"] in requested]
+        brain = self.brain()
+        locks = self._locks(shoot_id)
+        look = parse_intensity(intensity)
+        catalog = (self.get_shoot(shoot_id) or {}).get("name") or ""
+        embeddings = []
+        vectors = []
+        for frame in frames:
+            features = frame.get("features_json") or []
+            if features:
+                frame["mean_luma"] = float(features[0])
+            embedding = resolve_embedding(frame, root=self.root)
+            embeddings.append(embedding)
+            vectors.append(embedding.get("dinov2") or [])
+        assign_dino_clusters(frames, vectors)
+        if not any(frame.get("scene_id") or frame.get("group_id") for frame in frames):
+            group_frames(frames, vectors=vectors)
+        prepared = []
+        metas = []
+        for index, (frame, embedding) in enumerate(zip(frames, embeddings)):
+            if self.is_cancelled(job_id):
+                return {"cancelled": True}
+            self.update_job(job_id, progress=0.05 + 0.35 * index / len(frames), step="predict", message=f"Predicting sliders {index + 1} of {len(frames)}")
+            features = frame.get("features_json") or []
+            meta = {
+                "camera": _render_camera(frame),
+                "as_shot_temp": frame.get("as_shot_temp"),
+                "as_shot_tint": frame.get("as_shot_tint"),
+                "bit_depth": frame.get("bit_depth"),
+                "compressed": bool(frame.get("compressed")),
+                "iso": frame.get("iso") or 0,
+                "edge_risk": frame.get("edge_risk") or 0,
+            }
+            signals = signals_from_frame(frame, embedding, catalog=catalog)
+            if brain.uses_base_stats():
+                linear = self._linear(frame)
+                signals["base_stats"] = base_render_stats(None if linear is None else apply_base_render(linear, _render_camera(frame)))
+            raw = {
+                "Exposure2012": float(preset["base_preset"].get("Exposure2012") or 0),
+                "Contrast2012": float(preset["base_preset"].get("Contrast2012") or 0),
+                "Highlights2012": float(preset["base_preset"].get("Highlights2012") or 0),
+                "Shadows2012": float(preset["base_preset"].get("Shadows2012") or 0),
+                "Whites2012": float(preset["base_preset"].get("Whites2012") or 0),
+                "Blacks2012": float(preset["base_preset"].get("Blacks2012") or 0),
+                "Texture": float(preset["base_preset"].get("Texture") or 0),
+                "Clarity2012": float(preset["base_preset"].get("Clarity2012") or 0),
+                "Vibrance": float(preset["base_preset"].get("Vibrance") or 0),
+                "Saturation": float(preset["base_preset"].get("Saturation") or 0),
+                "Temperature": float(frame.get("as_shot_temp") or 5500),
+                "Tint": float(frame.get("as_shot_tint") or 0),
+            }
+            predicted = brain.predict_sliders(features, embedding, signals)
+            raw.update(predicted)
+            # The trained head predicts the personal look. Other looks own their
+            # creative settings while retaining scene-dependent exposure and WB.
+            if preset.get("starter") or preset.get("custom") or preset["id"] == "natural":
+                base = preset["base_preset"]
+                for name in raw:
+                    if name in {"Exposure2012", "Temperature", "Tint"}:
+                        continue
+                    if isinstance(base.get(name), (float, int)):
+                        raw[name] = float(base[name])
+                if "Exposure2012" in predicted:
+                    raw["Exposure2012"] += float(base.get("Exposure2012") or 0) - 0.4
+                for name in ("Temperature", "Tint"):
+                    if isinstance(base.get(name), (float, int)):
+                        raw[name] = float(base[name])
+            if meta["camera"] == "JPEG":
+                # These inputs have already been developed. Keep a light touch
+                # and use the measured midtones to limit the RAW model's lift.
+                middle = float(features[2]) if len(features) > 2 else 0.5
+                correction = float(np.clip((0.47 - middle) * 0.8, -0.2, 0.25))
+                raw["Exposure2012"] = float(np.clip(0.20 * raw["Exposure2012"] + correction, -0.35, 0.40))
+                raw["Temperature"] = 5500 + float(np.clip((raw["Temperature"] - 5500) * .12, -180, 180))
+                raw["Tint"] = float(np.clip(raw["Tint"] * .15, -3, 3))
+                for name in ("Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"):
+                    raw[name] *= .3
+            prepared.append({"raw": raw, "residuals": {}, "embedding_backend": embedding.get("backend")})
+            metas.append(meta)
+        adjusted = scene_consistency(frames, prepared, preset)
+        for frame, row in zip(frames, adjusted):
+            if _render_camera(frame) == "JPEG":
+                # RAW shoot bands can otherwise force a second contrast curve
+                # on top of the one already applied by the camera.
+                for name in ("Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"):
+                    row["anchored"][name] = row["anchor_values"][name] = row["raw"][name]
+                    row["band_clamped"][name] = False
+        written = 0
+        snapshot = {
+            frame["id"]: {
+                "prediction": self.prediction(frame["id"]),
+            }
+            for frame in frames
+        }
+        for index, (frame, row, meta) in enumerate(zip(frames, adjusted, metas)):
+            if self.is_cancelled(job_id):
+                self._restore_predictions(snapshot)
+                return {"cancelled": True, "shoot_id": shoot_id}
+            self.update_job(job_id, progress=0.45 + 0.5 * index / len(frames), step="render", message=f"Rendering {index + 1} of {len(frames)}")
+            guarded, notes = apply_guardrails(row["anchored"], meta, preset)
+            straighten = {"angle": 0.0, "confidence": 0.0, "apply": False}
+            linear = self._linear(frame)
+            if linear is not None:
+                if meta["camera"] == "JPEG":
+                    fill = portrait_light(linear, frame.get("faces") or [], guarded)
+                    for name, value in fill.items():
+                        if name not in locks and value != guarded[name]:
+                            guarded[name] = value
+                            notes.append("portrait-fill-" + name)
+                if "Exposure2012" not in locks:
+                    recovery = protect_highlights(linear, guarded, meta)
+                    if recovery:
+                        guarded["Exposure2012"] -= recovery
+                        notes.append("highlight-protection-Exposure2012")
+                straighten = estimate_straighten(linear)
+                if straighten["apply"]:
+                    guarded["CropAngle"] = straighten["angle"]
+                    notes.append("straighten")
+            rows = slider_rows(guarded, row["anchor_values"], preset, row["band_clamped"], notes, locks)
+            self._keep_manual_sliders(frame["id"], rows)
+            pre = frame.get("pre_sliders_json") or {}
+            if isinstance(pre, str):
+                pre = json.loads(pre)
+            for name, value in pre.items():
+                for item in rows:
+                    if item["name"] == name:
+                        item["value"] = float(value)
+                        item["override"] = float(value)
+                        item["source"] = "manual-before"
+            self._overlay_inbound(frame, rows)
+            apply_look_intensity(
+                rows,
+                look,
+                as_shot_temp=float(frame.get("as_shot_temp") or 5500),
+                as_shot_tint=float(frame.get("as_shot_tint") or 0),
+            )
+            if row.get("embedding_backend"):
+                notes.append(f"embedding:{row['embedding_backend']}")
+            prediction_id = _id("prd")
+            recipe = self._recipe_for_edit(frame, straighten)
+            before_path = after_path = None
+            previous_local = None
+            existing_pred = snapshot.get(frame["id"], {}).get("prediction")
+            if existing_pred:
+                previous_local = existing_pred.get("local") if isinstance(existing_pred.get("local"), dict) else existing_pred.get("local_json")
+            if linear is not None:
+                as_shot = frame.get("as_shot_temp") or 5500
+                as_tint = frame.get("as_shot_tint") or 0
+                camera = _render_camera(frame)
+                before = apply_develop(linear, {"Exposure2012": 0, "Contrast2012": 0, "Temperature": as_shot, "Tint": as_tint}, as_shot, as_tint, camera=camera)
+                after = apply_develop(linear, {**{item["name"]: item["value"] for item in rows}, **(self._curve_token(frame["id"]) or {})}, as_shot, as_tint, camera=camera)
+                after = self._apply_local(after, {"local": previous_local})
+                after = self._grade(frame, apply_geometry(after, recipe), review=True)
+                before_path = self.root / "renders" / shoot_id / f"{frame['id']}-before.jpg"
+                after_path = self.root / "renders" / shoot_id / f"{frame['id']}-after.jpg"
+                save_jpeg(before, before_path)
+                save_jpeg(after, after_path)
+            self.db.execute(
+                """INSERT INTO predictions (frame_id, shoot_id, prediction_id, preset, model_version, sliders_json, guardrails_json, crop_json, before_path, after_path, created_at, local_json, intensity)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(frame_id) DO UPDATE SET
+                     prediction_id=excluded.prediction_id, preset=excluded.preset, model_version=excluded.model_version,
+                     sliders_json=excluded.sliders_json, guardrails_json=excluded.guardrails_json, crop_json=excluded.crop_json,
+                     before_path=excluded.before_path, after_path=excluded.after_path, created_at=excluded.created_at,
+                     local_json=excluded.local_json, intensity=excluded.intensity""",
+                (
+                    frame["id"], shoot_id, prediction_id, f"{preset['id']}@{preset['version']}", brain.version,
+                    json.dumps(rows), json.dumps(notes), json.dumps(recipe),
+                    str(before_path) if before_path else None, str(after_path) if after_path else None, _now(),
+                    json.dumps(previous_local) if isinstance(previous_local, dict) else previous_local,
+                    look,
+                ),
+            )
+            self._invalidate_preview_cache(frame["id"], shoot_id)
+            written += 1
+        if partial:
+            self._advance(shoot_id, "edited")
+        else:
+            self.db.execute(
+                "UPDATE shoots SET preset_id=?, preset_version=?, status=? WHERE id=?",
+                (preset["id"], preset["version"], self._next_status(shoot_id, "edited"), shoot_id),
+            )
+        self._stamp_preset_use(preset, shoot_id)
+        score = self.consistency(shoot_id)["consistency_score"]
+        self.db.execute("UPDATE shoots SET consistency_score=? WHERE id=?", (score, shoot_id))
+        return {"shoot_id": shoot_id, "frames": written, "preset": f"{preset['id']}@{preset['version']}", "model": brain.version, "consistency_score": score, "intensity": look}
+
+    def _linear(self, frame: dict):
+        # sat15360-orient-rgbcam: white point, flip read before postprocess, and
+        # the explicit camera 3x3. Older sat15360-orient files predate that matrix.
+        cache = self.root / "linear" / f"{frame['id']}-sat15360-orient-rgbcam-f32.npy"
+        if cache.exists():
+            return np.load(cache)
+        if frame.get("preview_only"):
+            return None
+        with self._preview_lock:
+            if cache.exists():
+                return np.load(cache)
+            try:
+                linear = render_linear(frame["path"], long_side=1400)
+            except Exception as exc:
+                self.log(f"render failed {frame['filename']}: {exc}")
+                return None
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_name(f".{cache.name}.partial.npy")
+            np.save(tmp, linear.astype(np.float32))
+            tmp.replace(cache)
+            return linear
+
+    def _locks(self, shoot_id: str) -> dict:
+        row = self.db.query_one("SELECT locks_json FROM constraints WHERE shoot_id=?", (shoot_id,))
+        if not row or not row.get("locks_json"):
+            return {}
+        return json.loads(row["locks_json"])
+
+    def _stamp_preset_use(self, preset: dict, shoot_id: str) -> None:
+        used = list(preset.get("used_on_shoots") or [])
+        if shoot_id not in used:
+            used.append(shoot_id)
+            preset["used_on_shoots"] = used
+            self.presets.save(preset)
+
+    def _advance(self, shoot_id: str, status: str) -> None:
+        self.db.execute("UPDATE shoots SET status=? WHERE id=?", (self._next_status(shoot_id, status), shoot_id))
+
+    def _next_status(self, shoot_id: str, desired: str) -> str:
+        current = (self.get_shoot(shoot_id) or {}).get("status") or "ingested"
+        if STATUSES.index(desired) >= STATUSES.index(current):
+            return desired
+        return current
+
+    def prediction(self, frame_id: str) -> dict | None:
+        row = self.db.query_one("SELECT * FROM predictions WHERE frame_id=?", (frame_id,))
+        if not row:
+            return None
+        for key in ("sliders_json", "guardrails_json", "crop_json", "local_json"):
+            if row.get(key):
+                try:
+                    row[key.replace("_json", "")] = json.loads(row[key]) if isinstance(row[key], str) else row[key]
+                except json.JSONDecodeError:
+                    row[key.replace("_json", "")] = None
+        row["sliders"] = row.get("sliders") or []
+        if row.get("intensity") is None:
+            row["intensity"] = 1.0
+        return row
+
+    def _keep_manual_sliders(self, frame_id: str, rows: list[dict]) -> None:
+        """A re-run refreshes the AI prediction and keeps the photographer's values."""
+        existing = self.prediction(frame_id)
+        if not existing:
+            return
+        previous = {item["name"]: item for item in existing.get("sliders") or []}
+        for row in rows:
+            old = previous.get(row["name"])
+            if not old or row.get("locked"):
+                continue
+            source = str(old.get("source") or "")
+            if source not in _KEEP_SOURCES and not source.startswith("manual"):
+                continue
+            row["value"] = old.get("value", row["value"])
+            row["override"] = old.get("override")
+            row["source"] = source
+            row["clamped"] = bool(old.get("clamped"))
+
+    def _restore_predictions(self, snapshot: dict) -> None:
+        for frame_id, saved in snapshot.items():
+            pred = saved.get("prediction")
+            if not pred:
+                self.db.execute("DELETE FROM predictions WHERE frame_id=?", (frame_id,))
+                continue
+            self.db.execute(
+                """UPDATE predictions SET prediction_id=?, preset=?, model_version=?, sliders_json=?, guardrails_json=?, crop_json=?, before_path=?, after_path=?
+                   WHERE frame_id=?""",
+                (
+                    pred.get("prediction_id"),
+                    pred.get("preset"),
+                    pred.get("model_version"),
+                    json.dumps(pred.get("sliders") or []),
+                    json.dumps(pred.get("guardrails") or []),
+                    json.dumps(pred.get("crop") or {}),
+                    pred.get("before_path"),
+                    pred.get("after_path"),
+                    frame_id,
+                ),
+            )
+
+    def predictions_for(self, shoot_id: str) -> dict[str, dict]:
+        rows = self.db.query("SELECT * FROM predictions WHERE shoot_id=?", (shoot_id,))
+        out = {}
+        for row in rows:
+            row["sliders"] = json.loads(row["sliders_json"]) if row.get("sliders_json") else []
+            row["guardrails"] = json.loads(row["guardrails_json"]) if row.get("guardrails_json") else []
+            if row.get("crop_json"):
+                try:
+                    row["crop"] = json.loads(row["crop_json"]) if isinstance(row["crop_json"], str) else row["crop_json"]
+                except json.JSONDecodeError:
+                    row["crop"] = None
+            if row.get("local_json"):
+                try:
+                    row["local"] = json.loads(row["local_json"]) if isinstance(row["local_json"], str) else row["local_json"]
+                except json.JSONDecodeError:
+                    row["local"] = None
+            out[row["frame_id"]] = row
+        return out
+
+    def consistency(self, shoot_id: str) -> dict:
+        shoot = self.get_shoot(shoot_id)
+        if not shoot:
+            raise KeyError(shoot_id)
+        preset = self.presets.get(shoot.get("preset_id") or "ey", shoot.get("preset_version"))
+        report = measure(self.list_frames(shoot_id), self.predictions_for(shoot_id), preset or {})
+        report["can_undo"] = bool(self._lighting_undo.get(shoot_id))
+        return report
+
+    def _lighting_members(self, shoot_id: str, group_id: str) -> list[dict]:
+        frames = self.list_frames(shoot_id)
+        members = [
+            frame
+            for frame in frames
+            if str(frame.get("group_id") or frame.get("scene_id") or "ungrouped") == str(group_id)
+        ]
+        if not members:
+            raise KeyError(group_id)
+        return members
+
+    def _snapshot_lighting(self, shoot_id: str, frame_ids: list[str]) -> None:
+        snap = []
+        for frame_id in frame_ids:
+            pred = self.prediction(frame_id)
+            if not pred:
+                continue
+            values = {row["name"]: row["value"] for row in pred.get("sliders") or []}
+            snap.append({"frame_id": frame_id, "values": values})
+        stack = self._lighting_undo.setdefault(shoot_id, [])
+        stack.append(snap)
+        if len(stack) > 12:
+            del stack[0]
+
+    def match_lighting_group(self, shoot_id: str, group_id: str, reference_id: str | None = None) -> dict:
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        members = self._lighting_members(shoot_id, group_id)
+        source_id = reference_id if reference_id and any(frame["id"] == reference_id for frame in members) else members[0]["id"]
+        source = self.prediction(source_id)
+        if not source:
+            raise RuntimeError("Run edit first. Matching reads that group's sliders.")
+        names = ["Exposure2012", "Temperature", "Tint"]
+        values = {row["name"]: row["value"] for row in source["sliders"] if row["name"] in names}
+        targets = [frame["id"] for frame in members if frame["id"] != source_id]
+        self._snapshot_lighting(shoot_id, [frame["id"] for frame in members])
+        applied = []
+        for frame_id in targets:
+            pred = self.prediction(frame_id)
+            if not pred:
+                continue
+            for name, value in values.items():
+                try:
+                    self.override(frame_id, name, float(value), scope="frame")
+                except (ValueError, RuntimeError, KeyError):
+                    continue
+            applied.append(frame_id)
+        return {"shoot_id": shoot_id, "group_id": group_id, "reference_id": source_id, "applied": applied, "count": len(applied)}
+
+    def smooth_lighting_group(self, shoot_id: str, group_id: str, exposure: float = 0.55, white_balance: float = 0.55) -> dict:
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        members = self._lighting_members(shoot_id, group_id)
+        if len(members) < 2:
+            return {"shoot_id": shoot_id, "group_id": group_id, "applied": [], "count": 0}
+        frames = []
+        adjusted = []
+        for frame in members:
+            pred = self.prediction(frame["id"])
+            if not pred:
+                continue
+            frames.append(frame)
+            anchored = {row["name"]: row["value"] for row in pred["sliders"]}
+            adjusted.append({"anchored": dict(anchored)})
+        # Each slider has its own strength below. Avoid blending twice.
+        sequence_smooth(frames, adjusted, blend=1.0)
+        self._snapshot_lighting(shoot_id, [frame["id"] for frame in frames])
+        applied = []
+        exp_w = min(1.0, max(0.0, float(exposure)))
+        wb_w = min(1.0, max(0.0, float(white_balance)))
+        for frame, row in zip(frames, adjusted):
+            pred = self.prediction(frame["id"])
+            if not pred:
+                continue
+            current = {item["name"]: item["value"] for item in pred["sliders"]}
+            target = row.get("anchored") or {}
+            if exp_w and "Exposure2012" in target and "Exposure2012" in current:
+                nxt = (1.0 - exp_w) * float(current["Exposure2012"]) + exp_w * float(target["Exposure2012"])
+                try:
+                    self.override(frame["id"], "Exposure2012", nxt, scope="frame")
+                except (ValueError, RuntimeError, KeyError):
+                    pass
+            for name in ("Temperature", "Tint"):
+                if wb_w and name in target and name in current:
+                    nxt = (1.0 - wb_w) * float(current[name]) + wb_w * float(target[name])
+                    try:
+                        self.override(frame["id"], name, nxt, scope="frame")
+                    except (ValueError, RuntimeError, KeyError):
+                        pass
+            applied.append(frame["id"])
+        return {"shoot_id": shoot_id, "group_id": group_id, "applied": applied, "count": len(applied)}
+
+    def undo_lighting_group(self, shoot_id: str) -> dict:
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        stack = self._lighting_undo.get(shoot_id) or []
+        if not stack:
+            return {"shoot_id": shoot_id, "restored": 0}
+        snap = stack.pop()
+        restored = 0
+        for item in snap:
+            frame_id = item["frame_id"]
+            for name, value in (item.get("values") or {}).items():
+                if name not in {"Exposure2012", "Temperature", "Tint"}:
+                    continue
+                try:
+                    self.override(frame_id, name, float(value), scope="frame")
+                    restored += 1
+                except (ValueError, RuntimeError, KeyError):
+                    continue
+        return {"shoot_id": shoot_id, "restored": restored, "can_undo": bool(stack)}
+
+    def personal_style_status(self) -> dict:
+        from aos_engine.brains import _manifest_of, resolve_brain_dir, shipped_brain_dir
+        from aos_engine.personal_style import MIN_FRAMES, default_out_dir
+
+        personal = default_out_dir()
+        shipped = shipped_brain_dir()
+        active_dir = resolve_brain_dir(self.root)
+        personal_ready = _manifest_of(personal) is not None
+        active = "personal" if personal_ready and active_dir.resolve() == personal.resolve() else "shipped"
+        profile_path = self.root / "models" / "active-profile.json"
+        if profile_path.is_file():
+            try:
+                stored = json.loads(profile_path.read_text(encoding="utf-8"))
+                if stored.get("source") in {"personal", "shipped"}:
+                    active = stored["source"] if stored["source"] != "personal" or personal_ready else "shipped"
+            except (OSError, ValueError, json.JSONDecodeError):
+                pass
+        return {
+            "active": active,
+            "shipped_version": (_manifest_of(shipped) or {}).get("version"),
+            "personal_ready": personal_ready,
+            "personal_version": (_manifest_of(personal) or {}).get("version") if personal_ready else None,
+            "min_frames": MIN_FRAMES,
+            "xmp_required": True,
+            "local_only": True,
+            "note": "Training reads raw files and Lightroom .xmp sidecars on this Mac. Nothing is uploaded. Each raw needs a sibling .xmp with Exposure or Temperature. At least 8 edited pairs are required.",
+        }
+
+    def train_personal_style(self, folder: str, job_id: str | None = None) -> dict:
+        from aos_engine.personal_style import train_personal
+
+        path = Path(folder or "")
+        if not path.is_dir():
+            raise RuntimeError("Choose a folder of raw files with Lightroom .xmp sidecars.")
+        if job_id:
+            self.update_job(job_id, progress=0.1, step="scan", message="Looking for raw files and sidecars")
+        manifest = train_personal(path)
+        if job_id:
+            self.update_job(job_id, progress=0.95, step="save", message="Saving the personal profile on this Mac")
+        self._brain = None
+        return {"status": "trained", "rows": manifest.get("rows_used_for_sliders"), "version": manifest.get("version"), "local_only": True}
+
+    def activate_personal_style(self, source: str) -> dict:
+        wanted = "personal" if source == "personal" else "shipped"
+        status = self.personal_style_status()
+        if wanted == "personal" and not status["personal_ready"]:
+            raise RuntimeError("Train a personal profile before switching to it.")
+        path = self.root / "models" / "active-profile.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"source": wanted}), encoding="utf-8")
+        self._brain = None
+        return self.personal_style_status()
+
+    def override(self, frame_id: str, slider: str, value: float, scope: str = "frame", phase: str = "after", frame_ids: list[str] | None = None) -> dict:
+        # A slider update is read-modify-write. Preserve other simultaneous
+        # corrections and publish both previews before the next update.
+        with self._preview_lock:
+            return self._override_locked(frame_id, slider, value, scope, phase, frame_ids)
+
+    def _override_locked(self, frame_id, slider, value, scope, phase, frame_ids) -> dict:
+        frame = self.get_frame(frame_id)
+        if not frame:
+            raise KeyError(frame_id)
+        try:
+            value = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Slider value must be a finite number.") from exc
+        if value != value or value in {float("inf"), float("-inf")}:
+            raise ValueError("Slider value must be a finite number.")
+        if slider in RANGES:
+            lo, hi = RANGES[slider]
+            value = min(max(value, float(lo)), float(hi))
+        if phase == "before":
+            return self.set_pre_slider(frame_id, slider, value)
+        pred = self.prediction(frame_id)
+        if not pred:
+            raise RuntimeError("E-EDT-01")
+        rows = pred["sliders"]
+        target_ids = [frame_id]
+        if scope == "scene":
+            target_ids = [item["id"] for item in self.list_frames(frame["shoot_id"]) if item.get("scene_id") == frame.get("scene_id")]
+        elif scope == "selection":
+            wanted = [str(item) for item in (frame_ids or []) if item]
+            target_ids = wanted or [frame_id]
+            if frame_id not in target_ids:
+                target_ids = [frame_id, *target_ids]
+        updated = None
+        changed_any = False
+        for target in target_ids:
+            target_pred = self.prediction(target) if target != frame_id else pred
+            if not target_pred:
+                continue
+            target_rows = target_pred["sliders"]
+            previous = None
+            changed = False
+            locked = False
+            for row in target_rows:
+                if row["name"] == slider:
+                    if row.get("locked"):
+                        locked = True
+                        continue
+                    previous = row["value"]
+                    row["override"] = value
+                    row["value"] = value
+                    row["source"] = "manual-after" if scope == "frame" else "manual-after-scene"
+                    row["clamped"] = value < row["band_lo"] or value > row["band_hi"]
+                    changed = True
+            if not changed:
+                if locked and target == frame_id and len(target_ids) == 1:
+                    raise ValueError("That slider is locked on this photo.")
+                continue
+            changed_any = True
+            self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(target_rows), target))
+            self.db.execute(
+                "INSERT INTO overrides (frame_id, shoot_id, slider, value, previous, scope, created_at) VALUES (?,?,?,?,?,?,?)",
+                (target, frame["shoot_id"], slider, value, previous, scope, _now()),
+            )
+            self._rerender(target)
+            if target == frame_id:
+                updated = self.prediction(frame_id)
+        if not changed_any:
+            raise ValueError("That slider is locked on this photo.")
+        return updated or self.prediction(frame_id)
+
+    def _store_inbound(self, frame_id: str, parsed: dict) -> None:
+        if parsed.get("curves"):
+            try:
+                from aos_photo.routes_pro import save_curves
+
+                save_curves(self, frame_id, parsed["curves"])
+            except Exception:
+                pass
+        fields = ["inbound_json=?"]
+        args: list = [json.dumps(parsed)]
+        if parsed.get("rating") is not None:
+            fields.append("rating=?")
+            args.append(int(parsed["rating"]))
+        if parsed.get("label"):
+            fields.append("label=?")
+            args.append(str(parsed["label"]))
+        if parsed.get("pick") is not None:
+            fields.append("pick=?")
+            args.append(int(parsed["pick"]))
+        args.append(frame_id)
+        self.db.execute(f"UPDATE frames SET {', '.join(fields)} WHERE id=?", tuple(args))
+
+    def _inbound_count(self, shoot_id: str) -> int:
+        row = self.db.query_one("SELECT COUNT(*) AS n FROM frames WHERE shoot_id=? AND inbound_json IS NOT NULL", (shoot_id,))
+        return int((row or {}).get("n") or 0)
+
+    def _overlay_inbound(self, frame: dict, rows: list[dict]) -> None:
+        inbound = frame.get("inbound_json") or {}
+        if isinstance(inbound, str):
+            try:
+                inbound = json.loads(inbound)
+            except json.JSONDecodeError:
+                return
+        sliders = (inbound or {}).get("sliders") or {}
+        for item in rows:
+            if item["name"] not in sliders or item.get("locked"):
+                continue
+            value = float(sliders[item["name"]])
+            if item["name"] == "Exposure2012":
+                value = round(value, 2)
+            elif item["name"] != "Temperature":
+                value = round(value)
+            item["value"] = value
+            item["override"] = value
+            item["source"] = "xmp"
+
+    def _recipe_for_edit(self, frame: dict, straighten: dict) -> dict:
+        existing = self.prediction(frame["id"])
+        if existing and isinstance(existing.get("crop"), dict) and existing["crop"].get("user"):
+            return normalize_recipe(existing["crop"])
+        inbound = frame.get("inbound_json") or {}
+        if isinstance(inbound, str):
+            try:
+                inbound = json.loads(inbound)
+            except json.JSONDecodeError:
+                inbound = {}
+        recipe = normalize_recipe((inbound or {}).get("recipe"))
+        if recipe.get("user"):
+            return recipe
+        if straighten.get("apply"):
+            recipe["angle"] = float(straighten.get("angle") or 0)
+        return normalize_recipe(recipe)
+
+    def set_geometry(self, frame_id: str, body: dict) -> dict:
+        """Replace crop, straighten, flips, and heal spots. The raw is not touched."""
+        frame = self.get_frame(frame_id)
+        pred = self.prediction(frame_id)
+        if not frame or not pred:
+            raise KeyError(frame_id)
+        current = normalize_recipe(pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
+        for key in ("aspect", "portrait", "angle", "rotation", "flip_h", "flip_v", "crop", "spots"):
+            if key in body:
+                current[key] = body[key]
+        current["user"] = True
+        recipe = normalize_recipe(current)
+        self.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
+        self._rerender(frame_id)
+        updated = self.prediction(frame_id) or {}
+        updated["crop"] = recipe
+        return updated
+
+    def _apply_local(self, image, pred: dict | None):
+        local = None
+        if isinstance(pred, dict):
+            local = pred.get("local") if isinstance(pred.get("local"), dict) else None
+            if local is None and pred.get("local_json"):
+                try:
+                    local = json.loads(pred["local_json"]) if isinstance(pred["local_json"], str) else pred["local_json"]
+                except (TypeError, json.JSONDecodeError):
+                    local = None
+        if not local:
+            return image
+        return apply_local_adjustments(image, local)
+
+    def _frame_display(self, frame: dict, *, edited: bool = False) -> np.ndarray:
+        """Display-referred RGB for straighten, crop, match, and masks."""
+        if edited:
+            pred = self.prediction(frame["id"])
+            path = (pred or {}).get("after_path")
+            if path and Path(path).is_file():
+                from aos_engine.raw_decode import load_display_image
+
+                return np.asarray(load_display_image(Path(path)).convert("RGB"))
+        preview = frame.get("preview_path")
+        if preview and Path(preview).is_file():
+            from aos_engine.raw_decode import load_display_image
+
+            return np.asarray(load_display_image(Path(preview)).convert("RGB"))
+        linear = self._linear(frame)
+        if linear is None:
+            raise RuntimeError("That frame has no preview to measure.")
+        developed = apply_develop(
+            linear,
+            {
+                "Exposure2012": 0,
+                "Temperature": frame.get("as_shot_temp") or 5500,
+                "Tint": frame.get("as_shot_tint") or 0,
+            },
+            frame.get("as_shot_temp") or 5500,
+            frame.get("as_shot_tint") or 0,
+            camera=_render_camera(frame),
+        )
+        return linear_to_uint8(developed)
+
+    def _ensure_prediction(self, frame: dict) -> dict:
+        pred = self.prediction(frame["id"])
+        if pred:
+            return pred
+        recipe = empty_recipe()
+        self.db.execute(
+            """INSERT INTO predictions (frame_id, shoot_id, prediction_id, preset, model_version, sliders_json, guardrails_json, crop_json, created_at, intensity)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (frame["id"], frame["shoot_id"], _id("prd"), "geometry", "local", "[]", "[]", json.dumps(recipe), _now(), 1.0),
+        )
+        return self.prediction(frame["id"]) or {"sliders": [], "crop": recipe}
+
+    def _frame_in_shoot(self, shoot_id: str, frame_id: str) -> dict:
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        frame = self.get_frame(frame_id)
+        if not frame or frame.get("shoot_id") != shoot_id:
+            raise KeyError(frame_id)
+        return frame
+
+    def auto_straighten(self, shoot_id: str, frame_id: str) -> dict:
+        frame = self._frame_in_shoot(shoot_id, frame_id)
+        measured = detect_straighten(self._frame_display(frame))
+        pred = self._ensure_prediction(frame)
+        recipe = recipe_with_straighten(pred.get("crop") if isinstance(pred.get("crop"), dict) else None, measured)
+        if measured.get("apply"):
+            self.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
+            self._rerender(frame_id)
+        saved = self.prediction(frame_id) or {}
+        return {
+            "frame_id": frame_id,
+            "shoot_id": shoot_id,
+            "angle": measured["angle"],
+            "confidence": measured["confidence"],
+            "apply": measured["apply"],
+            "tilt": measured.get("tilt"),
+            "crop": saved.get("crop") or recipe,
+        }
+
+    def auto_straighten_shoot(self, shoot_id: str, frame_ids: list[str] | None = None) -> dict:
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        wanted = set(frame_ids) if frame_ids else None
+        results = []
+        for frame in self.list_frames(shoot_id):
+            if wanted is not None and frame["id"] not in wanted:
+                continue
+            results.append(self.auto_straighten(shoot_id, frame["id"]))
+        return {"shoot_id": shoot_id, "frames": results, "count": len(results)}
+
+    def smart_crop_frame(self, shoot_id: str, frame_id: str, preset: str = "rule-of-thirds") -> dict:
+        frame = self._frame_in_shoot(shoot_id, frame_id)
+        image = self._frame_display(frame)
+        cropped = smart_crop(image, preset=preset)
+        pred = self._ensure_prediction(frame)
+        recipe = recipe_with_crop(pred.get("crop") if isinstance(pred.get("crop"), dict) else None, cropped)
+        self.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
+        self._rerender(frame_id)
+        return {
+            "frame_id": frame_id,
+            "shoot_id": shoot_id,
+            "preset": cropped["preset"],
+            "crop": recipe.get("crop"),
+            "faces": cropped["faces"],
+            "heads_kept": cropped["heads_kept"],
+            "recipe": recipe,
+        }
+
+    def smart_crop_shoot(self, shoot_id: str, preset: str = "rule-of-thirds", frame_ids: list[str] | None = None) -> dict:
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        wanted = set(frame_ids) if frame_ids else None
+        results = []
+        for frame in self.list_frames(shoot_id):
+            if wanted is not None and frame["id"] not in wanted:
+                continue
+            results.append(self.smart_crop_frame(shoot_id, frame["id"], preset=preset))
+        return {"shoot_id": shoot_id, "preset": preset, "frames": results, "count": len(results)}
+
+    def set_intensity(self, shoot_id: str, intensity: float, frame_ids: list[str] | None = None) -> dict:
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        look = parse_intensity(intensity)
+        wanted = set(frame_ids) if frame_ids else None
+        updated = []
+        for frame in self.list_frames(shoot_id):
+            if wanted is not None and frame["id"] not in wanted:
+                continue
+            pred = self.prediction(frame["id"])
+            if not pred:
+                continue
+            apply_intensity_rows(
+                pred["sliders"],
+                look,
+                as_shot_temp=float(frame.get("as_shot_temp") or 5500),
+                as_shot_tint=float(frame.get("as_shot_tint") or 0),
+            )
+            self.db.execute(
+                "UPDATE predictions SET sliders_json=?, intensity=? WHERE frame_id=?",
+                (json.dumps(pred["sliders"]), look, frame["id"]),
+            )
+            self._rerender(frame["id"])
+            updated.append(frame["id"])
+        return {"shoot_id": shoot_id, "intensity": look, "frames": updated, "count": len(updated)}
+
+    def match_look(
+        self,
+        shoot_id: str,
+        reference_id: str,
+        frame_ids: list[str] | None = None,
+        *,
+        use_edited: bool = True,
+    ) -> dict:
+        reference = self._frame_in_shoot(shoot_id, reference_id)
+        ref_image = self._frame_display(reference, edited=use_edited)
+        ref_stats = tonal_stats(ref_image)
+        wanted = [item for item in (frame_ids or [frame["id"] for frame in self.list_frames(shoot_id)]) if item != reference_id]
+        applied = []
+        for frame_id in wanted:
+            frame = self._frame_in_shoot(shoot_id, frame_id)
+            pred = self._ensure_prediction(frame)
+            current = {row["name"]: row["value"] for row in pred.get("sliders") or []}
+            target_image = self._frame_display(frame, edited=bool(pred.get("after_path")))
+            targets = match_targets(
+                ref_image,
+                target_image,
+                current,
+                as_shot_temp=float(frame.get("as_shot_temp") or 5500),
+                as_shot_tint=float(frame.get("as_shot_tint") or 0),
+            )
+            rows = list(pred.get("sliders") or [])
+            by_name = {row["name"]: row for row in rows}
+            for name in MATCH_SLIDERS:
+                value = targets[name]
+                if name in by_name:
+                    row = by_name[name]
+                    if row.get("locked"):
+                        continue
+                    row["value"] = value
+                    row["override"] = value
+                    row["source"] = "match-look"
+                else:
+                    rows.append(
+                        {
+                            "name": name,
+                            "predicted": value,
+                            "value": value,
+                            "override": value,
+                            "anchor": value,
+                            "band_lo": value,
+                            "band_hi": value,
+                            "clamped": False,
+                            "source": "match-look",
+                            "locked": False,
+                        }
+                    )
+            self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(rows), frame_id))
+            self._rerender(frame_id)
+            applied.append({"frame_id": frame_id, "sliders": targets})
+        return {
+            "shoot_id": shoot_id,
+            "reference_id": reference_id,
+            "reference": stats_payload(ref_stats),
+            "frames": applied,
+            "count": len(applied),
+        }
+
+    def set_local_adjust(self, shoot_id: str, frame_id: str, body: dict | None = None) -> dict:
+        frame = self._frame_in_shoot(shoot_id, frame_id)
+        self._ensure_prediction(frame)
+        recipe = normalize_local(body or {})
+        self.db.execute("UPDATE predictions SET local_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
+        self._rerender(frame_id)
+        pred = self.prediction(frame_id) or {}
+        return {"frame_id": frame_id, "shoot_id": shoot_id, "local": recipe, "after_path": pred.get("after_path")}
+
+    def _rerender(self, frame_id: str) -> None:
+        frame = self.get_frame(frame_id)
+        pred = self.prediction(frame_id)
+        if not frame or not pred:
+            return
+        linear = self._linear(frame)
+        if linear is None:
+            return
+        values = self._develop_values(frame_id, pred)
+        after = apply_develop(
+            linear,
+            values,
+            frame.get("as_shot_temp") or 5500,
+            frame.get("as_shot_tint") or 0,
+            camera=_render_camera(frame),
+        )
+        after = self._apply_local(after, pred)
+        plain_path = self.root / "renders" / frame["shoot_id"] / f"{frame_id}-after-plain.jpg"
+        save_jpeg(after, plain_path)
+        after = apply_geometry(after, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
+        after = self._grade(frame, after, review=True)
+        after_path = self.root / "renders" / frame["shoot_id"] / f"{frame_id}-after.jpg"
+        save_jpeg(after, after_path)
+        self.db.execute("UPDATE predictions SET after_path=? WHERE frame_id=?", (str(after_path), frame_id))
+        self._invalidate_preview_cache(frame_id, frame.get("shoot_id"))
+
+    def reset_overrides(self, frame_id: str) -> dict:
+        pred = self.prediction(frame_id)
+        if not pred:
+            raise KeyError(frame_id)
+        for row in pred["sliders"]:
+            row["override"] = None
+            row["value"] = row["predicted"]
+            row["source"] = "preset"
+        frame = self.get_frame(frame_id) or {}
+        apply_intensity_rows(
+            pred["sliders"],
+            pred.get("intensity") or 1.0,
+            as_shot_temp=float(frame.get("as_shot_temp") or 5500),
+            as_shot_tint=float(frame.get("as_shot_tint") or 0),
+        )
+        self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame_id))
+        self._rerender(frame_id)
+        return self.prediction(frame_id)
+
+    def reset_slider(self, frame_id: str, name: str) -> dict:
+        """Put one slider back on the AI prediction."""
+        pred = self.prediction(frame_id)
+        if not pred:
+            raise KeyError(frame_id)
+        found = False
+        for row in pred["sliders"]:
+            if row["name"] != name or row.get("locked"):
+                continue
+            found = True
+            row["override"] = None
+            row["value"] = row["predicted"]
+            row["source"] = "preset"
+            row["clamped"] = row["predicted"] < row["band_lo"] or row["predicted"] > row["band_hi"]
+        if not found:
+            raise KeyError(name)
+        self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame_id))
+        self._rerender(frame_id)
+        return self.prediction(frame_id)
+
+    def reset_raw(self, frame_id: str) -> dict:
+        """Neutral develop: tone and presence at 0, white balance at the camera as-shot."""
+        frame = self.get_frame(frame_id)
+        pred = self.prediction(frame_id)
+        if not frame or not pred:
+            raise KeyError(frame_id)
+        neutral = {
+            "Exposure2012": 0.0,
+            "Contrast2012": 0.0,
+            "Highlights2012": 0.0,
+            "Shadows2012": 0.0,
+            "Whites2012": 0.0,
+            "Blacks2012": 0.0,
+            "Vibrance": 0.0,
+            "Saturation": 0.0,
+            "Temperature": float(frame.get("as_shot_temp") or 5500),
+            "Tint": float(frame.get("as_shot_tint") or 0),
+        }
+        for row in pred["sliders"]:
+            if row["name"] not in neutral or row.get("locked"):
+                continue
+            value = neutral[row["name"]]
+            row["override"] = value
+            row["value"] = value
+            row["source"] = "raw"
+            row["clamped"] = value < row["band_lo"] or value > row["band_hi"]
+        self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame_id))
+        self._rerender(frame_id)
+        return self.prediction(frame_id)
+
+    def sync_edits(
+        self,
+        shoot_id: str,
+        source_id: str,
+        frame_ids: list[str],
+        sliders: list[str],
+        mode: str = "absolute",
+        values: dict | None = None,
+        write_xmp: bool = True,
+    ) -> dict:
+        """Copy slider values from the primary frame onto the other frames, then stage XMP."""
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        source = self.prediction(source_id)
+        if not source:
+            raise RuntimeError("Run edit first. Sync reads that frame's sliders.")
+        source_rows = {row["name"]: row for row in source["sliders"]}
+        names = [name for name in sliders if name in source_rows or (values and name in values)]
+        if not names:
+            raise RuntimeError("Choose at least one slider to sync.")
+        applied: list[str] = []
+        for frame_id in frame_ids:
+            if frame_id == source_id and not values:
+                continue
+            pred = self.prediction(frame_id)
+            if not pred:
+                continue
+            changed = False
+            for name in names:
+                src = source_rows.get(name)
+                for row in pred["sliders"]:
+                    if row["name"] != name or row.get("locked"):
+                        continue
+                    if values and name in values:
+                        raw = float(values[name])
+                    elif mode == "delta" and src is not None:
+                        raw = float(row["value"]) + (float(src["value"]) - float(src["predicted"]))
+                    elif src is None:
+                        continue
+                    else:
+                        raw = float(src["value"])
+                    value = round(raw, 2) if name == "Exposure2012" else round(raw)
+                    row["override"] = value
+                    row["value"] = value
+                    row["source"] = "sync"
+                    row["clamped"] = value < row["band_lo"] or value > row["band_hi"]
+                    changed = True
+            if not changed:
+                continue
+            self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame_id))
+            self._rerender(frame_id)
+            applied.append(frame_id)
+        xmp = None
+        if write_xmp and applied:
+            xmp = self.write_xmp(shoot_id, beside=False, frame_ids=set(applied))
+        return {
+            "shoot_id": shoot_id,
+            "source_id": source_id,
+            "applied": applied,
+            "sliders": names,
+            "mode": mode,
+            "xmp_files": (xmp or {}).get("files") or [],
+        }
+
+    def export_presets(self) -> dict:
+        custom = self._setting("export_presets", [])
+        if not isinstance(custom, list):
+            custom = []
+        return {"builtin": BUILTIN, "custom": custom, "templates": TEMPLATES}
+
+    def save_export_preset(self, body: dict) -> dict:
+        name = str(body.get("name") or "").strip()
+        if not name:
+            raise ValueError("A preset needs a name.")
+        preset_id = str(body.get("id") or "").strip() or "custom-" + _id("exp").split("_", 1)[1]
+        fmt = str(body.get("format") or "jpeg").lower()
+        if fmt not in {"jpeg", "jpg", "tiff", "tif"}:
+            raise ValueError("Export format is jpeg or tiff.")
+        item = {
+            "id": preset_id,
+            "name": name,
+            "format": "tiff" if fmt in {"tiff", "tif"} else "jpeg",
+            "quality": int(body.get("quality") or 90),
+            "long_edge": int(body["long_edge"]) if body.get("long_edge") else None,
+            "sharpen": float(body.get("sharpen") or 0),
+            "xmp": bool(body.get("xmp")),
+            "aspect": str(body["aspect"]) if body.get("aspect") else None,
+        }
+        custom = [row for row in self._setting("export_presets", []) if row.get("id") != preset_id]
+        custom.append(item)
+        self._put_setting("export_presets", custom)
+        return item
+
+    def export_frames(
+        self,
+        shoot_id: str,
+        frame_ids: list[str] | None,
+        fmt: str,
+        *,
+        preset_id: str | None = None,
+        template: str = "{original}",
+        prefix: str = "",
+        watermark: dict | None = None,
+        job_id: str | None = None,
+    ) -> dict:
+        frames = self.list_frames(shoot_id)
+        if frame_ids is not None:
+            wanted = set(frame_ids)
+            frames = [frame for frame in frames if frame["id"] in wanted]
+        custom = self._setting("export_presets", [])
+        preset = preset_by_id(preset_id, custom if isinstance(custom, list) else []) if preset_id else None
+        if preset is None:
+            preset = preset_by_id("archive" if fmt in {"tiff", "tif"} else "print")
+            preset["format"] = "tiff" if fmt in {"tiff", "tif"} else "jpeg"
+        shoot = self.get_shoot(shoot_id) or {}
+        date = str(shoot.get("shot_at") or "")[:10].replace("-", "")
+        written = []
+        skipped = []
+        xmp_files = []
+        export_dir = self.root / "exports" / shoot_id
+        for index, frame in enumerate(frames, start=1):
+            if job_id and self.is_cancelled(job_id):
+
+                return {
+                    "cancelled": True,
+                    "files": written,
+                    "count": len(written),
+                    "skipped": skipped,
+                    "preset": preset.get("id"),
+                    "xmp_files": xmp_files,
+                }
+            pred = self.prediction(frame["id"])
+            if not pred:
+                skipped.append({"frame_id": frame["id"], "error": "not edited"})
+                continue
+            patch = self.db.query_one(
+                "SELECT out_path FROM blink_patches WHERE hero_frame_id=? AND undone_at IS NULL ORDER BY created_at DESC LIMIT 1",
+                (frame["id"],),
+            )
+            linear = None
+            if patch and patch.get("out_path") and Path(patch["out_path"]).is_file():
+                try:
+                    from aos_engine.blinkfix import read_linear_tiff
+
+                    linear = read_linear_tiff(patch["out_path"])
+                except OSError as exc:
+                    self.log(f"blinkfix tiff unreadable {frame['filename']}: {exc}")
+            if linear is None and frame.get("preview_only"):
+                skipped.append({"frame_id": frame["id"], "error": "preview only"})
+                continue
+            if linear is None:
+                try:
+                    linear = render_full(Path(frame["path"]))
+                except Exception as exc:
+                    self.log(f"export decode failed {frame['filename']}: {exc}")
+                    skipped.append({"frame_id": frame["id"], "error": "could not decode"})
+                    continue
+            values = self._develop_values(frame["id"], pred)
+            rendered = apply_develop(
+                linear,
+                values,
+                frame.get("as_shot_temp") or 5500,
+                frame.get("as_shot_tint") or 0,
+                camera=_render_camera(frame),
+            )
+            recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
+            preset_aspect = preset.get("aspect")
+            current = normalize_recipe(recipe)
+            if preset_aspect and (is_identity(current) or (current.get("aspect") in {"original", "free"} and not current.get("crop"))):
+                recipe = {**current, "aspect": preset_aspect, "portrait": False, "user": True}
+            rendered = self._apply_local(rendered, pred)
+            rendered = self._grade(frame, apply_geometry(rendered, recipe))
+            rendered = limit_long_edge(rendered, preset.get("long_edge"))
+            rendered = sharpen_screen(rendered, float(preset.get("sharpen") or 0))
+            rendered = apply_watermark(rendered, watermark)
+            stem = export_stem(
+                template or "{original}",
+                original=frame.get("filename") or frame["id"],
+                shoot=str(shoot.get("name") or "shoot"),
+                seq=index,
+                date=date or "undated",
+                prefix=prefix or "",
+            )
+            ext = "tif" if preset.get("format") == "tiff" else "jpg"
+            dest = export_dir / f"{stem}.{ext}"
+            quality = int(preset.get("quality") or 95)
+            try:
+                path = export_image(rendered, Path(frame["path"]), dest, preset.get("format") or "jpeg", quality=quality, preserve_existing=True)
+            except Exception as exc:
+                self.log(f"export write failed {frame['filename']}: {exc}")
+                skipped.append({"frame_id": frame["id"], "error": "could not write"})
+
+                continue
+            written.append(str(path))
+            if preset.get("xmp"):
+                staged = self.write_xmp(shoot_id, beside=False, frame_ids={frame["id"]})
+                xmp_files.extend(staged.get("files") or [])
+            del linear, rendered
+
+        return {
+            "files": written,
+            "count": len(written),
+            "skipped": skipped,
+            "preset": preset.get("id"),
+            "xmp_files": xmp_files,
+        }
+
+    def xmp_sync(self, shoot_id: str, action: str, beside: bool = False) -> dict:
+        """Read sidecars onto the frames, or write the current recipe out."""
+        if action == "write":
+            result = self.write_xmp(shoot_id, beside=beside)
+            result["action"] = "write"
+            return result
+        if action != "read":
+            raise ValueError("XMP sync action is read or write.")
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        read = []
+        for frame in self.list_frames(shoot_id):
+            sidecar = find_sidecar(Path(frame["path"]))
+            parsed = read_lightroom_sidecar(sidecar) if sidecar else None
+            if not parsed:
+                continue
+            try:
+                from aos_photo.routes_pro import save_curves
+                from aos_photo.xmp import read_curves
+
+                parsed["curves"] = read_curves(sidecar)
+                save_curves(self, frame["id"], parsed["curves"])
+            except Exception:
+                pass
+            self._store_inbound(frame["id"], parsed)
+            pred = self.prediction(frame["id"])
+            if pred:
+                self._overlay_inbound({**frame, "inbound_json": parsed}, pred["sliders"])
+                recipe = normalize_recipe(parsed.get("recipe"))
+                if recipe.get("user"):
+                    self.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame["id"]))
+                self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame["id"]))
+                self._rerender(frame["id"])
+            read.append(str(sidecar))
+        return {"action": "read", "files": read, "count": len(read)}
+
+    def write_plan(self, shoot_id: str) -> dict:
+        frames = self.list_frames(shoot_id)
+        preds = self.predictions_for(shoot_id)
+        skipped_user = 0
+        skipped_jpeg = 0
+        to_write = 0
+        rejected = []
+        for frame in frames:
+            pred = preds.get(frame["id"])
+            if not pred:
+                continue
+            raw = Path(frame["path"])
+            jpeg = raw.with_suffix(".JPG")
+            if jpeg.exists():
+                skipped_jpeg += 1
+            sliders = {row["name"]: row["value"] for row in pred["sliders"]}
+            bad = validate_ranges(sliders)
+            if bad:
+                rejected.extend({"frame_id": frame["id"], **item} for item in bad)
+            to_write += 1
+        return {
+            "shoot_id": shoot_id,
+            "preset": f"{(self.get_shoot(shoot_id) or {}).get('preset_id')}@{(self.get_shoot(shoot_id) or {}).get('preset_version')}",
+            "to_write": to_write,
+            "skipped_user_edited": skipped_user,
+            "skipped_raw_jpeg": skipped_jpeg,
+            "dng_embedded": 0,
+            "catalog_newer_warning": False,
+            "pv_warnings": 0,
+            "out_of_range_rejected": [],
+            "out_of_range_clamped": rejected,
+            "backup_location": str(self.root / "backups" / "xmp" / shoot_id),
+            "process_version": PROCESS_VERSION,
+        }
+
+    def write_xmp(self, shoot_id: str, beside: bool = False, frame_ids: set[str] | None = None,
+                  *, delivery_frame: dict | None = None) -> dict:
+        if delivery_frame is not None:
+            if delivery_frame.get("shoot_id") != shoot_id:
+                raise ValueError("That photo does not belong to this shoot.")
+            plan_frames = [delivery_frame]
+            preds = {delivery_frame["id"]: self.prediction(delivery_frame["id"])}
+        else:
+            plan_frames = self.list_frames(shoot_id)
+            preds = self.predictions_for(shoot_id)
+        shoot = self.get_shoot(shoot_id)
+        if not shoot:
+            return {
+                "files_updated": 0,
+                "files": [],
+                "failures": [{"frame_id": "", "error": "unknown shoot"}],
+                "beside": beside,
+                "clamped": [],
+                "skipped_unedited": 0,
+            }
+        preset_ref = f"{shoot.get('preset_id')}@{shoot.get('preset_version')}"
+        updated = []
+        failures = []
+        clamped = []
+        unedited = 0
+        staging = self.root / "sidecars" / shoot_id
+        backup = self.root / "backups" / "xmp" / shoot_id
+        for frame in plan_frames:
+            if frame_ids is not None and frame["id"] not in frame_ids:
+                continue
+            pred = preds.get(frame["id"])
+            if not pred:
+                unedited += 1
+                continue
+            raw = Path(frame["path"])
+            sliders = {row["name"]: row["value"] for row in pred["sliders"]}
+            try:
+                from aos_photo.routes_pro import sidecar_sliders_with_curves
+
+                sliders = sidecar_sliders_with_curves(self, frame["id"], sliders)
+            except Exception:
+                pass
+            from aos_photo.color_grading import load_sidecar, settings_are_identity, settings_to_xmp_tags
+            grade = load_sidecar(self.root, shoot_id, frame["id"])
+            if not settings_are_identity(grade):
+                sliders.update(settings_to_xmp_tags(grade, frame["id"]))
+            recipe = None
+            if pred.get("crop_json"):
+                try:
+                    recipe = json.loads(pred["crop_json"]) if isinstance(pred["crop_json"], str) else pred["crop_json"]
+                except json.JSONDecodeError:
+                    recipe = None
+            if recipe and not is_identity(recipe):
+                width = int(frame.get("width") or 3)
+                height = int(frame.get("height") or 2)
+                fractions = crop_fractions(width, height, recipe)
+                sliders.update(fractions)
+                orient = tiff_orientation(recipe)
+                if orient != 1:
+                    sliders["Orientation"] = orient
+            sliders, hits = clamp_to_ranges(sliders)
+            if hits:
+                limited = {item["field"]: item["clamped"] for item in hits}
+                for row in pred["sliders"]:
+                    if row["name"] in limited:
+                        row["value"] = limited[row["name"]]
+                        row["clamped"] = True
+                self.db.execute(
+                    "UPDATE predictions SET sliders_json=? WHERE frame_id=?",
+                    (json.dumps(pred["sliders"]), frame["id"]),
+                )
+                clamped.append({"frame_id": frame["id"], "fields": hits})
+            cull = {
+                "rating": frame.get("rating"),
+                "label": frame.get("label"),
+                "pick": frame.get("pick"),
+                "cull_score": frame.get("cull_score"),
+                "keywords": frame.get("keywords") or [],
+            }
+            text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], staging)
+            if delivery_frame is not None:
+                return {"text": text}
+            try:
+                path = write_sidecar(raw, text, beside=beside, staging_dir=staging, backup_dir=backup)
+                updated.append(str(path))
+            except OSError as exc:
+                failures.append({"frame_id": frame["id"], "error": str(exc), "code": "E-ENG"})
+        if updated and not failures and frame_ids is None:
+            self._advance(shoot_id, "written")
+        result = {
+            "files_updated": len(updated),
+            "files": updated,
+            "failures": failures,
+            "beside": beside,
+            "clamped": clamped,
+            "skipped_unedited": unedited,
+        }
+        if failures and not updated:
+            result["code"] = "E-ENG"
+            result["message"] = "XMP write failed. RAW files were not changed."
+        return result
+
+    def _sidecar_text(
+        self,
+        raw: Path,
+        sliders: dict,
+        cull: dict,
+        preset_ref: str,
+        prediction_id: str,
+        staging: Path,
+    ) -> str:
+        """Merge onto an existing sidecar when one is present. Otherwise write a new one."""
+        candidates = [find_sidecar(raw), staging / sidecar_name(raw)]
+        for candidate in candidates:
+            if candidate is None or not Path(candidate).is_file():
+                continue
+            try:
+                original = Path(candidate).read_text(encoding="utf-8")
+                return apply_xmp_develop(
+                    original,
+                    sliders,
+                    cull,
+                    preset_ref,
+                    prediction_id,
+                    PROCESS_VERSION,
+                )
+            except Exception as exc:
+                self.log(f"sidecar merge fell back for {raw.name}: {exc}")
+        return render_xmp(sliders, cull, preset_ref, prediction_id, PROCESS_VERSION)
+
+    def set_constraints(self, shoot_id: str, locks: dict, base: dict | None, seed_ids: list[str]) -> dict:
+        self.db.execute(
+            """INSERT INTO constraints (shoot_id, base_json, locks_json, seed_ids) VALUES (?, ?, ?, ?)
+               ON CONFLICT(shoot_id) DO UPDATE SET base_json=excluded.base_json, locks_json=excluded.locks_json, seed_ids=excluded.seed_ids""",
+            (shoot_id, json.dumps(base or {}), json.dumps(locks), json.dumps(seed_ids)),
+        )
+        return self.get_constraints(shoot_id)
+
+    def get_constraints(self, shoot_id: str) -> dict:
+        row = self.db.query_one("SELECT * FROM constraints WHERE shoot_id=?", (shoot_id,))
+        if not row:
+            return {"shoot_id": shoot_id, "base": {}, "locks": {}, "seed_ids": []}
+        return {
+            "shoot_id": shoot_id,
+            "base": json.loads(row["base_json"] or "{}"),
+            "locks": json.loads(row["locks_json"] or "{}"),
+            "seed_ids": json.loads(row["seed_ids"] or "[]"),
+        }
+
+    def kickstart(self, shoot_id: str) -> dict:
+        """k-center-ish selection on [luma, ev, as-shot mired]. §5.4 / §8.7.
+
+        Fewer than 20 frames selects all of them (D-06).
+        """
+        frames = self.list_frames(shoot_id)
+        if not frames:
+            return {"frames": [], "note": "EM-KS-01" if False else None, "count": 0}
+        vectors = []
+        for frame in frames:
+            features = frame.get("features_json") or [0] * 16
+            vectors.append(np.array([features[0], features[10], features[12]], dtype=np.float32))
+        chosen = _k_center(vectors, k=min(20, len(frames)))
+        selected = []
+        for index in chosen:
+            frame = frames[index]
+            pred = self.prediction(frame["id"])
+            if pred and any(_manual_slider(row) for row in pred.get("sliders") or []):
+                status = "edited"
+            else:
+                status = "not_started"
+            selected.append({"frame_id": frame["id"], "filename": frame["filename"], "status": status, "selected": True})
+        note = "EM-KS-01" if len(frames) < 20 else None
+        return {"frames": selected, "count": len(selected), "note": note, "edited": sum(1 for item in selected if item["status"] == "edited")}
+
+    def apply_style_offset(self, shoot_id: str) -> dict:
+        """Shift unedited photos by the shrunk residual of photos already edited.
+
+        The slider head itself is unchanged. A shoot with no manual edit
+        shifts nothing. Each slider uses its own edited-frame count.
+        """
+        if not self.get_shoot(shoot_id):
+            raise KeyError(shoot_id)
+        edited_ids: list[str] = []
+        predictions: dict[str, dict] = {}
+        for frame in self.list_frames(shoot_id):
+            pred = self.prediction(frame["id"])
+            if not pred:
+                continue
+            predictions[frame["id"]] = pred
+            if any(_manual_slider(row) for row in pred["sliders"]):
+                edited_ids.append(frame["id"])
+        if not edited_ids:
+            raise RuntimeError("Style offset needs at least one photo you have edited.")
+        residuals: dict[str, list[float]] = {}
+        for frame_id in edited_ids:
+            for row in predictions[frame_id]["sliders"]:
+                if not _manual_slider(row):
+                    continue
+                chosen = row["override"] if row.get("override") is not None else row["value"]
+                try:
+                    residual = float(chosen) - float(row["predicted"])
+                except (TypeError, ValueError):
+                    continue
+                if residual != residual or residual in {float("inf"), float("-inf")}:
+                    continue
+                residuals.setdefault(row["name"], []).append(residual)
+        offsets = {name: shrunk_residual_mean(values) for name, values in residuals.items()}
+        touched = 0
+        edited = set(edited_ids)
+        for frame_id, pred in predictions.items():
+            if frame_id in edited:
+                continue
+            changed = False
+            for row in pred["sliders"]:
+                if row["name"] not in offsets or row.get("locked") or _manual_slider(row):
+                    continue
+                try:
+                    predicted = float(row["predicted"])
+                except (TypeError, ValueError):
+                    continue
+                if predicted != predicted:
+                    continue
+                value = round(predicted + offsets[row["name"]], 4)
+                if row["name"] in RANGES:
+                    lo_r, hi_r = RANGES[row["name"]]
+                    value = min(max(value, float(lo_r)), float(hi_r))
+                row["value"] = value
+                row["source"] = "style-offset"
+                row["override"] = None
+                lo = float(row.get("band_lo") or value)
+                hi = float(row.get("band_hi") or value)
+                row["clamped"] = value < lo or value > hi
+                changed = True
+            if not changed:
+                continue
+            self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame_id))
+            self._rerender(frame_id)
+            touched += 1
+        return {
+            "edited_frames": len(edited_ids),
+            "applied_to": touched,
+            "kappa": KAPPA,
+            "offsets": {name: round(value, 4) for name, value in offsets.items()},
+        }
+
+    def apply_kickstart(self, shoot_id: str) -> dict:
+        """Add the shrunk mean residual of edited seed frames to the others. §8.7."""
+        report = self.kickstart(shoot_id)
+        if report["edited"] < 1:
+            raise RuntimeError("Apply to shoot needs at least one edited frame.")
+        edited_ids = {item["frame_id"] for item in report["frames"] if item["status"] == "edited"}
+        deltas: dict[str, list[float]] = {}
+        for frame_id in edited_ids:
+            pred = self.prediction(frame_id)
+            if not pred:
+                continue
+            for row in pred["sliders"]:
+                if not _manual_slider(row):
+                    continue
+                try:
+                    residual = float(row["value"]) - float(row["predicted"])
+                except (TypeError, ValueError):
+                    continue
+                if residual != residual:
+                    continue
+                deltas.setdefault(row["name"], []).append(residual)
+        n = max(1, report["edited"])
+        shrink = n / (n + KAPPA)
+        mean = {name: (sum(values) / len(values)) * shrink for name, values in deltas.items()}
+        touched = 0
+        for frame in self.list_frames(shoot_id):
+            if frame["id"] in edited_ids:
+                continue
+            pred = self.prediction(frame["id"])
+            if not pred:
+                continue
+            for row in pred["sliders"]:
+                if row["name"] in mean and not row.get("locked"):
+                    value = float(row["predicted"]) + mean[row["name"]]
+                    if row["name"] in RANGES:
+                        lo_r, hi_r = RANGES[row["name"]]
+                        value = min(max(value, float(lo_r)), float(hi_r))
+                    row["value"] = value
+                    row["source"] = "adapter"
+                    row["clamped"] = value < float(row.get("band_lo") or value) or value > float(row.get("band_hi") or value)
+            self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame["id"]))
+            self._rerender(frame["id"])
+            touched += 1
+        return {"applied_to": touched, "shrink": shrink, "mean_residual": mean}
+
+    def clear_preview_cache(self) -> dict:
+        removed = 0
+        for folder in ("previews", "renders", "linear"):
+            root = self.root / folder
+            for path in root.rglob("*"):
+                if path.is_file():
+                    path.unlink()
+                    removed += 1
+        return {"removed": removed}
+
+    def cache_bytes(self) -> int:
+        total = 0
+        for folder in ("previews", "renders", "linear"):
+            root = self.root / folder
+            if root.exists():
+                total += sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
+        return total
+
+    def tail_logs(self, limit: int = 200) -> str:
+        if not self.log_path.exists():
+            return ""
+        lines = self.log_path.read_text(encoding="utf-8").splitlines()
+        return "\n".join(lines[-limit:])
+
+
+_KEEP_SOURCES = {"sync", "xmp", "style-offset", "raw", "adapter", "manual-before", "manual-after", "manual-after-scene", "match-look"}
+
+
+def _manual_slider(row: dict) -> bool:
+    source = str(row.get("source") or "")
+    if source.startswith("manual") or source in {"xmp", "raw"}:
+        return True
+    if source == "sync":
+        try:
+            return abs(float(row.get("value")) - float(row.get("predicted"))) > 1e-6
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _k_center(vectors: list[np.ndarray], k: int) -> list[int]:
+    if not vectors:
+        return []
+    # Seed with the medoid (closest to the mean).
+    stack = np.stack(vectors)
+    medoid = int(np.argmin(np.linalg.norm(stack - stack.mean(axis=0), axis=1)))
+    chosen = [medoid]
+    while len(chosen) < k:
+        dists = []
+        for index, vector in enumerate(vectors):
+            dist = min(float(np.linalg.norm(vector - vectors[pick])) for pick in chosen)
+            dists.append(dist)
+        nxt = int(np.argmax(dists))
+        if nxt in chosen:
+            break
+        chosen.append(nxt)
+    return chosen

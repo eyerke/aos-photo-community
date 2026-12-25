@@ -1,0 +1,1385 @@
+import { SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { FrameFocus } from "../status.ts"
+import { useContext, useCallback, useEffect, useMemo, useState } from "react"
+import { useNavigate, useParams } from "react-router-dom"
+
+import { JobProgress } from "../components/JobProgress.tsx"
+import { Button } from "../components/ui/button.tsx"
+import { Modal } from "../components/ui/dialog.tsx"
+import { PhotoThumb } from "../components/PhotoThumb.tsx"
+import {
+  CompareView,
+  CullGrid,
+  Filmstrip,
+  InfoOverlay,
+  ZoomStage,
+  type OverlayBox,
+} from "../cull/board.tsx"
+import {decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
+import { BurstSurvey } from "../cull/BurstSurvey.tsx"
+import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
+import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
+import { firstFaceBox, type ZoomMode } from "../cull/geometry.ts"
+import { prefetchUrls } from "../cull/prefetch.ts"
+import { copy } from "../copy.ts"
+import { friendlyCamera } from "../lib/camera.ts"
+import { ApiError, api, cancelJob, previewUrl, waitJob, type Frame, type Job } from "../lib/api.ts"
+import { nativeAccelerator, typingTarget } from "../shortcuts.tsx"
+
+const FILTERS = [
+  { label: "All", id: "all" },
+  { label: "Keeper", id: "keepers" },
+  { label: "Maybe", id: "maybe" },
+  { label: "Hero", id: "heroes" },
+  { label: "Reject", id: "rejects" },
+  { label: "Check eyes", id: "eyes" },
+  { label: "Needs review", id: "review" },
+] as const
+
+const V2_FILTERS: { id: "all" | V2CullState; label: string; dotColor?: string; hollow?: boolean }[] = [
+  { id: "all", label: "All" },
+  { id: "picked", label: "Picked", dotColor: "#3E9B78" },
+  { id: "extra", label: "Extra", dotColor: "#A1A1AA", hollow: true },
+  { id: "look", label: "Needs a look", dotColor: "#D8A24A" },
+  { id: "mine", label: "Your pick", dotColor: "#58A8A8" },
+  { id: "not", label: "Not picked", dotColor: "#71717A" },
+  { id: "rej", label: "Rejected", dotColor: "#C85A53" },
+]
+
+function checkEyes(frame: Frame) {
+  return frame.pick !== -1 && (frame.eyes === "closed" || frame.eyes === "partial")
+}
+
+function quantity(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`
+}
+
+type Shortlist = {
+  selected: number
+  scenes: number
+  added: number
+  removed: number
+  locked: number
+}
+
+export function CullPage() {
+  const { shootId = "" } = useParams()
+  const navigate = useNavigate()
+  const [frames, setFrames] = useState<Frame[] | null>(null)
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all")
+  const [v2Filter, setV2Filter] = useState<"all" | V2CullState>("all")
+  const [infantMode, setInfantMode] = useState(false)
+  const [abCompareOpen, setAbCompareOpen] = useState(false)
+  const [scoringOpen, setScoringOpen] = useState(false)
+  const [sensitivity, setSensitivity] = useState(0.25)
+  const [keepers, setKeepers] = useState(1)
+  const [job, setJob] = useState<Job | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [undoOpen, setUndoOpen] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+  const [shootName, setShootName] = useState("This shoot")
+  const [importedAt, setImportedAt] = useState<string | null>(null)
+  const [targetsOpen, setTargetsOpen] = useState(false)
+  const [exactMode, setExactMode] = useState<"number" | "percent">("number")
+  const [exactValue, setExactValue] = useState(10)
+  const [exact, setExact] = useState(false)
+  const [preview, setPreview] = useState<{ key: string; source: Frame[] | null; plan?: Shortlist; error?: string } | null>(null)
+  const [applying, setApplying] = useState(false)
+  const [topNote, setTopNote] = useState<string | null>(null)
+  const [columns, setColumns] = useState(() => (window.matchMedia("(max-width: 640px)").matches ? 2 : 3))
+  const [stacking, setStacking] = useState(false)
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [selectedIds, setSelectedIds] = useCullSelection(shootId)
+  const [focusId, setFocusId] = useState(() => new URLSearchParams(window.location.search).get("focus"))
+  const shareFocus = useContext(FrameFocus)
+  const [view, setView] = useState<"grid" | "survey" | "compare">("grid")
+  const [eyeZoomOn, setEyeZoomOn] = useState(false)
+  const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
+  const [info, setInfo] = useState(false)
+  const [autoAdvance, setAutoAdvance] = useState(false)
+  const [zoomMode, setZoomMode] = useState<ZoomMode>("fit")
+  const [customZoom, setCustomZoom] = useState({ scale: 1, panX: 0, panY: 0 })
+  const [zoomToken, setZoomToken] = useState(0)
+  const [nudge, setNudge] = useState<{ factor: number; id: number } | null>(null)
+  const [compareNote, setCompareNote] = useState<string | null>(null)
+  const [blinkNote, setBlinkNote] = useState<string | null>(null)
+  const [blinkfixOn, setBlinkfixOn] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [faceToken, setFaceToken] = useState(0)
+  const [faceNote, setFaceNote] = useState<string | null>(null)
+
+  useEffect(() => {
+    void api<{ name?: string; last_ingest_at?: string }>(`/shoots/${shootId}`)
+      .then((shoot) => {
+        if (shoot.name) setShootName(shoot.name)
+        if (shoot.last_ingest_at) setImportedAt(shoot.last_ingest_at)
+      })
+      .catch(() => undefined)
+  }, [shootId])
+
+  const load = useCallback((signal?: AbortSignal) => {
+    return api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`, {signal}).then(payload => {
+      if (!signal?.aborted) setFrames(payload.frames)
+    })
+  }, [shootId])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void load(controller.signal).catch((err: Error) => !controller.signal.aborted && setError(err.message))
+    return () => controller.abort()
+  }, [load])
+
+  async function runCull() {
+    setError(null)
+    setTopNote(null)
+    try {
+      const created = await api<{ job_id: string }>(`/shoots/${shootId}/cull`, {
+        method: "POST",
+        body: JSON.stringify({ sensitivity, keepers_per_group: keepers }),
+      })
+      const done = await waitJob(created.job_id, setJob)
+      const result = done.result as { frames: number; keepers: number; rejects: number; review: number }
+      setToast(`Culled ${result.frames} photos: ${result.keepers} keepers, ${result.rejects} rejects, ${result.review} to review.`)
+      await load()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : copy["E-CUL-01"]
+      if (message !== "Cancelled") setError(message)
+    } finally {
+      setJob(null)
+    }
+  }
+
+  const groupLookup = useMemo(() => {
+    const map = new Map<string, Frame[]>()
+    for (const frame of frames || []) {
+      const key = frame.group_id || frame.id
+      map.set(key, [...(map.get(key) || []), frame])
+    }
+    return map
+  }, [frames])
+
+  const counts = useMemo(() => {
+    const list = frames || []
+    const keep = list.filter((frame) => frame.pick === 1).length
+    const reject = list.filter((frame) => frame.pick === -1).length
+    const maybe = list.filter((frame) => frame.pick !== 1 && frame.pick !== -1 && (frame.label === "Yellow" || frame.eyes === "closed")).length
+    const v2: Record<V2CullState, number> = { picked: 0, extra: 0, mine: 0, look: 0, not: 0, rej: 0 }
+    for (const frame of list) {
+      const g = groupLookup.get(frame.group_id || frame.id) || [frame]
+      const st = frameV2Meta(frame, g, infantMode).state
+      v2[st] += 1
+    }
+    return { keep, maybe, reject, v2, eyes: list.filter(checkEyes).length }
+  }, [frames, groupLookup, infantMode])
+
+  const cameras = useMemo(() => {
+    const names = new Set<string>()
+    for (const frame of frames || []) {
+      const name = friendlyCamera(frame.camera)
+      if (name) names.add(name)
+    }
+    return [...names]
+  }, [frames])
+
+  const culled = frames?.some((frame) => frame.cull_score != null) ?? false
+  const visible = useMemo(() => {
+    if (!frames) return []
+    return frames.filter((frame) => {
+      if (v2Filter !== "all") {
+        const g = groupLookup.get(frame.group_id || frame.id) || [frame]
+        if (frameV2Meta(frame, g, infantMode).state !== v2Filter) return false
+      }
+      if (filter === "keepers") return frame.pick === 1
+      if (filter === "rejects") return frame.pick === -1
+      if (filter === "maybe") return frame.pick !== 1 && frame.pick !== -1
+      if (filter === "review") return frame.label === "Yellow"
+      if (filter === "eyes") return checkEyes(frame)
+      if (filter === "heroes") return frame.rating === 5
+      return true
+    })
+  }, [frames, filter, v2Filter, groupLookup, infantMode])
+
+  const groups = useMemo(() => {
+    const map = new Map<string, Frame[]>()
+    for (const frame of frames || []) {
+      const key = frame.group_id || "—"
+      map.set(key, [...(map.get(key) || []), frame])
+    }
+    return [...map.entries()]
+  }, [frames])
+
+  const closeCallPair = useMemo(() => {
+    for (const [, members] of groups) {
+      if (members.length >= 2) {
+        const sorted = [...members].sort((a, b) => (b.cull_score ?? -Infinity) - (a.cull_score ?? -Infinity))
+        return [sorted[0], sorted[1]] as const
+      }
+    }
+    return null
+  }, [groups])
+
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds])
+  const activeId = visible.some((frame) => frame.id === focusId) ? focusId : (visible[0]?.id ?? null)
+  useEffect(() => {
+    shareFocus(activeId)
+    return () => shareFocus(null)
+  }, [activeId, shareFocus])
+  const focused = visible.find((frame) => frame.id === activeId) || null
+  const focusedGroup = focused ? groupLookup.get(focused.group_id || focused.id) || [focused] : []
+  const focusedV2 = focused ? frameV2Meta(focused, focusedGroup, infantMode) : null
+
+  const reviewCount = (frames || []).filter((frame) => frame.label === "Yellow").length
+  const blurCount = (frames || []).filter((frame) => frame.blur).length
+  const closedEyes = (frames || []).filter((frame) => frame.eyes === "closed").length
+  const exposureOff = (frames || []).filter((frame) => frame.exposure_badge === "overexposed" || frame.exposure_badge === "underexposed").length
+  const whyFrame = focused || (frames || []).find((frame) => frame.pick === 1) || frames?.[0]
+  const whyReasons = whyFrame ? whyChips(whyFrame) : []
+
+  useEffect(() => {
+    void api<{ blinkfix_enabled?: boolean }>("/settings").then((payload) => setBlinkfixOn(Boolean(payload.blinkfix_enabled)))
+  }, [])
+
+  useEffect(() => {
+    function onShortcut(event: Event) {
+      const name = (event as CustomEvent<string>).detail
+      if (name === "run-cull") void runCull()
+      if (name === "undo-ingest" && culled) setUndoOpen(true)
+      if (name.startsWith("filter-")) setV2Filter("all")
+      if (name === "filter-all") setFilter("all")
+      if (name === "filter-keepers") setFilter("keepers")
+      if (name === "filter-rejects") setFilter("rejects")
+      if (name === "loupe-toggle") openLoupe(focused?.id)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
+      if (nativeAccelerator(event)) return
+      if (event.metaKey && event.shiftKey) return
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
+        event.preventDefault()
+        const id = focused?.id
+        navigate(id ? `/shoots/${shootId}/edit/${id}` : `/shoots/${shootId}/edit`)
+        return
+      }
+      if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
+        event.preventDefault()
+        if (focused) void swapOpenEye(shootId, focused, (frame, alternate) => setFrames((current) => mergeSwap(current, frame, alternate)))
+        return
+      }
+      const place: CullPlace = view === "grid" ? "grid" : "compare"
+      const command = cullCommand(
+        { key: event.key, code: event.code, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey },
+        place,
+      )
+      if (!command || command.type === "loupe") return
+      event.preventDefault()
+      runCommand(command)
+    }
+    window.addEventListener("aos-shortcut", onShortcut)
+    window.addEventListener("keydown", onKey)
+    return () => {
+      window.removeEventListener("aos-shortcut", onShortcut)
+      window.removeEventListener("keydown", onKey)
+    }
+  })
+
+  function openLoupe(id?: string | null) {
+    const target = (id && visible.find((frame) => frame.id === id)) || focused || visible[0] || frames?.[0]
+    if (target) navigate(`/shoots/${shootId}/loupe/${target.id}`)
+  }
+
+  function moveFocus(delta: number) {
+    if (visible.length === 0) return
+    const index = Math.max(0, visible.findIndex((frame) => frame.id === (focused?.id || "")))
+    const next = visible[Math.min(visible.length - 1, Math.max(0, index + delta))]
+    if (next) setFocusId(next.id)
+  }
+
+  function stepGroup(direction: 1 | -1) {
+    if (!focused) return
+    const index = visible.findIndex((frame) => frame.id === focused.id)
+    const pool = direction > 0 ? visible.slice(index + 1) : visible.slice(0, index).reverse()
+    const next = pool.find((item) => item.group_id !== focused.group_id) || pool[0]
+    if (next) setFocusId(next.id)
+  }
+
+  function toggleSelected(id: string) {
+    setFocusId(id)
+    setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
+  }
+
+  function shiftSelect(id: string) {
+    const ids = visible.map((frame) => frame.id)
+    const anchor = focused && ids.includes(focused.id) ? focused.id : ids[0]
+    const start = ids.indexOf(anchor)
+    const end = ids.indexOf(id)
+    if (start < 0 || end < 0) return
+    const [lo, hi] = start < end ? [start, end] : [end, start]
+    setSelectedIds(ids.slice(lo, hi + 1))
+    setFocusId(id)
+  }
+
+  async function flagFrame(id: string, body: { pick?: number; rating?: number; label?: string }, advance: boolean) {
+    const updated = await api<Frame>(`/frames/${id}/flag`, { method: "POST", body: JSON.stringify(body) })
+    setFrames((current) => (current ? current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)) : current))
+    if (advance && autoAdvance) moveFocus(1)
+  }
+
+  function runCommand(command: CullCommand) {
+    if (command.type === "columns") {
+      setColumns((current) => Math.min(12, Math.max(2, current + command.delta)))
+      return
+    }
+    if (command.type === "grid") {
+      setView("grid")
+      return
+    }
+    if (command.type === "survey") {
+      setView((current) => (current === "survey" ? "grid" : "survey"))
+      setCompareNote(null)
+      return
+    }
+    if (command.type === "compare") {
+      let chosen = visible.filter((frame) => selected.has(frame.id))
+      if (view === "compare") {
+        setView("grid")
+        return
+      }
+      if (chosen.length < 2 && focused) {
+        const index = visible.findIndex((frame) => frame.id === focused.id)
+        const pair = [focused, visible[index + 1] || visible[index - 1]].filter(Boolean) as Frame[]
+        if (pair.length >= 2) {
+          chosen = pair
+          setSelectedIds(pair.map((frame) => frame.id))
+        }
+      }
+      if (chosen.length < 2 || chosen.length > 4) {
+        setCompareNote("Select 2 to 4 photos with ⌘-click or Shift-click, then press C.")
+        return
+      }
+      setCompareNote(null)
+      setView("compare")
+      setZoomMode("fit")
+      return
+    }
+    if (command.type === "info") {
+      setInfo((current) => !current)
+      return
+    }
+    if (command.type === "auto-advance") {
+      setAutoAdvance((current) => !current)
+      return
+    }
+    if (command.type === "next") return moveFocus(1)
+    if (command.type === "prev") return moveFocus(-1)
+    if (command.type === "next-group") return stepGroup(1)
+    if (command.type === "prev-group") return stepGroup(-1)
+    if (command.type === "zoom") {
+      setZoomToken((current) => current + 1)
+      return
+    }
+    if (command.type === "face-focus") {
+      const box = focused ? firstFaceBox(focused) : null
+      if (!box) {
+        setFaceNote("No face box on this frame.")
+        return
+      }
+      setFaceNote(null)
+      setFaceToken((current) => current + 1)
+      return
+    }
+    if (command.type === "zoom-by") {
+      setNudge({ factor: command.factor, id: Date.now() })
+      return
+    }
+    if (command.type === "zoom-preset") {
+      setZoomMode(command.preset)
+      return
+    }
+    if (!focused) return
+    if (command.type === "pick") void flagFrame(focused.id, { pick: 1 }, true)
+    if (command.type === "reject") void flagFrame(focused.id, { pick: -1 }, true)
+    if (command.type === "unflag") void flagFrame(focused.id, { pick: 0 }, true)
+    if (command.type === "rate") void flagFrame(focused.id, { rating: command.stars }, true)
+    if (command.type === "label") {
+      const next = focused.label === command.color ? "" : command.color
+      void flagFrame(focused.id, { label: next }, true)
+    }
+  }
+
+  const total = frames?.length ?? 0
+  const target = exactMode === "percent" ? Math.max(1, Math.round(total * exactValue / 100)) : exactValue
+  const targetPath = `/shoots/${shootId}/select-top`
+  const validTarget = Number.isInteger(exactValue) && exactValue > 0 && exactValue <= (exactMode === "percent" ? 100 : total)
+
+  const key = JSON.stringify({ n: target, exact, preview: true })
+  const currentPlan = preview?.key === key && preview.source === frames ? preview : null
+  const plan = currentPlan?.plan
+  const exactNote = currentPlan?.error
+
+  function openTargets() {
+    setPreview(null)
+    setMoreOpen(false)
+    setExactMode("number")
+    setExactValue(Math.max(1, Math.min(counts.keep || total, 100)))
+    setTargetsOpen(true)
+  }
+
+  useEffect(() => {
+    if (!targetsOpen || !validTarget || !culled) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void api<Shortlist>(targetPath, {
+        method: "POST", signal: controller.signal,
+        body: key,
+      }).then(result => {
+        if (!controller.signal.aborted) setPreview({ key, source: frames, plan: result })
+      }).catch(err => {
+        if (!controller.signal.aborted) setPreview({ key, source: frames, error: err instanceof Error ? err.message : "Preview unavailable" })
+      })
+    }, 200)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [targetsOpen, targetPath, key, validTarget, culled, frames])
+
+  async function applyTarget() {
+    if (!plan || applying || !validTarget) return
+    setApplying(true)
+    try {
+      const result = await api<Shortlist>(targetPath, {
+        method: "POST", body: JSON.stringify({ n: target, exact }),
+      })
+      await load()
+      setTargetsOpen(false)
+      setTopNote(`${quantity(result.selected,"pick")} across ${quantity(result.scenes,"scene")} · ${quantity(result.locked,"locked pick")} preserved`)
+      setFilter("keepers")
+      setV2Filter("all")
+      setStacking(false)
+      setView("grid")
+    } catch (err) {
+      setPreview({ key, source: frames, error: err instanceof Error ? err.message : "Selection failed" })
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="studio-cullbar">
+        <div className="studio-views">
+          <button aria-label="Grid" title="Grid" aria-pressed={view === "grid"} onClick={()=>setView("grid")}><LayoutGrid/><span>Grid</span></button>
+          <button aria-label="Loupe" title="Loupe" onClick={()=>openLoupe(focused?.id)}><Maximize2/><span>Loupe</span></button>
+          <button aria-label="Compare" title="Compare" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
+          <button aria-label="Survey" title="Survey" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <div className="studio-actions">
+            <button title="Eye zoom" aria-label="Eye zoom" data-testid="eye-zoom-toggle" aria-pressed={eyeZoomOn} onClick={()=>setEyeZoomOn(v=>!v)}><ScanEye size={17}/></button>
+            <button title="Photo info" aria-label="Photo info" data-testid="info-toggle" aria-pressed={info} onClick={()=>setInfo(v=>!v)}><Info size={16}/></button>
+            <button title="Cull options" aria-label="Cull options" data-testid="cull-more" onClick={()=>setMoreOpen(true)}><SlidersHorizontal size={16}/></button>
+          </div>
+          {culled && <Button size="sm" variant="primary" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
+          {closeCallPair && (
+            <button
+              type="button"
+              data-testid="ab-compare-trigger"
+              className="toolbar-btn"
+              onClick={() => setAbCompareOpen((current) => !current)}
+            >
+              A or B?
+            </button>
+          )}
+          <Button size="sm" data-testid="run-cull" disabled={!!job} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
+        </div>
+      </div>
+      <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
+        footer={<div className="flex items-center gap-2">
+          <Button size="sm" data-testid="undo-cull" disabled={!culled} onClick={()=>{setMoreOpen(false);setUndoOpen(true)}}>Undo cull</Button>
+          <Button size="sm" data-testid="cull-targets" disabled={!culled || !!job} onClick={openTargets}>Shortlist</Button>
+          <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
+        </div>}>
+          <div className="space-y-4">
+            <p className="text-xs" data-testid="cull-statusbar">{shootName} · {frames?.length} photos · {cameras.join(" + ")} {importedAt && new Date(importedAt).toLocaleDateString()}</p>
+            <div className="flex items-center justify-between"><span>Grid columns</span>
+              <input aria-label="Grid columns" type="range" min="2" max="8" value={columns} onChange={e=>setColumns(Number(e.target.value))}/>
+              <span data-testid="cull-columns">{columns}</span>
+            </div>
+            <span data-testid="auto-advance">{autoAdvance ? "Auto-advance on" : "Auto-advance off"} · Caps Lock</span>
+            <label className="mt-3 flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]" title="Lower keeps a moment together. Higher splits sooner.">
+              Grouping sensitivity
+              <span className="flex items-center gap-2">
+                <input data-testid="sensitivity" type="range" min={0} max={1} step={0.05} value={sensitivity} onChange={(event) => setSensitivity(Number(event.target.value))} />
+                <span className="num w-8">{sensitivity.toFixed(2)}</span>
+              </span>
+            </label>
+            <label className="mt-2 flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+              Keepers per burst
+              <input className="num w-12 rounded border border-[var(--line)] bg-transparent px-1 py-0.5" type="number" min={1} max={9} value={keepers} onChange={(event) => setKeepers(Number(event.target.value))} />
+            </label>
+            <p className="text-xs text-[var(--muted)]">Re-cull to apply. Exposure brackets and manual picks stay together.</p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              <Button size="sm" data-testid="stack-bursts" variant={stacking ? "primary" : "outline"} onClick={() => setStacking((current) => !current)}>
+                {stacking ? "Stacked" : "Stack bursts"}
+              </Button>
+              <button
+                type="button"
+                data-testid="infant-mode-toggle"
+                className="toolbar-btn"
+                data-active={infantMode ? "true" : "false"}
+                onClick={() => setInfantMode((current) => !current)}
+              >
+                Infant review-only
+              </button>
+              <button
+                type="button"
+                data-testid="scoring-toggle"
+                className="toolbar-btn"
+                data-active={scoringOpen ? "true" : "false"}
+                onClick={() => setScoringOpen((current) => !current)}
+              >
+                Why this pick
+              </button>
+            </div>
+          </div>
+      </Modal>
+      <div className="darkroom-filters">
+        {frames && culled && (
+          <div className="ml-2 flex items-center gap-1" data-testid="v2-state-filters">
+            {V2_FILTERS.map((item) => {
+              const count = item.id === "all" ? frames.length : counts.v2[item.id]
+              const active = filter === "all" && v2Filter === item.id
+              if (!count && !active) return null
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`v2-filter-${item.id}`}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    active ? "bg-[#222226] text-[var(--ink)] ring-1 ring-[#34343a]" : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                  onClick={() => {
+                    setV2Filter(item.id)
+                    setFilter("all")
+                  }}
+                >
+                  {item.dotColor && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={item.hollow ? { border: `1.25px solid ${item.dotColor}`, background: "transparent" } : { background: item.dotColor }}
+                    />
+                  )}
+                  <span>{item.label}</span>
+                  <span className="num text-[var(--faint)]">{count}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {culled && (counts.eyes > 0 || filter === "eyes") && (
+          <button className="eye-filter" aria-pressed={filter === "eyes"} title="Review possible blinks in non-rejected photos"
+            onClick={() => {setV2Filter("all"); setFilter(filter === "eyes" ? "all" : "eyes")}}>
+            <ScanEye size={15}/> Check eyes <span>{counts.eyes}</span>
+          </button>
+        )}
+        {frames && culled && <select className="ml-auto shrink-0 bg-transparent text-xs text-[var(--muted)]" aria-label="Filter by flag" value={filter}
+          onChange={e=>{setV2Filter("all");setFilter(e.target.value as typeof filter)}}>
+          {FILTERS.map(item=><option key={item.id} value={item.id}>{item.id === "all" ? "All flags" : item.label}</option>)}
+        </select>}
+      </div>
+      {infantMode && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8A24A]/30 bg-[#D8A24A]/10 px-4 py-2 text-[12px]"
+          data-testid="infant-review-banner"
+        >
+          <div>
+            <span className="font-semibold text-[#E8C97A]">Infant shoot · review only</span>
+            <span className="ml-2 text-[var(--ink)]">
+              AOS never auto-culls infant shoots. Nothing is picked, ranked or rejected for you. Every frame waits for your call.
+            </span>
+          </div>
+          <span className="num text-[11px] text-[#E8C97A]">{frames?.length || 0} to review</span>
+        </div>
+      )}
+
+      {scoringOpen && focused && focusedV2 && (
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] bg-[#141416] px-4 py-2.5 text-[12px]" data-testid="scoring-drawer">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-semibold text-[var(--ink)]">{focused.filename}</span>
+            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium" style={{ color: V2_STATE_META[focusedV2.state].textColor }}>
+              {V2_STATE_META[focusedV2.state].label} · {focusedV2.reasonChip}
+            </span>
+            <span className="text-[var(--muted)]">
+              Group rank <span className="num text-[var(--ink)]">{focusedV2.rankLabel}</span> · Eyes{" "}
+              <span className="text-[var(--ink)]">{eyeLabel(focused.eyes)}</span> · Focus{" "}
+              <span className="num text-[var(--ink)]">{focused.focus != null ? focused.focus.toFixed(2) : "Sharp"}</span>
+            </span>
+          </div>
+          <span className="text-[11px] text-[var(--faint)]">Ranked inside burst · No global score threshold</span>
+        </div>
+      )}
+
+      {abCompareOpen && closeCallPair && (
+        <div className="border-b border-[#1F7A7A]/40 bg-[#13191a] px-4 py-3 text-[12px]" data-testid="ab-compare-sheet">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold text-[var(--ink)]">Which would you deliver?</span>
+              <span className="ml-2 text-[var(--muted)]">Compare the top two frames in this group.</span>
+            </div>
+            <Button size="sm" onClick={() => setAbCompareOpen(false)}>
+              Skip for now
+            </Button>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {closeCallPair.map((candidate, idx) => (
+              <div key={candidate.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-[#141416] p-2.5">
+                <div className="flex items-center gap-3">
+                  <div className="h-16 w-16 shrink-0 overflow-hidden rounded">
+                    <PhotoThumb src={previewUrl(candidate.id)} className="h-full w-full" />
+                  </div>
+                  <div>
+                    <div className="font-medium text-[var(--ink)]">
+                      Option {idx === 0 ? "A" : "B"} · {candidate.filename}
+                    </div>
+                    <div className="text-[11px] text-[var(--muted)]">
+                      {eyeLabel(candidate.eyes)} · {candidate.blur ? "Soft" : "Sharp eyes"}
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-testid={`choose-option-${idx === 0 ? "a" : "b"}`}
+                  onClick={() => {
+                    void flagFrame(candidate.id, { pick: 1 }, false)
+                    setAbCompareOpen(false)
+                    setToast(`Kept ${candidate.filename} as your pick for this group.`)
+                  }}
+                >
+                  Keep {idx === 0 ? "A" : "B"}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {frames && (
+        <>
+        {blinkNote && (
+          <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="blink-note">
+            {blinkNote}
+          </p>
+        )}
+        <div className="flex items-center gap-3 px-4 text-xs text-[var(--muted)] empty:hidden" data-testid="cull-summary">
+          {focused && (
+            <BlinkControls
+              frame={focused}
+              frames={frames || []}
+              shootId={shootId}
+              enabled={blinkfixOn}
+              onFrames={(next) => setFrames(next)}
+              onNote={setBlinkNote}
+            />
+          )}
+        </div>
+        </>
+      )}
+      {job && job.status === "running" && (
+        <JobProgress
+          job={job}
+          testId="cull-progress"
+          onCancel={() => {
+            void cancelJob(job.id).catch(() => undefined)
+          }}
+        />
+      )}
+      {error && (
+        <div className="mx-4 my-2 rounded-xl border border-[var(--line)] bg-[#121214] p-4" role="alert" data-testid="cull-error">
+          <p className="text-[13px] font-semibold">{copy["E-CUL-01"]}</p>
+          <p className="mt-1 text-[12px] text-[var(--muted)]">{copy["E-CUL-01b"]}</p>
+          <Button className="mt-3" onClick={() => void runCull()}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {topNote && (
+        <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="top-n-note">
+          {topNote}
+          <button className="ml-3 underline" onClick={() => {setFilter("all");setV2Filter("all");setTopNote(null)}}>Show all</button>
+          {reviewCount > 0 && <button className="ml-3 underline" onClick={() => {setFilter("review");setV2Filter("all")}}>Review flagged ({reviewCount})</button>}
+        </p>
+      )}
+      {toast && (
+        <p
+          data-testid="cull-toast"
+          className="fixed bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-[#34343a] bg-[#19191c] px-4 py-2 text-[13px] shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
+        >
+          {toast}
+        </p>
+      )}
+
+      {frames && !culled && (
+        <div className="studio-empty" data-testid="cull-empty">
+          <p>{copy["EM-CUL-01"]}</p>
+
+        </div>
+      )}
+
+      {frames && culled && (
+        <>
+          {compareNote && (
+            <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="compare-note">
+              {compareNote}
+            </p>
+          )}
+          {visible.length === 0 && <p className="px-4 py-6 text-[var(--muted)]">{copy["EM-CUL-02"]}</p>}
+          {faceNote && (
+            <p className="px-3 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
+              {faceNote}
+            </p>
+          )}
+          {visible.length > 0 && view === "grid" && (
+            <div className="relative min-h-0 flex-1">
+              {info && focused && <InfoOverlay frame={focused} />}
+              <CullGrid
+                frames={visible}
+                columns={Math.min(columns, Math.max(1,visible.length))}
+                stacking={stacking}
+                expanded={expanded}
+                selected={selected}
+                focusId={focused?.id || null}
+                infantMode={infantMode}
+                onOpen={(id) => openLoupe(id)}
+                onMeta={toggleSelected}
+                onShift={shiftSelect}
+                onToggleStack={(groupId) =>
+                  setExpanded((current) => {
+                    const next = new Set(current)
+                    if (next.has(groupId)) next.delete(groupId)
+                    else next.add(groupId)
+                    return next
+                  })
+                }
+                onColumns={(delta) => setColumns((current) => Math.min(12, Math.max(2, current + delta)))}
+              />
+            </div>
+          )}
+          {visible.length > 0 && view === "compare" && (
+            <CompareView
+              frames={visible.filter((frame) => selected.has(frame.id)).slice(0, 4)}
+              mode={zoomMode}
+              custom={customZoom}
+              onCustom={setCustomZoom}
+              onMode={setZoomMode}
+              zoomToken={zoomToken}
+              nudge={nudge}
+              info={info}
+              faceToken={faceToken}
+              faceBox={focused ? firstFaceBox(focused) : null}
+            />
+          )}
+          {visible.length > 0 && view === "survey" && focused && (
+            <div className="flex min-h-0 flex-1" data-testid="survey-view">
+              <BurstSurvey
+                shootId={shootId}
+                frames={frames || []}
+                activeId={focused.id}
+                selectedIds={selectedIds}
+                layout={surveyLayout}
+                onLayout={setSurveyLayout}
+                onFrames={(next) => setFrames(next)}
+                onFlag={(id, body) => void flagFrame(id, body, false)}
+              />
+            </div>
+          )}
+          {eyeZoomOn && focused && view === "grid" && (
+            <div className="border-t border-[var(--line)] p-2">
+              <EyeZoomStrip frameId={focused.id} compact />
+            </div>
+          )}
+          {(view === "compare" || view === "survey") && visible.length > 0 && (
+            <Filmstrip
+              frames={visible}
+              activeId={focused?.id || visible[0].id}
+              selected={selected}
+              onOpen={(id) => setFocusId(id)}
+              onMeta={toggleSelected}
+            />
+          )}
+        </>
+      )}
+
+      <Modal open={targetsOpen} onOpenChange={open => { if (!applying) setTargetsOpen(open) }} title="Shortlist" testId="cull-targets-sheet"
+        footer={<div className="flex items-center justify-end gap-2">
+          <Button disabled={applying} onClick={() => setTargetsOpen(false)}>Cancel</Button>
+          <Button variant="primary" disabled={applying || !plan || !validTarget || !!exactNote || !plan.selected}
+            data-testid="apply-exact" onClick={() => void applyTarget()}>
+            {applying ? "Applying…" : plan ? `Keep ${quantity(plan.selected,"photo")}` : "Apply"}
+          </Button>
+        </div>}>
+        <fieldset disabled={applying} className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            {[false, true].map(mode => <button key={String(mode)} type="button" aria-pressed={exact === mode}
+              className={`rounded-lg border p-3 text-left ${exact === mode ? "border-[var(--ink)] bg-[var(--hover)]" : "border-[var(--line)]"}`}
+              onClick={() => setExact(mode)}>
+              <strong className="block text-sm text-[var(--ink)]">{mode ? "Exact count" : "Variety"}</strong>
+              <span className="text-xs">{mode ? "Highest scores first" : "Spread picks across scenes"}</span>
+            </button>)}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="mr-auto text-[var(--ink)]" htmlFor="shortlist-count">{exact ? "Keep" : "Keep up to"}</label>
+            <input id="shortlist-count" data-testid="exact-keep" className="num w-20 rounded-md border border-[var(--line)] bg-transparent px-2 py-1.5 text-[var(--ink)]"
+              type="number" min={1} max={exactMode === "percent" ? 100 : total}
+              value={exactValue || ""} onChange={e => setExactValue(Number(e.target.value))}/>
+            <select aria-label="Target unit" className="rounded-md bg-[var(--hover)] px-2 py-1.5 text-[var(--ink)]" value={exactMode}
+              onChange={e => { const percent = e.target.value === "percent"
+                setExactValue(percent ? Math.max(1, Math.min(100, Math.round(target * 100 / total))) : Math.min(total, target))
+                setExactMode(percent ? "percent" : "number") }}>
+              <option value="number">Photos</option><option value="percent">Percent</option>
+            </select>
+          </div>
+          <div className="rounded-lg bg-[var(--hover)] p-4" role="status" data-testid="cull-target-result">
+            {!validTarget ? `Enter a whole number from 1 to ${exactMode === "percent" ? 100 : total}.` : exactNote || (plan ? <>
+              <div className="num text-xl text-[var(--ink)]">{counts.keep} → {quantity(plan.selected, "pick")}</div>
+              <p className="mt-1">{plan.added} added · {plan.removed} set aside · {quantity(plan.scenes, "scene")} · {quantity(plan.locked, "locked pick")}</p>
+              {!exact && plan.selected < target && <p className="mt-2">Fewer distinct photos than requested. Exact count can include similar poses.</p>}
+            </> : "Checking the selection…")}
+          </div>
+          <p>Manual decisions stay locked. AI skips flagged duplicates and misfires. You can change the target again.</p>
+          <details><summary className="cursor-pointer text-[var(--ink)]">Review this shoot · {reviewCount} flagged</summary>
+            <p className="my-2">{groups.length} bursts · {blurCount} soft · {closedEyes} closed eyes · {exposureOff} exposure warnings</p>
+            {whyFrame && <p>{whyFrame.filename} · {whyReasons.join(" · ") || "No reason recorded"}</p>}
+          </details>
+        </fieldset>
+      </Modal>
+      <Modal open={undoOpen} onOpenChange={setUndoOpen} title={copy["C-CUL-01"]}>
+        <p>{copy["C-CUL-01b"].replace("{shoot}", shootName)}</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button onClick={() => setUndoOpen(false)}>Cancel</Button>
+          <Button
+            variant="danger"
+            data-testid="confirm-undo"
+            onClick={() => {
+              void api(`/shoots/${shootId}/undo`, { method: "POST" }).then(() => {
+                setUndoOpen(false)
+                setToast(copy["TS-CUL-01"])
+                void load()
+              })
+            }}
+          >
+            Undo cull
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  )
+}
+
+function whyChips(frame: Frame): string[] {
+  const chips: string[] = []
+  const text = (frame.reasons || []).join(" ").toLowerCase()
+  if (frame.eyes === "closed" || text.includes("eyes closed")) chips.push("Blink")
+  if (frame.blur || text.includes("blur") || text.includes("soft")) chips.push("Soft focus")
+  if (frame.misfire || text.includes("misfire")) chips.push("Misfire")
+  if (text.includes("better frame") || text.includes("duplicate") || text.includes("lower lambdarank")) chips.push("Better frame in group")
+  if (frame.locked_manual) chips.unshift("Manual decision")
+  if (frame.duplicate_of) chips.push(`Duplicate of ${frame.duplicate_of}`)
+  if (!chips.length) chips.push(frame.pick === 1 ? "Selected" : "Outside selection")
+  return chips
+}
+
+function eyeLabel(eyes: string | null): string {
+  if (eyes === "open") return "Eyes open"
+  if (eyes === "closed") return "Eyes closed"
+  if (eyes === "partial") return "Eyes partial"
+  if (eyes === "no_faces") return "No face"
+  return "Can't tell"
+}
+
+function mergeSwap(current: Frame[] | null, frame: Frame, alternate: Frame) {
+  if (!current) return current
+  return current.map((item) => {
+    if (item.id === frame.id) return { ...item, ...frame }
+    if (item.id === alternate.id) return { ...item, ...alternate }
+    return item
+  })
+}
+
+async function swapOpenEye(shootId: string, frame: Frame, apply: (frame: Frame, alternate: Frame) => void) {
+  if (!frame.open_eye_alternate_id) return
+  const payload = await api<{ frame: Frame; alternate: Frame }>(`/shoots/${shootId}/frames/${frame.id}/swap-alternate`, { method: "POST" })
+  apply(payload.frame, payload.alternate)
+}
+
+function alternateLabel(frame: Frame, frames: Frame[]) {
+  const group = frames.filter((item) => item.group_id && item.group_id === frame.group_id)
+  const index = group.findIndex((item) => item.id === frame.open_eye_alternate_id)
+  return `Swap Open-Eye #${index >= 0 ? index + 1 : 2}`
+}
+
+function BlinkControls({
+  frame,
+  frames,
+  shootId,
+  enabled,
+  onFrames,
+  onNote,
+}: {
+  frame: Frame
+  frames: Frame[]
+  shootId: string
+  enabled: boolean
+  onFrames: (frames: Frame[]) => void
+  onNote: (note: string | null) => void
+}) {
+  const showSwap = Boolean(frame.open_eye_alternate_id)
+  const showFix = Boolean(frame.patchable)
+  if (!showSwap && !showFix) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {showSwap && (
+        <Button
+          data-testid="swap-open-eye"
+          size="sm"
+          onClick={() => void swapOpenEye(shootId, frame, (updated, alternate) => onFrames(mergeSwap(frames, updated, alternate) || frames))}
+        >
+          {alternateLabel(frame, frames)}
+        </Button>
+      )}
+      {showFix && (
+        <Button
+          data-testid="fix-blink"
+          size="sm"
+          variant="outline"
+          title={enabled ? "Fix blink from the burst donor" : "Turn on Fix Blink in Settings"}
+          onClick={() => void fixBlink(shootId, frame, enabled, onFrames, onNote)}
+        >
+          Fix Blink
+        </Button>
+      )}
+      {frame.blink_patch && (
+        <Button
+          data-testid="undo-blink"
+          size="sm"
+          variant="outline"
+          onClick={() => void undoBlink(shootId, frame, onFrames, onNote)}
+        >
+          Undo fix
+        </Button>
+      )}
+    </div>
+  )
+}
+
+async function fixBlink(shootId: string, frame: Frame, enabled: boolean, onFrames: (frames: Frame[]) => void, onNote: (note: string | null) => void) {
+  if (!enabled) {
+    onNote("Fix Blink is turned off. Enable it in Settings.")
+    return
+  }
+  try {
+    const started = await api<{ job_id: string }>(`/shoots/${shootId}/frames/${frame.id}/blinkfix`, { method: "POST" })
+    const job = await waitJob(started.job_id)
+    const result = (job.result || {}) as { ok?: boolean; message?: string }
+    if (!result.ok) {
+      onNote(result.message || "Couldn't fix cleanly — use Swap Open-Eye")
+      return
+    }
+    const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`)
+    onFrames(payload.frames)
+    onNote(null)
+  } catch (error) {
+    onNote(error instanceof ApiError ? error.message : "Couldn't fix cleanly — use Swap Open-Eye")
+  }
+}
+
+async function undoBlink(shootId: string, frame: Frame, onFrames: (frames: Frame[]) => void, onNote: (note: string | null) => void) {
+  if (!frame.blink_patch) return
+  await api(`/blink-patches/${frame.blink_patch.id}`, { method: "DELETE" })
+  const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`)
+  onFrames(payload.frames)
+  onNote(null)
+}
+
+export function LoupePage() {
+  const { shootId = "", frameId } = useParams()
+  const navigate = useNavigate()
+  const [frames, setFrames] = useState<Frame[]>([])
+  const [selectedIds, setSelectedIds] = useCullSelection(shootId)
+  const [info, setInfo] = useState(false)
+  const [autoAdvance, setAutoAdvance] = useState(false)
+  const [view, setView] = useState<"loupe" | "survey" | "compare">("loupe")
+  const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
+  const [zoomMode, setZoomMode] = useState<ZoomMode>("fit")
+  const [customZoom, setCustomZoom] = useState({ scale: 1, panX: 0, panY: 0 })
+  const [zoomToken, setZoomToken] = useState(0)
+  const [nudge, setNudge] = useState<{ factor: number; id: number } | null>(null)
+  const [compareNote, setCompareNote] = useState<string | null>(null)
+  const [fullFor, setFullFor] = useState<string | null>(null)
+  const [blinkNote, setBlinkNote] = useState<string | null>(null)
+  const [blinkfixOn, setBlinkfixOn] = useState(false)
+  const [faceToken, setFaceToken] = useState(0)
+  const [faceNote, setFaceNote] = useState<string | null>(null)
+  const [holdBefore, setHoldBefore] = useState(false)
+  const [showRegion, setShowRegion] = useState(false)
+  const [eyeHot, setEyeHot] = useState(false)
+
+  useEffect(() => {
+    void api<{ blinkfix_enabled?: boolean }>("/settings").then((payload) => setBlinkfixOn(Boolean(payload.blinkfix_enabled)))
+  }, [])
+
+  useEffect(() => {
+    void api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`).then((payload) => {
+      setFrames(payload.frames)
+      if (!frameId && payload.frames[0]) navigate(`/shoots/${shootId}/loupe/${payload.frames[0].id}`, { replace: true })
+    })
+  }, [shootId, frameId, navigate])
+
+  const index = Math.max(0, frames.findIndex((frame) => frame.id === frameId))
+  const frame = frames[index]
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds])
+
+  useEffect(() => {
+    if (!frame) return
+    const full = previewUrl(frame.id, "full")
+    const image = new Image()
+    let live = true
+    image.onload = () => {
+      if (live) setFullFor(frame.id)
+    }
+    image.src = full
+    const neighbors = [frames[index + 1], frames[index + 2], frames[index - 1]].filter(Boolean) as Frame[]
+    prefetchUrls(neighbors.map((item) => previewUrl(item.id)))
+    return () => {
+      live = false
+    }
+  }, [frame, frames, index])
+
+  useEffect(() => {
+    function go(next: Frame | undefined) {
+      if (next) navigate(`/shoots/${shootId}/loupe/${next.id}`)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (!frame || typingTarget(event.target)) return
+      if (nativeAccelerator(event)) return
+      if (event.metaKey && event.shiftKey) return
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
+        event.preventDefault()
+        navigate(`/shoots/${shootId}/edit/${frame.id}`)
+        return
+      }
+      if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
+        event.preventDefault()
+        void swapOpenEye(shootId, frame, (updated, alternate) => setFrames((current) => mergeSwap(current, updated, alternate) || current))
+        return
+      }
+      if (event.code === "Space" && frame.blink_patch && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault()
+        if (!event.repeat) setHoldBefore(true)
+        return
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "m" || event.key === "M") && frame.blink_patch) {
+        event.preventDefault()
+        setShowRegion((current) => !current)
+        return
+      }
+      const command = cullCommand(
+        { key: event.key, code: event.code, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey },
+        view === "loupe" ? "loupe" : "compare",
+      )
+      if (!command || command.type === "loupe") return
+      event.preventDefault()
+      if (command.type === "grid") {
+        if (view !== "loupe") setView("loupe")
+        else navigate(`/shoots/${shootId}/cull${frameId ? "?focus=" + frameId : ""}`)
+        return
+      }
+      if (command.type === "next") {
+        go(frames[Math.min(frames.length - 1, index + 1)])
+        return
+      }
+      if (command.type === "prev") {
+        go(frames[Math.max(0, index - 1)])
+        return
+      }
+      if (command.type === "next-group" || command.type === "prev-group") {
+        const pool = command.type === "next-group" ? frames.slice(index + 1) : frames.slice(0, index).reverse()
+        go(pool.find((item) => item.group_id !== frame.group_id) || pool[0])
+        return
+      }
+      if (command.type === "zoom") {
+        setZoomToken((current) => current + 1)
+        return
+      }
+      if (command.type === "face-focus") {
+        const box = firstFaceBox(frame)
+        if (!box) {
+          setFaceNote("No face box on this frame.")
+          return
+        }
+        setFaceNote(null)
+        setFaceToken((current) => current + 1)
+        return
+      }
+      if (command.type === "zoom-by") {
+        setNudge({ factor: command.factor, id: Date.now() })
+        return
+      }
+      if (command.type === "zoom-preset") {
+        setZoomMode(command.preset)
+        return
+      }
+      if (command.type === "info") {
+        setInfo((current) => !current)
+        return
+      }
+      if (command.type === "auto-advance") {
+        setAutoAdvance((current) => !current)
+        return
+      }
+      if (command.type === "survey") {
+        setView((current) => (current === "survey" ? "loupe" : "survey"))
+        return
+      }
+      if (command.type === "compare") {
+        let chosen = frames.filter((item) => selected.has(item.id))
+        if (view === "compare") {
+          setView("loupe")
+          return
+        }
+        if (chosen.length < 2) {
+          const pair = [frame, frames[index + 1] || frames[index - 1]].filter(Boolean) as Frame[]
+          if (pair.length >= 2) {
+            chosen = pair
+            setSelectedIds(pair.map((item) => item.id))
+          }
+        }
+        if (chosen.length < 2 || chosen.length > 4) {
+          setCompareNote("Select 2 to 4 photos with ⌘-click on the filmstrip, then press C.")
+          return
+        }
+        setCompareNote(null)
+        setView("compare")
+        setZoomMode("fit")
+        return
+      }
+      const advance = () => {
+        if (autoAdvance) go(frames[Math.min(frames.length - 1, index + 1)])
+      }
+      if (command.type === "pick") void flag({ pick: 1 }).then(advance)
+      if (command.type === "reject") void flag({ pick: -1 }).then(advance)
+      if (command.type === "unflag") void flag({ pick: 0 }).then(advance)
+      if (command.type === "rate") void flag({ rating: command.stars }).then(advance)
+      if (command.type === "label") {
+        const next = frame.label === command.color ? "" : command.color
+        void flag({ label: next }).then(advance)
+      }
+    }
+    function onShortcut(event: Event) {
+      if ((event as CustomEvent<string>).detail === "loupe-toggle") navigate(`/shoots/${shootId}/cull${frameId ? "?focus=" + frameId : ""}`)
+    }
+    function onUp(event: KeyboardEvent) {
+      if (event.code === "Space") setHoldBefore(false)
+    }
+    window.addEventListener("keydown", onKey)
+    window.addEventListener("keyup", onUp)
+    window.addEventListener("aos-shortcut", onShortcut)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("keyup", onUp)
+      window.removeEventListener("aos-shortcut", onShortcut)
+    }
+  })
+
+  async function flag(body: { pick?: number; rating?: number; label?: string }) {
+    if (!frame) return
+    const updated = await api<Frame>(`/frames/${frame.id}/flag`, { method: "POST", body: JSON.stringify(body) })
+    setFrames((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)))
+  }
+
+  if (!frame) return <p className="p-6 text-[var(--muted)]">No frames in this shoot.</p>
+
+  const groupFrames = frames.filter((item) => (item.group_id || item.id) === (frame.group_id || frame.id))
+  const v2 = frameV2Meta(frame, groupFrames.length ? groupFrames : [frame], false)
+  const stMeta = V2_STATE_META[v2.state]
+
+  const original = fullFor === frame.id ? previewUrl(frame.id, "full") : previewUrl(frame.id)
+  const proof = frame.blink_patch?.proof && !holdBefore ? `/engine${frame.blink_patch.proof}` : null
+  const src = proof || original
+  const boxes: OverlayBox[] = []
+  if (eyeHot) {
+    for (const [index, face] of (frame.blink_faces || []).entries()) {
+      if (face.bbox && face.bbox.length >= 4) boxes.push({ id: `blink-${index}`, bbox: face.bbox, color: "#e06a5f" })
+    }
+  }
+  if (showRegion && frame.blink_patch?.region && frame.blink_patch.region.length >= 4) {
+    boxes.push({ id: "patch", bbox: frame.blink_patch.region, color: "#e6c07b" })
+  }
+  const stage = {
+    mode: zoomMode,
+    custom: customZoom,
+    onCustom: setCustomZoom,
+    onMode: setZoomMode,
+    zoomToken,
+    nudge,
+    info,
+    faceToken,
+    faceBox: firstFaceBox(frame),
+  }
+  const compared = frames.filter((item) => selected.has(item.id)).slice(0, 4)
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="darkroom-toolbar text-[12px] text-[var(--muted)]">
+        <span className="text-[var(--ink)]" data-testid="loupe-filename">
+          {frame.filename}
+        </span>
+        <span
+          className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-[var(--ink)]"
+          data-testid="loupe-state-pill"
+        >
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={stMeta.hollow ? { border: `1.25px solid ${stMeta.dotColor}`, background: "transparent" } : { background: stMeta.dotColor }}
+          />
+          {stMeta.label} · {v2.reasonChip}
+        </span>
+        <span data-testid="loupe-camera">{friendlyCamera(frame.camera)}</span>
+        <span className="num">ISO {frame.iso ?? "—"}</span>
+        <span className="num">{frame.cull_score != null ? frame.cull_score.toFixed(2) : "—"}</span>
+            <span className="max-w-xl truncate" data-testid="loupe-reason" title={decisionSummary(frame)}>
+          {decisionSummary(frame)}
+        </span>
+        <span>{frame.group_id ? `Group ${frame.group_id}` : ""}</span>
+        <BlinkControls
+          frame={frame}
+          frames={frames}
+          shootId={shootId}
+          enabled={blinkfixOn}
+          onFrames={setFrames}
+          onNote={setBlinkNote}
+        />
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button data-testid="pick" size="sm" variant={frame.pick === 1 ? "primary" : "outline"} onClick={() => void flag({ pick: 1 })}>
+            Pick
+          </Button>
+          <Button data-testid="reject" size="sm" variant={frame.pick === -1 ? "danger" : "outline"} onClick={() => void flag({ pick: -1 })}>
+            Reject
+          </Button>
+          {(["fit", "fill", "100", "200"] as const).map((preset) => (
+            <Button key={preset} size="sm" variant={zoomMode === preset ? "primary" : "outline"} onClick={() => setZoomMode(preset)}>
+              {preset === "100" ? "100%" : preset === "200" ? "200%" : preset === "fit" ? "Fit" : "Fill"}
+            </Button>
+          ))}
+        </div>
+      </div>
+      {compareNote && (
+        <p className="px-4 py-1 text-[12px]" data-testid="compare-note">
+          {compareNote}
+        </p>
+      )}
+      {faceNote && (
+        <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
+          {faceNote}
+        </p>
+      )}
+      {blinkNote && (
+        <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="blink-note">
+          {blinkNote}
+        </p>
+      )}
+      {view === "compare" && compared.length >= 2 ? (
+        <CompareView frames={compared} {...stage} />
+      ) : view === "survey" ? (
+        <div className="flex min-h-0 flex-1" data-testid="survey-view">
+          <BurstSurvey
+            shootId={shootId}
+            frames={frames}
+            activeId={frame.id}
+            selectedIds={selectedIds}
+            layout={surveyLayout}
+            onLayout={setSurveyLayout}
+            onFrames={setFrames}
+            onFlag={(id, body) => {
+              void api<Frame>(`/frames/${id}/flag`, { method: "POST", body: JSON.stringify(body) }).then((updated) => {
+                setFrames((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)))
+              })
+            }}
+          />
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <div className="relative min-h-0 min-w-0 flex-1 bg-black" data-photo-stage="" data-frame-id={frame.id}>
+            <ZoomStage
+              src={src || previewUrl(frame.id)}
+              alt={frame.filename}
+              testId="loupe-image"
+              imageW={frame.width}
+              imageH={frame.height}
+              mode={zoomMode}
+              custom={customZoom}
+              onCustom={setCustomZoom}
+              onMode={setZoomMode}
+              zoomToken={zoomToken}
+              nudge={nudge}
+              boxes={boxes}
+              faceToken={faceToken}
+              faceBox={firstFaceBox(frame)}
+            />
+            {info && <InfoOverlay frame={frame} />}
+          </div>
+          <aside className="cinema-hide w-full shrink-0 overflow-auto border-t border-[var(--line)] p-4 md:w-[280px] md:border-l md:border-t-0" data-testid="key-faces">
+            <div className="mb-3 rounded-lg border border-[var(--line)] bg-[#141416] p-3">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: stMeta.textColor }}>
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={stMeta.hollow ? { border: `1.25px solid ${stMeta.dotColor}`, background: "transparent" } : { background: stMeta.dotColor }}
+                  />
+                  {stMeta.label}
+                </span>
+                <span className="num text-[11px] text-[var(--muted)]">{v2.rankLabel}</span>
+              </div>
+              <p className="mt-1 text-[12px] font-medium text-[var(--ink)]">{v2.reasonChip}</p>
+              <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                {frame.locked_manual ? "Your pick. AI won't change it." : "Suggestion only · Press P or X to override"}
+              </p>
+            </div>
+            <div className="mb-3">
+              <EyeZoomStrip frameId={frame.id} />
+            </div>
+            <h2 className="text-[15px] font-semibold">Key faces</h2>
+            <p className="mt-1 text-[12px] text-[var(--muted)]">{frame.filename}</p>
+            {frame.eyes || frame.focus != null || frame.blur ? (
+              <div className="mt-3 flex flex-wrap gap-1">
+                <span
+                  data-testid="eye-badge"
+                  className="rounded bg-white/10 px-2 py-0.5 text-[11px]"
+                  onMouseEnter={() => setEyeHot(true)}
+                  onMouseLeave={() => setEyeHot(false)}
+                >
+                  {eyeLabel(frame.eyes)}
+                </span>
+                <span className="rounded bg-white/10 px-2 py-0.5 text-[11px]">{frame.blur ? "Soft" : "In focus"}</span>
+              </div>
+            ) : (
+              <p className="mt-3 text-[13px] text-[var(--muted)]">No faces in this scene.</p>
+            )}
+            <h3 className="mt-4 text-[12px] text-[var(--faint)]">Face-anchored crop</h3>
+            <p className="mt-1 text-[12px] text-[var(--muted)]">Portrait 4:5 and Headshot 1:1 are not written. This frame has no face box from the ranker.</p>
+            {(frame.iso || 0) >= 3200 && (
+              <p className="mt-4 text-[12px] text-[var(--warn)]" title="High ISO. Run Denoise in Lightroom.">
+                Denoise suggested
+              </p>
+            )}
+          </aside>
+        </div>
+      )}
+      <Filmstrip
+        frames={frames}
+        activeId={frame.id}
+        selected={selected}
+        onOpen={(id) => navigate(`/shoots/${shootId}/loupe/${id}`)}
+        onMeta={(id) => setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))}
+      />
+    </div>
+  )
+}

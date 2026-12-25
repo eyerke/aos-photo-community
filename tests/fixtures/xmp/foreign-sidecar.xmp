@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0-c000 1.000000, 0000/00/00-00:00:00        "
+ xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+ xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+ xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/"
+ xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+ xmlns:dc="http://purl.org/dc/elements/1.1/"
+ xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"
+ xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#"
+ xmlns:foo="http://ns.aos.photo/fixture/1.0/">
+ <rdf:RDF>
+  <rdf:Description rdf:about=""
+   foo:Mystery="keep-me"
+   xmp:Rating="4"
+   xmp:Label="Blue"
+   xmpDM:pick="1"
+   tiff:Orientation="8"
+   crs:Version="15.4"
+   crs:ProcessVersion="15.4"
+   crs:WhiteBalance="Custom"
+   crs:Temperature="6100"
+   crs:Tint="+7"
+   crs:Exposure2012="+0.33"
+   crs:Contrast2012="+12"
+   crs:Highlights2012="-20"
+   crs:Shadows2012="+15"
+   crs:Whites2012="+4"
+   crs:Blacks2012="-6"
+   crs:Texture="+3"
+   crs:Clarity2012="+8"
+   crs:Dehaze="-2"
+   crs:Vibrance="+5"
+   crs:Saturation="-5"
+   crs:SaturationAdjustmentOrange="+11"
+   crs:HueAdjustmentRed="-4"
+   crs:LuminanceAdjustmentBlue="+6"
+   crs:HasSettings="True"
+   crs:HasCrop="True"
+   crs:CropTop="0.100000"
+   crs:CropLeft="0.020000"
+   crs:CropBottom="0.900000"
+   crs:CropRight="0.980000"
+   crs:CropAngle="+1.50"
+   crs:CropConstrainToWarp="0">
+   <crs:ToneCurvePV2012>
+    <rdf:Seq>
+     <rdf:li>0, 0</rdf:li>
+     <rdf:li>64, 48</rdf:li>
+     <rdf:li>255, 255</rdf:li>
+    </rdf:Seq>
+   </crs:ToneCurvePV2012>
+   <crs:MaskGroupBasedCorrections>
+    <rdf:Seq>
+     <rdf:li crs:CorrectionAmount="0.500000" foo:LocalNote="mask-keep">brush</rdf:li>
+    </rdf:Seq>
+   </crs:MaskGroupBasedCorrections>
+   <dc:rights>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">Fixture Rights Holder</rdf:li>
+    </rdf:Alt>
+   </dc:rights>
+   <xmpMM:History>
+    <rdf:Seq>
+     <rdf:li stEvt:action="saved" stEvt:instanceID="xmp.iid:fixture-history" stEvt:when="2023-07-08T16:01:10-05:00" stEvt:softwareAgent="Adobe Photoshop Camera Raw 15.4" stEvt:changed="/metadata"/>
+    </rdf:Seq>
+   </xmpMM:History>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>

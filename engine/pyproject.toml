@@ -1,0 +1,43 @@
+[project]
+name = "aos-engine"
+version = "1.227.0"
+description = "AOS Photo local processing engine"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "rawpy>=0.22",
+  "numpy>=1.26",
+  "pillow>=10",
+  "tifffile>=2024.8.30",
+  "opencv-python-headless>=4.10,<5",
+  "onnx>=1.16",
+  "onnxruntime>=1.19",
+  "pyarrow>=17",
+  "httpx>=0.27",
+  "lightgbm>=4.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+# macOS render only. Not installed on Linux. CIRAWFilter still needs a Mac check.
+mac = ["pyobjc-framework-Quartz>=10.3"]
+
+[project.scripts]
+aos-engine = "aos_engine.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["aos_engine*", "aos_photo*"]
+
+[tool.setuptools.package-data]
+aos_engine = ["basecurves/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
