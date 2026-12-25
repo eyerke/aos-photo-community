@@ -514,7 +514,7 @@ def _render_developed(engine, frame: dict) -> np.ndarray | None:
         camera=render_camera(frame),
     )
     recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
-    rendered = engine._apply_local(rendered, pred)
+    rendered = engine._apply_local(rendered, pred, frame)
     rendered = apply_geometry(rendered, recipe)
     del linear
     return engine._grade(frame, rendered)

@@ -1,0 +1,87 @@
+import numpy as np
+import pytest
+
+from aos_engine.face_light import balance_faces
+from aos_engine.local_masks import normalize_local
+from aos_engine.service import Engine
+
+
+LEFT = dict(main=True, bbox=[.1, .2, .3, .6])
+RIGHT = dict(main=True, bbox=[.6, .2, .3, .6])
+
+
+def test_balance_protects_bright_partner_and_does_not_stack():
+    image = np.empty((160, 320, 3), np.float32)
+    image[:, :160] = [.49, .32, .26]
+    image[:, 160:] = [.98, .89, .86]
+    original = image.copy()
+    result = balance_faces(image, [LEFT, RIGHT], .78)
+    assert result[80, 80].mean() > image[80, 80].mean() + .035
+    np.testing.assert_array_equal(result[:, 160:], image[:, 160:])
+    np.testing.assert_array_equal(result, balance_faces(image, [LEFT, LEFT], .78))
+    np.testing.assert_array_equal(image, original)
+
+
+@pytest.mark.parametrize("rgb", [[.31, .18, .12], [.58, .4, .38], [.81, .61, .48], [.47]*3])
+def test_fill_preserves_texture_hue_and_neutrals(rgb):
+    image = np.empty((160, 320, 3), np.float32)
+    image[:] = rgb
+    image[80, 80] += .025
+    result = balance_faces(image, [LEFT], 1.)
+    assert (result[80, 80] - result[80, 79]).mean() > .018
+    before = np.diff(image[80, 80])
+    after = np.diff(result[80, 80])
+    assert before[0]*after[1] == pytest.approx(before[1]*after[0], abs=1e-6)
+    if len(set(rgb)) == 1:
+        assert np.ptp(result[80, 80]) == 0
+    assert 0 <= result.min() <= result.max() <= 1
+
+
+def test_missing_faces_intensity_and_local_off():
+    image = np.full((160, 320, 3), .32, np.float32)
+    engine = object.__new__(Engine)
+    frame = {"faces": [LEFT]}
+    settings = dict(face_light=.78, auto_face=True, subject=0, background=0, skin=0)
+    assert engine._apply_local(image, dict(local=settings, intensity=0), frame) is image
+    assert engine._apply_local(image, dict(local=dict(settings, enabled=False)), frame) is image
+    assert engine._apply_local(image, dict(local=settings), {}) is image
+    assert balance_faces(image, [dict(LEFT, main=False)], 1) is image
+    assert balance_faces(image, [dict(LEFT, bbox=[-.9, -.9, .1, .1])], 1) is image
+    assert normalize_local({"face_light": float("nan")})["face_light"] == 0
+    assert normalize_local({"face_light": 3})["face_light"] == 1
+
+
+def test_face_light_survives_render_and_resets(client, tmp_path, monkeypatch):
+    from PIL import Image
+    from aos_photo.export_presets import run_delivery
+
+    engine = client.app.state.engine
+    folder = tmp_path / "frames"
+    folder.mkdir()
+    Image.new("RGB", (320, 160), (113, 74, 55)).save(folder / "person.jpg")
+    job = engine.create_job("import")
+    result = engine.prepare_shoot(str(folder), "Portrait", job["id"], "ey", "edit")
+    engine.finish_job(job["id"], result)
+    sid = result["shoot_id"]
+    fid = engine.list_frames(sid)[0]["id"]
+
+    def attach(frames):
+        for f in frames:
+            f["faces"] = [LEFT]
+
+    monkeypatch.setattr(engine, "_attach_faces", attach)
+    job = engine.create_job("edit", sid)
+    engine.edit(sid, "ey", None, job["id"])
+    pred = engine.prediction(fid)
+    assert pred["local"]["auto_face"]
+    preview = np.asarray(Image.open(pred["after_path"]), dtype=float)
+    export = run_delivery(engine, sid, {"preset_ids": ["print"]})
+    jpeg = np.asarray(Image.open(export["files"][0]), dtype=float)
+    assert np.abs(preview-jpeg).mean() < 3
+    assert jpeg[80, 80].mean() > jpeg[80, 245].mean()+3
+    assert engine.reset_raw(fid)["local"]["face_light"] == 0
+    assert engine.reset_overrides(fid)["local"]["face_light"] == .78
+    manual = dict(subject=0., skin=0., background=0., face_light=.26)
+    engine.set_local_adjust(sid, fid, manual)
+    engine.edit(sid, "ey", None, job["id"])
+    assert engine.prediction(fid)["local"]["face_light"] == .26

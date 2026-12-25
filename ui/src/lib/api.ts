@@ -100,6 +100,7 @@ export type Prediction = {
 }
 
 export type LocalAdjust = {
+  face_light: number
   subject: number
   background: number
   skin: number

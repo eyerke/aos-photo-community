@@ -148,7 +148,7 @@ function EditWorkspace() {
   const [delivery, setDelivery] = useState<string[]>([])
   const [exportOpen, setExportOpen] = useState(false)
   const [styleIntensity, setStyleIntensity] = useState(100)
-  const [localAdjust, setLocalAdjust] = useState<LocalAdjust>({ subject: 0, background: 0, skin: 0, enabled: true })
+  const [localAdjust, setLocalAdjust] = useState<LocalAdjust>({ face_light: 0, subject: 0, background: 0, skin: 0, enabled: true })
   const [looks, setLooks] = useState<PresetInfo[]>([])
   const [scope, setScope] = useState("shoot")
   const [editing, setEditing] = useState(false)
@@ -196,6 +196,7 @@ function EditWorkspace() {
     setStyleIntensity(Math.round((detail.prediction?.intensity ?? 1) * 100))
     const local = detail.prediction?.local
     setLocalAdjust({
+      face_light: Number(local?.face_light) || 0,
       subject: Number(local?.subject) || 0,
       background: Number(local?.background) || 0,
       skin: Number(local?.skin) || 0,
@@ -553,6 +554,7 @@ function EditWorkspace() {
     try {
       const next = await api<Prediction>(`/frames/${id}/reset-raw`, { method: "POST" })
       setPrediction(next)
+      setLocalAdjust(current => ({ ...current, face_light: next.local?.face_light ?? 0 }))
       setRev((value) => value + 1)
       setError(null)
       setNotice("Sliders are at the camera raw base.")
@@ -567,6 +569,7 @@ function EditWorkspace() {
     try {
       const next = await api<Prediction>(`/frames/${id}/reset`, { method: "POST" })
       setPrediction(next)
+      setLocalAdjust(current => ({ ...current, face_light: next.local?.face_light ?? 0 }))
       setRev((value) => value + 1)
       setError(null)
     } catch (err) {
@@ -855,6 +858,7 @@ function EditWorkspace() {
       const remote = await api<LocalAdjustResult>(`/shoots/${shootId}/frames/${id}/local-adjust`, {
         method: "POST",
         body: JSON.stringify({
+          face_light: next.face_light,
           subject: next.subject,
           background: next.background,
           skin: next.skin,
@@ -862,6 +866,7 @@ function EditWorkspace() {
         }),
       })
       setLocalAdjust({
+        face_light: Number(remote.local.face_light) || 0,
         subject: Number(remote.local.subject) || 0,
         background: Number(remote.local.background) || 0,
         skin: Number(remote.local.skin) || 0,
@@ -1394,6 +1399,7 @@ function EditWorkspace() {
               <h3 className="text-[11px] tracking-normal text-[var(--faint)]">Local Adjustments</h3>
               {(
                 [
+                  ["face_light", "Face Light", "local-face-light"],
                   ["subject", "Subject Lift", "local-subject"],
                   ["background", "Background Darken", "local-background"],
                   ["skin", "Skin Warmth / Smooth", "local-skin"],
@@ -1413,6 +1419,11 @@ function EditWorkspace() {
                     step={1}
                     value={Math.round(localAdjust[key] * 100)}
                     onChange={(event) => setLocalAdjust((current) => ({ ...current, [key]: Number(event.target.value) / 100 }))}
+                    onKeyUp={(event) => {
+                      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
+                        void applyLocalAdjust({ ...localAdjust, [key]: Number(event.currentTarget.value) / 100 })
+                      }
+                    }}
                     onPointerUp={(event) =>
                       void applyLocalAdjust({
                         ...localAdjust,

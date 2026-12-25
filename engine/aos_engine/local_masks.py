@@ -14,6 +14,7 @@ from typing import Any, Iterable
 import numpy as np
 
 DEFAULT_LOCAL = {
+    "face_light": 0.,
     "subject": 0.18,
     "background": 0.16,
     "skin": 0.22,
@@ -143,7 +144,7 @@ def normalize_local(raw: dict | None) -> dict[str, Any]:
     base = dict(DEFAULT_LOCAL)
     if not isinstance(raw, dict):
         return base
-    for key in ("subject", "background", "skin"):
+    for key in ("subject", "background", "skin", "face_light"):
         if key in raw:
             try:
                 value = float(raw[key])

@@ -25,6 +25,7 @@ from aos_engine.export_presets import BUILTIN, TEMPLATES, apply_watermark, expor
 from aos_engine.auto_geometry import detect_straighten, recipe_with_crop, recipe_with_straighten, smart_crop
 from aos_engine.geometry import apply_geometry, crop_fractions, empty_recipe, is_identity, normalize_recipe, tiff_orientation
 from aos_engine.intensity import apply_intensity_rows, parse_intensity
+from aos_engine.face_light import balance_faces
 from aos_engine.local_masks import apply_local_adjustments, normalize_local
 from aos_engine.match_look import MATCH_SLIDERS, match_targets, stats_payload, tonal_stats
 from aos_engine.basecurve import apply_base_render
@@ -1250,7 +1251,7 @@ class Engine:
                     frame.get("as_shot_tint") or 0,
                     camera=_render_camera(frame),
                 )
-                developed = self._apply_local(developed, pred)
+                developed = self._apply_local(developed, pred, frame)
                 developed = apply_geometry(developed, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
                 developed = self._grade(frame, developed)
             else:
@@ -1430,13 +1431,19 @@ class Engine:
             existing_pred = snapshot.get(frame["id"], {}).get("prediction")
             if existing_pred:
                 previous_local = existing_pred.get("local") if isinstance(existing_pred.get("local"), dict) else existing_pred.get("local_json")
+            if isinstance(previous_local, dict) and previous_local.get("auto_face"):
+                previous_local = None
+            if previous_local is None and preset["id"] in {"ey", "true-to-life-wedding"} and (
+                _render_camera(frame) == "JPEG" and any(f.get("main") for f in frame.get("faces") or [])
+            ):
+                previous_local = dict(subject=0., background=0., skin=0., face_light=.78, auto_face=True)
             if linear is not None:
                 as_shot = frame.get("as_shot_temp") or 5500
                 as_tint = frame.get("as_shot_tint") or 0
                 camera = _render_camera(frame)
                 before = apply_develop(linear, {"Exposure2012": 0, "Contrast2012": 0, "Temperature": as_shot, "Tint": as_tint}, as_shot, as_tint, camera=camera)
                 after = apply_develop(linear, {**{item["name"]: item["value"] for item in rows}, **(self._curve_token(frame["id"]) or {})}, as_shot, as_tint, camera=camera)
-                after = self._apply_local(after, {"local": previous_local})
+                after = self._apply_local(after, {"local": previous_local, "intensity": look}, frame)
                 after = self._grade(frame, apply_geometry(after, recipe), review=True)
                 before_path = self.root / "renders" / shoot_id / f"{frame['id']}-before.jpg"
                 after_path = self.root / "renders" / shoot_id / f"{frame['id']}-after.jpg"
@@ -1929,7 +1936,7 @@ class Engine:
         updated["crop"] = recipe
         return updated
 
-    def _apply_local(self, image, pred: dict | None):
+    def _apply_local(self, image, pred: dict | None, frame=None):
         local = None
         if isinstance(pred, dict):
             local = pred.get("local") if isinstance(pred.get("local"), dict) else None
@@ -1938,9 +1945,17 @@ class Engine:
                     local = json.loads(pred["local_json"]) if isinstance(pred["local_json"], str) else pred["local_json"]
                 except (TypeError, json.JSONDecodeError):
                     local = None
-        if not local:
+        if not local or not isinstance(local, dict) or not local.get("enabled", True):
             return image
-        return apply_local_adjustments(image, local)
+        settings = normalize_local(local)
+        strength = settings["face_light"]
+        if local.get("auto_face"):
+            strength *= parse_intensity(pred.get("intensity", 1.))
+        if strength and frame:
+            image = balance_faces(image, frame.get("faces") or [], strength)
+        if not any(settings[k] for k in ("subject", "background", "skin")):
+            return image
+        return apply_local_adjustments(image, settings)
 
     def _frame_display(self, frame: dict, *, edited: bool = False) -> np.ndarray:
         """Display-referred RGB for straighten, crop, match, and masks."""
@@ -2164,7 +2179,7 @@ class Engine:
             frame.get("as_shot_tint") or 0,
             camera=_render_camera(frame),
         )
-        after = self._apply_local(after, pred)
+        after = self._apply_local(after, pred, frame)
         plain_path = self.root / "renders" / frame["shoot_id"] / f"{frame_id}-after-plain.jpg"
         save_jpeg(after, plain_path)
         after = apply_geometry(after, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
@@ -2190,6 +2205,9 @@ class Engine:
             as_shot_tint=float(frame.get("as_shot_tint") or 0),
         )
         self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame_id))
+        if (pred.get("local") or {}).get("auto_face"):
+            local = {**pred["local"], "face_light": .78}
+            self.db.execute("UPDATE predictions SET local_json=? WHERE frame_id=?", (json.dumps(local), frame_id))
         self._rerender(frame_id)
         return self.prediction(frame_id)
 
@@ -2240,6 +2258,9 @@ class Engine:
             row["source"] = "raw"
             row["clamped"] = value < row["band_lo"] or value > row["band_hi"]
         self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame_id))
+        if (pred.get("local") or {}).get("face_light"):
+            local = {**pred["local"], "face_light": 0.}
+            self.db.execute("UPDATE predictions SET local_json=? WHERE frame_id=?", (json.dumps(local), frame_id))
         self._rerender(frame_id)
         return self.prediction(frame_id)
 
@@ -2413,7 +2434,7 @@ class Engine:
             current = normalize_recipe(recipe)
             if preset_aspect and preset_aspect != "4:5" and (is_identity(current) or (current.get("aspect") in {"original", "free"} and not current.get("crop"))):
                 recipe = {**current, "aspect": preset_aspect, "portrait": False, "user": True}
-            rendered = self._apply_local(rendered, pred)
+            rendered = self._apply_local(rendered, pred, frame)
             rendered = self._grade(frame, apply_geometry(rendered, recipe))
             if preset_aspect == "4:5":
                 from aos_engine.framing import social_frame
