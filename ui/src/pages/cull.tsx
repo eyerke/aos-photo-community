@@ -1,6 +1,8 @@
+import {PhotoControls} from "../cull/PhotoDecision.tsx"
+import {usePhotoDecision} from "../cull/usePhotoDecision.tsx"
 import {FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
-import { ArrowRight, Check, ChevronLeft, ChevronRight, FlagOff, PanelRight, Star, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
@@ -1096,8 +1098,8 @@ function ReviewSession() {
   const [chosenFace, setChosenFace] = useState<{id:string; box:number[]}>()
   const [issue, setIssue] = useState("")
   const [loaded, setLoaded] = useState(false)
-  const [pending, setPending] = useState(0)
-  const writes = useRef(Promise.resolve())
+  const decision = usePhotoDecision(shootId, updated =>
+    setFrames(current=>current.map(item=>item.id===updated.id ? {...item,...updated} : item)))
   const active = useRef(frameId)
   useEffect(()=>{
     active.current=frameId
@@ -1194,6 +1196,11 @@ function ReviewSession() {
     function onKey(event: KeyboardEvent) {
       if (!frame || typingTarget(event.target)) return
       if ((event.key === "Enter" || event.code === "Space") && event.target instanceof Element && event.target.closest("button")) return
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="z") {
+        event.preventDefault()
+        if (!event.repeat) decision.undo()
+        return
+      }
       if (nativeAccelerator(event)) return
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
@@ -1276,6 +1283,7 @@ function ReviewSession() {
         return
       }
       if (command.type === "compare") return toggleCompare()
+      if(event.repeat || event.isComposing) return
       if (command.type === "pick") void flag({ pick: 1 })
       if (command.type === "reject") void flag({ pick: -1 })
       if (command.type === "unflag") void flag({ pick: 0 })
@@ -1324,22 +1332,11 @@ function ReviewSession() {
     setView("compare")
   }
 
-  async function flag(body: { pick?: number; rating?: number; label?: string }) {
-    if (!frame) return
-    const id = frame.id
+  function flag(body: { pick?: number; rating?: number; label?: string }) {
     const next = navigation[position+1]
-    setPending(n=>n+1)
-    const write = writes.current.then(()=>api<Frame>(`/frames/${id}/flag`, { method:"POST", body:JSON.stringify(body) }))
-    writes.current = write.then(()=>{},()=>{})
-    try {
-      const updated = await write
-      setFrames(current=>current.map(item=>item.id===updated.id ? {...item,...updated} : item))
-      if (autoAdvance && next && active.current === id) showPhoto(next.id)
-    } catch {
-      setIssue(`Couldn't save the change to ${frame.filename}. Please try again.`)
-    } finally {
-      setPending(n=>n-1)
-    }
+    decision.save(frame,body,()=>{
+      if (autoAdvance && next && active.current === frame.id) showPhoto(next.id)
+    })
   }
 
   if (!frame) return <p role="status" className="p-6 text-[var(--muted)]">{issue || (loaded ? "No photos in this shoot." : "Loading photos…")}</p>
@@ -1374,7 +1371,7 @@ function ReviewSession() {
 
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <header className="review-head cinema-hide">
         <div className="review-jump">
           <button title="Grid (G)" aria-label="Back to grid" onClick={()=>backToGrid()}><LayoutGrid/></button>
@@ -1480,20 +1477,14 @@ function ReviewSession() {
           </aside>
         </div>
       )}
-      {view!=="survey" && <div className="decision-bar cinema-hide" aria-busy={pending>0}>
+      <div className="loupe-decisions">
+      {decision.feedback}
+      {view!=="survey" && <div className="decision-bar cinema-hide" aria-busy={decision.pending>0}>
         <span data-testid="loupe-filename" title={frame.filename}>{frame.filename}</span>
-        <div className="review-stars" role="group" aria-label="Rating">
-          {[1,2,3,4,5].map(star=><button key={star} aria-label={`Rate ${star} stars`} aria-pressed={frame.rating===star}
-            data-lit={star <= (frame.rating ?? 0)} title={frame.rating===star?"Clear rating":`${star} stars`}
-            onClick={()=>void flag({rating:frame.rating===star?0:star})}><Star/></button>)}
-        </div>
-        <div className="review-flags">
-          <button data-testid="reject" aria-label="Reject" aria-pressed={frame.pick===-1} title="Reject (X)" onClick={()=>void flag({pick:-1})}><X/>Reject</button>
-          <button aria-label="Clear flag" title="Clear flag (U)" onClick={()=>void flag({pick:0})}><FlagOff/></button>
-          <button data-testid="pick" aria-label="Pick" aria-pressed={frame.pick===1} title="Pick (P)" onClick={()=>void flag({pick:1})}><Check/>Pick</button>
-        </div>
+        <PhotoControls frame={frame} flag={flag}/>
         <button className="review-advance" aria-pressed={autoAdvance} aria-label="Auto-advance" title="Move to next photo after rating or flagging" onClick={()=>setAutoAdvance(v=>!v)}><span/>Auto-advance</button>
       </div>}
+      </div>
       <Filmstrip
         frames={frames}
         activeId={frame.id}

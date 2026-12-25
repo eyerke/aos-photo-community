@@ -1,3 +1,5 @@
+import {EditReview} from "../cull/PhotoDecision.tsx"
+import {reviewKey, usePhotoDecision} from "../cull/usePhotoDecision.tsx"
 import { FitPhoto } from "../components/FitPhoto.tsx"
 import {groupIndex,matchingFrames,useReviewState} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
@@ -130,6 +132,8 @@ function EditWorkspace() {
   const { shootId = "", frameId } = useParams()
   const navigate = useNavigate()
   const [frames, setFrames] = useState<Frame[] | null>(null)
+  const decision = usePhotoDecision(shootId, updated =>
+    setFrames(current=>current && current.map(item=>item.id===updated.id ? {...item,...updated} : item)))
   const [prediction, setPrediction] = useState<Prediction | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -173,7 +177,7 @@ function EditWorkspace() {
   const [modifiedOnly, setModifiedOnly] = useState(false)
   const [collapsed, setCollapsed] = useState<string[]>([])
   const writes = useRef(new Map<string, Promise<Prediction>>())
-  const savingGrade = savingColor || savingLocal || syncing || pendingWrites > 0
+  const savingGrade = decision.pending > 0 || savingColor || savingLocal || syncing || pendingWrites > 0
   const [localRevisions, setLocalRevisions] = useState<Record<string, number>>({})
   const [looksOpen, setLooksOpen] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -243,6 +247,18 @@ function EditWorkspace() {
     navigate(`/shoots/${shootId}/edit/${activeId}`,{replace:true,state:null})
   }
   const activeIndex = useMemo(() => frames?.findIndex(f => f.id === activeId) ?? -1, [frames, activeId])
+  // A rating can remove the current frame from a filtered strip. Stay on
+  // the grade, and keep both arrows anchored at its original shoot position.
+  const cursor = useMemo(()=>{
+    if (position >= 0 || !frames || activeIndex < 0) return position
+    let offset = 0
+    for (let i=0; i<activeIndex; i++) {
+      if (queue[offset]?.id === frames[i].id) offset++
+    }
+    return offset
+  },[position,frames,activeIndex,queue])
+  const priorPhoto = queue[cursor-1]
+  const nextPhoto = queue[position < 0 ? Math.max(0,cursor) : position+1]
   useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex)
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
   const sourceFrame = useMemo(()=>source && frames?.find(f=>f.id===source.id),[frames,source])
@@ -1186,6 +1202,13 @@ function EditWorkspace() {
         return
       }
       if (typingTarget(event.target)) return
+      const current = frames?.[activeIndex]
+      const body = current && reviewKey(event,current)
+      if (current && body) {
+        event.preventDefault()
+        if (!editing && !event.repeat) decision.save(current,body)
+        return
+      }
       if (faceReady && event.key.toLowerCase()==="f") {
         event.preventDefault()
         if(!event.repeat) setCompareFaces(open=>!open)
@@ -1194,7 +1217,7 @@ function EditWorkspace() {
       if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
         event.preventDefault()
         if(inspecting) return stepFace(event.key==="ArrowRight" ? 1 : -1)
-        const next = queue[position + (event.key === "ArrowRight" ? 1 : -1)]
+        const next = event.key === "ArrowRight" ? nextPhoto : priorPhoto
         if (next) visit(next.id)
       }
     }
@@ -1204,6 +1227,7 @@ function EditWorkspace() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
+      {decision.feedback}
       <div className="develop-layout flex min-h-0 flex-1 flex-col lg:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-black">
         <div className="studio-editbar cinema-hide">
@@ -1213,9 +1237,8 @@ function EditWorkspace() {
             <button aria-label="Split" title="Split" aria-pressed={!inspecting && tool!=="touchup" && view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
             <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && tool!=="touchup" && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
           </div>
-          <span className="min-w-0 flex-1 truncate text-center text-xs text-[var(--muted)]" data-testid="selection-count">
-            {selected.length > 1 ? selected.length+" selected" : frames?.[activeIndex]?.filename}
-          </span>
+          {frames?.[activeIndex] && <EditReview frame={frames[activeIndex]} count={selected.length}
+            decision={decision} disabled={editing}/>}
           <div className="studio-actions">
             <button aria-label="Editing panel" aria-expanded={panelOpen} aria-controls="develop-inspector"
               title={panelOpen ? "Hide editing panel" : "Show editing panel"} onClick={() => setPanelOpen(!panelOpen)}>
@@ -1817,9 +1840,9 @@ function EditWorkspace() {
             {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title="Show entire shoot">Filtered ×</button>
               : <span>Photos</span>}
             <div>
-              <button aria-label="Previous photo" disabled={!queue[position-1]} onClick={()=>visit(queue[position-1].id)}><ChevronLeft/></button>
-              <output>{position+1} / {queue.length}</output>
-              <button aria-label="Next photo" disabled={!queue[position+1]} onClick={()=>visit(queue[position+1].id)}><ChevronRight/></button>
+              <button aria-label="Previous photo" disabled={!priorPhoto} onClick={()=>visit(priorPhoto.id)}><ChevronLeft/></button>
+              <output>{position<0 ? "–" : position+1} / {queue.length}</output>
+              <button aria-label="Next photo" disabled={!nextPhoto} onClick={()=>visit(nextPhoto.id)}><ChevronRight/></button>
             </div>
           </div>
         <Filmstrip

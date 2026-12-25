@@ -7,14 +7,15 @@ export type ShortcutRow = {
 
 /** Darkroom map. `bound` is where the key actually runs. */
 export const SHORTCUTS: ShortcutRow[] = [
-  { group: "Cull", keys: "P", action: "Pick / Keeper", bound: "Cull and loupe" },
-  { group: "Cull", keys: "X", action: "Reject", bound: "Cull and loupe" },
-  { group: "Cull", keys: "U", action: "Unflag", bound: "Cull and loupe" },
-  { group: "Cull", keys: "1–5", action: "Star rating", bound: "Cull and loupe" },
-  { group: "Cull", keys: "0", action: "Clear rating", bound: "Cull and loupe" },
-  { group: "Cull", keys: "6 / 7 / 8 / 9", action: "Label red / yellow / green / blue", bound: "Cull and loupe" },
+  { group: "Cull", keys: "P", action: "Pick / Keeper", bound: "Cull, loupe, and edit" },
+  { group: "Cull", keys: "X", action: "Reject", bound: "Cull, loupe, and edit" },
+  { group: "Cull", keys: "U", action: "Unflag", bound: "Cull, loupe, and edit" },
+  { group: "Cull", keys: "1–5", action: "Star rating", bound: "Cull, loupe, and edit" },
+  { group: "Cull", keys: "0", action: "Clear rating", bound: "Cull, loupe, and edit" },
+  { group: "Cull", keys: "6 / 7 / 8 / 9", action: "Label red / yellow / green / blue", bound: "Cull, loupe, and edit" },
   { group: "Cull", keys: "← →", action: "Previous / next photo", bound: "Cull, loupe, and edit" },
   { group: "Cull", keys: "⌥← ⌥→", action: "Previous / next group", bound: "Cull and loupe" },
+  { group: "Cull", keys: "⌘Z", action: "Undo last decision", bound: "Cull and loupe" },
   { group: "Cull", keys: "Caps Lock", action: "Auto-advance", bound: "Cull and loupe" },
   { group: "Cull", keys: "E / Space", action: "Loupe. Space holds blink original.", bound: "Cull and loupe" },
   { group: "Cull", keys: "Shift+S", action: "Swap open-eye alternate", bound: "Cull and loupe" },

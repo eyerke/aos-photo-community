@@ -1,0 +1,79 @@
+import { Undo2 } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { api, ApiError, type Frame } from "../lib/api.ts"
+import { cullCommand } from "./keys.ts"
+
+export type Decision = { pick?:number; rating?:number; label?:string; undo?:string }
+type Receipt = { frame: Frame; token:string|null; message:string }
+
+export function reviewKey(event:KeyboardEvent, frame:Frame): Decision | undefined {
+  if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return
+  const action = cullCommand({key:event.key}, "loupe")
+  switch (action?.type) {
+    case "pick": return {pick:1}
+    case "reject": return {pick:-1}
+    case "unflag": return {pick:0}
+    case "rate": return {rating:action.stars}
+    case "label": return {label:frame.label === action.color ? "" : action.color}
+  }
+}
+
+function describe(body:Decision) {
+  if (body.undo) return "Restored"
+  if (body.pick !== undefined) return body.pick === 1 ? "Picked" : body.pick === -1 ? "Rejected" : "Unflagged"
+  if (body.rating !== undefined) return body.rating ? body.rating + " ★" : "Rating cleared"
+  return body.label || "Label cleared"
+}
+
+// The engine issues a single undo token per shoot. Preserve write order even
+// when the photographer navigates before a reply arrives.
+export function usePhotoDecision(shootId:string, update:(frame:Frame)=>void) {
+  const writes = useRef(Promise.resolve())
+  const [pending,setPending] = useState(0)
+  const [last,setLast] = useState<Receipt>()
+  const [visible,setVisible] = useState(false)
+  const [issue,setIssue] = useState("")
+  useEffect(()=>{
+    if (!last || pending) return
+    const timer = window.setTimeout(()=>setVisible(false), 4800)
+    return ()=>window.clearTimeout(timer)
+  },[last,pending])
+
+  function save(frame:Frame, body:Decision, after?:()=>void) {
+    setPending(n=>n+1)
+    const task = writes.current.then(async()=>{
+      try {
+        const result = await api<{frame:Frame;token:string|null}>(`/shoots/${shootId}/review-decision`, {
+          method:"POST", body:JSON.stringify({frame_id:frame.id,...body})
+        })
+        update(result.frame)
+        setLast({...result,message:describe(body)})
+        setVisible(true)
+        after?.()
+      } catch (error) {
+        setIssue(frame.filename + " · " + (error instanceof Error ? error.message : "Couldn’t save. Try again."))
+        if (body.undo && error instanceof ApiError && error.status === 409) {
+          setLast(undefined)
+          try {
+            update(await api<Frame>("/frames/"+frame.id))
+          } catch { setIssue("Couldn’t refresh " + frame.filename + ". Reopen the shoot.") }
+        }
+      } finally {
+        setPending(n=>n-1)
+      }
+    })
+    writes.current = task
+  }
+
+  function undo() {
+    if (!pending && last?.token) save(last.frame,{undo:last.token})
+  }
+
+  const feedback = issue ? <div className="decision-receipt" role="alert">
+    <span>{issue}</span><button onClick={()=>setIssue("")}>Dismiss</button>
+  </div> : visible && last ? <div className="decision-receipt" role="status">
+    <span>{last.message} · {last.frame.filename}</span>
+    {last.token && <button aria-label="Undo last decision" disabled={!!pending} onClick={undo}><Undo2 size={14}/>Undo</button>}
+  </div> : null
+  return {save,undo,pending,feedback,last}
+}

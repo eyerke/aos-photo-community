@@ -142,3 +142,70 @@
 }
 /* ZoomStage sizes the preview in pixels. The fit rule would cap its height. */
 .photo-stage img.loupe-photo[data-photo-img] {max-width:none;max-height:none}
+
+/* The active photo remains the only target, including in multi-selection. */
+.develop-layout > section {position:relative;container-type:inline-size;z-index:12}
+.studio-editbar {position:relative;z-index:12}
+.edit-review {flex:1;min-width:0;display:flex;justify-content:center}
+.review-trigger {display:flex;align-items:center;justify-content:center;min-height:32px;min-width:0;padding:0 9px;border-radius:7px;gap:4px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.review-trigger:hover,.review-trigger[aria-expanded=true] {background:var(--hover);color:var(--ink)}
+.review-trigger span,.edit-decisions strong,.decision-receipt span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.review-trigger span {margin-right:5px}
+.review-trigger svg {width:14px;height:14px;flex:none}
+.review-trigger .is-pick {color:var(--accent-tint)}
+.review-trigger .is-reject {color:#ff948d}
+.review-trigger .is-rated {color:var(--warn);fill:currentColor}
+.review-trigger i,.review-colors i {width:8px;height:8px;border-radius:50%;flex:none}
+.decision-bar.edit-decisions {position:absolute;left:50%;top:calc(100% - 3px);transform:translateX(-50%);width:min(278px,96%);display:block;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px #0009;max-height:60vh;overflow:auto}
+.edit-decisions strong {font-size:12px;color:var(--ink);text-align:center;font-weight:500;display:block}
+.edit-decisions fieldset {min-width:0}
+.edit-decisions fieldset>div {justify-content:center;margin-top:6px}
+.edit-decisions .review-stars button {width:19%;height:36px}
+.edit-decisions .review-stars svg {width:19px;height:19px}
+.edit-decisions .review-flags button {font-size:12px;gap:5px;padding:0 10px;flex:auto;height:34px}
+.review-colors button {width:19%}
+.review-colors i {width:13px;height:13px}
+.review-colors button:nth-child(1) i {background:#f08680}
+.review-colors button:nth-child(2) i {background:#eabe64}
+.review-colors button:nth-child(3) i {background:#6fc795}
+.review-colors button:nth-child(4) i {background:#77aafb}
+.review-colors button:nth-child(5) i {background:#be96f0}
+.review-colors [aria-pressed=true] i {outline:1px solid var(--ink);outline-offset:3px}
+.decision-receipt {position:absolute;bottom:calc(105px + 2vh);left:50%;transform:translateX(-50%);z-index:16;display:flex;align-items:center;gap:14px;padding:6px 12px 6px 15px;background:#1f2024f7;color:#fafafa;max-width:92%;border:1px solid #ffffff24;box-shadow:0 6px 22px #0006;border-radius:12px;font-size:12px;min-height:42px}
+.decision-receipt[role=alert] span {white-space:normal;overflow-wrap:anywhere}
+.decision-receipt button {display:flex;align-items:center;gap:5px;min-height:30px;flex:none;font-weight:550;color:var(--accent-tint)}
+.decision-receipt button:hover {text-decoration:underline}
+.decision-receipt button:disabled {opacity:.6}
+@container (max-width:650px) {
+  .review-trigger span {display:none}
+  .review-trigger {padding:0 3px;gap:2px}
+  .studio-editbar .studio-actions span {display:none}
+}
+@container (max-width:400px) {
+  .studio-editbar .studio-actions > button {padding-inline:4px;min-width:25px}
+  .studio-editbar .studio-views button {min-width:24px;padding-inline:4px}
+  .review-trigger i,.review-trigger .is-pick,.review-trigger .is-reject {display:none}
+}
+.loupe-decisions {position:relative;flex:none}
+.loupe-decisions .decision-receipt {bottom:calc(100% + 12px)}
+.edit-decisions .restore-decision {width:100%;margin-top:6px;color:var(--accent-tint);background:var(--accent-soft)}
+.edit-decisions .restore-decision:disabled {opacity:.5}
+@container (max-width:330px) {
+  .studio-editbar .studio-views button {font-size:11px;padding-inline:2px}
+  .review-trigger {min-width:32px}
+}
+
+.decision-receipt[role=status]:has(+ .develop-layout .restore-decision) {display:none}
+@container (min-width:640px) {
+  .decision-bar.edit-decisions {width:max-content;max-width:98%;padding:7px 12px}
+  .edit-decisions fieldset {display:flex;align-items:center;gap:12px}
+  .edit-decisions fieldset>div {margin-top:0}
+  .edit-decisions strong[data-multiple=false] {display:none}
+  .edit-decisions .review-stars button,.edit-decisions .review-colors button {width:34px}
+  .edit-decisions .review-stars svg {width:16px;height:16px}
+  .edit-decisions .restore-decision {height:26px}
+}
+@media (max-width:799px) and (min-height:531px), (max-width:639px) {
+  .develop-layout:has(.studio-inspector:not([hidden])) .studio-editbar {position:static}
+  .develop-layout:has(.studio-inspector:not([hidden])) .edit-decisions {top:calc(100% + 4px);max-height:32dvh}
+}
