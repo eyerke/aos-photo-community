@@ -29,6 +29,20 @@ export function decisionSummary(frame: Frame) {
   return notes.join(" · ") || (frame.pick === 1 ? "Selected" : frame.pick === -1 ? "Outside selection" : "Unrated")
 }
 
+// The group index is rebuilt when the shoot changes. Reuse one ranking per
+// group across counts, filtering and virtual rows, independent of visibility.
+const ranks = new WeakMap<Frame[], Map<string, number>>()
+function rankInGroup(group:Frame[], id:string) {
+  if (group.length < 2) return 0
+  let index = ranks.get(group)
+  if (!index) {
+    const sorted = [...group].sort((a,b)=>(b.cull_score ?? -Infinity) - (a.cull_score ?? -Infinity))
+    index = new Map(sorted.map((frame,i)=>[frame.id,i]))
+    ranks.set(group,index)
+  }
+  return index.get(id) ?? 0
+}
+
 export function frameV2Meta(
   frame: Frame,
   groupFrames: Frame[],
@@ -41,12 +55,8 @@ export function frameV2Meta(
   reasonChip: string
   positiveReason: boolean
 } {
-  const sorted = [...groupFrames].sort((a, b) => (b.cull_score ?? -Infinity) - (a.cull_score ?? -Infinity))
-  const idx = Math.max(
-    0,
-    sorted.findIndex((item) => item.id === frame.id),
-  )
-  const groupSize = Math.max(1, sorted.length)
+  const idx = rankInGroup(groupFrames,frame.id)
+  const groupSize = Math.max(1,groupFrames.length)
   const rankLabel = infantMode ? "Review" : groupSize === 1 ? "Solo" : `${idx + 1} of ${groupSize}`
 
   if (infantMode && !manualPick(frame)) {

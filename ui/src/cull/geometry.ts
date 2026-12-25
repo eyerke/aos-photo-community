@@ -145,16 +145,22 @@ export type BurstItem<T extends BurstFrame> =
 export function burstItems<T extends BurstFrame>(frames: T[], expanded: ReadonlySet<string>, stacking: boolean): BurstItem<T>[] {
   if (!stacking) return frames.map((frame) => ({ kind: "frame", frame }))
   const items: BurstItem<T>[] = []
-  const seen = new Set<string>()
+  const bursts = new Map<string,T[]>()
+  for (const frame of frames) {
+    if (!frame.group_id) continue
+    const members = bursts.get(frame.group_id)
+    if (members) members.push(frame)
+    else bursts.set(frame.group_id,[frame])
+  }
   for (const frame of frames) {
     const group = frame.group_id
     if (!group) {
       items.push({ kind: "frame", frame })
       continue
     }
-    if (seen.has(group)) continue
-    seen.add(group)
-    const members = frames.filter((item) => item.group_id === group)
+    const members = bursts.get(group)
+    if (!members) continue
+    bursts.delete(group)
     if (members.length < 2 || expanded.has(group)) {
       for (const member of members) items.push({ kind: "frame", frame: member })
     } else {

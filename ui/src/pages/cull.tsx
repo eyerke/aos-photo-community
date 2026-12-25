@@ -1,8 +1,9 @@
+import {ReviewFilters} from "../cull/ReviewFilters.tsx"
 import {PhotoControls} from "../cull/PhotoDecision.tsx"
 import {usePhotoDecision} from "../cull/usePhotoDecision.tsx"
-import {FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cull/review.ts"
+import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
-import { ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
@@ -88,6 +89,15 @@ export function CullPage() {
   const search = useRef<HTMLInputElement>(null)
   const gridWidth = useRef(1)
   const [query, setQuery] = useState(review?.query ?? "")
+  const [refine,setRefine] = useState<Refinement>(review?.refine ?? {})
+  const [filtersOpen,setFiltersOpen] = useState(false)
+  const summary = filterSummary(refine)
+  function clearFilters() {
+    setQuery("")
+    setFilter("all")
+    setV2Filter("all")
+    setRefine({})
+  }
   const [columns, setColumns] = useState(() => review?.columns ?? (window.matchMedia("(max-width: 640px)").matches ? 2 : 3))
   const [stacking, setStacking] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -155,19 +165,19 @@ export function CullPage() {
 
   const groupLookup = useMemo(() => groupIndex(frames ?? []), [frames])
 
+  const pool = useMemo(()=>matchingFrames(frames ?? [],groupLookup,{
+    refine,query,filter:"all",v2Filter:"all",infantMode
+  }),[frames,groupLookup,refine,query,infantMode])
   const counts = useMemo(() => {
-    const list = frames || []
-    const keep = list.filter((frame) => frame.pick === 1).length
-    const reject = list.filter((frame) => frame.pick === -1).length
-    const maybe = list.filter((frame) => frame.pick !== 1 && frame.pick !== -1 && (frame.label === "Yellow" || frame.eyes === "closed")).length
+    const keep = frames?.filter(frame=>frame.pick===1).length ?? 0
     const v2: Record<V2CullState, number> = { picked: 0, extra: 0, mine: 0, look: 0, not: 0, rej: 0 }
-    for (const frame of list) {
+    for (const frame of pool) {
       const g = groupLookup.get(frame.group_id || frame.id) || [frame]
       const st = frameV2Meta(frame, g, infantMode).state
       v2[st] += 1
     }
-    return { keep, maybe, reject, v2, eyes: list.filter(checkEyes).length }
-  }, [frames, groupLookup, infantMode])
+    return { keep, v2, eyes: pool.filter(checkEyes).length }
+  }, [frames, pool, groupLookup, infantMode])
 
   const cameras = useMemo(() => {
     const names = new Set<string>()
@@ -181,11 +191,11 @@ export function CullPage() {
   const culled = frames?.some((frame) => frame.cull_score != null) ?? false
   const [reviewSet,freezeReview] = useState<Set<string>>()
   const filtered = useMemo(
-    () => matchingFrames(frames ?? [], groupLookup, { query, filter, v2Filter, infantMode }),
-    [frames, filter, v2Filter, groupLookup, infantMode, query],
+    () => filter==="all" && v2Filter==="all" ? pool : matchingFrames(pool, groupLookup, { query:"", filter, v2Filter, infantMode }),
+    [pool, filter, v2Filter, groupLookup, infantMode],
   )
 
-  const criteria = JSON.stringify([shootId,query,filter,v2Filter,infantMode])
+  const criteria = JSON.stringify([shootId,query,filter,v2Filter,infantMode,summary])
   const [lastCriteria,setLastCriteria] = useState(criteria)
   if (criteria !== lastCriteria) {
     setLastCriteria(criteria)
@@ -194,14 +204,7 @@ export function CullPage() {
   const visible = useMemo(()=>view!=="grid" && reviewSet
     ? (frames??[]).filter(item=>reviewSet.has(item.id)) : filtered,[frames,filtered,view,reviewSet])
 
-  const groups = useMemo(() => {
-    const map = new Map<string, Frame[]>()
-    for (const frame of frames || []) {
-      const key = frame.group_id || "—"
-      map.set(key, [...(map.get(key) || []), frame])
-    }
-    return [...map.entries()]
-  }, [frames])
+  const groups = useMemo(()=>[...groupLookup.entries()].filter(([,members])=>members.length>1),[groupLookup])
 
   const closeCallPair = useMemo(() => {
     for (const [, members] of groups) {
@@ -215,8 +218,8 @@ export function CullPage() {
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
   const activeId = visible.some((frame) => frame.id === focusId) ? focusId : (visible[0]?.id ?? null)
-  const criteriaState = useMemo(()=>({shootId,filter,v2Filter,columns,query,infantMode,autoAdvance}),
-    [shootId,filter,v2Filter,columns,query,infantMode,autoAdvance])
+  const criteriaState = useMemo(()=>({shootId,filter,v2Filter,columns,query,infantMode,autoAdvance,refine}),
+    [shootId,filter,v2Filter,columns,query,infantMode,autoAdvance,refine])
   useEffect(() => {
     shareFocus({id:activeId,review:criteriaState})
     return () => shareFocus(null)
@@ -242,7 +245,7 @@ export function CullPage() {
       if (name === "run-cull") void runCull()
       if (name === "undo-ingest" && culled) setUndoOpen(true)
       if (name.startsWith("filter-")) setV2Filter("all")
-      if (name === "filter-all") setFilter("all")
+      if (name === "filter-all") clearFilters()
       if (name === "filter-keepers") setFilter("keepers")
       if (name === "filter-rejects") setFilter("rejects")
       if (name === "loupe-toggle") openLoupe(focused?.id)
@@ -254,7 +257,7 @@ export function CullPage() {
         if(!event.repeat) undoDecision()
         return
       }
-      if (event.target instanceof Element && event.target.closest(".tile-controls") && (event.key==="Enter" || event.code==="Space")) return
+      if (event.target instanceof Element && event.target.closest("button, .tile-controls") && (event.key==="Enter" || event.code==="Space")) return
       if (nativeAccelerator(event)) return
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
@@ -303,9 +306,9 @@ export function CullPage() {
   })
 
   function openLoupe(id?: string | null) {
-    const target = (id && visible.find((frame) => frame.id === id)) || focused || visible[0] || frames?.[0]
+    const target = (id && visible.find((frame) => frame.id === id)) || focused || visible[0]
     if (target) navigate(`/shoots/${shootId}/loupe/${target.id}`, {
-      state: {review:{shootId,filter,v2Filter,columns,query,infantMode,autoAdvance}}
+      state: {review:criteriaState}
     })
   }
 
@@ -506,8 +509,8 @@ export function CullPage() {
       await load()
       setTargetsOpen(false)
       setTopNote(`${quantity(result.selected,"pick")} across ${quantity(result.scenes,"scene")} · ${quantity(result.locked,"locked pick")} preserved`)
+      clearFilters()
       setFilter("keepers")
-      setV2Filter("all")
       setStacking(false)
       setView("grid")
     } catch (err) {
@@ -522,7 +525,7 @@ export function CullPage() {
       <div className="studio-cullbar">
         <div className="studio-views">
           <button aria-label="Grid" title="Grid" aria-pressed={view === "grid"} onClick={()=>setView("grid")}><LayoutGrid/><span>Grid</span></button>
-          <button aria-label="Loupe" title="Loupe" onClick={()=>openLoupe(focused?.id)}><Maximize2/><span>Loupe</span></button>
+          <button disabled={!focused} aria-label="Loupe" title="Loupe" onClick={()=>openLoupe(focused?.id)}><Maximize2/><span>Loupe</span></button>
           <button aria-label="Compare" title="Compare" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
           <button aria-label="Survey" title="Survey" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
         </div>
@@ -603,9 +606,9 @@ export function CullPage() {
         {frames && culled && (
           <div className="ml-2 flex items-center gap-1" data-testid="v2-state-filters">
             {V2_FILTERS.map((item) => {
-              const count = item.id === "all" ? frames.length : counts.v2[item.id]
+              const count = item.id === "all" ? pool.length : counts.v2[item.id]
               const active = filter === "all" && v2Filter === item.id
-              if (!count && !active) return null
+              if (item.id!=="all" && !count && !active) return null
               return (
                 <button
                   key={item.id}
@@ -647,6 +650,12 @@ export function CullPage() {
               onChange={e=>setQuery(e.currentTarget.value)} />
             {query && <button aria-label="Clear search" onClick={()=>setQuery("")}><X size={14}/></button>}
           </label>
+          <button className="refine-toggle" aria-label="Refine photos" aria-controls="review-refine"
+            title={summary || "Filter by rating, color or warning"} aria-expanded={filtersOpen} data-active={!!summary}
+            onClick={()=>setFiltersOpen(open=>!open)}>
+            <ListFilter size={15}/><span>{summary || "Filters"}</span>
+            {summary && <b>{filtered.length}</b>}
+          </button>
           {view === "grid" && <label className="grid-scale" title="Thumbnail size">
             <LayoutGrid size={12}/><input aria-label="Thumbnail size" type="range" min={2} max={12} value={14-columns} onChange={e=>setColumns(14-Number(e.target.value))}/><LayoutGrid size={17}/>
           </label>}
@@ -656,6 +665,8 @@ export function CullPage() {
           {FILTERS.map(item=><option key={item.id} value={item.id}>{item.id === "all" ? "All flags" : item.label}</option>)}
         </select>}
       </div>
+      {culled && frames && filtersOpen && <ReviewFilters value={refine} change={setRefine} clear={clearFilters}
+        count={filtered.length} total={frames.length}/>}
       {infantMode && (
         <div
           className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8A24A]/30 bg-[#D8A24A]/10 px-4 py-2 text-[12px]"
@@ -803,8 +814,8 @@ export function CullPage() {
             </p>
           )}
           {visible.length === 0 && <div className="grid-empty">
-            <p>{query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
-            <Button size="sm" onClick={()=>{setQuery("");setFilter("all");setV2Filter("all")}}>Show all photos</Button>
+            <p>{summary ? "No photos match these filters." : query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
+            <Button size="sm" onClick={clearFilters}>Show all photos</Button>
           </div>}
           {faceNote && (
             <p className="px-3 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
@@ -815,6 +826,7 @@ export function CullPage() {
             <div className="relative min-h-0 flex-1">
               {info && focused && <InfoOverlay frame={focused} />}
               <CullGrid
+                groupLookup={groupLookup}
                 frames={visible}
                 columns={Math.min(columns, Math.max(1,visible.length))}
                 stacking={stacking}

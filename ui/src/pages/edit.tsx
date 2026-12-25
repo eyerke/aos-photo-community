@@ -1,7 +1,7 @@
 import {EditReview} from "../cull/PhotoDecision.tsx"
 import {reviewKey, usePhotoDecision} from "../cull/usePhotoDecision.tsx"
 import { FitPhoto } from "../components/FitPhoto.tsx"
-import {groupIndex,matchingFrames,useReviewState} from "../cull/review.ts"
+import {filterSummary,groupIndex,matchingFrames,useReviewState} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
 import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
 import { PhotoCritique } from "../components/PhotoCritique.tsx"
@@ -193,7 +193,8 @@ function EditWorkspace() {
   const [localAdjust, setLocalAdjust] = useState<LocalAdjust>({ face_light: 0, subject: 0, background: 0, skin: 0, enabled: true })
   const [looks, setLooks] = useState<PresetInfo[]>([])
   const review = useReviewState(shootId)
-  const filtered = !!review && (review.filter!=="all" || review.v2Filter!=="all" || !!review.query.trim())
+  const refinement = filterSummary(review?.refine)
+  const filtered = !!review && (!!refinement || review.filter!=="all" || review.v2Filter!=="all" || !!review.query.trim())
   const [scope, setScope] = useState(filtered ? "review" : "shoot")
   const [wasFiltered,setWasFiltered] = useState(filtered)
   if(wasFiltered!==filtered) {
@@ -259,7 +260,7 @@ function EditWorkspace() {
   },[position,frames,activeIndex,queue])
   const priorPhoto = queue[cursor-1]
   const nextPhoto = queue[position < 0 ? Math.max(0,cursor) : position+1]
-  useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex)
+  useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex,review)
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
   const sourceFrame = useMemo(()=>source && frames?.find(f=>f.id===source.id),[frames,source])
   const destinations = (selected.length ? selected : activeId ? [activeId] : []).filter(id=>id!==source?.id)
@@ -1204,7 +1205,7 @@ function EditWorkspace() {
       if (typingTarget(event.target)) return
       const current = frames?.[activeIndex]
       const body = current && reviewKey(event,current)
-      if (current && body) {
+      if (current && body && !(tool==="crop" && body.pick===-1)) {
         event.preventDefault()
         if (!editing && !event.repeat) decision.save(current,body)
         return
@@ -1837,7 +1838,7 @@ function EditWorkspace() {
             <button aria-label="Clear copied settings" onClick={()=>setSource(undefined)}>×</button>
           </div>}
           <div className="strip-nav">
-            {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title="Show entire shoot">Filtered ×</button>
+            {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title={refinement ? refinement+" · Show entire shoot" : "Show entire shoot"}><span>{refinement || "Filtered"}</span> ×</button>
               : <span>Photos</span>}
             <div>
               <button aria-label="Previous photo" disabled={!priorPhoto} onClick={()=>visit(priorPhoto.id)}><ChevronLeft/></button>

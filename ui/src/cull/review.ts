@@ -2,6 +2,10 @@ import {useLocation} from "react-router-dom"
 import type {Frame} from "../lib/api.ts"
 import {frameV2Meta, type V2CullState} from "./selection.ts"
 
+export const LABEL_COLOR: Record<string,string> = {
+  Red:"#f08680", Yellow:"#eabe64", Green:"#6fc795", Blue:"#77aafb", Purple:"#be96f0",
+}
+
 export const FILTERS = [
   { label: "All", id: "all" },
   { label: "Keeper", id: "keepers" },
@@ -16,7 +20,35 @@ export function checkEyes(frame: Frame) {
   return frame.pick !== -1 && (frame.eyes === "closed" || frame.eyes === "partial")
 }
 
+export type Refinement = {
+  rating?: number
+  exact?: boolean
+  colors?: string[]
+  issues?: string[]
+}
+
+export function filterSummary(refine?: Refinement) {
+  if (!refine) return ""
+  const {rating,exact,colors,issues} = refine
+  const stars = rating === undefined ? "" : rating === 0 ? "Unrated" : rating+"★"+(exact || rating===5 ? "" : "+")
+  return [stars,colors?.map(color=>color==="None" ? "No label":color).join(" / "),issues?.join(" / ")].filter(Boolean).join(" · ")
+}
+
+function matchesRefinement(frame:Frame, {rating,exact,colors,issues}:Refinement) {
+  const stars = frame.rating ?? 0
+  if (rating !== undefined && (exact || rating===0 ? stars!==rating : stars<rating)) return false
+  if (colors?.length && !colors.includes(frame.label || "None")) return false
+  if (issues?.length && !issues.some(issue=>{
+    if (issue==="Check eyes") return frame.eyes==="closed" || frame.eyes==="partial"
+    if (issue==="Soft focus") return !!frame.blur
+    if (issue==="Bright") return frame.exposure_badge==="overexposed"
+    return issue==="Dark" && frame.exposure_badge==="underexposed"
+  })) return false
+  return true
+}
+
 export type ReviewState = {
+  refine?: Refinement
   shootId: string
   query: string
   filter: typeof FILTERS[number]["id"]
@@ -42,10 +74,11 @@ export function groupIndex(frames: Frame[]) {
 }
 
 export function matchingFrames(frames: Frame[], groupLookup: Map<string, Frame[]>,
-  {query,filter,v2Filter,infantMode}: Pick<ReviewState, "query" | "filter" | "v2Filter" | "infantMode">) {
+  {query,filter,v2Filter,infantMode,refine}: Pick<ReviewState, "refine" | "query" | "filter" | "v2Filter" | "infantMode">) {
     const term = query.trim().toLowerCase()
     return frames.filter((frame) => {
       if (term && !frame.filename.toLowerCase().includes(term)) return false
+      if (refine && !matchesRefinement(frame,refine)) return false
       if (v2Filter !== "all") {
         const g = groupLookup.get(frame.group_id || frame.id) || [frame]
         if (frameV2Meta(frame, g, infantMode).state !== v2Filter) return false

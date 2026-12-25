@@ -1,3 +1,4 @@
+import { LABEL_COLOR } from "./review.ts"
 import { Check, FlagOff, Star, Undo2, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { Frame } from "../lib/api.ts"
@@ -51,16 +52,16 @@ export function EditReview({frame,count,decision,disabled}:{frame:Frame;count:nu
       <span data-testid="selection-count">{count>1 ? count+" selected" : frame.filename}</span>
       {frame.pick===1 ? <Check className="is-pick"/> : frame.pick===-1 ? <X className="is-reject"/> : null}
       <Star className={frame.rating ? "is-rated" : ""}/>{frame.rating || ""}
-      {frame.label && <i style={{backgroundColor:frame.label}} title={frame.label}/>}
+      {frame.label && <i style={{backgroundColor:LABEL_COLOR[frame.label]}} title={frame.label}/>}
     </button>
     {open && <div className="decision-bar edit-decisions" role="group" aria-label="Review current photo" aria-busy={!!decision.pending}>
       <strong data-multiple={count>1}>{frame.filename}</strong>
       <fieldset disabled={disabled}>
         <PhotoControls frame={frame} flag={body=>decision.save(frame,body)}/>
         <div className="review-colors" aria-label="Color label" role="group">
-          {["Red","Yellow","Green","Blue","Purple"].map((label,i)=>
+          {Object.keys(LABEL_COLOR).map((label,i)=>
             <button key={label} title={label+(i<4?" ("+(6+i)+")":"")} aria-label={label+" label"} aria-pressed={frame.label===label}
-              onClick={()=>decision.save(frame,{label:frame.label===label ? "" : label})}><i/></button>)}
+              onClick={()=>decision.save(frame,{label:frame.label===label ? "" : label})}><i style={{background:LABEL_COLOR[label]}}/></button>)}
         </div>
       </fieldset>
       {decision.last?.token && decision.last.frame.id===frame.id && <button className="restore-decision"

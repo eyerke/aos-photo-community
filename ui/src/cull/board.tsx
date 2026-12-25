@@ -1,3 +1,4 @@
+import { LABEL_COLOR } from "./review.ts"
 import "../styles/darkroom.css"
 import { Check, X, ScanEye, Star } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
@@ -10,12 +11,6 @@ import { readNaturalSize } from "../lib/image.ts"
 import { boundedOffset, burstItems, containNormBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
 import { prefetchUrls } from "./prefetch.ts"
 
-const LABEL_COLOR: Record<string, string> = {
-  Red: "#e06a5f",
-  Yellow: "#e6c07b",
-  Green: "#5fb98a",
-  Blue: "#8eb4e8",
-}
 
 export function InfoOverlay({ frame }: { frame: Frame }) {
   const reason = decisionSummary(frame)
@@ -251,6 +246,7 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
 }
 
 type GridProps = {
+  groupLookup: ReadonlyMap<string,Frame[]>
   frames: Frame[]
   columns: number
   stacking: boolean
@@ -270,6 +266,7 @@ type GridProps = {
 }
 
 export function CullGrid({
+  groupLookup,
   frames,
   columns: preferredColumns,
   stacking,
@@ -292,15 +289,6 @@ export function CullGrid({
   const [width, setWidth] = useState(960)
   const [scrollTop, setScrollTop] = useState(0)
   const items = useMemo(() => burstItems(frames, expanded, stacking), [frames, expanded, stacking])
-  const groupLookup = useMemo(() => {
-    const map = new Map<string, Frame[]>()
-    for (const f of frames) {
-      const k = f.group_id || f.id
-      if (!map.has(k)) map.set(k, [])
-      map.get(k)?.push(f)
-    }
-    return map
-  }, [frames])
   const columns = Math.min(preferredColumns, Math.max(1, Math.floor((width - 12) / 152)))
   useLayoutEffect(()=>onGridWidth?.(columns),[columns,onGridWidth])
   const cell = Math.max(100, (width - 12 * (columns - 1) - 24) / columns)
@@ -577,7 +565,7 @@ export function Filmstrip({
           type="button"
           title={item.filename}
           aria-label={item.filename}
-          aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",selected.has(item.id)?"Selected":""].filter(Boolean).join(", ")}
+          aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",item.label,selected.has(item.id)?"Selected":""].filter(Boolean).join(", ")}
           aria-current={item.id === activeId ? "true" : undefined}
           data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
           data-selected={selected.has(item.id) ? "true" : "false"}
@@ -591,6 +579,7 @@ export function Filmstrip({
           <PhotoThumb src={srcFor ? srcFor(item) : previewUrl(item.id)} className="h-full w-full" eager={item.id === activeId} />
           <span className="strip-badges" aria-hidden="true">
             {item.pick===1 ? <Check/> : item.pick===-1 ? <X className="strip-reject"/> : null}
+            {item.label && LABEL_COLOR[item.label] && <i className="strip-color" style={{background:LABEL_COLOR[item.label]}}/>}
             {!!item.rating && item.rating>0 && <span><Star/>{item.rating}</span>}
           </span>
           {item.is_retouched_copy ? (

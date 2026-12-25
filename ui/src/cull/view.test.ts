@@ -123,3 +123,10 @@ test("inspection respects preview pixels, letterboxing and pan bounds",()=>{
   assert.equal((320-a.left)/a.width,(240-b.left)/b.width)
   assert.equal((240-a.top)/a.height,(160-b.top)/b.height)
 })
+
+test("interleaved bursts keep first-seen order and independent expansion",()=>{
+  const frames = ["a",null,"b","a","c","b"].map((group_id,i)=>({group_id,id:String(i)}))
+  const result = burstItems(frames,new Set(["a"]),true)
+  assert.deepEqual(result.map(item=>item.kind==="frame" ? item.frame.id : item.frames.map(f=>f.id)),["0","3","1",["2","5"],"4"])
+  assert.equal(burstItems(frames,new Set(),false).length,frames.length)
+})

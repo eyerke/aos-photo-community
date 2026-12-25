@@ -165,11 +165,6 @@
 .edit-decisions .review-flags button {font-size:12px;gap:5px;padding:0 10px;flex:auto;height:34px}
 .review-colors button {width:19%}
 .review-colors i {width:13px;height:13px}
-.review-colors button:nth-child(1) i {background:#f08680}
-.review-colors button:nth-child(2) i {background:#eabe64}
-.review-colors button:nth-child(3) i {background:#6fc795}
-.review-colors button:nth-child(4) i {background:#77aafb}
-.review-colors button:nth-child(5) i {background:#be96f0}
 .review-colors [aria-pressed=true] i {outline:1px solid var(--ink);outline-offset:3px}
 .decision-receipt {position:absolute;bottom:calc(105px + 2vh);left:50%;transform:translateX(-50%);z-index:16;display:flex;align-items:center;gap:14px;padding:6px 12px 6px 15px;background:#1f2024f7;color:#fafafa;max-width:92%;border:1px solid #ffffff24;box-shadow:0 6px 22px #0006;border-radius:12px;font-size:12px;min-height:42px}
 .decision-receipt[role=alert] span {white-space:normal;overflow-wrap:anywhere}
@@ -209,3 +204,49 @@
   .develop-layout:has(.studio-inspector:not([hidden])) .studio-editbar {position:static}
   .develop-layout:has(.studio-inspector:not([hidden])) .edit-decisions {top:calc(100% + 4px);max-height:32dvh}
 }
+
+/* Keep the grid visible while refining a shoot. */
+.darkroom-filters .grid-refine {gap:8px;min-width:0}
+.darkroom-filters .refine-toggle,.review-refine button,.review-refine select {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  color:var(--muted);height:32px;border-radius:7px;font-size:12px;white-space:nowrap
+}
+.darkroom-filters .refine-toggle {border:1px solid var(--line);background:var(--panel);flex:none}
+.refine-toggle span {max-width:130px;overflow:hidden;text-overflow:ellipsis}
+.refine-toggle b {font-weight:550;font-variant-numeric:tabular-nums}
+.review-refine {display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px 22px;margin:0 18px 8px;padding:8px 12px;
+  color:var(--muted);font-size:12px;background:var(--panel);border:1px solid var(--line);border-radius:11px;max-height:30dvh;overflow:auto}
+.review-refine>div {display:flex;align-items:center;gap:2px}
+.review-refine button {padding:0 8px}
+.review-refine select {padding:0 4px;margin-left:5px;background:var(--raised)}
+.review-refine button:hover,.darkroom-filters .refine-toggle:hover {background:var(--hover);color:var(--ink)}
+.darkroom-filters .refine-toggle:is([aria-expanded=true],[data-active=true]),.review-refine button[aria-pressed=true] {background:var(--accent-soft);color:var(--accent-tint)}
+.filter-rating button[data-lit],.filter-colors button {width:30px;padding:0}
+.filter-rating button[data-lit=true] {color:var(--warn);background:transparent}
+.filter-rating button[data-lit=true] svg {fill:currentColor}
+.filter-colors i {width:13px;height:13px;border-radius:50%}
+.filter-colors button:nth-child(6) i {border:1px solid currentColor;background:linear-gradient(135deg,transparent 44%,currentColor 45% 55%,transparent 56%)}
+.filter-colors [aria-pressed=true] i {outline:1px solid var(--ink);outline-offset:3px}
+.filter-total {margin-left:auto;font-variant-numeric:tabular-nums}
+.filter-total button {margin-left:8px;color:var(--accent-tint)}
+@media (max-width:1120px) {
+  .review-refine {gap:4px 12px}
+  .refine-toggle span {max-width:80px}
+}
+@media (max-width:767px) {
+  .review-refine {margin:0 9px 6px;padding:6px;justify-content:space-evenly}
+  .darkroom-filters .grid-refine {gap:5px}
+  .grid-refine .frame-search,.grid-refine .frame-search input {min-width:0}
+  .grid-refine .frame-search svg {flex:none}
+  .refine-toggle span {display:none}
+  .filter-total {margin:0}
+}
+@media (max-width:390px) {
+  .review-refine>div {gap:0}
+  .review-refine button,.review-refine select {font-size:11px;padding-inline:5px}
+  .filter-rating button[data-lit] {width:25px}
+  .review-refine select {margin-left:2px}
+}
+.strip-badges .strip-color {height:8px;width:8px;margin:0 2px;box-shadow:0 0 0 2px #101114bb;border-radius:50%}
+.refine-toggle[data-active=true] b {border-left:1px solid #71d3c355;padding-left:7px}
+.strip-filter span {max-width:92px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
