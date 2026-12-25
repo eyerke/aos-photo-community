@@ -115,3 +115,34 @@
 @media(prefers-reduced-motion:no-preference) {
   .tile-controls {transition:opacity .12s}
 }
+
+.selection-actions {display:flex;align-items:center;gap:6px;min-height:34px;font-size:12px}
+.selection-actions output {display:flex;align-items:center;gap:8px;margin-right:6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.selection-actions strong {font-weight:550;color:var(--accent-tint)}
+.selection-actions output span {color:var(--muted);font-size:11px}
+.selection-actions>button:not([data-testid]) {height:32px;padding-inline:10px;border-radius:7px;color:var(--muted)}
+.selection-actions>button:disabled {opacity:.45}
+.selection-actions>button:not([data-testid]):enabled:hover {background:var(--hover);color:var(--ink)}
+.tile-selection {position:absolute;right:9px;top:9px;display:grid;place-items:center;background:#11121799;border:1.5px solid #fffd;border-radius:50%;height:23px;width:23px;box-shadow:0 1px 5px #0005}
+.tile-selection svg {stroke-width:3}
+.review-cell[data-selecting=true] [aria-selected=true] .tile-selection {color:#08221f;background:var(--accent-tint);border-color:var(--accent-tint)}
+.review-cell[data-selecting=true] [aria-selected=true] {border-color:var(--accent-tint);box-shadow:0 0 0 1px var(--accent-tint)}
+.review-cell[data-selecting=true] [aria-selected=true] .tile-caption {background:var(--accent-soft)}
+.review-cell[data-selecting=true] [aria-selected=false]:not(:focus-visible) {border-color:var(--line);box-shadow:none}
+@media(max-width:1000px) {
+  .selection-actions {gap:2px}
+  .selection-actions output {flex-direction:column;gap:0}
+  .selection-actions>button:not([data-testid]) {padding-inline:6px}
+}
+@media(max-width:680px) {
+  .studio-cullbar:has(.selection-actions) {flex-wrap:wrap}
+  .selection-actions {width:100%;justify-content:space-between}
+  .selection-actions output {align-items:start;margin-right:auto}
+  .selection-actions button {font-size:12px}
+  .selection-actions [data-testid=edit-selection] {padding-inline:9px}
+  .selection-actions [data-testid=edit-selection] svg,.export-size {display:none}
+}
+.studio-head nav a[aria-disabled=true] {opacity:.45;cursor:default}
+.strip-selected {position:absolute;left:1px;bottom:calc(100% + 5px);display:grid;place-items:center;background:var(--accent-tint);color:#08221f;border-radius:50%;width:15px;height:15px;box-shadow:0 1px 4px #0009}
+.strip-selected svg {stroke-width:3}
+.filmstrip-slot:has([data-testid=retouched-badge]) .strip-selected {bottom:auto;top:calc(100% + 3px)}

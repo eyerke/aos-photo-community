@@ -250,3 +250,11 @@
 .strip-badges .strip-color {height:8px;width:8px;margin:0 2px;box-shadow:0 0 0 2px #101114bb;border-radius:50%}
 .refine-toggle[data-active=true] b {border-left:1px solid #71d3c355;padding-left:7px}
 .strip-filter span {max-width:92px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+@media(max-width:1120px) {
+  .darkroom-filters .select-toggle span {display:none}
+}
+@media(max-width:390px) {
+  .darkroom-filters .grid-refine {gap:3px}
+  .darkroom-filters .refine-toggle {padding-inline:6px}
+  .grid-refine .frame-search {padding-inline:5px;gap:3px}
+}

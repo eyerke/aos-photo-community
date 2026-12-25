@@ -3,7 +3,7 @@ import {PhotoControls} from "../cull/PhotoDecision.tsx"
 import {usePhotoDecision} from "../cull/usePhotoDecision.tsx"
 import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
-import { ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
@@ -102,6 +102,7 @@ export function CullPage() {
   const [stacking, setStacking] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
+  const [selectionMode,setSelectionMode] = useState(!!review?.batch)
   const [focusId, setFocusId] = useState(() => new URLSearchParams(window.location.search).get("focus"))
   const shareFocus = useContext(FrameFocus)
   const [view, setView] = useState<"grid" | "survey" | "compare">("grid")
@@ -217,13 +218,31 @@ export function CullPage() {
   }, [groups])
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
+  const selecting = culled && view==="grid" && selectionMode
+  const chosenIds = useMemo(()=>visible.filter(f=>selected.has(f.id)).map(f=>f.id),[visible,selected])
+  const hiddenCount = Math.max(0,selected.size-chosenIds.length)
   const activeId = visible.some((frame) => frame.id === focusId) ? focusId : (visible[0]?.id ?? null)
   const criteriaState = useMemo(()=>({shootId,filter,v2Filter,columns,query,infantMode,autoAdvance,refine}),
     [shootId,filter,v2Filter,columns,query,infantMode,autoAdvance,refine])
+  const editTarget = selecting && chosenIds.length && (!activeId || !selected.has(activeId)) ? chosenIds[0] : activeId
+  const editReview = useMemo(()=>selecting ? {...criteriaState,batch:chosenIds} : criteriaState,
+    [selecting,chosenIds,criteriaState])
+  function editSelection() {
+    if (!editTarget || (selecting && (!chosenIds.length || job || decisionBusy))) return
+    navigate(`/shoots/${shootId}/edit/${editTarget}`,{state:{review:editReview}})
+  }
+  function selectVisible(all:boolean) {
+    setSelectionMode(true)
+    if(all) setSelectedIds([...new Set([...selectedIds,...visible.map(f=>f.id)])])
+    else {
+      const shown = new Set(chosenIds)
+      setSelectedIds(selectedIds.filter(id=>!shown.has(id)))
+    }
+  }
   useEffect(() => {
-    shareFocus({id:activeId,review:criteriaState})
+    shareFocus({id:editTarget,review:editReview})
     return () => shareFocus(null)
-  }, [activeId,shareFocus,criteriaState])
+  }, [editTarget,shareFocus,editReview])
   const focused = visible.find((frame) => frame.id === activeId) || null
   const focusedGroup = focused ? groupLookup.get(focused.group_id || focused.id) || [focused] : []
   const focusedV2 = focused ? frameV2Meta(focused, focusedGroup, infantMode) : null
@@ -252,6 +271,21 @@ export function CullPage() {
     }
     function onKey(event: KeyboardEvent) {
       if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
+      if (view==="grid" && culled && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && ["a","d"].includes(event.key.toLowerCase())) {
+        event.preventDefault()
+        if (!event.repeat) selectVisible(event.key.toLowerCase()==="a")
+        return
+      }
+      if (selecting && event.code==="Space" && event.target===document.body && activeId) {
+        event.preventDefault()
+        if (!event.repeat) toggleSelected(activeId)
+        return
+      }
+      if (selecting && event.key==="Escape") {
+        event.preventDefault()
+        setSelectionMode(false)
+        return
+      }
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="z" && lastDecision && view==="grid") {
         event.preventDefault()
         if(!event.repeat) undoDecision()
@@ -262,8 +296,7 @@ export function CullPage() {
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
         event.preventDefault()
-        const id = focused?.id
-        if (id) navigate(`/shoots/${shootId}/edit/${id}`,{state:{review:criteriaState}})
+        editSelection()
         return
       }
       if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
@@ -277,7 +310,7 @@ export function CullPage() {
           search.current.select()
           return
         }
-        if (view === "grid" && !stacking && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        if (view === "grid" && (!stacking || selecting) && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
           event.preventDefault()
           moveFocus(event.key === "ArrowDown" ? gridWidth.current : -gridWidth.current)
           return
@@ -306,9 +339,9 @@ export function CullPage() {
   })
 
   function openLoupe(id?: string | null) {
-    const target = (id && visible.find((frame) => frame.id === id)) || focused || visible[0]
-    if (target) navigate(`/shoots/${shootId}/loupe/${target.id}`, {
-      state: {review:criteriaState}
+    const target = selecting && chosenIds.length ? editTarget : id ?? activeId
+    if (target && visible.some(frame=>frame.id===target)) navigate(`/shoots/${shootId}/loupe/${target}`, {
+      state: {review:selecting && chosenIds.length ? editReview : criteriaState}
     })
   }
 
@@ -329,6 +362,7 @@ export function CullPage() {
   }
 
   function toggleSelected(id: string) {
+    if (view==="grid") setSelectionMode(true)
     setFocusId(id)
     setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
   }
@@ -340,7 +374,9 @@ export function CullPage() {
     const end = ids.indexOf(id)
     if (start < 0 || end < 0) return
     const [lo, hi] = start < end ? [start, end] : [end, start]
-    setSelectedIds(ids.slice(lo, hi + 1))
+    setSelectionMode(true)
+    const shown = new Set(ids)
+    setSelectedIds(previous=>[...previous.filter(id=>!shown.has(id)),...ids.slice(lo, hi + 1)])
     setFocusId(id)
   }
 
@@ -406,7 +442,8 @@ export function CullPage() {
         const pair = [focused, visible[index + 1] || visible[index - 1]].filter(Boolean) as Frame[]
         if (pair.length >= 2) {
           chosen = pair
-          setSelectedIds(pair.map((frame) => frame.id))
+          const shown = new Set(visible.map(f=>f.id))
+          setSelectedIds(ids=>[...ids.filter(id=>!shown.has(id)), ...pair.map(frame=>frame.id)])
         }
       }
       if (chosen.length < 2 || chosen.length > 4) {
@@ -529,7 +566,19 @@ export function CullPage() {
           <button aria-label="Compare" title="Compare" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
           <button aria-label="Survey" title="Survey" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
         </div>
-        <div className="cull-actions ml-auto flex items-center gap-2">
+        {selecting && culled ? <div className="selection-actions ml-auto" data-testid="selection-actions">
+          <output aria-live="polite">
+            <strong>{chosenIds.length} selected</strong>
+            {hiddenCount>0 && <span title="Hidden photos are excluded from editing">{hiddenCount} hidden</span>}
+          </output>
+          <button title="Select all visible photos (⌘A)" aria-label="Select all visible photos" disabled={!visible.length || chosenIds.length===visible.length}
+            onClick={()=>selectVisible(true)}>All</button>
+          <button title="Deselect visible photos (⌘D)" aria-label="Deselect visible photos" disabled={!chosenIds.length}
+            onClick={()=>selectVisible(false)}>Clear</button>
+          <button title="Leave selection mode (Esc)" onClick={()=>setSelectionMode(false)}>Done</button>
+          <Button size="sm" variant="primary" data-testid="edit-selection" disabled={!chosenIds.length || !!job || decisionBusy}
+            onClick={editSelection}>Edit {chosenIds.length}<ArrowRight size={14}/></Button>
+        </div> : <div className="cull-actions ml-auto flex items-center gap-2">
           <div className="studio-actions">
             <button title="Eye zoom" aria-label="Eye zoom" data-testid="eye-zoom-toggle" aria-pressed={eyeZoomOn} onClick={()=>setEyeZoomOn(v=>!v)}><ScanEye size={17}/></button>
             <button title="Photo info" aria-label="Photo info" data-testid="info-toggle" aria-pressed={info} onClick={()=>setInfo(v=>!v)}><Info size={16}/></button>
@@ -537,9 +586,9 @@ export function CullPage() {
           </div>
           {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
           {culled && focused && <Button size="sm" variant="primary" data-testid="develop-current"
-            onClick={()=>navigate(`/shoots/${shootId}/edit/${focused.id}`,{state:{review:criteriaState}})}>Edit <ArrowRight size={14}/></Button>}
+            onClick={editSelection}>Edit <ArrowRight size={14}/></Button>}
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
-        </div>
+        </div>}
       </div>
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
         footer={<div className="flex items-center gap-2">
@@ -650,6 +699,9 @@ export function CullPage() {
               onChange={e=>setQuery(e.currentTarget.value)} />
             {query && <button aria-label="Clear search" onClick={()=>setQuery("")}><X size={14}/></button>}
           </label>
+          {view==="grid" && <button className="refine-toggle select-toggle" data-testid="select-photos" aria-label="Select photos"
+            title="Select photos to edit together" aria-pressed={selecting} data-active={selecting}
+            onClick={()=>setSelectionMode(!selectionMode)}><SquareCheck size={15}/><span>Select</span></button>}
           <button className="refine-toggle" aria-label="Refine photos" aria-controls="review-refine"
             title={summary || "Filter by rating, color or warning"} aria-expanded={filtersOpen} data-active={!!summary}
             onClick={()=>setFiltersOpen(open=>!open)}>
@@ -826,10 +878,11 @@ export function CullPage() {
             <div className="relative min-h-0 flex-1">
               {info && focused && <InfoOverlay frame={focused} />}
               <CullGrid
+                selecting={selecting}
                 groupLookup={groupLookup}
                 frames={visible}
                 columns={Math.min(columns, Math.max(1,visible.length))}
-                stacking={stacking}
+                stacking={stacking && !selecting}
                 expanded={expanded}
                 selected={selected}
                 focusId={focused?.id || null}

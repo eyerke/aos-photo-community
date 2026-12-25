@@ -48,6 +48,9 @@ function matchesRefinement(frame:Frame, {rating,exact,colors,issues}:Refinement)
 }
 
 export type ReviewState = {
+  // An explicit Cull → Develop handoff freezes the visible IDs, even if an
+  // individual rating changes while editing. Grid reopens the original filters.
+  batch?: string[]
   refine?: Refinement
   shootId: string
   query: string
@@ -74,7 +77,11 @@ export function groupIndex(frames: Frame[]) {
 }
 
 export function matchingFrames(frames: Frame[], groupLookup: Map<string, Frame[]>,
-  {query,filter,v2Filter,infantMode,refine}: Pick<ReviewState, "refine" | "query" | "filter" | "v2Filter" | "infantMode">) {
+  {query,filter,v2Filter,infantMode,refine,batch}: Pick<ReviewState, "batch" | "refine" | "query" | "filter" | "v2Filter" | "infantMode">) {
+    if (batch) {
+      const ids = new Set(batch)
+      return frames.filter(frame=>ids.has(frame.id))
+    }
     const term = query.trim().toLowerCase()
     return frames.filter((frame) => {
       if (term && !frame.filename.toLowerCase().includes(term)) return false

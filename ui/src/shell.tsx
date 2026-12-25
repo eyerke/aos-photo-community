@@ -155,6 +155,7 @@ export function Shell() {
         emitShortcut("crop-orient")
         return
       }
+      if (event.defaultPrevented) return
       if (!meta && !event.altKey && (onCull || onLoupe) && (event.key === "e" || event.key === "E" || event.key === " ")) {
         if (
           event.key === " " &&
@@ -213,6 +214,7 @@ export function Shell() {
     return `/shoots/${currentId}/${id}`
   }
 
+  const emptySelection = active==="cull" && focus?.review?.batch?.length===0
   const title = shoots.find((s) => s.id === shootId)?.name
   const tabs = TABS.filter((tab) =>
     shootId ? ["cull", "edit", "consistency"].includes(tab.id) : ["shoots", "presets"].includes(tab.id),
@@ -232,7 +234,10 @@ export function Shell() {
           </NavLink>
           <nav aria-label="Workspace">
             {tabs.map((tab) => (
-              <NavLink key={tab.id} to={href(tab.id)} state={active==="cull" && tab.id==="edit" && focus?.id ? {review:focus.review}
+              <NavLink key={tab.id} to={href(tab.id)}
+                aria-disabled={tab.id==="edit" && emptySelection || undefined}
+                onClick={event=>{if(tab.id==="edit" && emptySelection) event.preventDefault()}}
+                state={active==="cull" && tab.id==="edit" && focus?.id ? {review:focus.review}
                 : (tab.id==="cull" || tab.id==="edit") ? location.state : undefined} className={cn(active === tab.id && "current")}>
                 {tab.label}
               </NavLink>

@@ -7,6 +7,7 @@ export type ShortcutRow = {
 
 /** Darkroom map. `bound` is where the key actually runs. */
 export const SHORTCUTS: ShortcutRow[] = [
+  { group: "Cull", keys: "⌘A / ⌘D", action: "Select / clear visible photos", bound: "Grid" },
   { group: "Cull", keys: "P", action: "Pick / Keeper", bound: "Cull, loupe, and edit" },
   { group: "Cull", keys: "X", action: "Reject", bound: "Cull, loupe, and edit except Crop" },
   { group: "Cull", keys: "U", action: "Unflag", bound: "Cull, loupe, and edit" },

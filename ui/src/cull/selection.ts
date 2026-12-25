@@ -111,7 +111,7 @@ export function useCullSelection(shootId: string) {
     }
   })
   useEffect(() => {
-    sessionStorage.setItem(key, JSON.stringify(selected))
+    try { sessionStorage.setItem(key, JSON.stringify(selected)) } catch { /* Keep the in-memory selection when storage is unavailable. */ }
   }, [key, selected])
   return [selected, setSelected] as const
 }

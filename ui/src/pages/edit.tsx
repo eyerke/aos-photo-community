@@ -147,7 +147,9 @@ function EditWorkspace() {
   const [rev, setRev] = useState(0)
   const staging = useRef(false)
   const [exported, setExported] = useState<string | null>(null)
-  const [selected, setSelected] = useState<string[]>(() => frameId ? [frameId] : [])
+  const review = useReviewState(shootId)
+  const batch = review?.batch
+  const [selection, setSelected] = useState<string[]>(() => batch ?? (frameId ? [frameId] : []))
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyMode, setApplyMode] = useState<"absolute" | "delta">("absolute")
   const [applyNote, setApplyNote] = useState<string | null>(null)
@@ -192,10 +194,9 @@ function EditWorkspace() {
   const [styleIntensity, setStyleIntensity] = useState(100)
   const [localAdjust, setLocalAdjust] = useState<LocalAdjust>({ face_light: 0, subject: 0, background: 0, skin: 0, enabled: true })
   const [looks, setLooks] = useState<PresetInfo[]>([])
-  const review = useReviewState(shootId)
   const refinement = filterSummary(review?.refine)
-  const filtered = !!review && (!!refinement || review.filter!=="all" || review.v2Filter!=="all" || !!review.query.trim())
-  const [scope, setScope] = useState(filtered ? "review" : "shoot")
+  const filtered = !!review && (!!batch || !!refinement || review.filter!=="all" || review.v2Filter!=="all" || !!review.query.trim())
+  const [scope, setScope] = useState(batch ? "selection" : filtered ? "review" : "shoot")
   const [wasFiltered,setWasFiltered] = useState(filtered)
   if(wasFiltered!==filtered) {
     setWasFiltered(filtered)
@@ -204,6 +205,13 @@ function EditWorkspace() {
   }
   const queue = useMemo(()=>filtered && review && frames
     ? matchingFrames(frames,groupIndex(frames),review) : frames ?? [],[filtered,review,frames])
+  // Only pass IDs from the loaded shoot to batch operations. Keep the
+  // working set stable while inspecting individual photos in the filmstrip.
+  const selected = useMemo(()=>{
+    if (!batch) return selection
+    const ids = new Set(selection)
+    return queue.filter(frame=>ids.has(frame.id)).map(frame=>frame.id)
+  },[batch,selection,queue])
   const inspector = useRef<HTMLElement>(null)
   const stylePanel = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
@@ -239,7 +247,7 @@ function EditWorkspace() {
   const position = useMemo(()=>queue.findIndex(f=>f.id===activeId),[queue,activeId])
   function visit(id:string) {
     if(id===activeId) return
-    setSelected([id])
+    if (!batch || !selected.length) setSelected([id])
     navigate(`/shoots/${shootId}/edit/${id}`,{state:{review},replace:true})
   }
   function showShoot() {
@@ -363,7 +371,7 @@ function EditWorkspace() {
     setScale(0)
     setPendingLook(undefined)
     setPrediction(null)
-    if (frameId && !selected.length) setSelected([frameId])
+    if (frameId && !batch && !selected.length) setSelected([frameId])
   }
 
   useEffect(() => {
@@ -1119,7 +1127,7 @@ function EditWorkspace() {
       setSelected(strip.slice(start, end + 1).map((frame) => frame.id))
       return
     }
-    if(id===activeId) setSelected([id])
+    if(id===activeId && !batch) setSelected([id])
     else visit(id)
   }
 
@@ -1193,6 +1201,8 @@ function EditWorkspace() {
   const histogramSrc = activeId && view === "before" ? renderUrl(activeId, "before", rev) : afterSrc
   const chooserNames = namesOnFrame()
   const selectedSet = new Set(selected)
+  const exportIds = selected.length ? selected : activeId ? [activeId] : []
+  const exportTarget = exportIds.length===1 ? frames?.find(frame=>frame.id===exportIds[0])?.filename : undefined
 
   useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -1248,7 +1258,8 @@ function EditWorkspace() {
             <button aria-label="More edit actions" disabled={savingGrade} title="More edit actions" onClick={()=>setActionsOpen(true)}><Ellipsis size={18}/></button>
             <button aria-label="Proof sheet" title="Proof sheet" data-testid="open-proof" disabled={!frames?.length || savingGrade || editing} onClick={()=>setProofOpen(true)}><LayoutGrid size={15}/><span>Proof sheet</span></button>
           </div>
-          {prediction && <Button size="sm" variant="primary" data-testid="open-export" disabled={savingGrade || editing} onClick={()=>{setDelivery(selected.length > 1 ? selected : activeId ? [activeId] : []);setExportOpen(true)}}><Download size={14}/>Export</Button>}
+          {prediction && <Button size="sm" variant="primary" data-testid="open-export" title={exportTarget ? "Export "+exportTarget : "Export "+exportIds.length+" photos"}
+            disabled={savingGrade || editing || !frames || !exportIds.length} onClick={()=>{setDelivery(exportIds);setExportOpen(true)}}><Download size={14}/>Export{selected.length>1 && <span className="export-size">{selected.length}</span>}</Button>}
         </div>
         {reviewFrame && <PhotoCritique key={reviewFrame} id={reviewFrame} close={() => setReviewFrame("")} />}
         <Modal open={actionsOpen} onOpenChange={setActionsOpen} title="Photo actions">
@@ -1482,7 +1493,7 @@ function EditWorkspace() {
             <div className="flex items-center gap-2">
               <select aria-label="AI edit scope" className="studio-input min-w-0 flex-1" value={scope}
                 disabled={editing} onChange={e => setScope(e.target.value)}>
-                {filtered && <option value="review">Filtered ({queue.length})</option>}
+                {filtered && <option value="review">{batch ? "Original selection" : "Filtered"} ({queue.length})</option>}
                 <option value="shoot">Entire shoot ({frames?.length ?? 0})</option>
                 <option value="photo">This photo</option>
                 <option value="picks" disabled={!picks.length}>Picks ({picks.length})</option>
@@ -1838,7 +1849,7 @@ function EditWorkspace() {
             <button aria-label="Clear copied settings" onClick={()=>setSource(undefined)}>×</button>
           </div>}
           <div className="strip-nav">
-            {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title={refinement ? refinement+" · Show entire shoot" : "Show entire shoot"}><span>{refinement || "Filtered"}</span> ×</button>
+            {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title={batch ? "Clear selection and show entire shoot" : refinement ? refinement+" · Show entire shoot" : "Show entire shoot"}><span>{batch ? "Selection" : refinement || "Filtered"}</span> ×</button>
               : <span>Photos</span>}
             <div>
               <button aria-label="Previous photo" disabled={!priorPhoto} onClick={()=>visit(priorPhoto.id)}><ChevronLeft/></button>

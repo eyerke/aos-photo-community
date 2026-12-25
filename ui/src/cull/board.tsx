@@ -246,6 +246,7 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
 }
 
 type GridProps = {
+  selecting: boolean
   groupLookup: ReadonlyMap<string,Frame[]>
   frames: Frame[]
   columns: number
@@ -266,6 +267,7 @@ type GridProps = {
 }
 
 export function CullGrid({
+  selecting,
   groupLookup,
   frames,
   columns: preferredColumns,
@@ -350,6 +352,7 @@ export function CullGrid({
       ref={scroller}
       data-testid="cull-grid"
       role="grid"
+      aria-multiselectable="true"
       className="h-full min-h-0 flex-1 overflow-auto px-3 pb-4 pt-3"
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
@@ -385,7 +388,7 @@ export function CullGrid({
                 const stMeta = V2_STATE_META[v2.state]
 
                 return (
-                  <div className="review-cell" key={frame.id}>
+                  <div className="review-cell" data-selecting={selecting} key={frame.id}>
                   <button
                     type="button"
                     role="gridcell"
@@ -410,10 +413,11 @@ export function CullGrid({
                         onShift(frame.id)
                         return
                       }
+                      if (selecting) return onMeta(frame.id)
                       onSelectFocus?.(frame.id)
                       onOpen(frame.id)
                     }}
-                    onDoubleClick={() => onOpen(frame.id)}
+                    onDoubleClick={selecting ? undefined : () => onOpen(frame.id)}
                   >
                     <span className="relative block" style={{ opacity: stMeta.opacity, height: rowHeight - 54 }}>
                       <PhotoThumb className="h-full" src={previewUrl(frame.id)} eager={focused} />
@@ -432,7 +436,8 @@ export function CullGrid({
                         />
                         {stMeta.label}
                       </span>
-                      {v2.groupSize > 1 && <span
+                      {selecting && <span aria-hidden="true" className="tile-selection">{picked && <Check size={15}/>}</span>}
+                      {!selecting && v2.groupSize > 1 && <span
                         className="num absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-[#A1A1AA] backdrop-blur-sm"
                         data-testid="cull-group-chip"
                         onClick={(event) => {
@@ -480,7 +485,7 @@ export function CullGrid({
                       {!!frame.rating && <span className="tile-stars" aria-label={`${frame.rating} stars`}><Star size={12} fill="currentColor"/>{frame.rating}</span>}
                     </span>
                   </button>
-                  <div className="tile-controls" role="group" aria-label={"Rate "+frame.filename}>
+                  {!selecting && <div className="tile-controls" role="group" aria-label={"Rate "+frame.filename}>
                     <button aria-label={"Reject "+frame.filename} data-testid="tile-reject" disabled={decisionBusy}
                       title="Reject · X" aria-pressed={frame.pick===-1}
                       onClick={()=>onDecision(frame.id,{pick:frame.pick===-1?0:-1})}><X/></button>
@@ -493,7 +498,7 @@ export function CullGrid({
                     <button aria-label={"Pick "+frame.filename} data-testid="tile-pick" disabled={decisionBusy}
                       title="Pick · P" aria-pressed={frame.pick===1}
                       onClick={()=>onDecision(frame.id,{pick:frame.pick===1?0:1})}><Check/></button>
-                  </div>
+                  </div>}
                   </div>
                 )
               })}
@@ -578,6 +583,7 @@ export function Filmstrip({
         >
           <PhotoThumb src={srcFor ? srcFor(item) : previewUrl(item.id)} className="h-full w-full" eager={item.id === activeId} />
           <span className="strip-badges" aria-hidden="true">
+            {editFrames && selected.has(item.id) && (selected.size>1 || item.id!==activeId) && <i className="strip-selected"><Check size={11}/></i>}
             {item.pick===1 ? <Check/> : item.pick===-1 ? <X className="strip-reject"/> : null}
             {item.label && LABEL_COLOR[item.label] && <i className="strip-color" style={{background:LABEL_COLOR[item.label]}}/>}
             {!!item.rating && item.rating>0 && <span><Star/>{item.rating}</span>}
