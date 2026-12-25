@@ -188,6 +188,7 @@ function EditWorkspace() {
   const [faceIndex,setFaceIndex] = useState(0)
   const [compareFaces, setCompareFaces] = useState(false)
   const [reviewFrame, setReviewFrame] = useState("")
+  const [proofDraft, saveProofDraft] = useState<{ key: string; ids: Set<string> } | null>(null)
   const [proofOpen, setProofOpen] = useState(() => searchParams.get("review") === "1")
   const [delivery, setDelivery] = useState<string[]>([])
   const [exportOpen, setExportOpen] = useState(false)
@@ -1807,16 +1808,16 @@ function EditWorkspace() {
         onGroups={setSelectiveGroups}
         onConfirm={() => void confirmSelective()}
       />
-      {proofOpen && !!frames?.length && <ProofSheet shootId={shootId} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}
+      {proofOpen && !!frames?.length && <ProofSheet draft={proofDraft} saveDraft={saveProofDraft} shootId={shootId} scope={filtered ? queue : undefined} explicit={!!batch || scope==="selection"} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}
         sidecars={ids=>navigate(`/shoots/${shootId}/write`,{state:{selection:ids,activeId}})}
         close={() => setProofOpen(false)}
         edit={id => {
           setProofOpen(false)
           setPanelOpen(true)
-          setSelected([id])
+          if (!batch) setSelected([id])
           setTool("adjust")
           setScope("photo")
-          navigate(`/shoots/${shootId}/edit/${id}`)
+          navigate(`/shoots/${shootId}/edit/${id}`,{state:{review}})
         }}
         deliver={ids => {
           setProofOpen(false)
