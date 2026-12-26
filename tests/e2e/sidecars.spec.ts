@@ -1,10 +1,22 @@
 import { test, expect } from "@playwright/test"
 
+test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires an isolated sample library")
+let sampleId:string
+test.beforeAll(async ({request})=>{
+  const {path,exists}=await (await request.get("/engine/fixtures/sample-shoot")).json()
+  expect(exists).toBe(true)
+  const job=await (await request.post("/engine/shoots",{data:{path,workflow:"edit",name:"Sidecar QA "+Date.now()}})).json()
+  expect(job.job_id).toBeTruthy()
+  await expect.poll(async ()=>{
+    const info=await (await request.get("/engine/jobs/"+job.job_id)).json()
+    sampleId=info.result?.shoot_id
+    return info.status
+  },{timeout:120000}).toBe("done")
+  expect(sampleId).toBeTruthy()
+})
+
 test("review selection, stage sidecars, retry only failed photos and recheck destination",async ({page})=>{
-  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated edited samples")
-  const {shoots} = await (await page.request.get("/engine/shoots")).json()
-  const sample = shoots.find((s:{status:string;frame_count:number})=>s.status==="edited"&&s.frame_count>=3)
-  const base="/shoots/"+sample.id
+  const base="/shoots/"+sampleId
   const {items}=await (await page.request.post("/engine"+base+"/write-plan")).json()
   const t=(id:string)=>page.getByTestId(id)
   await page.goto(base+"/edit/"+items[0].id)
@@ -36,7 +48,10 @@ test("review selection, stage sidecars, retry only failed photos and recheck des
     expect(body.metadata).toEqual({caption:"Boda & Niños",keywords:"Family, Group"})
     calls.push(body.frame_ids)
     if(calls.length!==1) return route.continue()
-    const response=await route.fetch({data:{...body,frame_ids:body.frame_ids.slice(1)}})
+    const frame_ids=body.frame_ids.slice(1)
+    expect(Object.keys(body.revisions)).toEqual(body.frame_ids)
+    const revisions=Object.fromEntries(frame_ids.map((id:string)=>[id,body.revisions[id]]))
+    const response=await route.fetch({data:{...body,frame_ids,revisions}})
     const result=await response.json()
     result.failures=[{frame_id:items[0].id,error:"Temporarily unavailable"}]
     await route.fulfill({json:result})
@@ -57,10 +72,7 @@ test("review selection, stage sidecars, retry only failed photos and recheck des
 })
 
 test("proof sheet passes its selected photos to Lightroom",async ({page})=>{
-  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated edited samples")
-  const {shoots}=await (await page.request.get("/engine/shoots")).json()
-  const shoot=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited"&&s.frame_count>=3)
-  await page.goto("/shoots/"+shoot.id+"/edit?review=1")
+  await page.goto("/shoots/"+sampleId+"/edit?review=1")
   const proof=page.getByTestId("proof-sheet")
   await expect(proof.getByRole("checkbox").first()).toBeVisible()
   const available=proof.locator('input[type="checkbox"]:enabled')
@@ -71,7 +83,6 @@ test("proof sheet passes its selected photos to Lightroom",async ({page})=>{
 })
 
 test("catalog inspection stays separate from local training",async ({page})=>{
-  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated engine")
   let starts=0
   await page.route("**/personal-style/train",route=>{
     starts++
@@ -91,15 +102,12 @@ test("catalog inspection stays separate from local training",async ({page})=>{
 })
 
 test("IPTC only reviews the current selection before staging metadata",async ({page})=>{
-  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated edited samples")
-  const {shoots}=await (await page.request.get("/engine/shoots")).json()
-  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited"&&s.frame_count>=3)
   const calls:string[]=[]
   page.on("request",r=>{
     if(r.url().endsWith("/write-xmp")) calls.push("full")
     if(r.url().endsWith("/write-iptc")) calls.push(r.postDataJSON().action)
   })
-  await page.goto("/shoots/"+sample.id+"/write")
+  await page.goto("/shoots/"+sampleId+"/write")
   await page.getByRole("button",{name:"IPTC only"}).click()
   const button=page.getByTestId("write-xmp")
   await expect(button).toBeDisabled()
@@ -118,7 +126,7 @@ test("IPTC only reviews the current selection before staging metadata",async ({p
     await page.setViewportSize({width,height:840})
     expect(await page.getByTestId("write-page").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
   }
-  const confirm=page.getByText("Rebuild from the originals",{exact:false})
+  const confirm=page.getByTestId("catalog-newer").locator("input")
   if(await confirm.isVisible()) await confirm.click()
   await button.click()
   await expect(page.getByTestId("write-result")).toContainText("IPTC only")
@@ -126,9 +134,6 @@ test("IPTC only reviews the current selection before staging metadata",async ({p
 })
 
 test("IPTC conflict rechecks only failed photos and requires a fresh approval",async ({page})=>{
-  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated edited samples")
-  const {shoots}=await (await page.request.get("/engine/shoots")).json()
-  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited"&&s.frame_count>=3)
   const t=(id:string)=>page.getByTestId(id)
   const calls:string[]=[]
   let failed=""
@@ -148,12 +153,12 @@ test("IPTC conflict rechecks only failed photos and requires a fresh approval",a
     }
     await route.continue()
   })
-  await page.goto("/shoots/"+sample.id+"/write")
+  await page.goto("/shoots/"+sampleId+"/write")
   await page.getByRole("button",{name:"IPTC only"}).click()
   await page.getByLabel("City",{exact:true}).fill("Lyon")
   await t("write-xmp").click()
   await expect(t("write-xmp")).toHaveText(/Apply to/)
-  const confirm=page.getByText("Rebuild from the originals",{exact:false})
+  const confirm=page.getByTestId("catalog-newer").locator("input")
   if(await confirm.isVisible()) await confirm.click()
   await t("write-xmp").click()
   await expect(t("write-result")).toContainText("1 failed")
@@ -168,4 +173,60 @@ test("IPTC conflict rechecks only failed photos and requires a fresh approval",a
   await t("write-xmp").click()
   await expect(t("write-result")).toContainText("1 of 1 written")
   expect(calls).toEqual(["preview","apply","preview","apply"])
+})
+
+test("staged replacement needs fresh approval while retaining scope and IPTC",async ({page})=>{
+  const base="/shoots/"+sampleId
+  const t=(id:string)=>page.getByTestId(id)
+  const {items}=await (await page.request.post("/engine"+base+"/write-plan")).json()
+  const target=items[0]
+  await page.goto(base+"/edit/"+target.id)
+  await page.getByLabel("More edit actions").click()
+  await t("lightroom-review").click()
+  await expect(t("write-xmp")).toHaveText("Write 1 XMP file")
+  await page.getByText("IPTC metadata").click()
+  await page.getByLabel("Caption",{exact:true}).fill("Keep this draft")
+  const approval=t("catalog-newer").locator("input")
+  if(target.staged_existing) await approval.check()
+  const result=await (await page.request.post("/engine"+base+"/write-xmp",{data:{
+    frame_ids:[target.id],beside:false,metadata:{city:"Lisbon"},
+    revisions:{[target.id]:target.staged_revision},
+  }})).json()
+  expect(result.files_updated).toBe(1)
+  const submitted:string[][]=[]
+  page.on("request",r=>{if(r.url().endsWith("/write-xmp")) submitted.push(r.postDataJSON().frame_ids)})
+  await t("write-xmp").click()
+  await expect(t("write-error")).toContainText("destination changed")
+  await expect(t("xmp-files").getByText("Changed since review")).toHaveCount(1)
+  await expect(t("xmp-files").locator("input:checked")).toHaveCount(1)
+  await expect(page.getByRole("textbox",{name:"Caption",exact:true})).toHaveValue("Keep this draft")
+  await expect(approval).not.toBeChecked()
+  await expect(t("write-xmp")).toBeDisabled()
+  expect(submitted).toEqual([])
+  await approval.check()
+  await t("write-xmp").click()
+  await expect(t("write-result")).toContainText("1 of 1 written")
+  expect(submitted).toEqual([[target.id]])
+})
+
+test("skip existing respects the selected subset on narrow screens",async ({page})=>{
+  const base="/shoots/"+sampleId
+  const t=(id:string)=>page.getByTestId(id)
+  await page.route("**/shoots/*/write-plan",async route=>{
+    const plan=await (await route.fetch()).json()
+    plan.items.forEach((item:{staged_existing:boolean},i:number)=>{item.staged_existing=i===0})
+    await route.fulfill({json:plan})
+  })
+  await page.setViewportSize({width:320,height:640})
+  await page.goto(base+"/write")
+  const boxes=t("xmp-files").locator("input")
+  await boxes.nth(2).uncheck()
+  await expect(t("write-xmp")).toBeDisabled()
+  expect(await t("write-page").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+  await page.getByRole("button",{name:"Skip existing (1)"}).click()
+  await expect(boxes.nth(0)).not.toBeChecked()
+  await expect(boxes.nth(1)).toBeChecked()
+  await expect(boxes.nth(2)).not.toBeChecked()
+  await expect(t("write-xmp")).toBeEnabled()
+  await expect(t("write-xmp")).toHaveText("Write 1 XMP file")
 })

@@ -9,6 +9,7 @@ import { copy } from "../copy.ts"
 
 type Item = {
   id:string; filename:string; staged:string; beside:string
+  staged_revision?:string; staged_existing?:boolean
   revision?:string; existing:boolean; conflict:boolean; offline:boolean
 }
 type Plan = {
@@ -53,7 +54,9 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const [template,setTemplate] = useState<Record<string,string>>({})
   const [only,setOnly] = useState(false)
   const [review,setReview] = useState<Review>()
+  const [changedIds,setChangedIds] = useState(new Set<string>())
   function invalidate() {
+    setChangedIds(new Set())
     setReview(undefined)
     confirm(false)
     setError("")
@@ -122,20 +125,35 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         })
         return
       }
-      let revisions: Record<string,string> | undefined
-      if(beside) {
-        const latest = await api<Plan>(base+"/write-plan",{method:"POST"})
-        const byId = new Map(latest.items.map(item=>[item.id,item]))
-        const previous = new Map(plan?.items.map(item=>[item.id,item]))
-        if(ids.some(id=>{
-          const item = byId.get(id)
-          const old = previous.get(id)
-          return !item || !old || item.offline || item.conflict || item.existing!==old.existing || item.beside!==old.beside || item.revision!==old.revision
-        })) throw new Error("The destination changed. Refresh the plan before writing.")
-        if (ids.every(id=>previous.get(id)?.revision)) {
-          revisions = Object.fromEntries(ids.map(id=>[id,previous.get(id)!.revision!]))
-        }
+      const latest = await api<Plan>(base+"/write-plan",{method:"POST"})
+      const byId = new Map(latest.items.map(item=>[item.id,item]))
+      const previous = new Map(plan?.items.map(item=>[item.id,item]))
+      const revisions:Record<string,string> = {}
+      const stale = new Set<string>()
+      for(const id of ids){
+        const item = byId.get(id)
+        const old = previous.get(id)
+        const token = beside ? item?.revision : item?.staged_revision
+        if(!item || !old || !token || (beside
+          ? item.offline || item.conflict || item.beside!==old.beside || token!==old.revision
+          : item.staged!==old.staged || token!==old.staged_revision)){
+          stale.add(id)
+        }else revisions[id]=token
       }
+      if(stale.size){
+        // Preserve the draft and scope. Never retry successful files after a partial batch.
+        setPlan(latest)
+        setSelected(new Set(ids.filter(id=>byId.has(id))))
+        setResult(undefined)
+        setFailedOnly(false)
+        setChangedIds(stale)
+        confirm(false)
+        setQuery("")
+        setLimit(60)
+        setError("The destination changed. Nothing was written this time. Check the refreshed selection before continuing.")
+        return
+      }
+      setChangedIds(new Set())
       const response = await api<Result>(base+"/write-xmp",{
         method:"POST",body:JSON.stringify({beside,frame_ids:ids,revisions,metadata:count?metadata:undefined}),
       })
@@ -179,11 +197,16 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const unchanged = details.size-changed.length
   const failures = new Map((result??review)?.failures.map(f=>[f.frame_id,f.error]))
   const visible = (result?chosen:items).filter(item=>(!failedOnly || failures.has(item.id)) && item.filename.toLowerCase().includes(term))
-  const blocked = (beside || only) && chosen.some(item=>item.conflict || item.offline)
-  const existing = review ? changed.filter(i=>i.existing).length : chosen.filter(item=>item.existing).length
+  function problemFor(item:Item) {
+    if(!beside && !only) return item.staged_revision ? "" : "Check staging folder or update the engine"
+    return item.conflict?"Shared destination":item.offline?"Original offline":""
+  }
+  const blocked = chosen.some(problemFor)
+  const replacing = (item:Item)=>beside?item.existing:item.staged_existing
+  const existing = review ? changed.filter(i=>i.existing).length : chosen.filter(replacing).length
   const frozen = !!result || busy
   const label = beside?"Beside originals":"Staging folder"
-  const warning = only ? !!review && !!existing && !failures.size : beside && (!!existing || plan.catalog_newer_warning)
+  const warning = only ? !!review && !!existing && !failures.size : !!existing || (beside && plan.catalog_newer_warning)
   function update(ids:Set<string>) {
     setSelected(ids)
     invalidate()
@@ -198,6 +221,9 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         <div className="xmp-head"><h2>{result?"Delivery receipt":"Edited photos"}</h2>
           <span>{chosen.length} of {items.length} selected</span>
           {failures.size>0 && <button onClick={()=>setFailedOnly(!failedOnly)}>{failedOnly?"Show all":"Failures only"}</button>}
+          {!frozen && !only && existing>0 && existing<chosen.length && <button type="button"
+            onClick={()=>update(new Set(chosen.filter(item=>!replacing(item)).map(item=>item.id)))}>
+            Skip existing ({existing})</button>}
           {!frozen && !!items.length && <button onClick={()=>update(new Set(selected.size===items.length?[]:items.map(item=>item.id)))}>
             {selected.size===items.length?"Clear all":"Select all"}</button>}
         </div>
@@ -210,7 +236,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             const info = details.get(item.id)
             const dest = info?.path ?? (beside?item.beside:stage+item.staged.slice(plan.staging_location.length))
             const display = !beside ? dest.slice(stage.length+1) : dest.split("/").slice(-2).join("/")
-            const problem = failures.get(item.id) || ((beside || only) && (item.conflict?"Shared destination":item.offline?"Original offline":""))
+            const problem = failures.get(item.id) || problemFor(item) || (changedIds.has(item.id) ? "Changed since review" : "")
             return <label key={item.id} data-selected={selected.has(item.id)}>
               {!result && <input type="checkbox" aria-label={item.filename} checked={selected.has(item.id)} disabled={busy} onChange={e=>{
                 const next = new Set(selected)
@@ -225,7 +251,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
                   {!!info.kept.length && " · Kept "+info.kept.join(", ")}
                 </div>}
                 {problem && <em>{problem}</em>}</span>
-              {problem?<TriangleAlert size={15}/>:result?<Check size={16}/>:(info?info.existing&&info.changed:beside&&item.existing)?<b>Update</b>:null}
+              {problem?<TriangleAlert size={15}/>:result?<Check size={16}/>:(info?info.existing&&info.changed:!only&&replacing(item))?<b>Update</b>:null}
             </label>
           })}
           {visible.length>limit && <Button onClick={()=>setLimit(n=>n+60)}>Show more</Button>}
@@ -259,7 +285,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             <p>{only?"Fill gaps after checking the original and its adjacent XMP. Keep existing edits and ratings.":"Fill missing fields in the selected sidecars. Existing text stays intact."} Separate new keywords with commas.</p>
             <fieldset disabled={busy}>
               {fields.map(([key,name,maxLength])=>{
-                const props = {value:template[key]??"",maxLength,autoComplete:"off",
+                const props = {"aria-label":name,value:template[key]??"",maxLength,autoComplete:"off",
                   onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>{
                     setTemplate({...template,[key]:e.target.value})
                     invalidate()
@@ -276,10 +302,10 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             <strong>{changed.length} to update · {unchanged} unchanged</strong>
             {!!failures.size && <p>Couldn’t check {failures.size}. Recheck the selection or deselect the marked photos.</p>}
           </div>}
-          {blocked && <em role="alert">Deselect the marked photos{!only && " or use the staging folder"}.</em>}
+          {blocked && <em role="alert">Deselect the marked photos{!only && beside && " or use the staging folder"}.</em>}
           {warning && <label className="xmp-warning" data-testid="catalog-newer">
             <input disabled={busy} type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/>
-            <span>{beside?"I’ve saved metadata in Lightroom. Update ":"Rebuild from the originals and adjacent XMP. Replace "}{existing} existing sidecar{existing===1?"":"s"} after backup.</span>
+            <span>{beside?"I’ve saved metadata in Lightroom. Update ":"Replace "}{existing} {beside?"existing":"staged"} sidecar{existing===1?"":"s"} after backup.</span>
           </label>}
         </>}
         {!beside && pathRow(stage)}
@@ -300,7 +326,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         </Button>}
         {!only && failures.size>0 && <Button data-testid="retry-failed" variant="primary" disabled={busy}
           onClick={()=>void write([...failures.keys()])}>{busy?"Retrying…":"Retry failed ("+failures.size+")"}</Button>}
-        {(result || error || review) && <Button disabled={busy} onClick={reload}>{result?"New write plan":"Refresh plan"}</Button>}
+        {(result || (error && !changedIds.size) || review) && <Button disabled={busy} onClick={reload}>{result?"New write plan":"Refresh plan"}</Button>}
       </aside>
     </div>
   </div>
