@@ -151,13 +151,23 @@ Press **Tab** to enter the photo grid once. Use **← →** for adjacent photos,
 - Press **F2** (or **fn–F2**) on a photo to reach its visible controls. Use **← →** to move between them, **Enter** to apply a decision or **Escape** to return to the photo. On narrow tiles use the number keys for stars.
 - Press **Tab** again to leave the grid. In Edit, focus **Style Intensity** and use arrows for small changes or **Home / End** for 0% and 150%.
 
+### Review a group portrait
+
+Press **F** on a photo in Grid to open Loupe at a detected face. Use **F** and **Shift F** in Loupe or Compare to move forward and back. The controls over the photo also work with a pointer. **Escape** fits the image. Selecting a crop in Photo details focuses that face. The inspector scrolls to the selected face as you move through the group.
+
+Review starts with closed eyes, then partial, uncertain and open eyes. Faces with the same warning appear from left to right. **Uncertain** means the detector could not assess the eyes. A side profile or a small background face can produce this result. A frame can contain both a warning and an uncertain face.
+
+In Compare, **Burst match** follows a unique position track within the active burst. The track is an estimate based on location. Check the person visually, especially if people cross or move quickly. **No match · Fit** keeps the whole photo visible when the track is missing or ambiguous.
+
+Choose **Refine photos → Uncertain eyes** to include unassessed people, even when the main subjects have open eyes. The same filter in Shortlist counts proposed picks only. Neither filter changes decisions.
+
 ### Review a shortlist
 
 In **Cull**, open **Shortlist** after the first cull. **Variety** spreads picks across scenes and can stop below the requested number. **Exact count** ranks eligible photos and requires enough candidates. Both work across the shoot, including photos hidden by grid filters.
 
 - Compare **Picks**, **Added** and **Set aside** before applying. **Uncovered** shows photos in scenes with no proposed pick. Its count is photos. The summary counts scenes.
 - **Check eyes** shows proposed picks with a closed or partial eye warning. Inspect the photo before deciding. **Skip closed or partial eye warnings** excludes these from automatic selection. Uncertain and unmeasured eyes remain eligible.
-- **Uncertain eyes** appears only when the proposed picks contain photos where eye position could not be assessed. These remain eligible even when you skip warnings. Open the filter and inspect the photos before applying the shortlist. Photos without a detected face are separate and do not appear in this filter.
+- **Uncertain eyes** counts proposed picks with any unassessed eyes, including smaller faces. These remain eligible even when you skip warnings. Open the filter and inspect the photos before applying the shortlist. Photos without a detected face are separate and do not appear in this filter.
 - In Grid or Loupe, hover over **Swap with open eyes** to see the alternate filename. Click or press **Shift+S** to exchange flags and ratings. The alternate must cover the main subjects with open eyes. If either decision has changed, review both photos again before retrying. Holding the shortcut down cannot toggle the swap repeatedly. A single person's usable eyes may still be available for an optional repair when a whole-frame swap is unavailable.
 - Open a preview, then use the left and right arrows. **Pin to shortlist** reserves one slot, including for a flagged photo. **Leave out** excludes the photo from this proposal. **All** includes eligible photos that were outside both selections. Search by filename in groups larger than 12.
 - Pins and exclusions apply to this shortlist only. Locked decisions and existing unscored picks stay protected. **Keep** updates pick flags, leaving ratings, originals and edits unchanged. Refresh if the shoot changes while the sheet is open.

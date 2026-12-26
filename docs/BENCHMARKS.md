@@ -460,6 +460,25 @@ These are cold file-cache reads on the internal SSD. The controller cache, brows
 
 The previous packaged reader missed French title, Mexican Spanish description and German rights when the embedded XMP lacked default-language values. The fill preview proposed replacements. The revised reader checks language alternatives. The [packaged test](../scripts/verify-mac-iptc.py) requires ExifTool in the bundle and Xcode command line tools on the test Mac. On 486c84e, it kept all three fields, wrote only the missing city to the JPEG sidecar and verified the original hash. [Apple ImageIO](../scripts/verify-mac-metadata.swift) separately read the translations, the city and the title, accented caption and updated rating in a public RAW sidecar. Bridge and Lightroom round trips remain open.
 
+## Group portrait inspection
+
+December 26, 2026 · The previous Mac build `c15c2e2` displayed an open-eye badge on 29 unmeasured faces and two partial warnings in the 80-photo public set. Detector order changed on a second pass, so 25 crop indices differed from the saved face indices. The new engine in `877e522` uses the same thresholds as culling and restores saved indices for complete one-to-one box matches. A repeat cull on disposable copies checked every box and eye assessment in both builds 877e522 and 931866f. Source hashes were unchanged.
+
+| Public JPEG set | Photos with multiple faces | Faces | Open | Uncertain | Partial | Closed | Box or eye-state mismatches |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 80 photos | 19 | 103 | 70 | 29 | 3 | 1 | 0 |
+| 230 photos | 76 | 418 | 186 | 211 | 13 | 8 | 0 |
+
+On build `931866f`, WebKit and Chromium used the built UI with the packaged engine. Three photos with open main subjects had an unmeasured smaller face. Including all faces yielded 21 and 101 uncertain photos respectively. These counts overlap the closed and partial filters when different people in the same photo have different results. The 80-photo shortlist with all 80 selected also showed 21. No shortlist changes were applied.
+
+Checked all 17 positions in one group and four people at window widths from 390 to 1440 pixels. With two copies of one public photo in the same burst, both Compare panes centered on all four corresponding faces. A separate browser fixture exercised an offset match and a missing track. This checks internal consistency, not independent eye labels, moving-subject tracking accuracy or superiority to another app. Both sets remain excluded from independent trials.
+
+To repeat the packaged check on a folder of public JPEGs, specify its exact photo count. The check works on temporary copies, includes rejected photos and fails if the entire run has no detected faces.
+
+```bash
+engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/AOS Photo.app" --jpeg-folder "/path/public-jpegs" --frames 80 --eyes-only
+```
+
 ## Independent eye warning check
 
 On December 26, 2026, we reserved all 1,521 images in the [BioID Face Database v1.2](https://www.bioid.com/face-database/) for evaluation, using the BioID index lists in [Song et al.'s CEW materials](https://parnec.nuaa.edu.cn/_upload/tpl/02/db/731/template731/pages/xtan/ClosedEyeDatabases.html). These are grayscale faces from 23 people, with 66 closed and 1,455 open labels. We used no BioID labels for training or threshold selection. No photos or labels are bundled.
