@@ -66,6 +66,12 @@ cd aos-photo-community
 4. **Portrait Touch-Up.** On Edit, open **Touch Up**. The five controls are Acne Removal, Smooth Skin, Whiten Teeth, Eye Pop, and Hair Flyaways. Hold `\` or Space to compare. **Save Retouched Copy** writes a new file next to the original. The original is not overwritten. With no API key the touch-up runs locally.
 5. **Export finals.** On Edit, write XMP sidecars for Lightroom, or export JPEG or TIFF.
 
+### Mac tools
+
+In Loupe, open **Keywords → Suggest keywords** for one photo. Apple Vision analyzes the preview on your Mac for subjects and visible text. Try it on a venue sign, invitation or race bib. Choose suggestions, correct any mistakes and click **Apply**. Suggestions stay temporary until applied. This workflow uses no provider key. **Photo details → Reveal in Finder** selects the original on disk.
+
+The packaged engine asks macOS to prevent idle system sleep while importing, culling, developing, verifying backups and exporting. The display can sleep. Keep the lid open and drives connected. See [Mac integration notes](docs/MACOS.md).
+
 ### Organize with personal keywords
 
 In **Cull**, choose **Select**, mark photos and click the tag icon. Hidden selections are excluded. In **Loupe**, the tag icon edits only the displayed photo. Enter comma-separated keywords like `Family formals, Reception`, then press Enter or **Apply**. A count such as **2 of 5** means that two selected photos have that keyword. Use **+** to add it to the others or **×** to mark it for removal. Other keywords stay intact.

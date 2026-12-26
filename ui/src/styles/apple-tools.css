@@ -1,0 +1,10 @@
+.original-finder {margin-top:14px}
+.original-finder [role=alert] {color:var(--warn)}
+.vision-tools {margin-top:15px;border-top:1px solid var(--line);padding-top:9px;font-size:12px}
+.vision-heading {display:flex;align-items:center;gap:7px}
+.vision-heading strong {color:var(--ink);font-weight:500;font-size:13px}
+.vision-heading>svg {width:16px;height:16px;color:var(--accent-tint);flex:none}
+.vision-heading button {margin-left:auto;color:var(--accent-tint);font-weight:500}
+.vision-tools .tag-suggestions {margin-top:10px}
+.vision-tools .tag-suggestions p {font-weight:500;color:var(--ink)}
+.vision-tools .tag-suggestions button {text-align:left;min-height:32px}

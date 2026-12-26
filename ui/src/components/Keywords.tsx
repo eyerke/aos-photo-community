@@ -1,3 +1,4 @@
+import {VisionKeywords} from "./AppleTools.tsx"
 import {useEffect, useRef, useState} from "react"
 import {Check, Plus, Redo2, Tags, Undo2, X} from "lucide-react"
 import {api, previewUrl} from "../lib/api.ts"
@@ -118,6 +119,8 @@ function Editor({shoot,ids,hidden,filename,close}:Scope & {close:()=>void}){
             </div>
           })}
         </div>}
+        {ids.length===1 && <VisionKeywords id={ids[0]} propose={propose}
+          selected={word=>full.has(key(word)) || words.some(w=>key(w)===key(word))}/>}
         {review.suggestions.length>0 && <div className="tag-suggestions">
           <p>From this shoot</p>
           {review.suggestions.map(word=><button key={word} disabled={add.some(w=>key(w)===key(word))} onClick={()=>propose(word)}><Plus/>{word}</button>)}

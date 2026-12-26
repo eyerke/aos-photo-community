@@ -1,3 +1,4 @@
+import { RevealOriginal } from "../components/AppleTools.tsx"
 import { Keywords } from "../components/Keywords.tsx"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {ReviewFilters} from "../cull/ReviewFilters.tsx"
@@ -1550,6 +1551,7 @@ function ReviewSession() {
               {frame.aperture && <span>ƒ/{frame.aperture}</span>}
               {frame.focal && <span>{frame.focal} mm</span>}
             </div>
+            {inspector && <RevealOriginal key={frame.id} id={frame.id}/>}
             {(frame.iso || 0) >= 3200 && (
               <p className="mt-4 text-[12px] text-[var(--warn)]" title="High ISO. Run Denoise in Lightroom.">
                 Denoise suggested

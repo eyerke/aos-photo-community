@@ -17,6 +17,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
+from aos_engine.activity import activity
 from aos_engine.raw_decode import JPEG_SUFFIXES, RAW_SUFFIXES
 
 MEDIA = RAW_SUFFIXES | JPEG_SUFFIXES | {".xmp"}
@@ -227,6 +228,7 @@ def _copy_pair(original, stamp, targets, cancel, progress):
         return expected, temporary.keys()
 
 
+@activity("AOS Photo - Verifying photo backups")
 def execute(summary, files, identity, cancel, progress):
     source = Path(summary["source"])
     bases = [Path(p) for p in summary["destinations"]]

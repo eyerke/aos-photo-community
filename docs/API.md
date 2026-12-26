@@ -115,6 +115,16 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 Jobs are asynchronous. Poll `GET /jobs/{id}` until `status` is `done` or `error`. `result` is present when done.
 
 
+### Optional Mac tools
+
+All three routes require engine authentication. The POST routes resolve a catalog frame ID and accept no client-supplied target path.
+
+| Method | Endpoint | Behavior |
+| --- | --- | --- |
+| GET | `/native/features` | Availability flags for `vision` and `finder`. |
+| POST | `/frames/{frame_id}/apple-vision` | Runs a user-requested local preview analysis. Returns up to eight subject labels and 24 text suggestions. No catalog writes. A concurrent scan returns 409. |
+| POST | `/frames/{frame_id}/reveal` | Asks Finder to select the original. Returns 404 when the file is missing and 502 if the command fails. Success confirms command acceptance. |
+
 ### Personal keywords
 
 POST `/shoots/{shoot}/keywords/review` with `{frame_ids}` to read the keyword counts, shoot suggestions, revision and available history action. Use 1–50,000 distinct frame IDs from one shoot. POST `/shoots/{shoot}/keywords` with the same selection, `revision`, and `add` or `remove` arrays. A word may contain up to 80 characters, with no commas. Normalization uses NFC, whitespace folding and case-insensitive matching. Each photo supports 64 personal keywords. A stale revision or unavailable photo returns 409. All changes commit together.

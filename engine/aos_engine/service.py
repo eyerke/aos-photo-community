@@ -15,6 +15,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from aos_engine.activity import activity
 from aos_engine.brains import Brain
 from aos_engine.config import MODEL_VERSION, PROCESS_VERSION, data_dir
 from aos_engine.consistency import measure
@@ -511,6 +512,7 @@ class Engine:
     def inspect_folder(self, folder: str, previews: bool = False) -> dict:
         return inspect_folder(Path(folder).expanduser(), previews)
 
+    @activity("AOS Photo - Importing photos")
     def prepare_shoot(self, folder, name, job_id, preset_id, workflow, include_pairs=False):
         """Keep all stages on one job so navigation cannot interrupt processing."""
         develop = workflow == "edit"
@@ -722,6 +724,7 @@ class Engine:
         self.db.execute("UPDATE shoots SET status='ingested', consistency_score=NULL WHERE id=?", (shoot_id,))
         return {"shoot_id": shoot_id, "status": "ingested"}
 
+    @activity("AOS Photo - Culling photos")
     def cull(self, shoot_id: str, sensitivity: float, keepers_per_group: int, job_id: str) -> dict:
         frames = self.list_frames(shoot_id)
         if not frames:
@@ -1273,6 +1276,7 @@ class Engine:
         finally:
             self._preview_lock.release()
 
+    @activity("AOS Photo - Developing photos")
     def edit(self, shoot_id: str, preset_id: str, version: str | None, job_id: str, intensity: float = 1.0, *, frame_ids: list[str] | None = None) -> dict:
         preset = self.presets.get(preset_id, version)
         if preset is None:
@@ -2357,6 +2361,7 @@ class Engine:
         self._put_setting("export_presets", custom)
         return item
 
+    @activity("AOS Photo - Exporting photos")
     def export_frames(
         self,
         shoot_id: str,

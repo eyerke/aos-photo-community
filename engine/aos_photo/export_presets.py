@@ -20,6 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from aos_photo.gallery import write_gallery
+from aos_engine.activity import activity
 from aos_engine.exporting import export_image, publish_unique
 from aos_engine.export_presets import composite_stamp
 from aos_engine.geometry import apply_geometry, is_identity, normalize_recipe
@@ -569,6 +570,7 @@ def _check_space(root: Path, staging_bytes: int = 0) -> None:
         raise OSError(errno.ENOSPC, "Insufficient space for export")
 
 
+@activity("AOS Photo - Delivering photos")
 def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -> dict:
     """Export one or more presets. Each preset writes to its own folder."""
     previous = {}

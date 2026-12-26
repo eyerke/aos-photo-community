@@ -66,3 +66,70 @@ int aos_faces(const unsigned char *rgb, int width, int height, float *out, int c
         @finally { CGImageRelease(image); }
     }
 }
+
+// Classify one user-requested preview and read visible text. The caller owns
+// the output buffer. No file paths, persisted observations or network calls.
+int aos_photo_suggestions(const unsigned char *rgb, int width, int height,
+                          unsigned char *out, int capacity) {
+    @autoreleasepool {
+        if (!rgb || !out || width <= 0 || height <= 0 ||
+            width > 2048 || height > 2048 || capacity <= 0) return -1;
+        CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (!color) return -1;
+        CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, rgb, (size_t)width*height*3, NULL);
+        if (!provider) { CGColorSpaceRelease(color); return -1; }
+        CGImageRef image = CGImageCreate(width,height,8,24,width*3,color,(CGBitmapInfo)kCGImageAlphaNone,
+                                         provider,NULL,false,kCGRenderingIntentDefault);
+        CGDataProviderRelease(provider);
+        CGColorSpaceRelease(color);
+        if (!image) return -1;
+        @try {
+            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
+            VNClassifyImageRequest *scene = [VNClassifyImageRequest new];
+            VNRecognizeTextRequest *ocr = [VNRecognizeTextRequest new];
+            ocr.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+            ocr.automaticallyDetectsLanguage = YES;
+            ocr.usesLanguageCorrection = NO;
+            if (![handler performRequests:@[scene,ocr] error:NULL]) return -1;
+            NSMutableArray *labels = [NSMutableArray array];
+            NSMutableArray *lines = [NSMutableArray array];
+            for (VNClassificationObservation *item in scene.results) {
+                if (item.confidence >= 0.35f) [labels addObject:item.identifier];
+                if (labels.count == 12) break;
+            }
+            for (VNRecognizedTextObservation *item in ocr.results) {
+                VNRecognizedText *top = [item topCandidates:1].firstObject;
+                if (top && top.confidence >= 0.5f && top.string.length <= 160)
+                    [lines addObject:top.string];
+                if (lines.count == 32) break;
+            }
+            NSData *result = [NSJSONSerialization dataWithJSONObject:@{@"labels":labels,@"text":lines}
+                                                              options:0 error:NULL];
+            if (!result || result.length > (NSUInteger)capacity) return -1;
+            memcpy(out, result.bytes, result.length);
+            return (int)result.length;
+        } @catch (NSException *exception) { return -1; }
+        @finally { CGImageRelease(image); }
+    }
+}
+
+// Each active engine operation owns its own token. The display may still sleep.
+void *aos_begin_activity(const char *reason) {
+    @autoreleasepool {
+        if (!reason) return NULL;
+        NSString *message = [NSString stringWithUTF8String:reason];
+        if (!message) return NULL;
+        id token = [NSProcessInfo.processInfo beginActivityWithOptions:
+                    NSActivityUserInitiated | NSActivityIdleSystemSleepDisabled reason:message];
+        return (__bridge_retained void *)token;
+    }
+}
+
+void aos_end_activity(void *handle) {
+    @autoreleasepool {
+        if (handle) {
+            id token = (__bridge_transfer id)handle;
+            [NSProcessInfo.processInfo endActivity:token];
+        }
+    }
+}
