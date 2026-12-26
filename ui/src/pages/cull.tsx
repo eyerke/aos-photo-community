@@ -7,7 +7,7 @@ import { useLibraryPlace } from "../lib/library.ts"
 import { SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useLocation, useNavigate, useParams } from "react-router-dom"
 
 import { JobProgress } from "../components/JobProgress.tsx"
 import { Button } from "../components/ui/button.tsx"
@@ -1153,6 +1153,7 @@ export function LoupePage() {
 }
 
 function ReviewSession() {
+  const fromFinder = useLocation().state?.fromFinder === true
   const { shootId = "", frameId } = useParams()
   const navigate = useNavigate()
   const review = useReviewState(shootId)
@@ -1229,14 +1230,15 @@ function ReviewSession() {
   }
 
   function backToGrid() {
+    if (fromFinder) return navigate("/shoots?view=photos", {replace:true})
     navigate(`/shoots/${shootId}/cull${frameId ? "?focus=" + frameId : ""}`, {state:{review:review && {...review,autoAdvance}}})
   }
 
   function showPhoto(id: string) {
-    navigate(`/shoots/${shootId}/loupe/${id}`, {replace:true,state:{review}})
+    navigate(`/shoots/${shootId}/loupe/${id}`, {replace:true,state:{review,fromFinder}})
   }
 
-  const index = Math.max(0, frames.findIndex((frame) => frame.id === frameId))
+  const index = frameId ? frames.findIndex(frame => frame.id === frameId) : 0
   const frame = frames[index]
   const libraryIndex = queue ? allFrames.indexOf(frame) : index
   const resumeReview = useMemo(() => review && {...review, autoAdvance}, [review, autoAdvance])
@@ -1412,7 +1414,10 @@ function ReviewSession() {
     }))
   }
 
-  if (!frame) return <p role="status" className="p-6 text-[var(--muted)]">{issue || (loaded ? "No photos in this shoot." : "Loading photos…")}</p>
+  if (!frame) return <div className="studio-empty">
+    <p role="status">{issue || (!loaded ? "Loading photos…" : frameId ? "This photo is no longer available." : "No photos in this shoot.")}</p>
+    {loaded && <Button onClick={backToGrid}>{fromFinder ? "Back to photo results" : "Back to grid"}</Button>}
+  </div>
 
   const groupFrames = allFrames.filter((item) => (item.group_id || item.id) === (frame.group_id || frame.id))
   const v2 = frameV2Meta(frame, groupFrames.length ? groupFrames : [frame], false)
@@ -1447,7 +1452,7 @@ function ReviewSession() {
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <header className="review-head cinema-hide">
         <div className="review-jump">
-          <button title="Grid (G)" aria-label="Back to grid" onClick={()=>backToGrid()}><LayoutGrid/></button>
+          <button title={fromFinder?"Photo results (G)":"Grid (G)"} aria-label={fromFinder?"Back to photo results":"Back to grid"} onClick={()=>backToGrid()}><LayoutGrid/></button>
           <button aria-label="Previous photo" disabled={!navigation[position-1]} onClick={()=>showPhoto(navigation[position-1].id)}><ChevronLeft/></button>
           <PhotoJump frames={navigation} position={position} visit={showPhoto}/>
           <button aria-label="Next photo" disabled={!navigation[position+1]} onClick={()=>showPhoto(navigation[position+1].id)}><ChevronRight/></button>

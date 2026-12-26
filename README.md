@@ -66,6 +66,12 @@ cd aos-photo-community
 4. **Portrait Touch-Up.** On Edit, open **Touch Up**. The five controls are Acne Removal, Smooth Skin, Whiten Teeth, Eye Pop, and Hair Flyaways. Hold `\` or Space to compare. **Save Retouched Copy** writes a new file next to the original. The original is not overwritten. With no API key the touch-up runs locally.
 5. **Export finals.** On Edit, write XMP sidecars for Lightroom, or export JPEG or TIFF.
 
+### Find a photo across shoots
+
+Choose **Photos** beside **Shoots**. Press **/** to search by shoot name, filename, camera, lens, capture date or catalog keyword. Search terms can match different fields on the same photo. Try `portrait 85mm` or `2026-05`. Combine a flag, minimum star rating and color label. **Save search** keeps the filters on this device. Reopening a search checks the current library. Choose **Unsave** to remove it.
+
+Open a result in Loupe or press **Enter** for a single match. Loupe navigation stays within that shoot. Use the grid button to return to your results. Search does not change your export selection. **Escape** resets filters while the search box has focus.
+
 ### Back up before importing
 
 From **Import photos**, choose **Backup** and select a source and two existing destination folders. Use separate physical drives. The app warns about shared volumes but cannot tell whether different volumes share the same hardware.

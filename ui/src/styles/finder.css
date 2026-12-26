@@ -1,0 +1,53 @@
+.library-modes,.finder-input,.finder-info,.finder-pages,.finder-saved,.finder-saved button,.finder-caption>div {display:flex;align-items:center}
+.library-modes {gap:18px;align-items:baseline}
+.library-modes button {font-size:18px;font-weight:500;letter-spacing:-.04em;color:var(--muted)}
+.library-modes button:hover,.finder-input button:hover {color:var(--ink)}
+.finder {scroll-margin-top:14px;min-width:0}
+.finder-bar {display:grid;grid-template-columns:minmax(200px,1fr) repeat(3,auto);gap:8px}
+.finder-bar select,.finder-input {border:1px solid var(--line-strong);border-radius:8px;background:var(--panel);min-width:0;height:38px;font-size:13px;padding:0 10px;color:var(--ink)}
+.finder-input {gap:9px;color:var(--muted)}
+.finder-input input {min-width:0;width:100%;outline:none;color:var(--ink);flex:1}
+.finder-input input::-webkit-search-cancel-button {display:none}
+.finder-input button {padding:6px;margin:-6px}
+.finder-input:focus-within,.finder-bar select:focus-visible {border-color:var(--accent-tint);outline:none}
+.finder-info,.finder-saved {gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:14px 0;min-height:32px}
+.finder-info>span {margin-right:auto;font-variant-numeric:tabular-nums}
+.finder-pages {gap:10px;font-variant-numeric:tabular-nums}
+.finder-saved {flex-wrap:nowrap;overflow-x:auto;padding:3px;margin-bottom:0}
+.finder-saved button {flex:none;gap:6px;border:1px solid var(--line);border-radius:18px;padding:6px 11px;max-width:220px}
+.finder-saved button span,.finder-caption>span,.finder-caption strong {display:block;min-width:0;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.finder-saved button:hover,.finder-saved [aria-pressed=true],.finder-info [aria-pressed=true] {color:var(--accent-tint);background:var(--hover)}
+.finder-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,204px),1fr));gap:12px}
+.finder-grid a {min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.finder-grid a:hover,.finder-grid a[aria-current] {border-color:var(--accent-tint)}
+.finder-grid .photo-thumb {width:100%;aspect-ratio:4/3;height:auto;background:var(--matte);display:block}
+.finder-caption {padding:10px 12px;color:var(--muted);font-size:12px;line-height:1.6}
+.finder-caption strong {font-size:13px;color:var(--ink);font-weight:500}
+.finder-caption>div {min-height:18px;gap:6px;flex-wrap:wrap;font-size:11px;margin-top:5px}
+.finder-caption time {margin-left:auto;font-variant-numeric:tabular-nums}
+.finder-caption .picked {color:var(--accent-tint)}
+.finder-caption .rejected {color:var(--bad)}
+@container (max-width:740px) {
+  .finder-bar {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .finder-input {grid-column:1/-1}
+  .finder-grid {grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+}
+@container (max-width:520px) {
+  .studio-library .library-toolbar {flex-wrap:wrap;gap:8px}
+  .library-toolbar .library-title {flex:1 0 100%;display:flex;gap:10px;align-items:baseline;justify-content:space-between}
+  .library-modes {gap:12px}
+  .library-toolbar .backup-launch {margin-left:auto}
+  .finder-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .finder-caption {padding:7px}
+  .finder-bar {gap:5px}
+  .finder-bar select {padding:0 3px;font-size:12px}
+  .finder-info {gap:4px}
+  .finder-info button {padding-inline:7px}
+  .finder-pages {margin-left:auto}
+}
+@container (max-width:520px) {
+  .library-toolbar .library-title:not(:has(p)) {flex:1 1 auto}
+  .library-toolbar .library-title:not(:has(p)) .library-modes {gap:9px}
+  .library-toolbar .library-title:not(:has(p)) h1 {font-size:22px}
+  .library-toolbar .library-title:not(:has(p)) button {font-size:16px}
+}

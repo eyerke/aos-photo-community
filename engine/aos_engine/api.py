@@ -71,6 +71,8 @@ def create_app(root: Path | None = None) -> FastAPI:
 
     from aos_photo.backup import register_backups
     register_backups(app, guard)
+    from aos_photo.finder import register_finder
+    register_finder(app, guard)
 
     @app.get("/shoots/{shoot_id}/proof")
     def proof(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

@@ -20,6 +20,7 @@ export function Shell() {
   const match = useMatch("/shoots/:shootId/*")
   const shootId = match?.params.shootId
   const location = useLocation()
+  const fromFinder = location.state?.fromFinder === true
   const navigate = useNavigate()
   const [shoots, setShoots] = useState<Shoot[]>([])
   const [more, setMore] = useState(false)
@@ -227,7 +228,7 @@ export function Shell() {
       >
         {cinema && <button className="exit-cinema" onClick={() => setCinema(false)}>Exit cinema · Esc</button>}
         <header className="studio-head cinema-hide">
-          <NavLink to="/shoots" title="Back to shoots" aria-label="AOS Photo library" className="studio-brand">
+          <NavLink to={fromFinder?"/shoots?view=photos":"/shoots"} title={fromFinder?"Back to photo results":"Back to shoots"} aria-label="AOS Photo library" className="studio-brand">
             {shootId ? <ChevronLeft size={16} /> : null}
             <img src="/mark.svg" alt="" width={24} height={24} />
             <span className="truncate">{title || "AOS Photo"}</span>

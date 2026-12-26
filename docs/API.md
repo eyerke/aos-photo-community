@@ -115,6 +115,20 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 Jobs are asynchronous. Poll `GET /jobs/{id}` until `status` is `done` or `error`. `result` is present when done.
 
 
+### Library photo search
+
+Authenticated POST `/library/photos` accepts an empty object or any combination of the following fields.
+
+| Field | Values |
+| --- | --- |
+| `text` | Up to 160 characters. All whitespace-separated terms must occur as literal substrings in the shoot name, filename, camera, lens, capture timestamp or catalog keywords. Case-insensitive with Unicode normalization. |
+| `flag` | `all`, `picked`, `rejected` or `unflagged` |
+| `stars` | Minimum rating from 0 through 5. Zero includes unrated photos. |
+| `label` | Empty string or one of Red, Yellow, Green, Blue, Purple |
+| `offset` | Nonnegative row offset, default 0. Offsets beyond the final page return the final page. |
+
+Returns `{total, offset, items}` for the same read snapshot, with up to 48 rows per request. Results are ordered by descending shoot creation time and shoot ID, then by frame sort index, filename and frame ID. Running imports are omitted. The result includes frame and shoot IDs, display metadata and decisions. Photo paths and feature vectors stay in the engine. The app persists explicitly saved filters locally.
+
 ### Verified local backups
 
 All routes require engine authentication. One job can run at a time. Paths are local to the engine.

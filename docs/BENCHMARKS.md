@@ -122,3 +122,17 @@ One Apple M5 Pro run with 64 GiB of memory and OMP_NUM_THREADS=1 produced these 
 | 10,000 | 871.3 ms | 169.5 ms | 18,035,011 | 9,872,789 |
 
 The grid still requests an entire projected list. A separate local WebKit smoke test used the production UI, packaged engine and repeated thumbnails from the same three source images. At 1440 × 900, nine tiles intersected the initial viewport. On eight new pages per size the nine previews were ready after 270–424 ms for 100 rows, 222–3,188 ms for 3,000 rows and 288–606 ms for 10,000 rows. Two 3,000-row trials exceeded three seconds. Investigate startup variance before setting a latency guarantee. This does not measure a card of unique RAWs.
+
+## Cross-shoot photo search
+
+Run `python scripts/benchmark-finder.py` with the engine environment. The script creates an isolated temporary SQLite catalog with 100 shoots of 1,000 synthetic rows each. Each scenario has one warm-up and 20 timed requests through FastAPI TestClient. Timing includes authentication, the catalog query, response serialization and JSON parsing. The p95 uses the nearest rank. Results below are a local Apple Silicon run.
+
+| Query | Matches | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Opening page | 100,000 | 4.3 ms | 4.7 ms |
+| Single filename | 1 | 89.3 ms | 90.4 ms |
+| Keyword and lens, offset 96,000 | 100,000 | 110.2 ms | 115.0 ms |
+| Absent term | 0 | 47.3 ms | 52.5 ms |
+| Five-star picks | 16,666 | 6.3 ms | 13.8 ms |
+
+This measures warm local API latency. The synthetic rows use short repeated fields. Real catalogs vary in keyword length and disk performance. Free-text substring matching scans indexed metadata. Index creation, typing delay, preview decoding, network transport, browser paint and concurrent imports are outside this measurement.

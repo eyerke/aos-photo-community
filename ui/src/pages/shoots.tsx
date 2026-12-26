@@ -1,6 +1,7 @@
+import { PhotoFinder } from "../components/PhotoFinder.tsx"
 import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { readPins, readPlace, readPreference, storePreference } from "../lib/library.ts"
 import { ArrowRight, Pin, LayoutGrid, List, ArrowUpRight, Images, Plus, Search, X, CircleAlert, LoaderCircle } from "lucide-react"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
@@ -27,6 +28,8 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "nu
 
 export function ShootsPage() {
   const navigate = useNavigate()
+  const [params,setParams] = useSearchParams()
+  const photos = params.get("view")==="photos"
   const [shoots, setShoots] = useState<Shoot[] | null>(null)
   const [query, setQuery] = useState("")
   const [view, setView] = useState<LibraryView>("All")
@@ -115,12 +118,16 @@ export function ShootsPage() {
     <div className="studio-library">
       {!empty && <div className="library-toolbar">
         <div className="library-title">
-          <h1>Shoots</h1>
-          {library.length > 0 && <p aria-live="polite">
+          <div className="library-modes">
+            {["Shoots","Photos"].map(title => (title==="Photos")===photos
+              ? <h1 key={title}>{title}</h1>
+              : <button key={title} onClick={()=>setParams(photos?{}:{view:"photos"})}>{title}</button>)}
+          </div>
+          {!photos && library.length > 0 && <p aria-live="polite">
             {filtered.length} {filtered.length === 1 ? "shoot" : "shoots"} · {formatInt(count)} {count === 1 ? "photo" : "photos"}
           </p>}
         </div>
-        {library.length > 0 && <div className="studio-views" role="group" aria-label="Library view">
+        {!photos && library.length > 0 && <div className="studio-views" role="group" aria-label="Library view">
           {([["grid", LayoutGrid], ["list", List]] as const).map(([id, Icon]) =>
             <button key={id} aria-label={id === "list" ? "List view" : "Grid view"} title={id === "list" ? "List view" : "Grid view"}
               aria-pressed={layout === id} onClick={() => { setLayout(id); storePreference("aos-library-layout", id) }}>
@@ -132,7 +139,7 @@ export function ShootsPage() {
           <Plus size={15} /> Import
         </Button>
       </div>}
-      {recent && place && <Link data-testid="library-continue" className="library-continue"
+      {!photos && recent && place && <Link data-testid="library-continue" className="library-continue"
         state={place.review ? {review: place.review} : undefined}
         to={`/shoots/${recent.id}/${place.mode}/${encodeURIComponent(place.frameId)}`}>
         <PhotoThumb src={previewUrl(place.frameId)} eager />
@@ -142,7 +149,7 @@ export function ShootsPage() {
         </div>
         <span>Continue <ArrowRight size={15} /></span>
       </Link>}
-      {showTools && <div className="library-controls">
+      {!photos && showTools && <div className="library-controls">
           <div className="library-filters" role="group" aria-label="Filter shoots">
             {views.map(key => <button key={key} aria-label={key} aria-pressed={view === key} onClick={() => setView(key)}>
               {key === "Pinned" && <Pin size={13} />}{key}<span>{groups[key].length}</span>
@@ -212,7 +219,7 @@ export function ShootsPage() {
           </div>
         </div>
       )}
-      {showTools && !!library.length && !filtered.length && (
+      {!photos && showTools && !!library.length && !filtered.length && (
         <div className="studio-empty library-no-results">
           {view === "Pinned" && !term ? <><Pin size={25}/><strong>No pinned shoots yet</strong>
             <p>Use the pin on a shoot to keep it at the top of your library.</p></> :
@@ -220,7 +227,8 @@ export function ShootsPage() {
           <Button onClick={() => {setQuery(""); setView("All")}}>{query && view === "All" ? "Clear search" : "Show all shoots"}</Button>
         </div>
       )}
-      <div className={layout === "list" ? "library-list" : "studio-grid"}>
+      {photos && !empty && <PhotoFinder/>}
+      {!photos && <div className={layout === "list" ? "library-list" : "studio-grid"}>
         {filtered?.map((s, index) => {
           const edited = isEdited(s)
           const pinned = pins.has(s.id)
@@ -269,7 +277,7 @@ export function ShootsPage() {
             </article>
           )
         })}
-      </div>
+      </div>}
     </div>
   )
 }
