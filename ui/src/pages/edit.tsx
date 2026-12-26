@@ -222,8 +222,24 @@ function EditWorkspace() {
   const previous = steps?.past.at(-1)
   const nextStep = steps?.future.at(-1)
   const position = useMemo(()=>queue.findIndex(f=>f.id===activeId),[queue,activeId])
+  const strip = useRef<HTMLDivElement>(null)
+  const [warmSrc,setWarmSrc] = useState("")
+  const [detailFailed,setDetailFailed] = useState(false)
+  const [detailAttempt,retryDetail] = useState(0)
+
+  // Reuse only the exact rendered revision already displayed in this strip.
+  // Never substitute the original, the last photo or an in-flight adjustment.
+  function preparePreview(id:string) {
+    const url = renderUrl(id,"after",renderRevision(id))
+    const ready = !writes.current.has(id) && Array.from(
+      strip.current?.querySelectorAll<HTMLImageElement>(".filmstrip-slot img") ?? []
+    ).some(img=>img.getAttribute("src")===url && img.complete && img.naturalWidth>0)
+    setWarmSrc(ready ? url : "")
+  }
+
   function visit(id:string) {
     if(id===activeId) return
+    preparePreview(id)
     if (!batch || !selected.length) setSelected([id])
     navigate(`/shoots/${shootId}/edit/${id}`,{state:{review},replace:true})
   }
@@ -259,6 +275,7 @@ function EditWorkspace() {
     if(!frame || editing) return
     decision.save(frame,body,afterReview(()=>{
       if(!nextPhoto) return
+      preparePreview(nextPhoto.id)
       if(!batch) setSelected(current=>current.length===1 && current[0]===frame.id ? [nextPhoto.id] : current)
       navigate(`/shoots/${shootId}/edit/${nextPhoto.id}`,{state:{review},replace:true})
     }))
@@ -365,6 +382,9 @@ function EditWorkspace() {
   const [shownFrame, setShownFrame] = useState(frameId)
   if (shownFrame !== frameId) {
     setShownFrame(frameId)
+    // Returning before the intervening request resolves still needs a fresh read.
+    setLoadedDetail(current=>current && {...current,id:""})
+    setDetailFailed(false)
     setModifiedOnly(false)
     setCompareFaces(false)
     setFaceBoxes([])
@@ -379,8 +399,12 @@ function EditWorkspace() {
     if (!frameId) return
     healPast.current = []
     sessionStorage.setItem("aos-active-frame", frameId)
-    void loadPrediction(frameId).catch((err: Error) => setError(err.message))
-  }, [frameId])
+    let cancelled = false
+    void loadPrediction(frameId).catch(()=>{
+      if(!cancelled && liveId.current===frameId) setDetailFailed(true)
+    })
+    return ()=>{cancelled=true}
+  }, [frameId,detailAttempt])
 
   const panel = searchParams.get("panel")
   const [lastPanel, setLastPanel] = useState<string | null>(null)
@@ -1169,6 +1193,8 @@ function EditWorkspace() {
   // Keep the strip stable while the next frame loads. An unresolved prediction
   // must not trigger a full RAW preview or flash the unedited controls.
   const detailPending = !!activeId && !prediction && loadedDetail?.id !== activeId
+  const warm = detailPending && tool==="adjust" && view==="after" && !!warmSrc && warmSrc===afterSrc
+  const showStage = !!prediction || warm
   const stripSource = (frame:Frame) => (prediction || (detailPending && loadedDetail?.edited) || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))
   const selectedSet = new Set(selected)
   const exportIds = selected.length ? selected : activeId ? [activeId] : []
@@ -1293,7 +1319,11 @@ function EditWorkspace() {
         {frames !== null && frames.length === 0 && !error && (
           <p data-testid="edit-no-frames">This shoot has no photos to edit.</p>
         )}
-        {detailPending && frames?.length ? <div className="min-h-0 flex-1" aria-busy="true" aria-label="Loading photo"/> : null}
+        {detailFailed && detailPending && <div role="alert" className="edit-feedback">
+          Couldn’t load photo settings.
+          <button className="batch-action" onClick={()=>{setDetailFailed(false);retryDetail(n=>n+1)}}>Retry settings</button>
+        </div>}
+        {detailPending && !warm && frames?.length ? <div className="min-h-0 flex-1" aria-busy={!detailFailed} aria-label="Loading photo"/> : null}
         {frames !== null && frames.length > 0 && !detailPending && !prediction && activeId && (
           <div className="relative min-h-0 flex-1">
             <FitPhoto src={previewUrl(activeId, "full")} alt="Preview" testId="edit-preview" className="absolute inset-0" />
@@ -1316,13 +1346,13 @@ function EditWorkspace() {
           </div>
         )}
         <div
-          className="photo-stage relative min-h-0 flex-1 overflow-hidden" hidden={!prediction} style={!prediction ? {display:"none"} : undefined}
+          className="photo-stage relative min-h-0 flex-1 overflow-hidden" aria-busy={warm && !detailFailed} hidden={!showStage} style={!showStage ? {display:"none"} : undefined}
           data-photo-stage=""
           data-testid="edit-stage"
         >
         {inspecting && activeId && <FaceCompare key={"faces-"+activeId} id={activeId} rev={renderRevision(activeId)} boxes={faceBoxes} index={faceIndex} move={stepFace} close={()=>setCompareFaces(false)} />}
         {tool === "touchup" && activeId && <TouchUpStage photoId={activeId} state={touch} />}
-        {prediction && activeId && tool !== "touchup" && (
+        {showStage && activeId && tool !== "touchup" && (
           <DevelopCanvas key={activeId} hidden={inspecting}
             subject={faceReady && faceBoxes.length===1 ? faceBoxes[0] : undefined} frame={activeId} before={renderUrl(activeId,"before",rev)}
             after={afterSrc} mode={view} scale={scale} onScale={setScale} peek={peekBefore}
@@ -1334,8 +1364,8 @@ function EditWorkspace() {
         )}
         </div>
       </section>
-      <aside ref={inspector} id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
-        {prediction && activeId && <Histogram src={histogramSrc} />}
+      <aside ref={inspector} inert={detailPending} aria-busy={detailPending && !detailFailed} id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
+        {showStage && activeId && <Histogram src={histogramSrc} />}
         <div className="studio-tools" aria-label="Editing tools">
           {([
             ["adjust","Adjust",SlidersHorizontal],["crop","Crop",Crop],["heal","Heal",Bandage],
@@ -1705,7 +1735,7 @@ function EditWorkspace() {
           unpin={togglePin} disabled={editing}/>}
       </div>
       {(frames ?? []).length > 0 && activeId && (
-        <div className="edit-strip cinema-hide">
+        <div ref={strip} className="edit-strip cinema-hide">
           {source && sourceFrame && <PasteBar source={sourceFrame} groups={source.groups}
             total={destinations.length} target={destinations.length===1 ? destinations[0] : undefined}
             busy={savingGrade || editing} review={()=>openSelective("update")} paste={pasteEdits}

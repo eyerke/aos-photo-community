@@ -181,3 +181,43 @@ test("face navigation stays on the photo and returns to the previous zoom",async
   await expect.poll(()=>pixels(t("after-image"))).toBe(2)
   await expect(page).toHaveURL(url)
 })
+
+test("filmstrip preview stays on the requested photo while settings load and recover",async({page})=>{
+  await openSample(page)
+  const t=(id:string)=>page.getByTestId(id)
+  const images=t("filmstrip").locator('[data-thumb-status="ready"] img')
+  await expect(images).toHaveCount(3)
+  const urls=await images.evaluateAll(rows=>rows.map(row=>row.getAttribute("src")!))
+  const details=urls.map(url=>new URL(url,page.url()).pathname.replace(/\/render$/,""))
+  expect(new Set(details).size).toBe(3)
+  await expect(t("after-image")).toHaveAttribute("src",urls[0])
+  let release!:()=>void
+  const waiting=new Promise<void>(resolve=>{release=resolve})
+  await page.route(details[1],async route=>{
+    await waiting
+    await route.fulfill({status:503,json:{detail:"Delayed response"}})
+  })
+  try {
+    const pending=page.waitForRequest(req=>new URL(req.url()).pathname===details[1])
+    await page.keyboard.press("ArrowRight")
+    await pending
+    await expect(t("after-image")).toHaveAttribute("src",urls[1])
+    await expect(t("edit-panel")).toHaveAttribute("inert","")
+    await expect(t("exposure-slider")).toHaveCount(0)
+    await expect(t("edit-empty")).toHaveCount(0)
+    await expect.poll(()=>pixels(t("after-image"))).toBeGreaterThan(0)
+    await page.keyboard.press("ArrowLeft")
+    await expect(t("after-image")).toHaveAttribute("src",urls[0])
+    await expect(t("exposure-slider")).toBeVisible()
+  } finally { release() }
+  await page.keyboard.press("ArrowRight")
+  const retry=page.getByRole("button",{name:"Retry settings"})
+  await expect(retry).toBeVisible()
+  await expect(t("after-image")).toHaveAttribute("src",urls[1])
+  await page.unroute(details[1])
+  await retry.click()
+  await expect(t("exposure-slider")).toBeVisible()
+  await expect(t("edit-panel")).not.toHaveAttribute("inert","")
+  await expect(t("after-image")).toHaveAttribute("src",urls[1])
+  await expect(retry).toHaveCount(0)
+})

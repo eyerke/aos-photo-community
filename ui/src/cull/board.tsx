@@ -2,7 +2,7 @@ import { LABEL_COLOR } from "./review.ts"
 import "../styles/darkroom.css"
 import { Check, X, ScanEye, Star } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { friendlyCamera } from "../lib/camera.ts"
@@ -510,6 +510,43 @@ export function CullGrid({
   )
 }
 
+type StripEvent = {metaKey:boolean;ctrlKey:boolean;shiftKey:boolean}
+
+// Keep unchanged thumbnails mounted without rebuilding every badge and button
+// when a single frame changes or an editor slider moves.
+const StripSlot = memo(function StripSlot({item,index,active,selected,multiple,editFrames,src,activate}:{
+  item:Frame;index:number;active:boolean;selected:boolean;multiple:boolean;editFrames?:boolean
+  src:string;activate:(id:string,index:number,event:StripEvent)=>void
+}) {
+  return (
+    <button
+      type="button"
+      title={item.filename}
+      aria-label={item.filename}
+      aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",item.label,selected?"Selected":""].filter(Boolean).join(", ")}
+      aria-current={active ? "true" : undefined}
+      data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
+      data-selected={selected ? "true" : "false"}
+      data-active={active ? "true" : "false"}
+      className="filmstrip-slot"
+      onClick={event=>activate(item.id,index,event)}
+    >
+      <PhotoThumb src={src} className="h-full w-full" eager={active} />
+      <span className="strip-badges" aria-hidden="true">
+        {editFrames && selected && (multiple || !active) && <i className="strip-selected"><Check size={11}/></i>}
+        {item.pick===1 ? <Check/> : item.pick===-1 ? <X className="strip-reject"/> : null}
+        {item.label && LABEL_COLOR[item.label] && <i className="strip-color" style={{background:LABEL_COLOR[item.label]}}/>}
+        {!!item.rating && item.rating>0 && <span><Star/>{item.rating}</span>}
+      </span>
+      {item.is_retouched_copy ? (
+        <span className="absolute bottom-0 left-0 right-0 truncate bg-black/75 text-[9px] text-white" data-testid="retouched-badge">
+          Retouched Copy
+        </span>
+      ) : null}
+    </button>
+  )
+})
+
 export function Filmstrip({
   frames,
   activeId,
@@ -527,6 +564,12 @@ export function Filmstrip({
   editFrames?: boolean
   srcFor?: (frame: Frame) => string
 }) {
+  const handlers = useRef({onOpen,onMeta})
+  useLayoutEffect(()=>{handlers.current={onOpen,onMeta}},[onOpen,onMeta])
+  const activate = useCallback((id:string,index:number,event:StripEvent)=>{
+    if(event.metaKey || event.ctrlKey) handlers.current.onMeta(id)
+    else handlers.current.onOpen(id,index,event)
+  },[])
   const strip = useRef<HTMLDivElement>(null)
   const [range, setWindow] = useState({start:0, end:60, stride:74})
   const activeIndex = frames.findIndex(f=>f.id===activeId)
@@ -575,35 +618,9 @@ export function Filmstrip({
     <div ref={strip} className="filmstrip" aria-label="Photos" role="group" data-testid="filmstrip">
       {start > 0 && <span aria-hidden="true" style={{flex:`0 0 ${start*range.stride-6}px`}}/>}
       {frames.slice(start,end).map((item, offset) => (
-        <button
-          key={item.id}
-          type="button"
-          title={item.filename}
-          aria-label={item.filename}
-          aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",item.label,selected.has(item.id)?"Selected":""].filter(Boolean).join(", ")}
-          aria-current={item.id === activeId ? "true" : undefined}
-          data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
-          data-selected={selected.has(item.id) ? "true" : "false"}
-          data-active={item.id === activeId ? "true" : "false"}
-          className="filmstrip-slot"
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey) onMeta(item.id)
-            else onOpen(item.id, start+offset, event)
-          }}
-        >
-          <PhotoThumb src={srcFor ? srcFor(item) : previewUrl(item.id)} className="h-full w-full" eager={item.id === activeId} />
-          <span className="strip-badges" aria-hidden="true">
-            {editFrames && selected.has(item.id) && (selected.size>1 || item.id!==activeId) && <i className="strip-selected"><Check size={11}/></i>}
-            {item.pick===1 ? <Check/> : item.pick===-1 ? <X className="strip-reject"/> : null}
-            {item.label && LABEL_COLOR[item.label] && <i className="strip-color" style={{background:LABEL_COLOR[item.label]}}/>}
-            {!!item.rating && item.rating>0 && <span><Star/>{item.rating}</span>}
-          </span>
-          {item.is_retouched_copy ? (
-            <span className="absolute bottom-0 left-0 right-0 truncate bg-black/75 text-[9px] text-white" data-testid="retouched-badge">
-              Retouched Copy
-            </span>
-          ) : null}
-        </button>
+        <StripSlot key={item.id} item={item} index={start+offset} active={item.id===activeId}
+          selected={selected.has(item.id)} multiple={selected.size>1} editFrames={editFrames}
+          src={srcFor ? srcFor(item) : previewUrl(item.id)} activate={activate}/>
       ))}
       {end < frames.length && <span aria-hidden="true" style={{flex:`0 0 ${(frames.length-end)*range.stride-6}px`}}/>}
     </div>
