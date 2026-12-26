@@ -139,13 +139,14 @@ function SavedImage({ jobId, index, name }: {jobId:string; index:number; name:st
 }
 
 const receiptPageSize = 50
+const emptyReceiptFiles: string[] = []
 
 function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
   job: DeliveryJob; frames: string[]; shoot: string; escapeRef: {current:(()=>void)|null}
 }) {
-  const files = job.result?.files ?? []
-  const sizes = job.result?.sizes ?? []
-  const bytes = sizes.reduce<number>((total, size) => total + (size ?? 0), 0)
+  const files = job.result?.files ?? emptyReceiptFiles
+  const sizes = job.result?.sizes
+  const bytes = useMemo(() => sizes?.reduce<number>((total, size) => total + (size ?? 0), 0) ?? 0, [sizes])
   const [query, setQuery] = useState("")
   const [start, setStart] = useState(0)
   const [active, setActive] = useState<number | null>(null)
@@ -162,8 +163,11 @@ function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
         ? [{index,label,preview:canPreview && /\.(jpe?g|tiff?)$/i.test(file)}] : []
     })
   },[files,canPreview,job.output_folder,query])
-  const images = rows.filter(row=>row.preview)
-  const position = images.findIndex(row=>row.index===active)
+  const {images, positions} = useMemo(() => {
+    const images = rows.filter(row=>row.preview)
+    return {images, positions:new Map(images.map((row,i)=>[row.index,i]))}
+  }, [rows])
+  const position = active === null ? -1 : positions.get(active) ?? -1
   const name = images[position]?.label ?? ""
   useLayoutEffect(()=>{
     if(active===null){
@@ -239,7 +243,7 @@ function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
             <span className="w-10 shrink-0 rounded bg-white/5 py-1 text-center text-[10px] font-semibold tracking-wide">{label.split(".").pop()?.toUpperCase()}</span>
             <span className="min-w-0 flex-1 truncate text-[var(--ink)]" title={label}>{label}</span>
             {preview && <Button size="sm" variant="ghost" data-entry={index} aria-label={`Preview ${label}`} onClick={()=>setActive(index)}>Preview</Button>}
-            <span className="num hidden shrink-0 sm:inline">{sizes[index] != null ? formatSize(sizes[index]) : ""}</span>
+            <span className="num hidden shrink-0 sm:inline">{sizes?.[index] != null ? formatSize(sizes?.[index]) : ""}</span>
           </li>)}
       </ul>
     </>}
