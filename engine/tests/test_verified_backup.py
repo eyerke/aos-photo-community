@@ -465,3 +465,61 @@ def test_rebuild_pause_and_race_never_publish_unverified_bytes(client, card, tmp
     with pytest.raises(backup.BackupError, match="changed"):
         backup._rebuild(*resumed, threading.Event(), race)
     assert len(backup._inventory(replacement)[0]) == 1
+
+
+@pytest.mark.parametrize("change", ["added", "missing", "replaced", "link", "offline", "legacy"])
+def test_primary_handoff_checks_current_shoot(client, card, change):
+    import json
+    source, a, b = card
+    manager = backup.BackupManager(client.app.state.engine)
+
+    def verified(*args, **kwargs):
+        job = manager.start(*args, **kwargs)
+        assert manager.lock.acquire(timeout=5)
+        manager.lock.release()
+        assert manager.latest()["state"] == "verified"
+        assert "primary_snapshot" not in manager.latest()["summary"]
+        return f"/backups/{job}/primary"
+
+    destinations = [str(a), str(b)]
+    route = verified(backup.plan(str(source), destinations)[0])
+    folder = a / source.name
+    source.rename(source.with_name("Offline"))
+    assert client.post(route).status_code == 401
+    assert client.post(route, headers=AUTH).json() == {"path": str(folder)}
+    frame = folder / "frame.jpg"
+    if change == "legacy":
+        job = manager.latest()["id"]
+        manager.db.execute("UPDATE backup_runs SET summary=? WHERE id=?", (json.dumps(manager.latest()["summary"]), job))
+        assert client.post(route, headers=AUTH).status_code == 409
+        route = verified({"destinations": destinations}, audit_of=job)
+        assert client.post(route, headers=AUTH).json() == {"path": str(folder)}
+        return
+    b.rename(b.with_name("Unplugged"))
+    assert client.post(route, headers=AUTH).status_code == 200
+    if change == "added":
+        (folder / "new.jpg").write_bytes(b"extra")
+    elif change == "missing":
+        (folder / "frame.XMP").unlink()
+    elif change == "replaced":
+        frame.write_bytes(b"x" * frame.stat().st_size)
+    else:
+        moved = folder.rename(folder.with_name("Other"))
+        if change == "link":
+            folder.symlink_to(moved)
+    assert client.post(route, headers=AUTH).status_code == 409
+    assert client.get(route.replace("/primary", "/receipt"), headers=AUTH).json()["total"] == 8
+
+
+def test_drive_replaced_while_sealing_receipt(card, monkeypatch):
+    _, a, _ = card
+    snapshot = backup._snapshot
+
+    def replace_primary(entries):
+        a.rename(a.with_name("Old"))
+        a.mkdir()
+        return snapshot(entries)
+
+    monkeypatch.setattr(backup, "_snapshot", replace_primary)
+    with pytest.raises(backup.BackupError, match="Destination changed"):
+        run(card)

@@ -306,7 +306,50 @@ def execute(summary, files, identity, cancel, progress):
             raise Paused
         if _stamp(path) != check:
             raise BackupError(f"Destination changed · {path}")
+    _seal_primary(summary, verified, identity[1:])
     return receipts
+
+
+def _snapshot(entries):
+    return hashlib.sha256(json.dumps(sorted(entries), ensure_ascii=True).encode()).hexdigest()
+
+
+def _seal_primary(summary, verified, identities):
+    """Bind the handoff to the exact files read during verification."""
+    roots = list(map(Path, summary["destinations"]))
+    folder = roots[0] / Path(summary["source"]).name
+    entries = [(str(path.relative_to(folder)), stamp) for path, stamp in verified.items()
+               if path.is_relative_to(folder)]
+    if len(entries) != summary["count"]:
+        raise BackupError("Incomplete primary copy.")
+    summary["primary_snapshot"] = _snapshot(entries)
+    for root, expected in zip(roots, identities):
+        current = root.lstat()
+        if (current.st_dev, current.st_ino) != expected:
+            raise BackupError(f"Destination changed · {root}")
+
+
+def _primary(db, run):
+    saved = db.query_one("SELECT summary FROM backup_runs WHERE id=? AND state='verified'", (run,))
+    if not saved:
+        raise BackupError("Choose a verified backup receipt.")
+    summary = json.loads(saved["summary"])
+    expected = summary.get("primary_snapshot")
+    if not expected:
+        raise BackupError("Check both copies again before using this older receipt.")
+    folder = Path(summary["destinations"][0]) / Path(summary["source"]).name
+    try:
+        before = folder.lstat()
+        if not stat.S_ISDIR(before.st_mode) or folder.resolve(strict=True) != folder:
+            raise BackupError("Invalid folder.")
+        actual = _snapshot(_inventory(folder)[0])
+        if actual == expected and os.path.samestat(before, folder.lstat()) and folder.resolve(strict=True) == folder:
+            return {"path": str(folder)}
+    except OSError as exc:
+        raise BackupError("Primary copy unavailable. Reconnect the drive and try again.") from exc
+    except (BackupError, RuntimeError):
+        pass
+    raise BackupError("Primary copy changed. Check both copies again or rebuild from a verified folder.")
 
 
 def _audit_plan(db, run, destinations):
@@ -339,6 +382,7 @@ def _audit_plan(db, run, destinations):
             or any((name, 0) not in files or files[name, 0] != files.get((name, 1)) for name in names)):
         raise BackupError("The receipt does not contain two matching records per file.")
     devices = [root.stat().st_dev for root in roots]
+    summary.pop("primary_snapshot", None)
     summary.pop("rebuild_of", None)
     summary.update(audit_of=summary.get("audit_of", run), destinations=list(map(str, roots)),
                    outputs=[dict(path=str(root / folder), bytes=0, existing=len(names), free=0) for root in roots],
@@ -380,6 +424,7 @@ def _audit(summary, files, cancel, progress):
             raise Paused
         if _stamp(path) != check:
             raise BackupError(f"Destination changed · {path}")
+    _seal_primary(summary, verified, [(p.st_dev, p.st_ino) for p in identity])
     return rows
 
 
@@ -498,6 +543,7 @@ class BackupManager:
         row = self.db.query_one("SELECT id,state,summary,completed,message,finished FROM backup_runs ORDER BY rowid DESC LIMIT 1")
         if row:
             row["summary"] = json.loads(row["summary"])
+            row["summary"].pop("primary_snapshot", None)
         return row
 
     def start(self, body, *, audit_of=None, rebuild_of=None):
@@ -546,10 +592,12 @@ class BackupManager:
             else:
                 receipts = execute(summary, files, identity, cancel, progress)
             self.db.execute("""UPDATE backup_runs SET state='verified',completed=?,message='',
-                             finished=?,receipts=? WHERE id=?""",
-                            (len(receipts), datetime.now(timezone.utc).isoformat(), json.dumps(receipts), run))
+                             finished=?,receipts=?,summary=? WHERE id=?""",
+                            (len(receipts), datetime.now(timezone.utc).isoformat(), json.dumps(receipts), json.dumps(summary), run))
         except Exception as exc:
             message = "Paused by request." if isinstance(exc, Paused) else str(exc)
+            if isinstance(exc, OSError) and exc.errno in (errno.ENODEV, errno.ENOENT, errno.ENXIO, errno.ESTALE, errno.EIO):
+                message = "A file or drive became unavailable. Reconnect the drives and retry."
             self.db.execute("UPDATE backup_runs SET state='paused',message=? WHERE id=?", (message, run))
         finally:
             self.lock.release()
@@ -573,6 +621,10 @@ def register_backups(app, guard):
     @app.post("/backups")
     def start(body: dict, engine=Depends(guard)):
         return {"id": checked(lambda: manager.start(body))}
+
+    @app.post("/backups/{run}/primary")
+    def primary(run: str, engine=Depends(guard)):
+        return checked(lambda: _primary(manager.db, run))
 
     @app.post("/backups/{run}/audit")
     def audit(run: str, body: dict, engine=Depends(guard)):
