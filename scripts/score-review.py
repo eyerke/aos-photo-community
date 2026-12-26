@@ -77,6 +77,22 @@ def score(key, ballot):
             or not isinstance(face_votes, dict) or set(face_votes) - face_ids):
         raise ValueError("Ballot does not match this review")
     scenes, faces, groups = [], [], {}
+    tone_groups = {}
+
+    def record(annotation, scene, people, failed=False):
+        tones = annotation.get("face_tones", ["unknown"] * len(people))
+        if (not isinstance(tones, list) or len(tones) != len(people)
+                or any(not isinstance(t, str) or not t.strip() for t in tones)):
+            raise ValueError("Expected a tone label or unknown for each face")
+        for tone, person in zip(tones, people):
+            observed, unavailable = tone_groups.setdefault(tone, ([], []))
+            (unavailable if failed else observed).append(person)
+        for field, value in annotation.get("strata", {}).items():
+            group = groups.setdefault(field, {}).setdefault(value, ([], [], [], []))
+            offset = 2 if failed else 0
+            group[offset].append(scene)
+            group[offset + 1].extend(people)
+
     for pair in pairs:
         number, side = pair["pair"], pair["candidate"]
         scene = {"file": pair["file"], "choice": choice(votes.get(str(number)), side)}
@@ -85,18 +101,27 @@ def score(key, ballot):
                   for i in range(pair.get("face_count", 0))]
         scenes.append(scene)
         faces.extend(people)
-        for field, value in pair.get("strata", {}).items():
-            group = groups.setdefault(field, {}).setdefault(value, ([], []))
-            group[0].append(scene)
-            group[1].extend(people)
+        record(pair, scene, people)
+    unavailable_faces = []
+    for failure in failures:
+        annotation = key.get("failed_annotations", {}).get(failure["file"], {})
+        people = [{"file": failure["file"], "face": i+1} for i in range(len(annotation.get("face_tones", [])))]
+        unavailable_faces.extend(people)
+        record(annotation, failure, people, failed=True)
+
+    def coverage(rows, failed):
+        return {**summarize(rows), "expected": len(rows) + len(failed), "render_failures": len(failed)}
+
     report = summarize(scenes, interval="shoots" not in key and not failures
                        and all(row["choice"] != "missing" for row in scenes))
     if "shoots" in key:
         report["by_shoot"] = score_shoots(key["shoots"], scenes, failures)
-    strata = {field: {value: {"scenes": summarize(s), "faces": summarize(f)}
-                      for value, (s, f) in rows.items()} for field, rows in groups.items()}
+    strata = {field: {value: {"scenes": coverage(s, lost_s), "faces": coverage(f, lost_f)}
+                      for value, (s, f, lost_s, lost_f) in rows.items()} for field, rows in groups.items()}
     return {**report, "expected": expected, "render_failures": failures, "results": scenes,
-            "faces": {**summarize(faces), "results": faces}, "strata": strata}
+            "faces": {**coverage(faces, unavailable_faces), "results": faces},
+            "by_face_tone": {tone: coverage(*rows) for tone, rows in tone_groups.items()},
+            "strata": strata}
 
 
 if __name__ == "__main__":

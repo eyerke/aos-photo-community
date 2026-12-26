@@ -209,3 +209,38 @@ def test_shoot_id_comes_from_private_key(tmp_path):
     assert "private-ID" not in (out / "Review/index.html").read_text()
     ballot = dict(session=key["session"], labels={"1":dict(shoot="different", label="must", eyes="clear")})
     assert kit["decode"](key, ballot)[0]["shoot"] == "private-ID"
+
+
+def test_group_faces_and_failed_renders_keep_their_own_buckets(tmp_path):
+    a, b, out = (tmp_path / n for n in "abc")
+    for folder in (a, b):
+        folder.mkdir()
+        Image.new("RGB", (30, 20), "gray").save(folder / "group.jpg")
+    left = dict(main=True, bbox=[0, 0, .2, .3], skin_tone="tone-one")
+    right = dict(main=True, bbox=[.7, 0, .2, .3], skin_tone="tone-two")
+    offscreen = dict(main=True, bbox=[1.1, 0, .2, .3], skin_tone="excluded")
+    annotations = {
+        "group.jpg": dict(faces=[offscreen, left, right], lighting="mixed", group_size="two", skin_tone="varied"),
+        "failed.jpg": dict(faces=[right], lighting="mixed", group_size="one"),
+    }
+    build(a, b, out, list(annotations), annotations)
+    key = json.loads((out / "key.json").read_text())
+    html = (out / "Review/index.html").read_text()
+    assert all(label not in html for label in ("tone-one", "tone-two", "varied", "failed.jpg"))
+    side = key["pairs"][0]["candidate"]
+    ballot = dict(session=key["session"], total=1, votes={"1":"Tie"}, faceVotes={"1:1":side, "1:2":"Neither usable"})
+    report = edit(key, ballot)
+    tones = report["by_face_tone"]
+    assert set(tones) == {"tone-one", "tone-two"}
+    assert tones["tone-one"]["totals"]["candidate"] == 1
+    assert tones["tone-two"]["totals"]["unusable"] == 1
+    assert tones["tone-two"]["expected"] == 2 and tones["tone-two"]["render_failures"] == 1
+    assert report["faces"]["expected"] == 3
+    assert report["strata"]["lighting"]["mixed"]["scenes"]["expected"] == 2
+    failed = report["strata"]["group_size"]["one"]
+    assert failed["scenes"]["render_failures"] == failed["faces"]["render_failures"] == 1
+    assert "candidate_share" not in failed["scenes"]
+    assert "wilson_95" not in tones["tone-one"]
+    key["pairs"][0]["face_tones"].pop()
+    with pytest.raises(ValueError, match="tone label"):
+        edit(key, ballot)

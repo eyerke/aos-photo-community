@@ -9,7 +9,11 @@ import io
 from PIL import Image, ImageCms, ImageOps
 
 
-def boxes(data):
+def stratum_label(value):
+    return value.strip() if isinstance(value, str) and value.strip() else "unknown"
+
+
+def face_targets(data):
     result = []
     for face in data.get("faces", []):
         if not face.get("main"):
@@ -21,7 +25,7 @@ def boxes(data):
         right, bottom = min(1, x+w), min(1, y+h)
         left, top = max(0, x), max(0, y)
         if right > left and bottom > top:
-            result.append([left, top, right-left, bottom-top])
+            result.append(([left, top, right-left, bottom-top], stratum_label(face.get("skin_tone"))))
     return result
 
 
@@ -58,7 +62,14 @@ def build(a, b, output, cohort=None, faces=None, shoots=None):
                 or any(not isinstance(v, str) or not v.strip() or v != v.strip() for v in shoots.values())):
             raise ValueError("Supply a frozen cohort and one shoot ID per expected file")
     names, failures, targets = [], [], {}
+    annotations = {}
     for name in sorted(expected):
+        source = (faces or {}).get(name, {})
+        people = face_targets(source)
+        targets[name] = [box for box, _ in people]
+        strata = {field: stratum_label(source.get(field)) for field in ("lighting", "skin_tone", "group_size")}
+        strata["visible_faces"] = str(len(people)) if "faces" in source else "unknown"
+        annotations[name] = dict(strata=strata, face_tones=[tone for _, tone in people])
         sizes = {}
         for label, folder in (("candidate", a), ("reference", b)):
             try:
@@ -72,7 +83,6 @@ def build(a, b, output, cohort=None, faces=None, shoots=None):
             failures.append(dict(file=name, failed=sorted({"candidate","reference"} - sizes.keys()) or ["dimensions"]))
             continue
         names.append(name)
-        targets[name] = boxes((faces or {}).get(name, {}))
     if not names:
         raise ValueError(f"No comparable pairs among {len(expected)} expected files")
     rng = secrets.SystemRandom()
@@ -90,15 +100,12 @@ def build(a, b, output, cohort=None, faces=None, shoots=None):
         for letter in ("A", "B"):
             with display_image((a if side == letter else b) / name) as image:
                 image.save(review / f"{index}-{letter}.png", icc_profile=profile, compress_level=2)
-        source = (faces or {}).get(name, {})
-        strata = {"visible_faces": str(len(targets[name])) if name in (faces or {}) else "unknown"}
-        for field in ("lighting", "skin_tone", "group_size"):
-            value = source.get(field)
-            if isinstance(value, str) and value.strip():
-                strata[field] = value.strip()
-        key.append(dict(pair=index, file=name, candidate=side, face_count=len(targets[name]), strata=strata))
+        key.append(dict(pair=index, file=name, candidate=side, face_count=len(targets[name]),
+                        **annotations[name]))
     code = secrets.token_hex(8)
     private = dict(session=code, pairs=key, failures=failures, expected=len(expected))
+    if failures:
+        private["failed_annotations"] = {row["file"]: annotations[row["file"]] for row in failures}
     if shoots is not None:
         private["shoots"] = shoots
     (output / "key.json").write_text(json.dumps(private, indent=2))
