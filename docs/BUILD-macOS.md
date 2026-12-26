@@ -142,6 +142,16 @@ bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64-notarized.dmg \
 
 This mode requires macOS. It checks the Developer ID of the image, app and engine, validates both stapled tickets and requires Gatekeeper to accept the image and mounted app. Add `--exercise` with the [Adobe test client](LAUNCH_CHECKLIST.md#6-optional-apple-silicon-verification) to run the packaged workflows only after these checks pass.
 
+### Forced desktop exit
+
+Use a trusted local build with no user work open. This launches two instances in sequence using only the bundled public files, a temporary catalog and an unused port. Each instance is forcibly terminated after its work finishes. The second launch must reuse the port and recover the same photo and delivery identities.
+
+```sh
+engine/.venv/bin/python scripts/verify-mac-host.py "/path/to/AOS Photo.app"
+```
+
+The desktop retains the write end of a pipe for every engine it starts. If the desktop dies, the engine sees end of input and requests normal shutdown. Standalone engines and engines that the desktop connects to separately do not watch that desktop's pipe.
+
 ## What the app does at launch
 
 Release builds (`tauri build`):

@@ -204,7 +204,10 @@ fn spawn_child(request: &BootRequest<'_>, log_path: &Path) -> Result<Child, Msg>
     let stderr = log.try_clone()?;
     let mut cmd = Command::new(&program);
     cmd.args(&args)
-        .stdin(Stdio::null())
+        // Child owns the write end until shutdown. A crash closes it even
+        // when the separate engine process group survives the desktop.
+        .stdin(Stdio::piped())
+        .env("AOS_HOST_PIPE", "1")
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr))
         .current_dir(request.data_dir)
