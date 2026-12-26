@@ -295,3 +295,19 @@ December 25, 2026 · 038ee6b. A local WebKit session entered 20 filenames one ch
 | Adaptive delay, 20 distinct previews outside opening grid | 21 | 93 ms | 159 ms | 175 ms |
 
 The table uses nearest-rank percentiles. The last run used a fresh browser and catalog with no reuse of result thumbnails from the first page. The OS disk cache was uncontrolled. Concurrent tests varied. This measures one local typing pattern and first matching thumbnail, excluding time spent entering characters and physical display latency. Previously displayed photos remain visible and inert while waiting. Chromium and WebKit tests explicitly checked focus and Enter during a pending search.
+
+### Wide-gamut TIFF delivery
+
+December 25, 2026 · e72a80f. The Mac engine converts camera RGB to linear Display P3 before clipping negative sRGB components. Tagged JPEGs go directly to the output space. Existing sRGB exports use their original pipeline. The mixed-delivery test checks a saturated JPEG against its decoded pixels in a P3 TIFF, an sRGB TIFF and a second P3 TIFF with a paired XMP. This catches profile swaps and inappropriate reuse of the first render.
+
+The frozen engine exported six full-resolution TIFFs from three public Sony RAWs in 21.24 seconds after import and editing, with no skips. The three source hashes were unchanged. The output pairs had matching dimensions, 16-bit channels and the requested profiles. The P3 files contained 17,387 and 17,025 pixels outside sRGB among 24,240,576 each, and 5,448 among 45,235,320 in the larger frame. This checks actual output gamut, not aesthetic quality. The count uses a tolerance of 0.002 beyond either limit in linear sRGB.
+
+Run the following on macOS after exporting both built-in TIFF presets with original names into new preset subfolders.
+
+```sh
+engine/.venv/bin/python scripts/verify-mac-color.py --delivery /path/to/export
+```
+
+The script also checks 4,913 swatches in each direction against ColorSync. The maximum channel error measured in 8-bit levels was 0.763 for sRGB to Display P3 and 1 for Display P3 to sRGB. Those checks cover conversion, separate from the effect of developing RAWs with different primaries.
+
+On the three RAW pairs, converting the P3 output back to sRGB through Pillow ImageCms at 8-bit precision gave per-frame p95 absolute differences of 3, 3 and 4 levels in the worst channel versus the sRGB export. Maxima reached 180, 125 and 91 in isolated highlights. About 0.17% to 0.42% of pixels per frame differed by over ten levels. Use the saved-file preview and check print-critical colors separately. A measured paper proof and independent portrait review remain open.
