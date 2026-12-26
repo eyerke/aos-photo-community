@@ -131,3 +131,92 @@ def test_partial_inventory_copy_keeps_previous_snapshot(client, catalog, monkeyp
     assert client.post("/inventory", headers=AUTH, json=payload).status_code == 400
     assert snapshot.read_bytes() == cat.read_bytes() == before
     assert list(snapshot.parent.iterdir()) == [snapshot]
+
+
+def check_first(client, cat, settings):
+    with sqlite3.connect(cat) as db:
+        db.execute("UPDATE Adobe_imageDevelopSettings SET text=? WHERE image=1",
+                   ("s = { Exposure2012 = .5, " + settings + " }",))
+    side = cat.parent / "1/same.xmp"
+    before = cat.read_bytes(), side.read_bytes()
+    plan = client.post(BASE+"write-plan", headers=AUTH).json()
+    revisions = {"1": next(item["revision"] for item in plan["items"] if item["id"] == "1")}
+    reply = client.post(BASE+"check-catalog", headers=AUTH, json=dict(path=str(cat), revisions=revisions))
+    assert reply.status_code == 200, reply.text
+    assert "PRIVATE" not in reply.text
+    report = reply.json()
+    if report["issues"]["1"]:
+        result = client.post(BASE+"write-xmp", headers=AUTH, json=dict(
+            beside=True, frame_ids=["1"], revisions=revisions,
+            catalog_check=dict(path=str(cat), revision=report["revision"])))
+        assert result.status_code == 409
+    assert before == (cat.read_bytes(), side.read_bytes())
+    return report["issues"]["1"], report["comparisons"].get("1", {})
+
+
+def test_crop_precision_and_aliases(client, catalog):
+    cat, _ = catalog
+    side = cat.parent / "1/same.xmp"
+    side.write_text(render_xmp(dict(Exposure2012=.5, CropLeft=.125, CropTop=.02,
+                                    CropRight=.99, CropBottom=.92, CropAngle=1.23),
+                               {"rating": 4}, "qa", "p"))
+    crop = "CropTop=.02, CropBottom=.92, CropLeft=.1250004, CropRight=.99, StraightenAngle=1.234"
+    assert check_first(client, cat, crop) == ([], {})
+    changes, details = check_first(client, cat, crop.replace(".1250004", ".25").replace("1.234", "-2"))
+    assert changes == ["Crop Left", "Angle"]
+    assert details == {"Crop Left": [.25, .125], "Angle": [-2, 1.23]}
+    assert set(check_first(client, cat, "")[0]) == {"Crop Left","Crop Right","Crop Top","Crop Bottom","Angle"}
+
+
+@pytest.mark.parametrize("settings", [
+    "CropLeft=.2", "HasCrop=true", "CropAngle=1, StraightenAngle=2", "CropAngle=1e309",
+    "CropTop=.5,CropBottom=.4,CropLeft=0,CropRight=1", "HasCrop=false, CropAngle=1",
+])
+def test_invalid_crop_requires_review(client, catalog, settings):
+    assert check_first(client, catalog[0], settings) == (["Unverified crop"], {})
+
+
+@pytest.mark.parametrize("key", ["MaskGroupBasedCorrections", "PaintBasedCorrections",
+                                 "CircularGradientBasedCorrections", "RetouchAreas", "GradientBasedCorrections"])
+def test_local_edits_never_match_by_global_sliders_alone(client, catalog, key):
+    cat, _ = catalog
+    assert check_first(client, cat, key+' = { { Name="PRIVATE }", Exposure2012=2 } }') == (
+        ["Local edits need review"], {})
+    assert check_first(client, cat, 'Look={Masks={{Name="PRIVATE"}}}, '+key+'={ }') == ([], {})
+
+
+def test_xmp_mask_requires_review_but_empty_sequence_is_safe(client, catalog):
+    import xml.etree.ElementTree as ET
+    from aos_engine.xmp import NAMESPACES
+    cat, _ = catalog
+    path = cat.parent/"1/same.xmp"
+    doc = ET.parse(path)
+    desc = doc.find(".//rdf:Description", NAMESPACES)
+    masks = ET.SubElement(desc, "{%s}MaskGroupBasedCorrections" % NAMESPACES["crs"])
+    seq = ET.SubElement(masks, "{%s}Seq" % NAMESPACES["rdf"])
+    doc.write(path)
+    assert check_first(client, cat, "") == ([], {})
+    ET.SubElement(seq, "{%s}li" % NAMESPACES["rdf"]).text = "PRIVATE"
+    doc.write(path)
+    assert check_first(client, cat, "") == (["Local edits need review"], {})
+
+
+@pytest.mark.parametrize("settings", [
+    "CropAngle=garbage", "CropAngle=2, CropAngle=0", "CropAngle=0xyz",
+    "CropLeft={}", "MaskGroupBasedCorrections={{Name=\"PRIVATE\"}",
+])
+def test_malformed_develop_field_cannot_pass_review(client, catalog, settings):
+    assert "Unrecognized settings" in check_first(client, catalog[0], settings)[0]
+
+
+def test_conflicting_crop_in_sidecar_rejected(client, catalog):
+    import xml.etree.ElementTree as ET
+    from aos_engine.xmp import NAMESPACES
+    cat, _ = catalog
+    path = cat.parent/"1/same.xmp"
+    doc = ET.parse(path)
+    desc = doc.find(".//rdf:Description", NAMESPACES)
+    desc.set("{%s}CropAngle" % NAMESPACES["crs"], "0")
+    ET.SubElement(desc, "{%s}CropAngle" % NAMESPACES["crs"]).text = "5"
+    doc.write(path)
+    assert check_first(client, cat, "") == (["Unreadable XMP"], {})

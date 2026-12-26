@@ -65,6 +65,20 @@ def verify_catalog(root, request, sid, item):
             or cat.read_bytes() != before or path.read_bytes() != sidecar):
         raise RuntimeError("External catalog rating was missed or changed")
     print("Verified a catalog match and an external rating difference without modifying either input.", flush=True)
+    with closing(sqlite3.connect(cat)) as db:
+        db.execute("UPDATE Adobe_images SET rating=?", (rating,))
+        settings = ("s = { Exposure2012 = " + str(exposure) +
+                    ", CropTop = 0, CropBottom = 1, CropLeft = 0.125, CropRight = 1, "
+                    "MaskGroupBasedCorrections = { { Exposure2012 = 4 } } }")
+        db.execute("UPDATE Adobe_imageDevelopSettings SET text=?", (settings,))
+        db.commit()
+    before = cat.read_bytes()
+    changed = request(base+"/check-catalog", body)
+    if (changed["issues"] != {fid:["Crop Left", "Local edits need review"]}
+            or changed["comparisons"] != {fid: {"Crop Left": [.125, 0]}}
+            or cat.read_bytes() != before or path.read_bytes() != sidecar):
+        raise RuntimeError("Crop or mask difference was missed or modified")
+    print("Verified a changed crop and local adjustment on the packaged reader.", flush=True)
 
 
 def main():

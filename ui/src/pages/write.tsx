@@ -29,6 +29,8 @@ type CatalogReview = {revision:string; issues:Record<string,string[]>; compariso
 function CatalogValues({values}:{values:Comparison}) {
   function format(name:string,value:number|null) {
     if(value===null) return "Unknown"
+    if(name.startsWith("Crop ")) return Number((value*100).toFixed(6))+"%"
+    if(name==="Angle") return Number(value.toFixed(6))+"°"
     if(name==="Pick") return value===1?"Pick":value===-1?"Reject":value===0?"Unflagged":String(value)
     if(name==="Rating" && value===0) return "Unrated"
     return String(value)
@@ -71,6 +73,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const [query,setQuery] = useState("")
   const [limit,setLimit] = useState(60)
   const [copied,setCopied] = useState("")
+  const [catalogOnly,setCatalogOnly] = useState(false)
   const [failedOnly,setFailedOnly] = useState(false)
   const [template,setTemplate] = useState<Record<string,string>>({})
   const [only,setOnly] = useState(false)
@@ -124,6 +127,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
     setBusy(true)
     setChecking(true)
     setCatalogReview(undefined)
+    setCatalogOnly(false)
     invalidate()
     try{
       // Lightroom may have just saved a new sidecar. Check those bytes while
@@ -267,10 +271,13 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const changed = review?.items.filter(i=>i.changed) ?? []
   const unchanged = details.size-changed.length
   const failures = new Map((result??review)?.failures.map(f=>[f.frame_id,f.error]))
-  const visible = (result?chosen:items).filter(item=>(!failedOnly || failures.has(item.id)) && item.filename.toLowerCase().includes(term))
   const catalogIssues=guarding?catalogReview?.issues:undefined
   const unchecked=guarding && chosen.some(item=>!catalogIssues?.[item.id])
   const flagged=chosen.filter(item=>catalogIssues?.[item.id]?.length)
+  const issues = catalogIssues && !result ? items.filter(item=>catalogIssues[item.id]?.length) : []
+  const showingIssues = catalogOnly && issues.length>0
+  const visible = (result?chosen:showingIssues?issues:items).filter(item=>
+    (!failedOnly || failures.has(item.id)) && item.filename.toLowerCase().includes(term))
   function problemFor(item:Item) {
     if(!beside && !only) return item.staged_revision ? "" : "Check staging folder or update the engine"
     return item.conflict?"Shared destination":item.offline?"Original offline":""
@@ -294,11 +301,14 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
       <section>
         <div className="xmp-head"><h2>{result?"Delivery receipt":"Edited photos"}</h2>
           <span>{chosen.length} of {items.length} selected</span>
+          {issues.length>0 && <button type="button" aria-pressed={showingIssues}
+            onClick={()=>{setCatalogOnly(!showingIssues);setQuery("");setLimit(60)}}>
+            {showingIssues?"Show all photos":"Review flagged ("+issues.length+")"}</button>}
           {failures.size>0 && <button onClick={()=>setFailedOnly(!failedOnly)}>{failedOnly?"Show all":"Failures only"}</button>}
-          {!frozen && !only && existing>0 && existing<chosen.length && <button type="button"
+          {!showingIssues && !frozen && !only && existing>0 && existing<chosen.length && <button type="button"
             onClick={()=>update(new Set(chosen.filter(item=>!replacing(item)).map(item=>item.id)))}>
             Skip existing ({existing})</button>}
-          {!frozen && !!items.length && <button onClick={()=>update(new Set(selected.size===items.length?[]:items.map(item=>item.id)))}>
+          {!showingIssues && !frozen && !!items.length && <button onClick={()=>update(new Set(selected.size===items.length?[]:items.map(item=>item.id)))}>
             {selected.size===items.length?"Clear all":"Select all"}</button>}
         </div>
         {!!plan.skipped_unedited && <p>{plan.skipped_unedited} unedited photos excluded</p>}
@@ -359,7 +369,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
           </label>)}</div>
           {beside && !only && <details className="xmp-iptc">
             <summary>Lightroom catalog <span>{!guarding?"Optional":!chosen.length?"Select photos":unchecked?"Check needed":flagged.length?flagged.length+" flagged":"Checked"}</span></summary>
-            <p>Close Lightroom first. Compare ratings, picks and ten basic adjustments with adjacent XMP. Masks, crops and other settings still need manual review.</p>
+            <p>Close Lightroom first. Compare ratings, picks, basic adjustments, crop edges and rotation with adjacent XMP. Detected masks and retouching need manual review.</p>
             <fieldset disabled={busy}>
               <label>Catalog path<input autoComplete="off" placeholder="Path to a .lrcat file" value={catalog}
                 onChange={e=>{setCatalog(e.target.value);setCatalogReview(undefined);invalidate()}}/></label>
@@ -369,10 +379,12 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
                 onClick={()=>void checkCatalog()}>{checking?"Checking…":catalogReview?"Check again":"Check selected photos"}</button>
             </fieldset>
             {catalogReview && <p role="status">{flagged.length
-              ? "Save changes to XMP, close Lightroom and check again, or use staging."
+              ? flagged.some(item=>catalogIssues?.[item.id]?.includes("Local edits need review"))
+                ? "Masks or retouching detected. Use staging to preserve the original sidecars, or remove flagged photos from this write."
+                : "Review differences in Lightroom. Save the chosen edits to XMP, close Lightroom and check again, or use staging."
               : unchecked?"Check the added photos before writing.":"No differences found in the fields checked."}</p>}
             {flagged.length>0 && flagged.length<chosen.length && <button type="button" disabled={busy}
-              onClick={()=>update(new Set(chosen.filter(item=>catalogIssues?.[item.id]?.length===0).map(item=>item.id)))}>
+              onClick={()=>{setCatalogOnly(false);setQuery("");update(new Set(chosen.filter(item=>catalogIssues?.[item.id]?.length===0).map(item=>item.id)))}}>
               Keep checked matches only</button>}
           </details>}
           <details className="xmp-iptc" key={String(only)} open={only}>

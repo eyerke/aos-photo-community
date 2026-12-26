@@ -252,8 +252,8 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
     expect(Object.values(body.revisions)).toEqual(ids.map(()=>"xmp-"+generation))
     checks.push(ids)
     await route.fulfill({json:{revision:"review-"+checks.length,
-      comparisons:{[ids[1]]:{Rating:[5,4],Exposure:[1,0.5],Pick:[1,0]}},issues:Object.fromEntries(
-      ids.map((id,i)=>[id,i===1?["Rating","Exposure","Pick"]:[]]))}})
+      comparisons:{[ids[1]]:{Rating:[5,4],Exposure:[1,0.5],Pick:[1,0],"Crop Left":[.125,.075],Angle:[-.2,0]}},issues:Object.fromEntries(
+      ids.map((id,i)=>[id,i===1?["Rating","Exposure","Pick","Crop Left","Angle","Local edits need review"]:[]]))}})
   })
   await page.route("**/shoots/*/write-xmp",async route=>{
     const body=route.request().postDataJSON()
@@ -271,7 +271,15 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   await expect(t("write-xmp")).toBeDisabled()
   const comparison=page.getByRole("table",{name:"Differences before writing"})
   await expect(comparison.getByRole("columnheader")).toHaveText(["Field","Lightroom","XMP"])
-  await expect(comparison.getByRole("cell")).toHaveText(["5","4","1","0.5","Pick","Unflagged"])
+  await expect(comparison.getByRole("cell")).toHaveText(["5","4","1","0.5","Pick","Unflagged","12.5%","7.5%","-0.2°","0°"])
+  await expect(page.getByText(/Masks or retouching detected/)).toBeVisible()
+  await page.getByRole("button",{name:"Review flagged (1)"}).click()
+  await expect(t("xmp-files").locator("input:checked")).toHaveCount(1)
+  await expect(page.getByRole("button",{name:"Clear all"})).toHaveCount(0)
+  await expect(t("write-xmp")).toBeDisabled()
+  await page.getByRole("button",{name:"Show all photos"}).click()
+  await expect(t("xmp-files").locator("input:checked")).toHaveCount(3)
+  await page.getByRole("button",{name:"Review flagged (1)"}).click()
   await page.getByRole("button",{name:"Keep checked matches only"}).click()
   await expect(t("xmp-files").locator("input:checked")).toHaveCount(2)
   await t("catalog-newer").locator("input").check()

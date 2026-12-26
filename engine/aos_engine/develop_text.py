@@ -10,7 +10,8 @@ from __future__ import annotations
 from aos_engine.train import KEY_SLIDERS
 
 
-def parse_develop_text(text: str | None) -> dict:
+def parse_develop_text(text: str | None, *, populated_tables: set[str] | None = None,
+                       check_fields: frozenset[str] = frozenset()) -> dict:
     if not text:
         return {}
     start = text.find("{")
@@ -47,12 +48,23 @@ def parse_develop_text(text: str | None) -> dict:
             i += 1
         if i >= n:
             break
+        if key in check_fields and (key in out or text[i] == "{"):
+            raise ValueError("Ambiguous develop field")
         if text[i] == "{":
+            start = i
             i = _skip_table(text, i)
+            # Collect names only. Never expose local adjustment payloads or
+            # treat their slider values as global develop settings.
+            if populated_tables is not None and (text[i-1] != "}" or text[start+1:i-1].strip()):
+                populated_tables.add(key)
             continue
         value, i = _read_scalar(text, i)
+        if key in check_fields and (value is _MISSING or (i < n and text[i] not in ",} \r\n\t")):
+            raise ValueError("Malformed develop field")
         if key and value is not _MISSING:
             out[key] = value
+    if check_fields and depth:
+        raise ValueError("Incomplete develop record")
     return out
 
 

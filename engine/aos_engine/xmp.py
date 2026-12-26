@@ -170,7 +170,7 @@ def _description(root: ET.Element) -> ET.Element:
     return _descriptions(root)[0]
 
 
-def _properties(text: str) -> dict[tuple[str, str], str]:
+def _properties(text: str, *, structures: set[str] | None = None) -> dict[tuple[str, str], str]:
     """Accept compact Adobe attributes and expanded ExifTool elements by URI."""
     names = {uri: prefix for prefix, uri in NAMESPACES.items()}
     values = {}
@@ -179,6 +179,13 @@ def _properties(text: str) -> dict[tuple[str, str], str]:
     except (ET.ParseError, ValueError):
         return values
     for node in descriptions:
+        if structures is not None:
+            for child in node:
+                if len(child) and child.tag.startswith("{" + NAMESPACES["crs"] + "}"):
+                    # Adobe frequently emits empty lists even for untouched images.
+                    if not (len(child) == 1 and child[0].tag in {_q("rdf", "Seq"), _q("rdf", "Bag")}
+                            and not len(child[0]) and not child[0].attrib and not (child[0].text or "").strip()):
+                        structures.add(child.tag.split("}", 1)[1])
         entries = list(node.attrib.items())
         entries.extend((child.tag, child.text) for child in node if not len(child))
         for key, value in entries:
@@ -186,7 +193,11 @@ def _properties(text: str) -> dict[tuple[str, str], str]:
                 continue
             uri, local = key[1:].split("}", 1)
             if uri in names:
-                values.setdefault((names[uri], local), value.strip())
+                field = (names[uri], local)
+                if (structures is not None and field in values and values[field] != value.strip()
+                        and names[uri] == "crs" and (local in _DEVELOP or local == "HasCrop")):
+                    raise ValueError("Conflicting XMP adjustments")
+                values.setdefault(field, value.strip())
     return values
 
 
@@ -581,7 +592,7 @@ _DEVELOP = (
 )
 
 
-def read_lightroom_sidecar(path: Path) -> dict | None:
+def read_lightroom_sidecar(path: Path, *, review_fields: set[str] | None = None) -> dict | None:
     """Develop sliders, crop, rating, label, and pick from a sidecar beside a raw.
 
     ``photoshop:Urgency`` is used as the pick only when it is -1, 0, or 1 and
@@ -591,7 +602,10 @@ def read_lightroom_sidecar(path: Path) -> dict | None:
     if not path.is_file():
         return None
     text = path.read_text(encoding="utf-8", errors="replace")
-    attrs = _properties(text)
+    attrs = _properties(text, structures=review_fields)
+    if review_fields is not None:
+        review_fields.update(name for (prefix, name), value in attrs.items()
+                             if prefix == "crs" and (value or name in CROP_EDGES or name in ("CropAngle", "StraightenAngle")))
     if not attrs:
         return None
     sliders: dict[str, float] = {}
@@ -616,6 +630,7 @@ def read_lightroom_sidecar(path: Path) -> dict | None:
     from aos_engine.geometry import recipe_from_lightroom
 
     return {
+        **({"has_crop": attrs.get(("crs", "HasCrop"))} if review_fields is not None else {}),
         "sliders": {name: value for name, value in sliders.items() if name not in {"CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle"}},
         "crop_sliders": {name: sliders[name] for name in ("CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle") if name in sliders},
         "recipe": recipe_from_lightroom(sliders, orientation),

@@ -10,7 +10,7 @@ import unicodedata
 
 from aos_engine.catalog import CatalogError, closed_catalog_stamp
 from aos_engine.develop_text import parse_develop_text
-from aos_engine.xmp import destination_revision, find_sidecar, read_lightroom_sidecar
+from aos_engine.xmp import CROP_EDGES, destination_revision, find_sidecar, read_lightroom_sidecar
 
 CONTROLS = ("Exposure2012", "Temperature", "Tint", "Contrast2012", "Highlights2012",
             "Shadows2012", "Whites2012", "Blacks2012", "Vibrance", "Saturation")
@@ -25,6 +25,57 @@ def _number(value):
     return value if type(value) in (int, float) and -1e9 < value < 1e9 else None
 
 
+LOCAL_EDITS = {
+    "MaskGroupBasedCorrections", "PaintBasedCorrections",
+    "GradientBasedCorrections", "CircularGradientBasedCorrections", "RetouchAreas",
+    "RetouchInfo", "RedEyeAreas", "CorrectionMasks", "Masks", "LocalCorrections",
+}
+ANGLES = ("CropAngle", "StraightenAngle")
+CROP = (*CROP_EDGES, *ANGLES)
+CHECK_FIELDS = frozenset((*CONTROLS, "CustomTemperature", "CustomTint", *CROP, "HasCrop"))
+DEFAULT_EDGES = dict(CropLeft=0, CropTop=0, CropRight=1, CropBottom=1)
+
+
+def _crop(values, present):
+    """Compare normalized edges and rotation before any display clamping."""
+    flag = str(values.get("HasCrop", "")).lower()
+    edges = set(CROP_EDGES) & present
+    if flag not in ("", "true", "false", "0", "1") or (edges and len(edges) != 4):
+        return None
+    if any(_number(values.get(key)) is None for key in CROP if key in present):
+        return None
+    result = {key: values.get(key, default) for key, default in DEFAULT_EDGES.items()}
+    if not (0 <= result["CropLeft"] < result["CropRight"] <= 1
+            and 0 <= result["CropTop"] < result["CropBottom"] <= 1):
+        return None
+    angle = values.get("CropAngle", values.get("StraightenAngle", 0))
+    if abs(angle) > 45 or abs(angle-values.get("StraightenAngle", angle)) > .005001:
+        return None
+    if flag in ("true", "1") and not edges and not angle:
+        return None
+    if flag in ("false", "0") and (result != DEFAULT_EDGES or angle):
+        return None
+    return {**result, "Angle": angle}
+
+
+def _compare_geometry(values, disk, fields, details):
+    disk_values = dict(disk["crop_sliders"])
+    if disk["has_crop"] is not None:
+        disk_values["HasCrop"] = disk["has_crop"]
+    left, right = _crop(values, set(values)), _crop(disk_values, fields)
+    if left is None or right is None:
+        return ["Unverified crop"]
+    changes = []
+    for key in left:
+        # The XMP writer stores edges to six decimals and angles to two.
+        tolerance = .005001 if key == "Angle" else .000000501
+        if abs(left[key]-right[key]) > tolerance:
+            label = key.replace("Crop", "Crop ").title()
+            changes.append(label)
+            details[label] = [left[key], right[key]]
+    return changes
+
+
 def _differences(raw, record, details):
     side = find_sidecar(raw)
     if not side:
@@ -32,7 +83,8 @@ def _differences(raw, record, details):
     if side.is_symlink():
         return ["Linked XMP"]
     try:
-        disk = read_lightroom_sidecar(side)
+        fields = set()
+        disk = read_lightroom_sidecar(side, review_fields=fields)
     except (OSError, ValueError, OverflowError):
         disk = None
     if not disk:
@@ -43,9 +95,14 @@ def _differences(raw, record, details):
             changes.append(field.capitalize())
             details[field.capitalize()] = [_number(record[field] or 0), _number(disk[field] or 0)]
     text = record["settings"]
+    values, tables = {}, set()
     if text:
-        values = parse_develop_text(text) if isinstance(text, str) else {}
-        if not any(name in values for name in (*CONTROLS, "CustomTemperature", "CustomTint")):
+        try:
+            if isinstance(text, str):
+                values = parse_develop_text(text, populated_tables=tables, check_fields=CHECK_FIELDS)
+        except ValueError:
+            return [*changes, "Unrecognized settings"]
+        if not CHECK_FIELDS.intersection(values):
             changes.append("Unrecognized settings")
         for name in CONTROLS:
             key = name if name in values else "Custom" + name if name in ("Temperature", "Tint") else None
@@ -58,6 +115,9 @@ def _differences(raw, record, details):
                 label = name.removesuffix("2012")
                 changes.append(label)
                 details[label] = [_number(value), _number(actual)]
+    changes.extend(_compare_geometry(values, disk, fields, details))
+    if LOCAL_EDITS.intersection(tables | fields | {key for key, value in values.items() if value}):
+        changes.append("Local edits need review")
     return changes
 
 
