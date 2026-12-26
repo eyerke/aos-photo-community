@@ -460,6 +460,49 @@ These are cold file-cache reads on the internal SSD. The controller cache, brows
 
 The previous packaged reader missed French title, Mexican Spanish description and German rights when the embedded XMP lacked default-language values. The fill preview proposed replacements. The revised reader checks language alternatives. The [packaged test](../scripts/verify-mac-iptc.py) requires ExifTool in the bundle and Xcode command line tools on the test Mac. On 486c84e, it kept all three fields, wrote only the missing city to the JPEG sidecar and verified the original hash. [Apple ImageIO](../scripts/verify-mac-metadata.swift) separately read the translations, the city and the title, accented caption and updated rating in a public RAW sidecar. Bridge and Lightroom round trips remain open.
 
+## Camera tone and curve editing
+
+December 26, 2026 · Packaged engine `28004b8`, histogram update `db7637e` with identical engine resources, verification `2670cd9`. [How to use the comparison](MACOS.md#compare-camera-tone).
+
+The editor suggests an editable luma curve from brightness percentiles in the RAW's embedded JPEG. Black and white endpoints stay fixed. The fit limits each point to 44 levels of movement, preserves point order and keeps the three color curves. The check compares previews before local masks, grading and geometry. It rejects flat or poorly aligned scenes, requires median improvement greater than one ΔE76, checks the 90th percentile and both halves of the frame, and limits extra highlight clipping. An accepted suggestion requires a separate Apply action.
+
+### Reproduce the delivery comparison
+
+Save the linked [raw.pixls.us](https://raw.pixls.us/) CC0 files with the short filenames below. Each run verifies the SHA-256 digests, edits disposable copies together in a fresh library, requests a suggestion and checks that previewing did not change the saved curves. For each suggestion it delivers the existing edit, applies the proposed points, exports again, reads the staged XMP and restores the prior curve. A third export must match the first decoded RGB hash. Original hashes are checked after the run.
+
+```sh
+engine/.venv/bin/python scripts/verify-camera-tone.py "$APP" "$SAMPLES"
+engine/.venv/bin/python scripts/verify-camera-tone.py "$APP" "$SAMPLES" --reserved
+```
+
+**Metric.** Reduce each full-resolution delivered JPEG and its embedded camera reference to a 64 × 44 grid using area averaging. Interpret RGB as sRGB and take the median ΔE76 across cells. Lower means closer to that reference. This score includes differences in framing, grading and film simulation. The embedded JPEG is also used in the fit, so this measures how well a camera look transfers into the delivery. It cannot establish a preference win, independent color accuracy or an advantage over Imagen.
+
+**X-T3 diagnostic pair.** These are two captures of one scene. The starting files here include automatic edits. The neutral previews in the earlier upgrade check used a different starting point.
+
+| File | Camera | Existing edit | Camera tone |
+| --- | --- | ---: | ---: |
+| [2783.RAF](https://raw.pixls.us/getfile.php/2783/nice/Fujifilm%20-%20X-T3%20-%2014bit%2014bit%20compressed%20%283:2%29.RAF) | X-T3 | 21.883 | 10.842 |
+| [2784.RAF](https://raw.pixls.us/getfile.php/2784/nice/Fujifilm%20-%20X-T3%20-%2014bit%2014bit%20uncompressed%20%283:2%29.RAF) | X-T3 | 21.588 | 10.719 |
+
+**Additional cameras.** We froze the matcher before downloading these twelve additional samples. Eleven received suggestions. All eleven improved on the delivered JPEG metric, with mean per-photo median error falling from 17.398 to 8.351. The X-E3 was left alone and excluded from those means. Across both runs all thirteen applied suggestions preserved exact XMP points and passed pixel-for-pixel undo. These samples cover camera formats. They are not a portrait or wedding panel.
+
+| File | Camera | Existing edit | Camera tone |
+| --- | --- | ---: | ---: |
+| [1835.NEF](https://raw.pixls.us/getfile.php/1835/nice/Nikon%20-%20D850%20-%2012bit%2012bit%20compressed%20%28Lossless%29%20%283:2%29.NEF) | D850 | 37.198 | 18.301 |
+| [1865.RAF](https://raw.pixls.us/getfile.php/1865/nice/Fujifilm%20-%20X-E3%20-%2014bit%2014bit%20compressed%20%283:2%29.RAF) | X-E3 | No suggestion | — |
+| [2043.ARW](https://raw.pixls.us/getfile.php/2043/nice/Sony%20-%20ILCE-7RM3%20-%2012bit%2012bit%20compressed%20%283:2%29.ARW) | ILCE-7RM3 | 14.056 | 11.071 |
+| [2115.RAF](https://raw.pixls.us/getfile.php/2115/nice/Fujifilm%20-%20X100S%20-%2014bit%2014bit%20uncompressed%20%283:2%29.RAF) | X100S | 27.083 | 10.183 |
+| [2348.RW2](https://raw.pixls.us/getfile.php/2348/nice/Panasonic%20-%20DC-G9%20-%204:3.RW2) | DC-G9 | 15.839 | 6.358 |
+| [2421.RAF](https://raw.pixls.us/getfile.php/2421/nice/Fujifilm%20-%20X-T1%20-%2014bit%2014bit%20uncompressed%20%283:2%29.RAF) | X-T1 | 11.59 | 7.521 |
+| [3580.NEF](https://raw.pixls.us/getfile.php/3580/nice/Nikon%20-%20Z%206%20-%2014bit%2014bit%20uncompressed%20%283:2%29.NEF) | Z 6 | 13.137 | 7.421 |
+| [6339.RW2](https://raw.pixls.us/getfile.php/6339/nice/Panasonic%20-%20DC-S5%20-%203:2.RW2) | DC-S5 | 13.255 | 5.568 |
+| [6928.ARW](https://raw.pixls.us/getfile.php/6928/nice/Sony%20-%20ILCE-7M4%20-%2014bit%2014bit%20uncompressed%20%283:2%29.ARW) | ILCE-7M4 | 13.541 | 3.551 |
+| [7748.RAF](https://raw.pixls.us/getfile.php/7748/nice/Fujifilm%20-%20X-M5%20-%2014bit%20compressed%20%283:2%29.RAF) | X-M5 | 19.035 | 7.453 |
+| [799.CR2](https://raw.pixls.us/getfile.php/799/nice/Canon%20-%20EOS%206D%20-%20RAW.CR2) | EOS 6D | 14.948 | 8.428 |
+| [980.CR2](https://raw.pixls.us/getfile.php/980/nice/Canon%20-%20EOS%205D%20Mark%20IV%20-%20RAW%20%283:2%29.CR2) | EOS 5D Mark IV | 11.696 | 6.011 |
+
+**Mac check.** The native accessibility tree exposed named curve channels, the selected point, both range controls, current and proposed previews and Apply and Cancel. The X-T3 sample's reported shadow, midtone and highlight proportions moved from 21/31/48 to 31/30/39 and returned to 21/31/48 on undo. Initial WebKit readback once required a manual retry. The updated histogram automatically retries twice, ignores transparent samples and retains a manual fallback. Reopening the same sample in the updated Mac app showed 21/31/48 without manual intervention. Cancel preserved the histogram. VoiceOver narration remains unverified.
+
 ## Cross-camera print and upgrade checks
 
 December 26, 2026 · Apple Silicon engine `49d2404` and checks `70f2bac`. Download the eight linked CC0 files from [raw.pixls.us](https://raw.pixls.us/) and save each under the short filename shown. The checks verify SHA-256 digests and use disposable copies. No camera files are distributed with the code.

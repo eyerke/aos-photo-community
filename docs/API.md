@@ -90,6 +90,9 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | POST | `/frames/{id}/flag` | `{pick, rating}`. Marks the frame as a manual lock. |
 | POST | `/frames/{id}/reset` | Clears overrides on that frame and returns each slider to its AI prediction. |
 | POST | `/frames/{id}/reset-slider` | `{slider}`. One slider back to its AI prediction. |
+| GET | `/frames/{id}/tone-curve` | Current luma and RGB point arrays, identity flag, presets and channel names. |
+| POST | `/frames/{id}/camera-tone` | Use bearer authentication. Returns the current curves, a revision and a suggestion or null. A suggestion contains luma points plus current and suggested JPEG previews encoded as base64. Does not apply a curve. |
+| PUT | `/frames/{id}/tone-curve` | Provide curves, a preset and channel, or reset. Pass the previous curves as `expected` to detect competing changes. For camera tone send the proposal revision and only the new `ToneCurvePV2012` points. A stale comparison returns 409. Reload before trying again. |
 | POST | `/frames/{id}/reset-raw` | Tone, vibrance, and saturation to 0. Temperature and tint to the camera as-shot. |
 | GET | `/frames/{id}` | Frame plus prediction. |
 | GET | `/frames/{id}/preview` | Embedded-preview JPEG. |

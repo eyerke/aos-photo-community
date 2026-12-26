@@ -42,6 +42,17 @@ The Apple Silicon package builds the Objective-C bridge in `src-tauri/packaging/
 
 Select **Share** on a completed export receipt to open the [macOS share picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker). The app loads the job from the local engine and checks paths, sizes, device IDs, inodes and modification times before opening the picker. Only the JPEG and TIFF files listed on that receipt are eligible. Metadata can still be present. Cancel with Escape. The app never picks a recipient. A changed or older receipt may require a new export.
 
+### Compare camera tone
+
+In **Edit → Curves**, select **Compare camera tone** on an edited RAW. The app compares the current global edit with the JPEG embedded in the original file. It works locally. No saved setting changes while you compare.
+
+- Compare **Current** and **Camera tone**. Both show the uncropped frame before masks and color grading. Check the brightest details and faces. The camera's look may differ from your intended delivery.
+- **Apply camera tone** replaces the luma curve. The individual red, green and blue curves stay intact. **Cancel** leaves the edit alone. A warning to reload means another change took precedence.
+- **Undo curve change** restores the preceding set of points while the editor is open. **Reset all curves** clears all four channels. Use the Linear preset to clear just the selected channel.
+- Drag a point on the graph or choose **Add point**, select a point and adjust the Input and Output sliders with the arrow keys. The first and last input positions are fixed. Interior points stay between their neighbors. Select **Remove** to delete an interior point.
+
+The app can decline to suggest a curve if there is no usable embedded preview, if framing or contrast differs too much or if the proposed change fails the comparison. The photo remains editable. [See measured exports and limits](BENCHMARKS.md#camera-tone-and-curve-editing).
+
 ### Fujifilm RAW exposure
 
 New RAF imports with a sensor bias of −1.72 EV or +0.28 EV receive a one-stop lift or reduction respectively. The correction happens before the Exposure slider. It leaves the camera's exposure compensation alone. Existing library entries retain their earlier rendering. Importing a fresh copy of the same file can therefore look different.
