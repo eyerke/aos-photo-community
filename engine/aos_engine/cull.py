@@ -560,10 +560,8 @@ def _burst_is_bracket(members: list[dict]) -> bool:
 
 
 def _review_eye_state(face: dict) -> str:
-    score = face.get("eye_open_score")
-    if face.get("eyes_unmeasured") or score is None or not 0 <= float(score) <= 1:
-        return "unknown"
-    return "open" if float(score) >= .55 else "partial" if float(score) >= .35 else "closed"
+    from aos_engine.faces import eye_warning
+    return eye_warning(face.get("eye_open_score"), face.get("eyes_unmeasured"))
 
 
 def mark_duplicates(frames: list[dict]) -> None:

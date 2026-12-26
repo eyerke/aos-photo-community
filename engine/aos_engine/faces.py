@@ -101,21 +101,34 @@ def ear_open_score(ear: float) -> float:
     return float(np.clip((float(ear) - 0.12) / 0.18, 0.0, 1.0))
 
 
+def eye_warning(score, unmeasured=False) -> str:
+    """Single source of truth for stored and live eye measurements."""
+    if unmeasured or score is None:
+        return "unknown"
+    try:
+        value = float(score)
+    except (TypeError, ValueError, OverflowError):
+        return "unknown"
+    if not 0 <= value <= 1:
+        return "unknown"
+    return "open" if value >= .55 else "partial" if value >= .35 else "closed"
+
+
+def face_eye_warning(face: Face) -> str:
+    return eye_warning(face.eye_open_score, getattr(face, "extra", {}).get("eyes_unmeasured"))
+
+
 def eye_state(faces: list[Face] | None) -> str:
-    """State over main faces. ``None`` means the detector did not run."""
+    """State over main faces. An unmeasured eye is neither open nor a blink."""
     if faces is None:
         return "cant_tell"
-    mains = [face for face in faces if face.main]
-    if not mains:
-        return "no_faces"
-    scores = [float(face.eye_open_score) for face in mains
-              if not face.extra.get("eyes_unmeasured") and math.isfinite(face.eye_open_score)]
-    if any(score < 0.35 for score in scores):
-        return "closed"
-    if any(score < 0.55 for score in scores):
-        return "partial"
-    # A placeholder for an unmeasured eye is neither an open eye nor a blink.
-    return "open" if len(scores) == len(mains) else "cant_tell"
+    states = {face_eye_warning(face) for face in faces if face.main}
+    for warning in ("closed", "partial"):
+        if warning in states:
+            return warning
+    if "unknown" in states:
+        return "cant_tell"
+    return "open" if states else "no_faces"
 
 
 def detect_faces(image_rgb_u8) -> list[Face] | None:

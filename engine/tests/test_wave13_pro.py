@@ -272,3 +272,44 @@ def test_grid_undo_restores_manual_state_and_protects_new_decisions(client):
     client.app.state.engine.set_flag(b["id"], rating=2)
     assert save(b, undo=new["token"]).status_code == 409
     assert client.app.state.engine.get_frame(b["id"])["rating"] == 2
+
+
+def test_eye_zoom_distinguishes_unmeasured_partial_and_closed(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from aos_photo import routes_pro
+    from aos_engine.cull import _review_eye_state
+
+    rgb = np.zeros((100, 200, 3), dtype=np.uint8)
+    engine = SimpleNamespace(root=tmp_path, get_frame=lambda _: {"id": "group"},
+                             _frame_display=lambda frame, edited: rgb)
+    def face(i, score, unknown=False, main=True):
+        return SimpleNamespace(bbox=(i * .2, .25, .18, .4), landmarks=[], face_idx=i, main=main,
+                               eye_open_score=score, extra={"eyes_unmeasured": unknown})
+    members = [face(0, .55), face(1, .5, True), face(2, .1, main=False)]
+    monkeypatch.setattr(routes_pro, "detect_faces", lambda image: members)
+    for score, missing, state in [(.5, True, "unknown"), (.5, False, "partial"), (.35, False, "partial"),
+                                  (.349, False, "closed"), (.55, False, "open"), (float("nan"), False, "unknown")]:
+        members[1] = face(1, score, missing)
+        result = routes_pro.build_eye_zoom(engine, "group")
+        crops = {c["face_idx"]: c for c in result["crops"]}
+        crop = crops[1]
+        assert _review_eye_state(dict(eye_open_score=score, eyes_unmeasured=missing)) == crop["eyes"] == state
+        assert result["eyes"] == ("cant_tell" if state == "unknown" else state)
+        assert result["eyes_open"] is crop["eyes_open"] is (None if state == "unknown" else state == "open")
+        assert result["blink"] is crop["blink"] is (state == "closed")
+        assert crops[2]["blink"] is True
+        if state == "unknown":
+            assert crop["eye_open_score"] is crop["expression"] is None
+    monkeypatch.setattr(routes_pro, "detect_faces", lambda image: None)
+    assert routes_pro.build_eye_zoom(engine, "group")["message"] == "Face detection unavailable"
+
+
+def test_eye_zoom_tracks_boxes_when_detector_order_changes():
+    from types import SimpleNamespace
+    from aos_photo.routes_pro import _indexed_faces
+    left = SimpleNamespace(bbox=[.05, .4, .2, .25])
+    right = SimpleNamespace(bbox=[.55, .4, .2, .25])
+    frame = {"faces": [{"face_idx": 0, "bbox": right.bbox}, {"face_idx": 1, "bbox": left.bbox}]}
+    for order in ([right, left], [left, right]):
+        assert list(_indexed_faces(frame, order)) == [(1, left), (0, right)]
+        assert list(_indexed_faces({}, order)) == [(0, left), (1, right)]

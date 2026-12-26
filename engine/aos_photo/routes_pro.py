@@ -15,7 +15,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from PIL import Image
 
-from aos_engine.faces import detect_faces
+from aos_engine.faces import detect_faces, eye_state, face_eye_warning
 from aos_engine.pipeline import save_jpeg
 from aos_photo.curves import (
     CURVE_NAMES,
@@ -178,6 +178,22 @@ def _eye_zoom_dir(engine, frame_id: str) -> Path:
     return folder
 
 
+def _indexed_faces(frame, faces):
+    # Vision can return the same faces in a different order on a second pass.
+    # Reuse saved indices only for a complete one-to-one box match.
+    def key(box):
+        return tuple(round(float(v), 5) for v in box)
+    saved = frame.get("faces") or []
+    by_box = {key(f["bbox"]): f["face_idx"] for f in saved
+              if f.get("bbox") and type(f.get("face_idx")) is int and f["face_idx"] >= 0}
+    ordered = sorted(faces, key=lambda face: key(face.bbox))
+    boxes = {key(f.bbox) for f in ordered}
+    reuse = (len(saved) == len(faces) == len(boxes) == len(set(by_box.values()))
+             and boxes == by_box.keys())
+    for index, face in enumerate(ordered):
+        yield (by_box[key(face.bbox)] if reuse else index), face
+
+
 def build_eye_zoom(engine, frame_id: str) -> dict:
     frame = engine.get_frame(frame_id)
     if not frame:
@@ -188,11 +204,12 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
     rgb = np.asarray(image, dtype=np.uint8)
     if rgb.ndim == 2:
         rgb = np.stack([rgb, rgb, rgb], axis=-1)
-    faces = detect_faces(rgb) or []
+    detected = detect_faces(rgb)
+    faces = detected or []
     folder = _eye_zoom_dir(engine, frame_id)
     crops = []
     height, width = rgb.shape[:2]
-    for face in faces:
+    for idx, face in _indexed_faces(frame, faces):
         # Detector boxes are normalized, but landmarks and crops use pixels.
         x, y, w, h = (float(v) * size for v, size in zip(face.bbox, (width, height, width, height)))
         face_half = 0.62 * max(w, h)
@@ -205,42 +222,47 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
         if points.shape[0] <= 386 or not (0 < eye_span <= w and x <= eye_cx <= x+w and y <= eye_cy <= y+h):
             eye_cx, eye_cy, eye_span = x + w / 2.0, y + 0.38 * h, 0.55 * w
         eye_crop = _resize_square(_square_crop(rgb, eye_cx, eye_cy, max(18.0, 0.72 * eye_span)))
-        face_path = folder / f"face-{face.face_idx}.jpg"
-        eye_path = folder / f"eye-{face.face_idx}.jpg"
+        face_path = folder / f"face-{idx}.jpg"
+        eye_path = folder / f"eye-{idx}.jpg"
         save_jpeg(face_crop.astype(np.float32) / 255.0, face_path, quality=92)
         save_jpeg(eye_crop.astype(np.float32) / 255.0, eye_path, quality=92)
         sharp = _sharpness(eye_crop.mean(axis=2))
-        eyes_open = float(face.eye_open_score) >= 0.45
+        state = face_eye_warning(face)
         crops.append(
             {
-                "face_idx": int(face.face_idx),
+                "face_idx": int(idx),
                 "bbox": [round(x / max(width, 1), 5), round(y / max(height, 1), 5), round(w / max(width, 1), 5), round(h / max(height, 1), 5)],
                 "sharpness": round(sharp, 3),
                 "sharp": bool(sharp >= 18.0 and not frame.get("blur")),
-                "eyes_open": eyes_open,
-                "blink": not eyes_open,
-                "eye_open_score": round(float(face.eye_open_score), 4),
-                "expression": round(_expression_score(face, w), 4),
-                "face_url": f"/frames/{frame_id}/eye-zoom/face/{face.face_idx}.jpg",
-                "eye_url": f"/frames/{frame_id}/eye-zoom/eye/{face.face_idx}.jpg",
+                "eyes": state,
+                "eyes_open": None if state == "unknown" else state == "open",
+                "blink": state == "closed",
+                "eye_open_score": None if state == "unknown" else round(float(face.eye_open_score), 4),
+                "expression": None if state == "unknown" else round(_expression_score(face, w), 4),
+                "face_url": f"/frames/{frame_id}/eye-zoom/face/{idx}.jpg",
+                "eye_url": f"/frames/{frame_id}/eye-zoom/eye/{idx}.jpg",
                 "main": bool(face.main),
             }
         )
+    order = {"closed": 0, "partial": 1, "unknown": 2, "open": 3}
+    crops.sort(key=lambda crop: (order[crop["eyes"]], *crop["bbox"][:2]))
     sharpness = max((item["sharpness"] for item in crops), default=_sharpness(rgb.mean(axis=2)))
-    eyes_open = all(item["eyes_open"] for item in crops) if crops else None
+    overall = eye_state(detected)
+    expressions = [item["expression"] for item in crops if item["expression"] is not None]
     return {
         "frame_id": frame_id,
         "faces": len(crops),
         "detected": bool(crops),
-        "message": None if crops else "No faces detected",
+        "message": "Face detection unavailable" if detected is None else None if crops else "No faces detected",
         "sharpness": round(float(sharpness), 3),
         "sharp": bool(
             crops
             and all(item["sharp"] for item in ( [item for item in crops if item["main"]] or crops ))
         ),
-        "eyes_open": eyes_open,
-        "blink": (eyes_open is False),
-        "expression": round(float(np.mean([item["expression"] for item in crops])), 4) if crops else None,
+        "eyes": overall,
+        "eyes_open": None if overall in ("cant_tell", "no_faces") else overall == "open",
+        "blink": overall == "closed",
+        "expression": round(float(np.mean(expressions)), 4) if expressions else None,
         "crops": crops,
     }
 
