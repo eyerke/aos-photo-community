@@ -51,6 +51,10 @@ jobs:
           bash scripts/build-xmp-check.sh xmp-check-sdk "$RUNNER_TEMP/xmp-check"
           app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
           src-tauri/.packaging-venv/bin/python scripts/verify-mac-iptc.py "$app/Contents/Resources" --adobe "$RUNNER_TEMP/xmp-check"
+      - name: Verify delivered RAW edits survive Undo cull
+        run: |
+          app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
+          src-tauri/.packaging-venv/bin/python scripts/verify-mac-delivery.py "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: aos-photo-macos-aarch64-unsigned

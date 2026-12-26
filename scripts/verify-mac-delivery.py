@@ -54,7 +54,8 @@ def main():
             if len(originals) != args.frames:
                 parser.error("Expected --frames JPEG samples in the specified folder")
         else:
-            working_set(args.frames, source)
+            for copy in working_set(args.frames, source):
+                originals[copy] = hashlib.sha256(copy.read_bytes()).digest()
         env = dict(AOS_DATA_DIR=str(root / "library"), AOS_ENGINE_TOKEN=token, AOS_ENGINE_PORT=str(port),
                    HOME=tmp, OMP_NUM_THREADS="1", PATH=f"{resources}/exiftool:/usr/bin:/bin")
         start = time.monotonic()
@@ -110,15 +111,36 @@ def main():
                     for path in result["files"]:
                         with Image.open(path) as image:
                             image.load()
-                            if image.format.lower() != fmt or not image.info.get("icc_profile") or (not originals and max(image.size) < 5000):
+                            if image.format.lower() != fmt or not image.info.get("icc_profile") or (not args.jpeg_folder and max(image.size) < 5000):
                                 raise RuntimeError(f"Invalid full resolution {fmt}")
                             if fmt == "tiff" and image.tag_v2[258] != (16, 16, 16):
                                 raise RuntimeError("Invalid TIFF bit depth")
                         checked.add(path)
+            exported = time.monotonic()
+            # Only the disposable sample shoot is reset. Compare the recipe and
+            # override history after the last export, when the shoot has advanced.
+            base = f"/shoots/{sid}"
+            fid = target["id"]
+            request(f"/frames/{fid}/flag", {"pick": 1, "rating": 4, "label": "Blue"})
+            request(base + "/overrides", {"frame_id": fid, "slider": "Exposure2012", "value": 0.45})
+            stage = request(base)["status"]
+            def recipes():
+                return [request(f"/frames/{item['id']}")["prediction"] for item in items]
+            before = recipes()
+            if not all(before):
+                raise RuntimeError("Missing Develop recipe before undo")
+            request(base + "/undo-cull", {})
+            photo = request(f"/frames/{fid}")
+            if (before != recipes() or request(base)["status"] != stage or photo["cull_score"] is not None
+                    or (photo["pick"], photo["rating"], photo["label"], photo["locked_manual"]) != (1, 4, "Blue", 1)):
+                raise RuntimeError("Undo cull altered saved edits, status or manual decisions")
+            if any(row["cull_score"] is not None for row in request(base + "/frames")["frames"]):
+                raise RuntimeError("Automated culling results remain after undo")
+            print("Verified Undo cull preserves edits, manual decisions and delivery stage", flush=True)
             for path, digest in originals.items():
                 if hashlib.sha256(path.read_bytes()).digest() != digest:
-                    raise RuntimeError("JPEG source modified during export")
-            if originals:
+                    raise RuntimeError("Original modified during delivery or undo")
+            if args.jpeg_folder:
                 sizes = []
                 for path in checked:
                     with Image.open(path) as image:
@@ -130,7 +152,7 @@ def main():
                 raise RuntimeError("Output filename collision")
             print(json.dumps({"sample_frames": len(frames), "verified_files": len(checked),
                               "boot_seconds": round(boot-start, 2), "import_to_proof_seconds": round(proof-boot, 2),
-                              "export_and_check_seconds": round(time.monotonic()-proof, 2)}))
+                              "export_and_check_seconds": round(exported-proof, 2)}))
         finally:
             stop_engine(proc)
 
