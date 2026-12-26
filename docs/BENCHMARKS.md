@@ -345,3 +345,20 @@ export AOS_STUDIO_TEST=1 AOS_PW_BASE=http://127.0.0.1:43123
 node scripts/benchmark-develop.cjs "$SHOOT_ID"
 node scripts/benchmark-develop.cjs "$SHOOT_ID" --paint-and-edit
 ```
+
+### Preview and undo a delivery shortlist
+
+December 25, 2026 · 4cab3cc. Reimported 230 hash-checked public Commons JPEGs into a disposable library. The default cull produced 230 picks in 230 detected scenes. The same library was reopened with the final frozen engine. Each row below targeted 100 photos. Each apply matched the proposed IDs, and undo restored the preceding picks, ratings, user picks and locks. Every source SHA-256 matched after the four runs.
+
+| Mode | Skip eye warnings | Picks | Picks with warnings | Replacements vs. unfiltered mode | Preview time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Exact count | Off | 100 | 5 | — | 17 ms |
+| Exact count | On | 100 | 0 | 5 | 14 ms |
+| Variety | Off | 100 | 9 | — | 72 ms |
+| Variety | On | 100 | 0 | 17 | 68 ms |
+
+Times are individual local HTTP calls, excluding UI debounce. Variety recalculates similarity against each previous pick, so removing a warning can change several later choices. In separate runs of both modes, an explicit pin retained a closed-eye warning despite the filter. An exclusion removed a different pick. Both runs kept 100 and restored 130 flags on undo. WebKit also exercised filename filtering, uncovered scenes, arrow navigation, focus restoration and layouts from 320 to 1100 CSS pixels.
+
+In a copy of the same library, the packaged engine was forcibly terminated after applying 100 picks. On restart the IDs matched. A later four-star decision locked one set-aside frame. Undo restored 129 flags and skipped that photo. A second forced exit preserved the result and the engine refused reuse of the consumed undo token. See [selection tests](../engine/tests/test_shortlist.py) and [browser checks](../tests/e2e/shortlist.spec.ts).
+
+The warnings come from the existing detector. This test measures selection behavior and recovery on a reused set. It cannot establish blink precision, essential-moment recall or a competitive win.

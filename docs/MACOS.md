@@ -107,3 +107,13 @@ In **Write to Lightroom**, select edited photos. Save pending Lightroom changes 
 The helper reports the latest recorded import, cull, edit, export or folder check. A saved running status may be stale after a crash. Check the age and open AOS Photo to confirm. An interrupted or unfinished export can be resumed in AOS Photo. With no catalog or no matching jobs the helper returns no_library or no_jobs. A database access failure returns unavailable.
 
 This action only queries the catalog. SQLite may create shared locking files for an existing WAL database. It does not launch an import, write photos, return paths, return error messages or read API keys. No shortcut is installed automatically. Photos integration still requires independent permission and duplicate-handling tests.
+
+### Review a shortlist
+
+In **Cull**, open **Shortlist** after the first cull. **Variety** spreads picks across scenes and can stop below the requested number. **Exact count** ranks eligible photos and requires enough candidates. Both work across the shoot, including photos hidden by grid filters.
+
+- Compare **Picks**, **Added** and **Set aside** before applying. **Uncovered** shows photos in scenes with no proposed pick. Its count is photos. The summary counts scenes.
+- **Check eyes** shows proposed picks with a closed or partial eye warning. Inspect the photo before deciding. **Skip closed or partial eye warnings** excludes these from automatic selection. Uncertain and unmeasured eyes remain eligible.
+- Open a preview, then use the left and right arrows. **Pin to shortlist** reserves one slot, including for a flagged photo. **Leave out** excludes the photo from this proposal. **All** includes eligible photos that were outside both selections. Search by filename in groups larger than 12.
+- Pins and exclusions apply to this shortlist only. Locked decisions and existing unscored picks stay protected. **Keep** updates pick flags, leaving ratings, originals and edits unchanged. Refresh if the shoot changes while the sheet is open.
+- **Undo shortlist** restores the latest changed flags, including after reopening the app through **Shortlist → Undo last shortlist**. Later manual decisions are skipped. Another shortlist that changes flags replaces this undo record. A new cull or resetting to ingest clears it.
