@@ -514,3 +514,105 @@ test("compact batch delivery previews the sequence and writes three JPEGs",async
   await expect(t("export-summary")).toContainText("3 files",{timeout:90000})
   await expect(page.getByText(browserName+"-0029_web.jpg",{exact:true}).first()).toBeVisible()
 })
+
+test("adjustments change edited pixels during a drag and save once on release",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires a disposable edited sample")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{frame_count:number;status:string})=>s.status==="edited"&&s.frame_count>2)
+  await page.goto("/shoots/"+sample.id+"/edit")
+  const t=(id:string)=>page.getByTestId(id)
+  await t("view-side").click()
+  const after=t("after-image")
+  const before=t("before-image")
+  const ready=async()=>after.evaluate((img:HTMLImageElement)=>img.decode())
+  await expect(after).toBeVisible()
+  await ready()
+  await before.evaluate((img:HTMLImageElement)=>img.decode())
+  const writes:string[]=[]
+  let resume!:()=>void
+  const gate=new Promise<void>(resolve=>{resume=resolve})
+  await page.route("**/overrides",async route=>{
+    writes.push(route.request().postDataJSON().slider)
+    await gate
+    await route.continue()
+  })
+  const drag=async(name:string)=>{
+    const control=page.locator('[data-slider="'+name+'"]')
+    const slider=control.getByRole("slider")
+    await control.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}))
+    const thumb=(await slider.boundingBox())!
+    const track=(await control.boundingBox())!
+    const start=thumb.x+thumb.width/2
+    const end=track.x+track.width*(start < track.x+track.width/2 ? .94 : .06)
+    await page.mouse.move(start,thumb.y+thumb.height/2)
+    await page.mouse.down()
+    await page.mouse.move(end,thumb.y+thumb.height/2,{steps:8})
+    await expect.poll(()=>after.evaluate(el=>getComputedStyle(el).filter),{message:name,timeout:3500}).not.toBe("none")
+  }
+  const original=await before.screenshot()
+  const previous=await after.screenshot()
+  const src=await after.getAttribute("src")
+  await drag("Exposure2012")
+  expect(writes).toEqual([])
+  await expect.poll(async()=>!(await after.screenshot()).equals(previous)).toBe(true)
+  expect((await before.screenshot()).equals(original)).toBe(true)
+  await page.mouse.up()
+  await expect.poll(()=>writes.length).toBe(1)
+  expect(writes).toEqual(["Exposure2012"])
+  expect(await after.evaluate(el=>getComputedStyle(el).filter)).toContain("brightness")
+  resume()
+  await expect(after).not.toHaveAttribute("src",src!)
+  await ready()
+  await expect(after).toHaveCSS("filter","none")
+  const saved=await after.screenshot()
+  await drag("Contrast2012")
+  await expect.poll(async()=>!(await after.screenshot()).equals(saved)).toBe(true)
+  expect(writes).toEqual(["Exposure2012"])
+  await page.mouse.up()
+  await expect.poll(()=>writes.length).toBe(2)
+  await expect(after).toHaveCSS("filter","none")
+  expect(writes).toEqual(["Exposure2012","Contrast2012"])
+
+  // Keep later adjustments independent. Reject each save and make sure
+  // the temporary filter disappears without overwriting the earlier edit.
+  const committedSrc=await after.getAttribute("src")
+  let rejected=0
+  await page.route("**/overrides",route=>{
+    rejected++
+    return route.fulfill({status:503,json:{detail:"Save unavailable."}})
+  })
+  for(const title of ["White balance","Presence"]){
+    const toggle=page.locator(".adjustment-section").filter({hasText:title})
+    if(await toggle.getAttribute("aria-expanded")==="false") await toggle.click()
+  }
+  for(const name of ["Highlights2012","Shadows2012","Whites2012","Blacks2012","Temperature","Tint","Texture","Clarity2012","Vibrance","Saturation"]){
+    const count=rejected
+    const committed=await after.screenshot()
+    await drag(name)
+    expect(rejected).toBe(count)
+    await expect.poll(async()=>!(await after.screenshot()).equals(committed),{message:name,timeout:3500}).toBe(true)
+    await page.mouse.up()
+    await expect.poll(()=>rejected).toBe(count+1)
+    await expect(after).toHaveCSS("filter","none")
+    await expect(after).toHaveAttribute("src",committedSrc!)
+  }
+  const moveRange=async(id:string)=>{
+    const range=t(id)
+    await range.scrollIntoViewIfNeeded()
+    const box=(await range.boundingBox())!
+    await page.mouse.move(box.x+box.width*.9,box.y+box.height/2)
+    await page.mouse.down()
+    await page.mouse.move(box.x+box.width*.7,box.y+box.height/2,{steps:4})
+  }
+  await moveRange("style-intensity")
+  await expect.poll(()=>after.evaluate(el=>getComputedStyle(el).filter),{timeout:3500}).not.toBe("none")
+  await page.mouse.up()
+  await expect(after).toHaveCSS("filter","none")
+  await page.getByText("Smart tools & local adjustments").click()
+  for(const id of ["local-subject","local-background","local-skin"]){
+    await moveRange(id)
+    await expect(t("local-proof")).toBeVisible()
+    await page.mouse.up()
+    await expect(t("local-proof")).toHaveCount(0)
+  }
+})

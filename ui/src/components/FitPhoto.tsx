@@ -22,6 +22,8 @@ type Props = {
   testId?: string
   className?: string
   imgClassName?: string
+  imgFilter?: string
+  overlay?: CSSProperties
   style?: CSSProperties
   onError?: () => void
   onPlacement?: (placement: FitPlacement | null) => void
@@ -36,7 +38,7 @@ export function FitPhoto(props: Props) {
   return <FittedImage key={props.src} {...props} />
 }
 
-function FittedImage({ focus, src, alt, testId, className, imgClassName, style, onError, onPlacement, children }: Props) {
+function FittedImage({ focus, src, alt, testId, className, imgClassName, imgFilter, overlay, style, onError, onPlacement, children }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
   const placementCb = useRef(onPlacement)
@@ -83,8 +85,8 @@ function FittedImage({ focus, src, alt, testId, className, imgClassName, style, 
         className={cn("fit-photo-img", imgClassName, failed && "invisible")}
         style={
           placed
-            ? { left: placed.left, top: placed.top, width: placed.width, height: placed.height }
-            : { left: 0, top: 0, width: "100%", height: "100%" }
+            ? { filter: imgFilter, left: placed.left, top: placed.top, width: placed.width, height: placed.height }
+            : { filter: imgFilter, left: 0, top: 0, width: "100%", height: "100%" }
         }
         onLoad={(event) => {
           const size = readNaturalSize(event.currentTarget)
@@ -95,6 +97,9 @@ function FittedImage({ focus, src, alt, testId, className, imgClassName, style, 
           onError?.()
         }}
       />
+      {placed && overlay && !failed && <img src={src} alt="" aria-hidden="true" draggable={false}
+        className="fit-photo-img" data-testid="local-proof" style={{pointerEvents:"none",
+          left:placed.left,top:placed.top,width:placed.width,height:placed.height,...overlay}}/>}
       {failed && (
         <span className="photo-missing" data-testid="photo-missing">
           Preview isn't available.

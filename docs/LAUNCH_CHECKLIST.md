@@ -1,4 +1,4 @@
-# AOS Photo v1.0.0 launch checklist
+# AOS Photo v1.1.1 launch checklist
 
 Copy-paste runbook for the public MIT release. Do these steps in order.
 
@@ -8,7 +8,7 @@ Copy-paste runbook for the public MIT release. Do these steps in order.
 bash scripts/prepare-public-release.sh
 ```
 
-This writes nothing. It checks MIT `LICENSE`, version `1.0.0`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
+This writes nothing. It checks MIT `LICENSE`, version `1.1.1`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
 
 ## 2. Keep community history separate
 
@@ -22,14 +22,14 @@ For an approved new version, update app and package versions, static packaging c
 
 ## 4. Publish the site separately
 
-The Pages workflow uses manual dispatch. Review the release links under `site/` before starting it.
+The Pages workflow uses manual dispatch. Check the download links under `site/` and confirm that GitHub’s latest release matches the site version before publishing. Verify the [live page](https://eyerke.github.io/aos-photo-community/) and follow its Download link after deployment.
 
 ## 5. Verify the Homebrew cask
 
 The [cask](../packaging/homebrew/aos-photo.rb) tracks the published binary. It targets Apple Silicon and macOS 14 or later. After each approved release, download both assets into a fresh folder and verify them together.
 
 ```bash
-gh release download v1.0.0 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64.dmg' --pattern SHA256SUMS.txt
+gh release download v1.1.1 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64.dmg' --pattern SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
@@ -58,3 +58,13 @@ On Linux, run the syntax and checksum self-test only.
 ```bash
 bash scripts/verify-release-dmg.sh --self-test
 ```
+
+## 7. Test the upgrade before replacing an installation
+
+Mount the previous release and stage the new app separately. Use the engine development environment to run the upgrade test with both app paths.
+
+```bash
+python scripts/verify-mac-upgrade.py "$previous_app" "$staged_app"
+```
+
+The test copies three public RAWs into a temporary workspace, applies decisions and a manual exposure edit in the previous app, then opens the same catalog twice with the staged app. It checks the edit settings and decisions, saves and removes a favorite and compares the original file hashes. Repeat with the installed app as the previous version if it differs from the public release. Preserve the old app and a consistent catalog backup before replacing either.

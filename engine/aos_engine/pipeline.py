@@ -633,6 +633,13 @@ def _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius, 
         y = _apply_blacks(y, blacks)
         y = _apply_contrast(y, contrast)
 
+    # Fine detail is distinct from the wider clarity pass. Limit the detail
+    # layer so a high setting cannot introduce large halos at hard edges.
+    texture = float(np.clip(_finite_slider(sliders, "Texture", 0), -100, 100)) / 100.0
+    if texture:
+        fine = y - _box_blur(y, radius=2)
+        y = y + np.float32(texture * 0.5) * np.clip(fine, -0.12, 0.12)
+
     clarity = _finite_slider(sliders, "Clarity2012", 0) / 100.0
     if abs(clarity) > 0.01:
         small = _box_blur(np.clip(y, 0, 1.5), radius=8)

@@ -1,3 +1,4 @@
+import {createLivePreview, type LivePreview} from "../edit/livePreview.ts"
 import {FinishCopy} from "../edit/FinishCopy.tsx"
 import { flushSync } from "react-dom"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
@@ -228,6 +229,11 @@ function EditWorkspace() {
   const predGen = useRef(0)
   const healPast = useRef<CropRecipe["spots"][]>([])
   const activeId = frameId || frames?.[0]?.id
+  const livePreview = useMemo(()=>createLivePreview(activeId),[activeId])
+  const showAdjustment = useCallback(()=>{
+    setCompareFaces(false)
+    setView(current=>current==="before" ? "after" : current)
+  },[])
   const steps = activeId ? histories.get(activeId) : undefined
   const previous = steps?.past.at(-1)
   const nextStep = steps?.future.at(-1)
@@ -1509,7 +1515,9 @@ function EditWorkspace() {
         {inspecting && activeId && <FaceCompare key={"faces-"+activeId} id={activeId} rev={renderRevision(activeId)} boxes={faceBoxes} index={faceIndex} move={stepFace} close={()=>setCompareFaces(false)} />}
         {tool === "touchup" && activeId && <TouchUpStage photoId={activeId} state={touch} />}
         {showStage && activeId && tool !== "touchup" && (
-          <DevelopCanvas key={activeId} hidden={inspecting}
+          <DevelopCanvas key={activeId} preview={livePreview} rows={prediction?.sliders??[]} hidden={inspecting}
+            settings={{temp:frames?.[activeIndex]?.as_shot_temp,local:localAdjust,saved:prediction?.local,faces:faceReady?faceBoxes:[],
+              intensity:styleIntensity===Math.round((prediction?.intensity??1)*100)?undefined:styleIntensity/100}}
             onRetry={()=>retryPreview(n=>n+1)}
             subject={faceReady && faceBoxes.length===1 ? faceBoxes[0] : undefined} frame={activeId} before={renderUrl(activeId,"before",rev)}
             after={afterSrc} mode={view} scale={scale} onScale={setScale} peek={peekBefore}
@@ -1614,7 +1622,7 @@ function EditWorkspace() {
                 </button>
                 <div hidden={closed}>
                   {rows.map(row => (
-                    <SliderField key={activeId + row.name} {...row} onCommit={commitAdjustment} />
+                    <SliderField key={activeId + row.name} {...row} live={livePreview} showAdjustment={showAdjustment} onCommit={commitAdjustment} />
                   ))}
                 </div>
               </section>
@@ -1688,7 +1696,8 @@ function EditWorkspace() {
                 max={150}
                 step={1}
                 value={styleIntensity}
-                onChange={(event) => setStyleIntensity(Number(event.target.value))}
+                onChange={event=>{showAdjustment();setStyleIntensity(Number(event.target.value))}}
+                onPointerCancel={()=>setStyleIntensity(Math.round((prediction?.intensity??1)*100))}
                 onKeyUp={event => { if (/^(Arrow|Page|Home|End)/.test(event.key)) void applyStyleIntensity(Number(event.currentTarget.value)) }}
                 onPointerUp={(event) => void applyStyleIntensity(Number((event.target as HTMLInputElement).value))}
               />
@@ -1704,7 +1713,8 @@ function EditWorkspace() {
               </div>
               <input id="face-strength" type="range" min={0} max={100} step={1} data-testid="local-face-light"
                 value={Math.round((localAdjust.face_light ?? 0)*100)}
-                onChange={e=>setLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}
+                onChange={e=>{showAdjustment();setLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}}
+                onPointerCancel={()=>setLocalAdjust({...localAdjust,face_light:prediction?.local?.face_light??0})}
                 onPointerUp={e=>void applyLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}
                 onKeyUp={e=>{if (/^(Arrow|Home|End|Page)/.test(e.key)) void applyLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}}/>
             </section>}
@@ -1742,7 +1752,8 @@ function EditWorkspace() {
                     max={100}
                     step={1}
                     value={Math.round(localAdjust[key] * 100)}
-                    onChange={(event) => setLocalAdjust((current) => ({ ...current, [key]: Number(event.target.value) / 100 }))}
+                    onChange={event=>{showAdjustment();setLocalAdjust({...localAdjust,[key]:Number(event.currentTarget.value)/100})}}
+                    onPointerCancel={()=>setLocalAdjust({...localAdjust,[key]:prediction?.local?.[key]??0})}
                     onKeyUp={(event) => {
                       if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
                         void applyLocalAdjust({ ...localAdjust, [key]: Number(event.currentTarget.value) / 100 })
@@ -1939,7 +1950,9 @@ function EditWorkspace() {
 
 // Numeric entry can go outside the suggested style band, within the engine's
 // legal limits. Dragging keeps the finer scale of the current style.
-const SliderField = memo(function SliderField({onCommit, ...row}: SliderRow & {
+const SliderField = memo(function SliderField({onCommit, live, showAdjustment, ...row}: SliderRow & {
+  live: LivePreview
+  showAdjustment: ()=>void
   onCommit: (edit: Adjustment) => Promise<void>
 }) {
   const [preview, setPreview] = useState<number>()
@@ -1964,7 +1977,16 @@ const SliderField = memo(function SliderField({onCommit, ...row}: SliderRow & {
   const invalid = draft !== undefined && (!draft.trim() || !Number.isFinite(parsed) || parsed < low || parsed > high)
   const marker = 100 * Math.max(0, Math.min(1, (row.predicted - min) / (max - min || 1)))
 
+  const pending = draft!==undefined && !invalid && parsed!==Number(raw) ? parsed : preview
+  useLayoutEffect(()=>{
+    live.change(row.name,pending)
+    if(pending!==undefined) showAdjustment()
+  },[live,row.name,pending,showAdjustment])
+  useLayoutEffect(()=>()=>live.change(row.name),[live,row.name])
+
+  const dragging=useRef(false)
   function save(next: number | null) {
+    dragging.current=false
     const token = ++sequence.current
     setPreview(next ?? row.predicted)
     void onCommit({name:row.name, value:next}).finally(() => {
@@ -2021,9 +2043,14 @@ const SliderField = memo(function SliderField({onCommit, ...row}: SliderRow & {
       <Slider.Root className="relative flex items-center touch-none"
         min={min} max={max} step={step} value={[value]} disabled={row.locked || min === max}
         data-testid={exposure ? "exposure-slider" : undefined}
+        onPointerDown={() => {dragging.current=true; sequence.current++}}
         onValueChange={next => setPreview(next[0])}
         onValueCommit={next => save(next[0])}
-        onPointerCancel={() => setPreview(undefined)}>
+        onPointerCancel={() => {dragging.current=false; setPreview(undefined)}}
+        onLostPointerCapture={() => {
+          if(dragging.current) setPreview(undefined)
+          dragging.current=false
+        }}>
         <Slider.Track className="relative h-1 flex-1 rounded bg-[var(--line)]">
           <Slider.Range className="absolute h-full rounded bg-[var(--accent)]" />
           {Math.abs(delta) > 0.0001 && <i className="ai-position" style={{left:`${marker}%`}}/>}

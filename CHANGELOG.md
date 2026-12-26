@@ -4,6 +4,13 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.1.1] - 2026-12-26
+
+- Preview exposure, tone, white balance, presence, style intensity and local light changes as you drag. In comparison views the original stays unchanged.
+- Keep the preview visible while the saved edit renders. Failed saves revert the temporary effect.
+- Apply Texture to fine detail in developed photos and exports.
+- Exercise upgrade and restart from earlier Mac builds using disposable public RAWs.
+
 ## [1.1.0] - 2026-12-26
 
 - Choose open eyes from matching burst frames, compare people side by side and undo the repair.

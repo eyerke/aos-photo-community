@@ -8,6 +8,14 @@
 
 ## December 26 acceptance review
 
+### December 26 · Live adjustments and safer upgrades
+
+**Still 2 of 10 accepted.** The 1.1.1 candidate adds [live previews](MACOS.md#preview-adjustments-while-dragging) on the edited image. The engine applies Texture to fine detail in the finished render. The drag approximation is temporary. Color, highlight recovery and masks can settle differently when the full render arrives.
+
+- WebKit and Chromium changed visible pixels before release for all 12 tone, white balance and presence sliders on the public RAW sample. Exposure and Contrast each saved once. The original stayed unchanged. Ten simulated save failures cleared the temporary filter. Style intensity and three local overlays also responded during the drag.
+- Restoring paused backups now waits for the initial status response. The upgrade test supports separate import and edit jobs on early desktop builds and the flag interface in the published 1.0.0 build.
+- The [site](https://eyerke.github.io/aos-photo-community/) is live. GitHub reported a hosted Mac capacity timeout for the first 1.1.0 release attempt. Confirm the published installer and checksum separately from the source and local test results.
+
 ### December 26 · Native cutouts, brush cleanup and 2× PNGs
 
 **Still 2 of 10 accepted.** [Finish a copy](MACOS.md#finish-a-copy) lives in Photo actions. The packaged Mac app now uses Apple Vision foreground instances, ordered Hide and Restore strokes, local inpainting, a zoomable proof and optional 2× Lanczos resizing. A changed base render blocks stale brush coordinates. No photo is uploaded. The saver strips hidden RGB under fully transparent pixels, writes a tagged sRGB PNG without source EXIF and preserves previous saves.

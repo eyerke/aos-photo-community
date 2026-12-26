@@ -9,7 +9,7 @@ from pathlib import Path
 
 APP_NAME = "AOS Photo"
 # Shipped Mac app. The engine and slider brain keep the 1.227.0 lineage.
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 ENGINE_VERSION = "1.227.0"
 # Synthetic fallback identity. GET /health reports the loaded brain, not this string.
 MODEL_VERSION = "lgbm-fixture-1.0.0"

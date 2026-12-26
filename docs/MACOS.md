@@ -14,6 +14,12 @@ Check the preview, camera models and photo count before choosing an import workf
 
 In the culling grid, press **Command–Z** repeatedly to step back through up to 50 flag, star and color decisions in the current review session. Each step restores the earlier manual lock as well as the rating, flag and color. Another review session starts a separate history. If a photo has changed since the decision, AOS keeps the newer settings. Automatic culling and shortlist changes have their own undo controls.
 
+## Preview adjustments while dragging
+
+In **Edit → Adjust**, drag Exposure or another adjustment to watch the edited photo change. Use Split or Side by side to keep a reference visible. Starting an adjustment in Before returns to the edited photo. You can also enter a number and press Escape to discard the draft.
+
+The interactive preview works from the displayed image. It estimates color, detail and the edges of local adjustments. Release the slider to save once and replace the preview with the engine render. Check recovered highlights and skin edges at 100% after release. Only saved edits go into exports.
+
 ## Train from favorite edits
 
 In **Edit**, finish the sliders on a photograph, then press **H** or click the heart. A filled heart means this photo has a saved example. It does not change a pick, a rating, a color label or the delivery list. You can still reject a frame whose edit you like.

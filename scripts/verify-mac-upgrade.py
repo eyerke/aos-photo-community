@@ -13,7 +13,7 @@ def hashes(folder):
     return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in folder.iterdir() if p.is_file()}
 
 
-def snapshot(request, sid):
+def snapshot(request, sid, *, legacy=False):
     rows = request(f"/shoots/{sid}/frames")["frames"]
     result = {}
     for row in rows:
@@ -22,7 +22,7 @@ def snapshot(request, sid):
         result[row["id"]] = dict(filename=frame["filename"], pick=frame["pick"], rating=frame["rating"],
                                  label=frame["label"], locked=frame["locked_manual"],
                                  version=pred["model_version"], crop=pred["crop_json"],
-                                 sliders=pred["sliders"], intensity=pred["intensity"])
+                                 sliders=pred["sliders"], intensity=pred.get("intensity", 1.0) if legacy else pred["intensity"])
     return result
 
 
@@ -31,15 +31,22 @@ def verify(previous, current, root):
     shutil.copytree(SAMPLE_SHOOT, samples)
     before = hashes(samples)
     with engine(previous, root) as request:
-        sid = request("/shoots", {"path": str(samples), "workflow": "edit"})["shoot_id"]
+        job = request("/shoots", {"path": str(samples), "workflow": "edit"})
+        # Early desktop builds only set the ID in the completed import result.
+        legacy = not job.get("shoot_id")
+        sid = job["result"]["shoot_id"] if legacy else job["shoot_id"]
+        assert sid, "The previous app did not return a shoot ID"
         frames = request(f"/shoots/{sid}/frames")["frames"]
         assert len(frames) == 3
+        if legacy:
+            request(f"/shoots/{sid}/edit", {})
         fid = frames[0]["id"]
+        # Use the flag API shared by the first public release and current builds.
         for change in ({"pick": 1}, {"label": "Blue"}, {"rating": 4}):
-            request(f"/shoots/{sid}/review-decision", {"frame_id": fid, **change})
+            request(f"/frames/{fid}/flag", change)
         request(f"/shoots/{sid}/overrides", {"frame_id": fid, "slider": "Exposure2012", "value": .37})
-        expected = snapshot(request, sid)
-        assert expected[fid]["rating"] == 4 and expected[fid]["label"] == "Blue"
+        expected = snapshot(request, sid, legacy=legacy)
+        assert expected[fid]["pick"] == 1 and expected[fid]["rating"] == 4 and expected[fid]["label"] == "Blue"
         assert any(s["name"] == "Exposure2012" and s["value"] == .37 for s in expected[fid]["sliders"])
     with engine(current, root) as request:
         assert snapshot(request, sid) == expected

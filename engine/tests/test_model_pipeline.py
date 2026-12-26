@@ -154,3 +154,16 @@ def test_archive_tiff_preserves_16_bit_srgb(tmp_path):
         assert page.bitspersample == 16
         assert page.tags[34675].value == srgb_icc()
         np.testing.assert_allclose(page.asarray() / 65535, image, atol=1/65535)
+
+
+def test_texture_changes_fine_detail_but_preserves_flat_color():
+    linear = np.full((48, 48, 3), .20, dtype=np.float32)
+    linear[16:32:2, 16:32] += .028
+    neutral = apply_develop(linear, {})
+    np.testing.assert_array_equal(neutral, apply_develop(linear, {"Texture": 0}))
+    softer = apply_develop(linear, {"Texture": -80})
+    sharper = apply_develop(linear, {"Texture": 80})
+    detail = np.s_[18:29, 18:29, 0]
+    assert softer[detail].std() < neutral[detail].std() < sharper[detail].std()
+    for altered in (softer, sharper):
+        np.testing.assert_allclose(altered[:10], neutral[:10], atol=1e-6)

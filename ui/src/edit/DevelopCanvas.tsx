@@ -1,3 +1,6 @@
+import type {LivePreview} from "./livePreview.ts"
+import {LiveAfter,type LiveSettings} from "./LiveAfter.tsx"
+import type {SliderRow} from "../lib/api.ts"
 import { ChevronsLeftRight } from "lucide-react"
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react"
 import { FitPhoto, type FitPlacement } from "../components/FitPhoto.tsx"
@@ -7,6 +10,9 @@ import "../styles/inspection.css"
 export type ViewMode = "after" | "before" | "split" | "side"
 
 type Props = {
+  settings?: LiveSettings
+  preview?: LivePreview
+  rows?: SliderRow[]
   onRetry?: () => void
   hidden: boolean
   subject?: [number,number,number,number]
@@ -92,7 +98,7 @@ function PreviewMap({box,src,move}:{box:FitPlacement;src:string;move:(center:{x:
 }
 
 // Both panes share a normalized center, never a translation of the toolbar or divider.
-export function DevelopCanvas({onRetry,hidden,subject,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
+export function DevelopCanvas({settings,preview,rows,onRetry,hidden,subject,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
   const [attempt,retry]=useState(0)
   const [box,setBox]=useState<FitPlacement|null>(null)
   const [editedBox,setEditedBox]=useState<FitPlacement|null>(null)
@@ -120,8 +126,10 @@ export function DevelopCanvas({onRetry,hidden,subject,before,after,frame,mode,sc
   const mapBox = mapBefore ? box : editedBox
   const original=<FitPhoto key={"before"+attempt} src={before} alt="Before" testId="before-image" focus={zoom}
     onPlacement={setBox} onError={()=>setFailure(before)}/>
-  const edited=geometry || <FitPhoto key={"after"+attempt} src={after} alt="After" testId="after-image" focus={zoom}
-    onPlacement={setEditedBox} onError={()=>setFailure(after)}/>
+  const edited=geometry || (preview && settings && rows && preview.frame===frame ? <LiveAfter key={"after"+attempt} src={after} settings={settings} rows={rows} preview={preview} focus={zoom}
+    onPlacement={setEditedBox} onError={()=>setFailure(after)}/> :
+    <FitPhoto key={"after"+attempt} src={after} alt="After" testId="after-image" focus={zoom}
+      onPlacement={setEditedBox} onError={()=>setFailure(after)}/>)
   return <div hidden={hidden} className="inspection" data-testid="view-mode" data-view={mode} data-scale={zoom?.scale ?? 0} data-geometry={!!geometry}
     data-frame-id={frame}
     onDoubleClick={e=>{
