@@ -37,6 +37,19 @@ jobs:
         run: cd engine && python -m pytest -q
       - name: Recover paired exports across three forced exits
         run: python scripts/event-drill.py --frames 24 --picks 12 --paired-names --interrupt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+      - name: Verify isolated folder and RAW culling workflows in Chromium and WebKit
+        run: |
+          npm ci
+          npm ci --prefix ui
+          npx playwright install --with-deps chromium webkit
+          python scripts/verify-studio.py
 
   ui:
     name: UI typecheck, lint, test, build

@@ -1,0 +1,21 @@
+import { defineConfig } from "@playwright/test"
+
+if (!process.env.AOS_UI_PORT || process.env.AOS_STUDIO_TEST !== "1") {
+  throw new Error("Run engine/.venv/bin/python scripts/verify-studio.py for an isolated catalog")
+}
+const baseURL = "http://127.0.0.1:" + process.env.AOS_UI_PORT
+
+export default defineConfig({
+  testDir: "./tests/e2e",
+  testMatch: ["folders.spec.ts", "shoots.spec.ts"],
+  outputDir: "./test-results/studio",
+  workers: 1,
+  timeout: 150_000,
+  expect: { timeout: 20_000 },
+  webServer: { command: "npm run dev --prefix ui", url: baseURL, reuseExistingServer: false },
+  use: { baseURL, screenshot: "only-on-failure" },
+  projects: [
+    { name: "chromium", use: { browserName: "chromium", viewport: { width: 1440, height: 900 } } },
+    { name: "webkit", use: { browserName: "webkit", viewport: { width: 1280, height: 760 } } },
+  ],
+})
