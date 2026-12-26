@@ -178,6 +178,7 @@ class Engine:
             self._put_setting("providers", [{k: v for k, v in row.items() if k != "key"} for row in legacy])
         self.presets = PresetRegistry(self.root / "presets")
         self.model = None
+        self._training_lock = threading.Lock()
         self._brain: Brain | None = None
         self._cancelled: set[str] = set()
         self._progress_ranges: dict[str, tuple[float, float]] = {}
@@ -1860,9 +1861,9 @@ class Engine:
 
     def personal_style_status(self) -> dict:
         from aos_engine.brains import _manifest_of, resolve_brain_dir, shipped_brain_dir
-        from aos_engine.personal_style import MIN_FRAMES, default_out_dir
+        from aos_engine.personal_style import MIN_FRAMES
 
-        personal = default_out_dir()
+        personal = self.root / "models" / "personal-style"
         shipped = shipped_brain_dir()
         active_dir = resolve_brain_dir(self.root)
         personal_ready = _manifest_of(personal) is not None
@@ -1881,20 +1882,32 @@ class Engine:
             "personal_ready": personal_ready,
             "personal_version": (_manifest_of(personal) or {}).get("version") if personal_ready else None,
             "min_frames": MIN_FRAMES,
-            "xmp_required": True,
+            "xmp_required": True,  # folder training
+            "catalog_training": True,
+            "validation": (_manifest_of(personal) or {}).get("validation"),
+            "trained_rows": (_manifest_of(personal) or {}).get("rows_used_for_sliders"),
             "local_only": True,
-            "note": "Training reads raw files and Lightroom .xmp sidecars on this Mac. Nothing is uploaded. Each raw needs a sibling .xmp with Exposure or Temperature. At least 8 edited pairs are required.",
+            "note": "Train on local RAWs using a closed Lightroom catalog or matching XMP files. Nothing is uploaded.",
         }
 
-    def train_personal_style(self, folder: str, job_id: str | None = None) -> dict:
+    def train_personal_style(self, folder: str, job_id: str | None = None, *, revision=None, holdout=None) -> dict:
         from aos_engine.personal_style import train_personal
 
         path = Path(folder or "")
-        if not path.is_dir():
+        if not revision and not path.is_dir():
             raise RuntimeError("Choose a folder of raw files with Lightroom .xmp sidecars.")
-        if job_id:
-            self.update_job(job_id, progress=0.1, step="scan", message="Looking for raw files and sidecars")
-        manifest = train_personal(path)
+        def progress(value, message):
+            if job_id:
+                if self.is_cancelled(job_id):
+                    raise RuntimeError("Training cancelled.")
+                self.update_job(job_id, progress=value, step="train", message=message)
+        progress(.05, "Checking catalog edits" if revision else "Checking RAW and XMP pairs")
+        if not self._training_lock.acquire(blocking=False):
+            raise RuntimeError("Profile training is already in progress.")
+        try:
+            manifest = train_personal(path, self.root / "models" / "personal-style", revision=revision, holdout=holdout, progress=progress)
+        finally:
+            self._training_lock.release()
         if job_id:
             self.update_job(job_id, progress=0.95, step="save", message="Saving the personal profile on this Mac")
         self._brain = None

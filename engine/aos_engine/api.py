@@ -436,6 +436,18 @@ def create_app(root: Path | None = None) -> FastAPI:
         guard(authorization, access_token)
         return engine.personal_style_status()
 
+    @app.post("/personal-style/catalog")
+    def training_candidates(body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from .catalog_style import scan
+        import sqlite3
+        try:
+            return scan(body.get("path", ""))[0]
+        except CatalogError as exc:
+            raise HTTPException(400, detail=exc.message) from None
+        except (ValueError, OSError, sqlite3.Error):
+            raise HTTPException(400, detail="Check this catalog and the availability of its RAW originals.") from None
+
     @app.post("/personal-style/train")
     def personal_style_train(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
@@ -443,7 +455,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         folder = str(body.get("path") or "")
         if not folder:
             raise HTTPException(400, detail={"code": "E-TRN-01", "message": "Choose a folder of raw files with Lightroom .xmp sidecars."})
-        return _spawn("personal-style", None, lambda job_id: engine.train_personal_style(folder, job_id))
+        return _spawn("personal-style", None, lambda job_id: engine.train_personal_style(folder, job_id, revision=body.get("revision"), holdout=body.get("holdout")))
 
     @app.post("/personal-style/activate")
     def personal_style_activate(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
@@ -664,6 +676,15 @@ def create_app(root: Path | None = None) -> FastAPI:
         except (OSError, RuntimeError, ValueError) as exc:
             raise HTTPException(409, detail=str(exc) if isinstance(exc, ValueError)
                                 else "Folder unavailable. Check the originals again.") from None
+
+    @app.post("/shoots/{shoot_id}/rename")
+    def rename(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from .rename import rename_batch
+        try:
+            return rename_batch(engine, shoot_id, body)
+        except (ValueError, OSError, TypeError) as exc:
+            raise HTTPException(409, detail=str(exc)) from None
 
     @app.post("/shoots/{shoot_id}/clocks")
     def clocks(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):

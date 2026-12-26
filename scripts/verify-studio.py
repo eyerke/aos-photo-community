@@ -14,6 +14,7 @@ from benchmark import ENGINE_DIR, REPO, SAMPLE_SHOOT, free_port, stop_engine, wa
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="Test the compiled UI and sidecar from a local Mac app bundle")
+    parser.add_argument("--profile-fixtures", action="store_true", help="Create disposable catalog and rename samples")
     parser.add_argument("specs", nargs="*", help="Optional Playwright spec filters")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-studio-") as tmp:
@@ -26,6 +27,14 @@ def main():
                "AOS_FIXTURE_DIR": str(samples), "AOS_ENGINE_ORIGIN": f"http://127.0.0.1:{port}",
                "AOS_STUDIO_TEST": "1", "OMP_NUM_THREADS": "1", "AOS_PRINT_TOKEN": "0"}
         env.pop("AOS_STUDIO_UI", None)
+        env.pop("AOS_RENAME_TEST_DIR", None)
+        env.pop("AOS_TRAINING_TEST_CATALOG", None)
+        if args.profile_fixtures:
+            sys.path[:0] = [str(ENGINE_DIR), str(ENGINE_DIR / "tests")]
+            from test_catalog_style import make_catalog
+            env["AOS_TRAINING_TEST_CATALOG"] = str(make_catalog(root, sorted(samples.glob("*.ARW"))[0]))
+            shutil.copytree(samples, root/"rename")
+            env["AOS_RENAME_TEST_DIR"] = str(root/"rename")
         cmd, cwd, engine_env = [sys.executable, "-m", "aos_engine"], ENGINE_DIR, env
         if args.app:
             resources = args.app.resolve(strict=True) / "Contents/Resources"

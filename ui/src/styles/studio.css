@@ -127,7 +127,6 @@
 .setup-columns aside {display:grid;gap:12px;background:var(--panel);padding:20px;border-radius:12px;border:1px solid var(--line)}
 .setup-columns h2 {color:var(--ink);font-size:16px;display:flex;align-items:center;gap:8px;font-weight:500;letter-spacing:-.02em}
 .setup-columns [data-testid=personal-ai-profile] {margin-top:0}
-.setup-columns [data-testid=personal-profile-status] {padding:12px 14px;background:var(--accent-soft);color:var(--accent-tint);border-radius:7px;margin:16px 0}
 .setup-page [role=alert],.setup-page [data-testid=w-off-01] {color:var(--warn);margin:10px 0}
 .setup-page [role=status] {color:var(--accent-tint);margin:10px 0}
 .setup-folder,.setup-columns form {display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -147,8 +146,40 @@
 .clock-panel button[aria-pressed=true] {border-color:var(--accent);color:var(--accent-tint)}
 .clock-panel input[type=checkbox] {accent-color:var(--accent)}
 .clock-panel label:has(input[type=number]) {padding-block:10px;border-block:1px solid var(--line);font-variant-numeric:tabular-nums}
-.setup-columns [data-testid=personal-profile-status] {display:flex;align-items:center;justify-content:space-between;gap:8px}
-.setup-columns [data-testid=personal-profile-status] strong {font-weight:550}
 .training-help {border-top:1px solid var(--line);margin-top:22px;padding-top:6px}
 .training-help summary {font-weight:500}
 .training-help p {font-size:12px;line-height:1.65}
+.catalog-fit,.profile-validation {min-width:0;overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:12px}
+.catalog-fit label {display:flex;flex-wrap:wrap;align-items:center}
+.catalog-fit label:has(input) {flex-wrap:nowrap}
+.catalog-fit select {display:block;min-width:0;text-overflow:ellipsis}
+.catalog-fit details {max-height:150px;overflow:auto}
+.profile-validation {font-size:12px;line-height:1.6;margin-bottom:16px}
+
+/* Personal style workspace */
+.setup-page {max-width:1060px;height:100%;overflow-y:auto;padding-block:clamp(24px,5vh,64px)}
+.setup-page .xmp-back {margin-bottom:26px}
+.setup-page .style-heading h1 {font-size:clamp(23px,2.3vw,30px);line-height:1.25;letter-spacing:-.04em}
+.style-heading {margin-bottom:22px}
+.profile-line {display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+.profile-line [data-testid=personal-profile-status] {display:inline-flex;align-items:center;gap:9px;margin:0}
+.profile-line strong {color:var(--accent-tint);padding:4px 10px;border-radius:20px;background:var(--accent-soft);font-weight:500}
+.profile-line strong:before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:7px;vertical-align:1px}
+.setup-page .setup-columns {grid-template-columns:repeat(2,minmax(0,1fr));border:0;padding:0;margin-top:22px;gap:16px}
+.setup-columns>aside,.setup-columns [data-testid=personal-ai-profile] {display:block;border-radius:14px;padding:clamp(16px,2vw,26px);background:var(--panel);border:1px solid var(--line)}
+.setup-columns h2 svg {color:var(--accent-tint)}
+.setup-columns h2+p {margin:8px 0 18px;min-height:3.2em;line-height:1.6;color:var(--muted)}
+.setup-columns form {display:block}
+.setup-columns .setup-folder {display:flex;flex-wrap:nowrap}
+.setup-columns .setup-folder input {flex:1 1 0;height:36px}
+.setup-columns .setup-folder button {flex:none}
+.style-commands,.setup-columns [data-testid=personal-ai-profile]>div:last-child {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:16px}
+.setup-columns .catalog-fit,.setup-columns [data-testid=inventory] {margin-top:18px}
+.setup-page .training-help {margin-top:18px;padding-top:2px;border:none}
+.setup-page .training-help summary,.profile-validation summary {cursor:pointer;color:var(--muted);font-size:13px;padding-block:9px}
+.setup-page .training-help summary:hover,.profile-validation summary:hover {color:var(--ink)}
+.profile-validation {margin-top:12px;padding:0;border:0}
+.profile-validation dl {display:flex;flex-wrap:wrap;gap:24px;margin-top:8px}
+.profile-validation dd {font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
+@media(max-width:860px){.setup-page .setup-columns {grid-template-columns:1fr}.setup-columns h2+p{min-height:auto}}
+@media(max-width:420px){.setup-columns .setup-folder {flex-wrap:wrap}.setup-columns .setup-folder input {flex-basis:100%}}

@@ -70,6 +70,33 @@ def suggest_offset(reference, other):
             pairs.append((delta, i, j))
     if len(pairs) < 3:
         return None
+    # A long event can accumulate seconds of clock error. Fit a line only
+    # with evidence throughout the camera's timeline, never from one burst.
+    first, last = min(row[1] for row in b), max(row[1] for row in b)
+    span = (last-first).total_seconds()
+    if span >= 7200 and len(pairs) >= 12:
+        bins = [[] for _ in range(6)]
+        for d, i, j in pairs:
+            t = (b[j][1]-first).total_seconds()/span
+            bins[min(5,int(t*6))].append((t,d))
+        bins = [part for part in bins if len(part)>=2]
+        if len(bins)>=5:
+            points = [np.median(part,axis=0) for part in bins]
+            xs, ys = np.array(points).T
+            slope, intercept = np.polyfit(xs,ys,1)
+            start, end = round(float(intercept)), round(float(intercept+slope))
+            if xs[0]<.18 and xs[-1]>.82 and abs(end-start)>=3:
+                residual = np.abs(ys - (intercept + slope*xs))
+                if (max(abs(start),abs(end))>86400 or abs(slope)/span>.0005 or
+                        residual.max()>.8):
+                    return None
+                good = sorted([(d,i,j) for d,i,j in pairs
+                               if abs(d-intercept-slope*(b[j][1]-first).total_seconds()/span)<=1.5],
+                              key=lambda row: b[row[2]][1])
+                if len(good)<.9*len(pairs):
+                    return None
+                return {"offset_seconds":start,"end_seconds":end,
+                        "pairs":[{"reference":a[i][0],"other":b[j][0],"seconds":d} for d,i,j in good]}
     center = median(pair[0] for pair in pairs)
     aligned = [pair for pair in pairs if abs(pair[0] - center) <= 2]
     if len(aligned) < 0.75 * len(pairs) or abs(center) > 86400:
@@ -144,7 +171,10 @@ def inspect_clocks(db, sid, reference=None, other=None):
     result.update(reference=reference, other=other)
     proposal = suggest_offset(a, b)
     if proposal:
-        result.update(proposal=proposal["offset_seconds"], pairs=proposal["pairs"][:8])
+        pairs = proposal["pairs"]
+        indices = np.linspace(0, len(pairs)-1, min(len(pairs),8), dtype=int)
+        result.update(proposal=proposal["offset_seconds"], pairs=[pairs[i] for i in indices],
+                      matches=len(pairs), end=proposal.get("end_seconds"))
     else:
         left, right = _observations(a), _observations(b)
         if left and right:
@@ -180,11 +210,22 @@ def change_clock(db, sid, body):
             if type(seconds) is not int or abs(seconds) > 86400:
                 raise ValueError("Enter whole seconds within one day.")
             prior = [[r["captured_at"], r["sort_index"], r["id"]] for r in rows]
+            end = body.get("end")
+            if end is not None:
+                clocks = [_stamp(r["captured_at"]) for r in rows if _key(r)==target]
+                first = min(clocks)
+                span = (max(clocks)-first).total_seconds()
+                if (type(end) is not int or abs(end)>86400 or span<7200 or
+                        abs(end-seconds)>span*.0005+1):
+                    raise ValueError("Check the start and end clock corrections.")
             times = []
             for r in rows:
                 stamp = _stamp(r["captured_at"])
                 if _key(r) == target:
-                    stamp += timedelta(seconds=seconds)
+                    correction = seconds
+                    if end is not None:
+                        correction += (end-seconds)*(stamp-first).total_seconds()/span
+                    stamp += timedelta(seconds=correction)
                 times.append((stamp, r["sort_index"] or 0, r["id"],
                               stamp.isoformat() if _key(r) == target else r["captured_at"]))
             if len({stamp.tzinfo is None for stamp, *_ in times}) > 1:

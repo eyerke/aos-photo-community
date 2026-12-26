@@ -57,6 +57,10 @@ def _sliders(text: str, as_shot_temp: float, as_shot_tint: float) -> dict[str, f
     parsed = parse_xmp_sliders(text)
     if "Exposure2012" not in parsed and "Temperature" not in parsed:
         return None
+    return _values(parsed, as_shot_temp, as_shot_tint)
+
+
+def _values(parsed, as_shot_temp, as_shot_tint):
     values: dict[str, float] = {}
     for name in KEY_SLIDERS:
         raw = parsed.get(name)
@@ -174,35 +178,60 @@ def _keep_shipped_cull(dest: Path, manifest: dict) -> dict:
     return manifest
 
 
-def train_personal(folder: Path, dest: Path | None = None) -> dict:
+def train_personal(folder: Path, dest: Path | None = None, *, revision=None, holdout=None, progress=None) -> dict:
+    import json
+    import tempfile
+    from . import catalog_style
+
     folder = Path(folder).expanduser()
-    if not folder.is_dir():
-        raise RuntimeError(f"That folder does not exist: {folder}")
     dest = Path(dest) if dest is not None else default_out_dir()
     _refuse_shipped(dest)
-    preview_dir = dest / "_previews"
-    rows, skipped = build_rows(folder, preview_dir)
-    if len(rows) < MIN_FRAMES:
-        raise RuntimeError(
-            f"Found {len(rows)} edited raw file(s) with a Lightroom sidecar. "
-            f"Need at least {MIN_FRAMES}. "
-            "Each raw needs a sibling .xmp that includes Exposure or Temperature. "
-            f"Skipped {skipped}."
-        )
-    manifest = train_models(
-        dest,
-        rows,
-        version=VERSION,
-        data_source=DATA_SOURCE,
-        relative_wb=False,
-        note="Personal slider fit.",
-        rounds=40,
-    )
-    manifest = _keep_shipped_cull(dest, manifest)
-    import json
-
-    (dest / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    shutil.rmtree(preview_dir, ignore_errors=True)
+    if dest.is_symlink() or (dest.exists() and any(dest.iterdir()) and not (dest/"manifest.json").is_file()):
+        raise RuntimeError("Choose an empty folder or an existing profile.")
+    if dest.exists():
+        allowed = {name+".txt" for name in KEY_SLIDERS} | {"cull_lambdarank.txt","manifest.json"}
+        if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in dest.iterdir()):
+            raise RuntimeError("Profile folder contains unrelated files. Choose an empty location.")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as scratch:
+        stage = Path(scratch) / "profile"
+        preview = Path(scratch) / "previews"
+        validation = []
+        if revision:
+            rows, validation, skipped = catalog_style.build(folder, preview, revision, holdout, progress)
+        else:
+            if not folder.is_dir():
+                raise RuntimeError("Choose a folder of edited originals.")
+            rows, skipped = build_rows(folder, preview)
+        if len(rows) < MIN_FRAMES:
+            raise RuntimeError(f"Found {len(rows)} usable edits. Need at least {MIN_FRAMES} for training. Skipped {skipped}.")
+        if progress:
+            progress(.82, "Training on "+str(len(rows))+" photos")
+        manifest = train_models(stage, rows, version=VERSION,
+                                data_source="personal-catalog" if revision else DATA_SOURCE,
+                                relative_wb=False, note="Personal slider fit.", rounds=40)
+        manifest = _keep_shipped_cull(stage, manifest)
+        if revision:
+            manifest["note"] = "Local Lightroom master edits. The shipped cull model is unchanged."
+        manifest["validation"] = {"count":len(validation), "errors":catalog_style.score(stage, validation)}
+        manifest["skipped"] = skipped
+        (stage / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        if progress:
+            progress(.93, "Saving verified profile")
+        # Preserve the old profile if fitting or publishing the replacement fails.
+        previous = dest.with_name(dest.name + ".previous")
+        if previous.exists():
+            raise RuntimeError("Previous training was interrupted. Check the saved profile before retrying.")
+        if dest.exists():
+            dest.rename(previous)
+        try:
+            stage.rename(dest)
+        except OSError:
+            if previous.exists():
+                previous.rename(dest)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous)
     return manifest
 
 

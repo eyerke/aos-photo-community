@@ -67,3 +67,25 @@ def test_camera_sync_catalog_roundtrip(tmp_path):
     assert inspect_clocks(db, "s") == report
     with pytest.raises(ValueError):
         change_clock(db, "s", dict(action, seconds=86401))
+
+
+def test_eight_hour_drift_applies_to_whole_timeline_and_undo(tmp_path):
+    from aos_engine.db import DB
+    from aos_engine.clock_sync import inspect_clocks, change_clock
+    db = DB(tmp_path / "long.db")
+    db.execute("INSERT INTO shoots(id,name,path,status,created_at) VALUES('s','Test','/tmp','edited','now')")
+    for body, offsets in [('A',[0]*25),('B',[30+i/3 for i in range(25)])]:
+        for i, frame in enumerate(group(body, offsets, spacing=1200)):
+            db.execute("INSERT INTO frames(id,shoot_id,filename,path,camera,captured_at,sort_index,embedding_json) "
+                       "VALUES(?,'s',?,'/tmp',?,?,?,?)",
+                       (frame['id'], frame['id'], body, frame['captured_at'], i, frame['embedding_json']))
+    report=inspect_clocks(db,"s")
+    assert report["proposal"]==-30 and report["end"]==-38 and report["matches"]==25
+    assert report["pairs"][-1]["other"]=="B24"
+    change_clock(db,"s",dict(report,seconds=-30))
+    stamps={r["id"]:r["captured_at"] for r in db.query("SELECT * FROM frames")}
+    for i in range(25):
+        assert stamps["A"+str(i)]==stamps["B"+str(i)]
+    change_clock(db,"s",dict(inspect_clocks(db,"s"),undo=True))
+    assert inspect_clocks(db,"s")==report
+    assert suggest_offset(group("A",[0]*25,1200), group("B",[30]*12+[50]*13,1200)) is None

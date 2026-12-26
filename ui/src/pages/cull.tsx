@@ -1,3 +1,4 @@
+import {RenameOriginals} from "../cull/RenameOriginals.tsx"
 import {CameraSync} from "../cull/CameraSync.tsx"
 import {ShortlistReview, type Shortlist} from "../cull/ShortlistReview.tsx"
 import { RevealOriginal } from "../components/AppleTools.tsx"
@@ -136,6 +137,7 @@ export function CullPage() {
   const [compareNote, setCompareNote] = useState<string | null>(null)
   const [blinkNote, setBlinkNote] = useState<string | null>(null)
   const [blinkfixOn, setBlinkfixOn] = useState(false)
+  const [renameOpen,setRenameOpen]=useState(false)
   const [clockOpen,setClockOpen]=useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
 
@@ -710,6 +712,7 @@ export function CullPage() {
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>}
       </div>
+      {renameOpen && <RenameOriginals shoot={shootId} ids={filtered.map(f=>f.id)} close={()=>setRenameOpen(false)} refresh={load}/>}
       {clockOpen && frames && <CameraSync shoot={shootId} frames={frames} close={()=>setClockOpen(false)} refresh={load}/>}
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
         footer={<div className="flex items-center gap-2">
@@ -718,7 +721,10 @@ export function CullPage() {
           <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
         </div>}>
           <div className="space-y-4">
-            <Button size="sm" disabled={!!job||decisionBusy} onClick={()=>{setMoreOpen(false);setClockOpen(true)}}>Sync camera clocks</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={!!job||decisionBusy} onClick={()=>{setMoreOpen(false);setClockOpen(true)}}>Sync camera clocks</Button>
+              <Button size="sm" disabled={!!job||decisionBusy||selecting} onClick={()=>{setMoreOpen(false);setRenameOpen(true)}}>Rename originals…</Button>
+            </div>
             {lastDecision && <Button disabled={decisionBusy || !!job} size="sm" onClick={undoDecision}>Undo last decision</Button>}
             {!culled && <p data-testid="undo-tooltip" className="text-xs">Nothing to undo since your last import.</p>}
             <p className="text-xs" data-testid="cull-statusbar">{shootName} · {frames?.length} photos · {cameras.join(" + ")} {importedAt && new Date(importedAt).toLocaleDateString()}</p>

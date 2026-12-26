@@ -110,7 +110,13 @@ Choose a folder with RAW files, JPEGs or both. A JPEG from another folder stays 
 2. Review the suggested pairs. AOS compares local image features and needs at least three distinct moments for an automatic suggestion. Similar scenes alone can be minutes apart. If there is no suggestion, use two photos of the same instant and choose **Use pair**, or enter a known correction in seconds. A positive number moves the adjusted camera later.
 3. Check the corrected time, confirm the camera and apply. Repeat for each additional body against the same reference. **Undo last sync** restores the previous catalog times and order. The app checks the timeline before applying or undoing. Sync changes catalog order and sequential delivery names. Original files and embedded EXIF times stay intact.
 
-This applies a constant offset within one day. Check both ends of a long event for clock drift. When the cameras diverge over time, one offset cannot align the entire shoot.
+A constant correction can be up to one day. For shoots spanning at least two hours, AOS checks for gradual clock drift across the event. If the evidence supports a linear change, review the starting and ending corrections and check both ends of the shoot. Uncheck drift to use a single offset. A clock reset midway through an event requires separate review.
+
+### Rename originals
+
+Back up the files and close Lightroom first. In **Cull → Cull options → Rename originals**, check the visible photo count, choose a prefix and start number, then preview the old and new names. Matching XMP files follow their originals. Existing destinations, ambiguous companions, changed files and unsupported volumes can block a rename. AOS updates its own catalog. Other catalogs may need manual relinking. Use **Export** if you only need renamed delivery copies.
+
+Reopen the same command to undo the last batch or keep the names and clear undo. If interrupted, reconnect the volume and choose **Restore names** before doing more work. If files changed externally, review them before trying again.
 
 ### Recover a paste or sync
 
@@ -134,7 +140,12 @@ In **Settings → Storage**, use **Clear working files** to recover space while 
 
 The app can fit slider models from **your** Lightroom edits. Nothing is uploaded.
 
-In the Mac app, go to **Presets → Create a style → Choose folder**. Choose a folder with at least eight RAWs and matching Lightroom XMP files containing exposure or temperature edits. Choose **Train on this Mac**, then compare results on a different shoot. You can switch back to the shipped profile. **Check a catalog** inspects a Lightroom Classic .lrcat for available originals and edited images. Training uses the RAW and XMP pairs.
+Open **Presets → Create a style**. The active profile appears above the two training options.
+
+- **Lightroom Classic** — Close Lightroom, choose the .lrcat file and select **Review training photos**. Review the source folders and choose a validation folder if available. AOS reads local master edits and needs at least eight distinct usable RAWs outside the validation folder. The trainer skips offline originals and virtual copies. Check the photos yourself for consistent style. Catalog edits may include presets and third-party AI work.
+- **RAW + XMP** — Choose a folder with at least eight RAWs and matching XMP sidecars containing exposure or temperature edits. Choose **Train on this Mac**.
+
+Training fits the editing sliders and preserves the shipped culling model. Select **Use personal profile** to switch. Training again replaces the personal profile. To compare on unseen examples, reserve an entire shoot in its own folder. Expand the training summary to inspect mean absolute error against recorded exposure, temperature and tint settings when present. Slider error alone cannot establish visual quality. Check actual renders before delivery.
 
 To train from the command line instead, follow these steps.
 

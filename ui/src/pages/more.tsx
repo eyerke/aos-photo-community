@@ -36,7 +36,11 @@ type Preset = {
 
 const STARTER_ORDER = ["clean-editorial", "warm-film", "true-to-life-wedding", "crisp-monochrome"]
 
+type TrainingSource = {path:string;revision:string;holdout:string}
+type CatalogTraining = {revision:string;eligible:number;skipped:number;folders:{path:string;count:number}[]}
 type PersonalStyle = {
+  trained_rows?:number
+  validation?:{count:number;errors:Record<string,{count:number;mae:number}>}
   active: string
   shipped_version?: string | null
   personal_ready: boolean
@@ -89,6 +93,8 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
   const [busy, setBusy] = useState(false)
 
   const [compare,setCompare] = useState(false)
+  const [profileRevision,setProfileRevision]=useState(0)
+  const [replaceFolder,setReplaceFolder]=useState(false)
   const [training,setTraining] = useState(()=>sessionStorage.getItem(trainingKey))
   const [progress,setProgress] = useState<Job>()
   const [paused,setPaused] = useState(false)
@@ -100,7 +106,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     setBusy(true)
     try {
       const result = await choosePhotoFolder("training")
-      if(result.path) setFolder(result.path)
+      if(result.path){setReplaceFolder(false);setFolder(result.path)}
     } catch {setError("Paste the folder path to continue.")}
     finally {setBusy(false)}
   }
@@ -202,6 +208,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     void waitJob(training,job=>{if(!signal.aborted) setProgress(job)},signal).then(()=>{
       if(signal.aborted) return
       finish()
+      setProfileRevision(value=>value+1)
       setMessage("Personal profile trained on this Mac.")
       void api<PersonalStyle>("/personal-style").then(setProfile).catch(()=>setError("Reload to check the active profile."))
     }).catch(err=>{
@@ -214,13 +221,14 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     return ()=>controller.abort()
   },[training,paused])
 
-  async function trainProfile() {
+  async function trainProfile(source?:TrainingSource) {
     setBusy(true)
     setError(null)
     setMessage(null)
     try {
-      const created = await api<{ job_id: string }>("/personal-style/train", { method: "POST", body: JSON.stringify({ path: folder.trim() }) })
+      const created = await api<{ job_id: string }>("/personal-style/train", { method: "POST", body: JSON.stringify(source ?? { path: folder.trim() }) })
       sessionStorage.setItem(trainingKey,created.job_id)
+      setReplaceFolder(false)
       setTraining(created.job_id)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Training needs raw files with Lightroom .xmp sidecars.")
@@ -242,49 +250,64 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     } finally {setBusy(false)}
   }
 
-  const profilePanel = <>
-      {training && <div className="my-3">{paused ? <p role="alert">Training status unavailable. <Button onClick={()=>setPaused(false)}>Reconnect</Button></p> :
-        progress ? <JobProgress job={progress}/> : <p role="status">Checking training progress…</p>}</div>}
-
-      <section className="mt-3" data-testid="personal-ai-profile">
-        <h2 className="text-[15px] font-medium">Train a personal profile</h2>
-        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">Choose at least {profile?.min_frames ?? 8} RAW photos in one folder. Each needs a matching Lightroom XMP with exposure or temperature edits.</p>
+  const profileSummary = <>
+    <div className="profile-line">
         <p className="mt-2 text-[12px] text-[var(--muted)]" data-testid="personal-profile-status">
           <span>Active profile</span> <strong>{!profile ? "Checking…" : profile.active === "personal" ? "Personal" : "AOS default"}</strong>
         </p>
-        <div className="setup-folder">
-        <Input aria-label="Training folder" disabled={busy || !!training} data-testid="personal-style-path" value={folder} placeholder="Folder with RAW + XMP pairs" onChange={(event) => setFolder(event.target.value)} />
-        <Button disabled={busy || !!training} onClick={()=>void chooseFolder()}><FolderOpen size={15}/>Choose folder</Button>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="primary" data-testid="train-personal-profile" disabled={busy || !!training || !folder.trim() || !profile} onClick={() => void trainProfile()}>
-            {training ? "Training…" : "Train on this Mac"}
-          </Button>
           {profile?.active==="personal" ? <Button data-testid="use-shipped-profile" disabled={!!training || busy} onClick={() => void switchProfile("shipped")}>
             Use shipped profile
           </Button> : profile?.personal_ready && <Button data-testid="use-personal-profile" disabled={!!training || busy} onClick={() => void switchProfile("personal")}>
             Use personal profile
           </Button>}
+    </div>
+        {profile?.trained_rows && <details className="profile-validation">
+          <summary>Personal profile · {profile.trained_rows} training photos</summary>
+          {profile.validation?.count ? <><p>Mean absolute error on {profile.validation.count} held-out {profile.validation.count===1?"photo":"photos"}</p>
+            <dl>{Object.entries(profile.validation.errors).map(([key,item])=><div key={key}><dt>{key==="Exposure2012"?"Exposure":key} · {item.count} measured</dt><dd>{item.mae}{key==="Exposure2012"?" EV":key==="Temperature"?" K":""}</dd></div>)}</dl></> : <p>No separate validation folder used.</p>}
+        </details>}
+      {training && <div className="my-3">{paused ? <p role="alert">Training status unavailable. <Button onClick={()=>setPaused(false)}>Reconnect</Button></p> :
+        progress ? <JobProgress job={progress}/> : <p role="status">Checking training progress…</p>}</div>}
+
+  </>
+  const profilePanel = <>
+      {!setup && profileSummary}
+      <section className="mt-3" data-testid="personal-ai-profile">
+        <h2 className="text-[15px] font-medium"><FolderOpen size={17}/>RAW + XMP</h2>
+        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">Choose a folder of RAWs with matching XMP files containing exposure or temperature edits.</p>
+        <div className="setup-folder">
+        <Input aria-label="Training folder" disabled={busy || !!training} data-testid="personal-style-path" value={folder} placeholder="Folder path" onChange={(event) => {setReplaceFolder(false);setFolder(event.target.value)}} />
+        <Button disabled={busy || !!training} onClick={()=>void chooseFolder()}><FolderOpen size={15}/>Choose folder</Button>
+        </div>
+        {profile?.personal_ready && folder.trim() && <label className="mt-2 flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={replaceFolder} onChange={e=>setReplaceFolder(e.target.checked)}/>Replace my personal profile with this folder.
+        </label>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="primary" data-testid="train-personal-profile" disabled={busy || !!training || !folder.trim() || !profile || (profile.personal_ready && !replaceFolder)} onClick={() => void trainProfile()}>
+            {training ? "Training…" : "Train on this Mac"}
+          </Button>
+
         </div>
       </section>
   </>
   if(setup) return <div className="setup-page" data-testid="onboarding">
     <Link to="/styles" className="xmp-back"><ArrowLeft size={14}/>Presets</Link>
-    <h1>Set up your style</h1>
-    <p>Learn from your Lightroom edits on this Mac. Switch back to the default profile anytime.</p>
+    <header className="style-heading">
+      <h1>Set up your style</h1>
+      <p>Learn from at least {profile?.min_frames??8} edited RAWs. Training stays on this Mac.</p>
+    </header>
+    {profileSummary}
+    {error && <p role="alert">{error}</p>}
+    {message && <p role="status" data-testid="preset-page-message">{message}</p>}
     <div className="setup-columns">
-      <div>
-        {error && <p role="alert">{error}</p>}
-        {message && <p role="status" data-testid="preset-page-message">{message}</p>}
-        {profilePanel}
+      <CatalogCheck key={profileRevision} disabled={busy||!!training||!profile} replace={!!profile?.personal_ready} train={trainProfile}/>
+      <div>{profilePanel}</div>
+    </div>
         <details className="training-help">
           <summary>My edits are only in Lightroom Classic</summary>
-          <p>In Lightroom Classic, select your edited RAWs and choose Metadata → Save Metadata to File. Check for matching files such as IMG_001.ARW and IMG_001.xmp in the same folder.</p>
+          <p>Choose Review training photos in the Lightroom Classic panel to train directly. To create sidecars instead, select your edited RAWs and choose Metadata → Save Metadata to File. Check for matching files such as IMG_001.ARW and IMG_001.xmp in the same folder.</p>
           <p className="mt-2">This can update existing sidecars. Back up any sidecar edits you want to keep first.</p>
         </details>
-      </div>
-      <CatalogCheck/>
-    </div>
   </div>
 
   return (
@@ -671,11 +694,24 @@ export function OnboardingPage() {
   return <StylesPage setup/>
 }
 
-function CatalogCheck() {
+function CatalogCheck({disabled,replace,train}:{disabled:boolean;replace:boolean;train:(source:TrainingSource)=>Promise<void>}) {
+  const [options,setOptions]=useState<CatalogTraining>()
+  const [holdout,setHoldout]=useState("")
+  const [confirm,setConfirm]=useState(false)
+  const count=(options?.eligible??0)-(options?.folders.find(row=>row.path===holdout)?.count??0)
+  async function review(){
+    setBusy(true)
+    setError("")
+    setHoldout("")
+    setConfirm(false)
+    try{setOptions(await api<CatalogTraining>("/personal-style/catalog",{method:"POST",body:JSON.stringify({path:catalog.trim()})}))}
+    catch(e){setError((e as Error).message)}
+    finally{setBusy(false)}
+  }
   const [catalog,setCatalog] = useState("")
   const [working,setBusy] = useState(false)
   const [browsing,setBrowsing] = useState(false)
-  const busy = working || browsing
+  const busy = working || browsing || disabled
   const [report,setReport] = useState<Inventory>()
   const [grade,setGrade] = useState("")
   const [error,setError] = useState("")
@@ -695,15 +731,34 @@ function CatalogCheck() {
     finally {setBusy(false)}
   }
   return <aside>
-    <h2><ScanLine size={17}/>Check a catalog</h2>
-    <p>See which Lightroom edits have accessible originals. Checking a .lrcat file leaves your profile unchanged.</p>
-    <form onSubmit={e=>{e.preventDefault();void scan()}}>
+    <h2><ScanLine size={17}/>Lightroom Classic</h2>
+    <p>Close Lightroom and select a .lrcat file. AOS reads the edits and checks for local originals.</p>
+    <form onSubmit={e=>{e.preventDefault();void review()}}>
+      <div className="setup-folder">
       <Input aria-label="Lightroom catalog path" data-testid="catalog-path" disabled={busy} value={catalog}
-        onChange={e=>{setCatalog(e.target.value);setReport(undefined);setError("");setGrade("")}} placeholder="Path to a .lrcat file"/>
+        onChange={e=>{setCatalog(e.target.value);setOptions(undefined);setReport(undefined);setError("");setGrade("")}} placeholder="Path to a .lrcat file"/>
       <CatalogPicker busy={busy} setBrowsing={setBrowsing} onError={setError}
-        onPick={path=>{setCatalog(path);setReport(undefined);setError("");setGrade("")}}/>
-      <Button disabled={busy||!catalog.trim()}>{browsing?"Choosing catalog…":busy?"Checking…":report?"Check again":"Check catalog"}</Button>
+        onPick={path=>{setCatalog(path);setOptions(undefined);setReport(undefined);setError("");setGrade("")}}/>
+      </div>
+      <div className="style-commands">
+        <Button type="submit" variant="primary" disabled={!catalog.trim()||busy}>Review training photos</Button>
+        <Button type="button" variant="ghost" disabled={busy||!catalog.trim()} onClick={()=>void scan()}>{browsing?"Choosing…":working?"Checking…":report?"Check again":"Check catalog"}</Button>
+      </div>
     </form>
+    {options && <div className="catalog-fit space-y-3">
+      <p role="status">{options.eligible} eligible RAWs · {options.skipped} skipped</p>
+      {options.folders.length>1 && <label>Validation folder
+        <select className="studio-input mt-1 w-full" value={holdout} disabled={busy} onChange={e=>{setHoldout(e.target.value);setConfirm(false)}}>
+          <option value="">Use all folders for training</option>
+          {options.folders.map(row=><option key={row.path} title={row.path} value={row.path}>{row.path.split("/").slice(-2).join("/")} ({row.count})</option>)}
+        </select>
+      </label>}
+      <p>{count} training candidates. At least eight distinct RAWs are required. {holdout?"The validation folder stays out of training.":"Only edited master photos are considered."}</p>
+      <details><summary>Review source folders</summary>{options.folders.map(row=><p key={row.path}>{row.path} · {row.count}</p>)}</details>
+      {count>=8 && <label className="flex items-center gap-2"><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>setConfirm(e.target.checked)}/>
+        {replace?"Replace my personal profile with these edits.":"Use these photos for local training."}</label>}
+      <Button disabled={busy||count<8||!confirm} variant="primary" onClick={()=>{setConfirm(false);void train({path:catalog.trim(),revision:options.revision,holdout})}}>Train from catalog</Button>
+    </div>}
     {error && <p role="alert" data-testid="onboard-error">{error}</p>}
     {report && <section data-testid="inventory">
       <dl>{Object.entries({

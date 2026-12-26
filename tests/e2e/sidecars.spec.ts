@@ -90,6 +90,12 @@ test("catalog inspection stays separate from local training",async ({page})=>{
   })
   await page.route("**/jobs/profile-check",route=>route.fulfill({json:{status:"error",error:"Too few edited pairs"}}))
   await page.goto("/onboarding")
+  for(const width of [390,1100,1440]){
+    await page.setViewportSize({width,height:width===1100?720:850})
+    await expect(page.getByTestId("personal-profile-status")).toContainText("AOS default")
+    expect(await page.getByTestId("onboarding").evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true)
+    await page.screenshot({path:test.info().outputPath("profile-"+width+".png")})
+  }
   await page.getByText("My edits are only in Lightroom Classic").click()
   await expect(page.getByText(/Save Metadata to File/)).toBeVisible()
   await page.screenshot({path:test.info().outputPath("style.png")})
@@ -307,4 +313,63 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   expect(checks[1]).toEqual(written)
   await page.getByText("Staging folder",{exact:true}).click()
   await expect(page.getByLabel("Catalog path")).toHaveCount(0)
+})
+
+test("direct training reserves one folder and lets the photographer activate a profile",async({page})=>{
+  const path=process.env.AOS_TRAINING_TEST_CATALOG
+  test.skip(!path || process.env.AOS_STUDIO_TEST!=="1","Disposable local catalog required")
+  const t=(id:string)=>page.getByTestId(id)
+  await page.goto("/onboarding")
+  await t("catalog-path").fill(path!)
+  await page.getByText("Review training photos",{exact:true}).click()
+  await page.getByLabel("Validation folder").selectOption({index:2})
+  await expect(page.getByText(/9 training candidates/)).toBeVisible()
+  await page.getByRole("checkbox",{name:/Use these photos/}).check()
+  await page.getByRole("button",{name:"Train from catalog"}).click()
+  await expect(page.getByText("Personal profile · 8 training photos")).toBeVisible({timeout:45000})
+  await page.getByText("Personal profile · 8 training photos").click()
+  await expect(page.getByText(/Mean absolute error on 1 held-out/)).toBeVisible()
+  await page.screenshot({path:test.info().outputPath("trained.png")})
+  await t("use-personal-profile").click()
+  await expect(t("personal-profile-status")).toContainText("Personal")
+  await page.reload()
+  await expect(t("personal-profile-status")).toContainText("Personal")
+  await t("use-shipped-profile").click()
+  await expect(t("personal-profile-status")).toContainText("AOS default")
+})
+
+test("rename review updates an isolated folder and restores the names",async({page})=>{
+  const path=process.env.AOS_RENAME_TEST_DIR
+  test.skip(!path || process.env.AOS_STUDIO_TEST!=="1","Disposable rename folder required")
+  const job=await(await page.request.post("/engine/shoots",{data:{path,workflow:"import"}})).json()
+  let sid=""
+  await expect.poll(async()=>{
+    const info=await(await page.request.get("/engine/jobs/"+job.job_id)).json()
+    sid=info.shoot_id
+    return info.status
+  },{timeout:60000}).toBe("done")
+  const t=(id:string)=>page.getByTestId(id)
+  const frames=async()=> (await(await page.request.get("/engine/shoots/"+sid+"/frames")).json()).frames.map(f=>f.filename)
+  const before=await frames()
+  await page.goto("/shoots/"+sid+"/cull")
+  async function open(){
+    await t("cull-more").click()
+    await page.getByRole("button",{name:"Rename originals…"}).click()
+  }
+  await open()
+  const dialog=t("rename-originals")
+  await dialog.getByLabel("Name",{exact:true}).fill("Ceremony")
+  await dialog.getByText("Preview names").click()
+  await expect(dialog.getByRole("checkbox")).toBeVisible({timeout:5000})
+  await dialog.getByRole("checkbox").check()
+  await page.screenshot({path:test.info().outputPath("rename.png")})
+  await dialog.getByRole("button",{name:"Rename originals",exact:true}).click()
+  await expect(dialog).toBeHidden()
+  expect(await frames()).toEqual(["Ceremony-0001.ARW","Ceremony-0002.ARW","Ceremony-0003.ARW"])
+  await page.reload()
+  await open()
+  await dialog.getByRole("checkbox").check()
+  await dialog.getByText("Undo rename").click()
+  await expect(dialog).toBeHidden()
+  expect(await frames()).toEqual(before)
 })

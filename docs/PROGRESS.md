@@ -8,6 +8,14 @@
 
 ## December 26 acceptance review
 
+### December 26 · Direct catalog training, original names and clock drift
+
+- **Style setup.** One active profile indicator, two source panels and a collapsible validation summary. The Lightroom Classic path reads a closed .lrcat directly, excludes virtual copies, checks file identity and rejects a changed catalog. Review source folders before starting. A held-out folder measures absolute slider error. Full-file duplicate checks keep identical RAWs from appearing on both sides. The older folder and XMP workflow remains available.
+- **Training evidence.** A disposable Lightroom-schema database and byte-varied copies of a public RAW exercised review, validation, local training, activation, reload and return to the default profile. Eight training rows and one held-out row prove the workflow only. They do not establish generalization. Test independent photographers, different Lightroom versions and actual rendered holdouts next. No private training profile was created.
+- **Original names.** Cull options now previews and journals on-disk renames of the visible set. Tested exclusive moves, paired XMP, conflicts, injected interruption, recovery and undo. The Mac test exposed path alias and legacy digest differences. Verified corrected rename and undo on isolated RAW copies. Other catalogs still need relinking. Removable-volume disconnect testing remains open.
+- **Clock drift.** The camera review offers a linear correction when reliable matches span a long event. A synthetic 5,000-frame, eight-hour check matched 1,500 sampled pairs in 0.12 seconds on this machine using existing synthetic features. The correction moved from −60 to −68 seconds, with maximum residual one microsecond. Undo restored the prior timeline revision. A sudden clock step was rejected in a separate test. A real full-wedding test with independently timed cameras is still needed.
+- **Local checks.** 149 targeted engine tests, 15 UI tests, lint, UI build and deep signature verification passed. Six packaged Chromium and six WebKit workflows passed, including setup widths of 390, 1100 and 1440 px. Use `scripts/verify-studio.py --profile-fixtures` to include disposable training and rename fixtures. Hosted results are tracked separately. The previous macOS job was retried after runner capacity prevented assignment. No notarization. Release acceptance remains 2 of 10.
+
 ### December 26 · Camera sync, delivery limits and profile setup
 
 - **Camera sync is in the Mac build.** Open Cull → Cull options → Sync camera clocks. Review a DINOv2 suggestion, select a matching instant or enter a known correction. Named camera models remain the fallback when serial metadata is unavailable. The user must confirm the grouping. Corrections update catalog timestamps and order together. Undo checks the timeline revision. The pair search samples up to 1,500 frames per body.
