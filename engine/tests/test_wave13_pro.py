@@ -127,6 +127,12 @@ def test_eye_zoom_burst_curves_and_sync(client):
     undone = client.post(f"/shoots/{shoot_id}/burst-survey/undo", headers=TOKEN)
     assert undone.status_code == 200, undone.text
 
+    proposal = f"/frames/{frame_id}/camera-tone"
+    assert client.post(proposal).status_code == 401
+    review = client.post(proposal, headers=TOKEN)
+    assert review.status_code == 200
+    assert review.json()["curves"] == identity_curves()
+    assert client.get(f"/frames/{frame_id}/tone-curve", headers=TOKEN).json()["identity"]
     curve = client.put(
         f"/frames/{frame_id}/tone-curve",
         headers=TOKEN,
@@ -134,6 +140,10 @@ def test_eye_zoom_burst_curves_and_sync(client):
     )
     assert curve.status_code == 200, curve.text
     assert curve.json()["identity"] is False
+    for check in ({"revision": review.json()["revision"]}, {"expected": review.json()["curves"]}):
+        conflict = client.put(f"/frames/{frame_id}/tone-curve", headers=TOKEN, json={**check, "reset": True})
+        assert conflict.status_code == 409
+        assert client.get(f"/frames/{frame_id}/tone-curve", headers=TOKEN).json()["curves"] == curve.json()["curves"]
     written = client.post("/write_xmp", headers=TOKEN, json={"shoot_id": shoot_id, "beside": False})
     assert written.status_code == 200, written.text
     files = written.json().get("files") or []
@@ -313,3 +323,20 @@ def test_eye_zoom_tracks_boxes_when_detector_order_changes():
     for order in ([right, left], [left, right]):
         assert list(_indexed_faces(frame, order)) == [(1, left), (0, right)]
         assert list(_indexed_faces({}, order)) == [(0, left), (1, right)]
+
+
+def test_camera_tone_rejects_flat_mismatched_and_already_matched_previews():
+    from aos_photo.camera_tone import fit_curve
+
+    base = np.broadcast_to(np.linspace(.05, .95, 128, dtype=np.float32)[None, :, None], (88, 128, 3))
+    curves = identity_curves()
+    for target in (base, np.zeros_like(base), base[:, ::-1]):
+        assert fit_curve(base, target, curves) is None
+    curves["ToneCurvePV2012Blue"] = [[0, 0], [128, 134], [255, 255]]
+    points, original, proposed = fit_curve(base, base ** 1.5, curves)
+    assert points[0] == [0, 0] and points[-1] == [255, 255]
+    assert all(0 < b[0]-a[0] and b[1] > a[1] for a, b in zip(points, points[1:]))
+    assert max(abs(x-y) for x, y in points) <= 44
+    np.testing.assert_array_equal(original, apply_tone_curves(base, curves))
+    np.testing.assert_array_equal(proposed, apply_tone_curves(base, {**curves, "ToneCurvePV2012": points}))
+    assert curves == {**identity_curves(), "ToneCurvePV2012Blue": [[0, 0], [128, 134], [255, 255]]}

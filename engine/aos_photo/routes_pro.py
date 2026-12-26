@@ -517,6 +517,27 @@ def undo_pick_best(
     return {"shoot_id": shoot_id, "frames": [engine.get_frame(item["id"]) for item in snapshot], "can_undo": False}
 
 
+@router.post("/frames/{frame_id}/camera-tone")
+def preview_camera_tone(
+    frame_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    from aos_photo.camera_tone import suggest
+
+    engine = _guard(request, authorization, None)
+    revision = engine._preview_token(frame_id)
+    frame = engine.get_frame(frame_id)
+    pred = engine.prediction(frame_id)
+    if not frame or not pred:
+        raise HTTPException(404, detail="Open an edited RAW photo to compare camera tone.")
+    curves = load_curves(engine, frame_id)
+    result = suggest(engine, frame, pred, curves)
+    if engine._preview_token(frame_id) != revision:
+        raise HTTPException(409, detail="Your adjustments changed. Compare again.")
+    return {"suggestion": result, "curves": curves, "revision": revision}
+
+
 @router.get("/frames/{frame_id}/tone-curve")
 def get_tone_curve(
     frame_id: str,
@@ -542,8 +563,15 @@ def put_tone_curve(
     engine = _guard(request, authorization, access_token)
     if not engine.get_frame(frame_id):
         raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."})
-    body = body or {}
+    with engine._preview_lock:
+        return _change_curve(engine, frame_id, body or {})
+
+
+def _change_curve(engine, frame_id, body):
     current = load_curves(engine, frame_id)
+    if (("expected" in body and current != body["expected"]) or
+            ("revision" in body and body["revision"] != engine._preview_token(frame_id))):
+        raise HTTPException(409, detail="This photo changed. Reload curves before editing.")
     if body.get("reset"):
         current = identity_curves()
     elif body.get("preset"):

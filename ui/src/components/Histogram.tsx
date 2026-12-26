@@ -24,7 +24,10 @@ function sampleBins(image: HTMLImageElement): Bins | null {
   context.drawImage(image, 0, 0, width, height)
   const pixels = context.getImageData(0, 0, width, height).data
   const next = empty()
+  let samples = 0
   for (let index = 0; index < pixels.length; index += 4) {
+    if (!pixels[index + 3]) continue
+    samples++
     const red = pixels[index] ?? 0
     const green = pixels[index + 1] ?? 0
     const blue = pixels[index + 2] ?? 0
@@ -35,7 +38,7 @@ function sampleBins(image: HTMLImageElement): Bins | null {
     next.b[Math.min(BINS - 1, (blue * BINS) >> 8)] += 1
     next.l[Math.floor(luma * BINS / 256)] += 1
   }
-  return next
+  return samples ? next : null
 }
 
 function drawHistogram(canvas: HTMLCanvasElement, bins: Bins) {
@@ -91,13 +94,16 @@ export function Histogram({ src }: { src: string }) {
   useEffect(() => {
     let live = true
     const image = new Image()
-    image.onload = () => {
+    image.onload = async () => {
       if (!live) return
       let next: Bins | null
       try {
+        // WebKit can signal load before a full-resolution preview is ready to draw.
+        await image.decode()
+        if (!live) return
         next = sampleBins(image)
       } catch {
-        setFailed(true)
+        if (live) setFailed(true)
         return
       }
       if (!next) {

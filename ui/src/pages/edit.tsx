@@ -1422,7 +1422,8 @@ function EditWorkspace() {
         </div>
         {tool === "touchup" && <TouchUpPanel state={touch} onSave={() => void saveRetouch()} />}
         {tool === "curves" && activeId && prediction && (
-          <ToneCurveEditor key={localRevisions[activeId] ?? 0}
+          <ToneCurveEditor key={activeId + ":" + (localRevisions[activeId] ?? 0)}
+            raw={!!frames?.[activeIndex] && !frames[activeIndex].preview_only && !/\.jpe?g$/i.test(frames[activeIndex].filename)}
             frameId={activeId}
             onChanged={() => {
               setRev((value) => value + 1)

@@ -346,3 +346,43 @@ test("blink repair locks while pending and supports retry after an undo failure"
   await expect(undo).toHaveCount(0)
   expect([posts,deletes,reads]).toEqual([1,2,initial])
 })
+
+test("curve keyboard editing, rollback, conflict and camera preview", async ({page}) => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated sample library")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const sample = shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count>=3)
+  const {frames} = await (await page.request.get("/engine/shoots/"+sample.id+"/frames")).json()
+  const frame = frames[0]
+  const route = "/engine/frames/" + frame.id + "/tone-curve"
+  const read = async () => (await (await page.request.get(route)).json()).curves
+  const initial = await read()
+  const button = (name:string) => page.getByRole("button",{name,exact:true})
+  const change = async (action:()=>Promise<void>,status=200) => {
+    const response = page.waitForResponse(r=>r.url().endsWith(route) && r.request().method()==="PUT")
+    await action()
+    expect((await response).status()).toBe(status)
+    await expect(page.getByTestId("tone-curve-editor")).toHaveAttribute("aria-busy","false")
+  }
+  try {
+    await page.goto("/shoots/"+sample.id+"/edit/"+frame.id+"?panel=curves")
+    await change(()=>button("Reset all curves").click())
+    await change(()=>button("Add point").click())
+    await expect(page.getByLabel("Curve output")).toHaveValue("128")
+    await change(()=>page.getByLabel("Curve output").press("ArrowUp"))
+    expect((await read()).ToneCurvePV2012[1]).toEqual([128,129])
+    await change(()=>button("Undo curve change").click())
+    expect((await read()).ToneCurvePV2012[1]).toEqual([128,128])
+    await page.request.put(route,{data:{preset:"matte-film",channel:"red"}})
+    const other = await read()
+    await change(()=>button("Reset all curves").click(),409)
+    expect(await read()).toEqual(other)
+    await button("Reload curves").click()
+    await button("Compare camera tone").click()
+    await expect(page.getByTestId("tone-curve-editor")).toHaveAttribute("aria-busy","false")
+    expect(await read()).toEqual(other)
+    if (await button("Cancel").isVisible()) await button("Cancel").click()
+    else await expect(page.getByText(/No reliable improvement/)).toBeVisible()
+  } finally {
+    expect((await page.request.put(route,{data:{curves:initial}})).ok()).toBe(true)
+  }
+})
