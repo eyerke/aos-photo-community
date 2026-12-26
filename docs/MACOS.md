@@ -52,9 +52,9 @@ On macOS the default data directory is `~/Library/Application Support/AOS Photo/
 
 The Mac shell installs the standard menu bar: Quit, Copy, Paste, Undo, Redo, Select All, Minimize, and Full Screen. Closing the window or quitting the app stops the bundled engine.
 
-## Unsigned downloads
+## Install the notarized app
 
-Open-source builds from GitHub Actions are ad-hoc signed when Apple secrets are not configured. Gatekeeper treats a downloaded copy as unsigned. Control-click the app and choose Open, or use System Settings → Privacy & Security → Open Anyway. Details are in [BUILD-macOS.md](BUILD-macOS.md).
+Choose the [notarized Mac download](../README.md#download) for Apple Silicon with macOS 14 or later. Drag AOS Photo to Applications, eject the image and launch from Applications. The publisher is Agency OS LLC. If macOS blocks the app, [verify your download](TROUBLESHOOTING.md) before proceeding.
 
 ## Native integrations
 

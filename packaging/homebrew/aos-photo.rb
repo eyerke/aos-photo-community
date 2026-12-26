@@ -3,9 +3,9 @@ cask "aos-photo" do
   arch arm: "arm64"
 
   version "1.1.1"
-  sha256 "67b9532711b83d2706b86400d786f45f1043404e18086ddf3b8c89d728716e49"
+  sha256 "7fd3766777db6fc6bf4186e92dd866b7c1f87bb120cdd1edc8775e204ec350bd"
 
-  url "https://github.com/eyerke/aos-photo-community/releases/download/v#{version}/AOS-Photo-macOS-#{arch}.dmg"
+  url "https://github.com/eyerke/aos-photo-community/releases/download/v#{version}/AOS-Photo-macOS-#{arch}-notarized.dmg"
   name "AOS Photo"
   desc "Local photo editor for culling, editing, and exporting shoots"
   homepage "https://github.com/eyerke/aos-photo-community"
@@ -33,8 +33,6 @@ cask "aos-photo" do
 
   caveats <<~EOS
     AOS Photo is Apple Silicon only and needs macOS 14 or newer.
-    Open-source GitHub builds are ad-hoc signed unless the release was
-    notarized. If macOS blocks the first launch, Control-click AOS Photo
-    and choose Open.
+    Agency OS LLC signed this build. Apple notarized the app and disk image.
   EOS
 end

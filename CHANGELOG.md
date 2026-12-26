@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [1.1.1] - 2026-12-26
 
+- Download the Agency OS LLC signed app and disk image with Apple notarization tickets. The original installer remains available separately.
 - Preview exposure, tone, white balance, presence, style intensity and local light changes as you drag. In comparison views the original stays unchanged.
 - Keep the preview visible while the saved edit renders. Failed saves revert the temporary effect.
 - Apply Texture to fine detail in developed photos and exports.

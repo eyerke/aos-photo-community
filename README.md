@@ -24,21 +24,20 @@ Each confirmed request uses your OpenAI API account and may cost money. AOS send
 
 ## Download
 
-**[Download the latest Mac app](https://github.com/eyerke/aos-photo-community/releases/latest)**
+**[Download AOS Photo 1.1.1 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.1.1/AOS-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.1.1/SHA256SUMS-notarized.txt)
 
-1. Open [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/latest).
-2. Download **AOS-Photo-macOS-arm64.dmg** and **SHA256SUMS.txt**.
-3. Check the download:
+1. Save the disk image and checksum linked above in the same folder.
+2. To verify the download, run this command from that folder.
 
    ```bash
-   shasum -a 256 -c SHA256SUMS.txt
+   shasum -a 256 -c SHA256SUMS-notarized.txt
    ```
 
-4. Open the disk image, drag `AOS Photo.app` to `/Applications`, and launch it.
+3. Quit AOS Photo if it is running. Open the disk image, drag `AOS Photo.app` to Applications, eject the image and open the app.
 
 The Mac app is Apple Silicon, macOS 14 or newer. It bundles the engine. Python and Node are not required.
 
-**Build verification.** Check the release notes for signing status. Community builds may be ad-hoc signed and lack Apple notarization. Verify the checksum before installing or build from source.
+**Publisher verification.** Agency OS LLC signed the linked app and disk image. Apple notarized both. Choose the files with `-notarized` on [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/latest). The earlier installer and automated test builds use ad hoc signatures.
 
 ## Run from a checkout
 

@@ -29,21 +29,21 @@ The Pages workflow uses manual dispatch. Check the download links under `site/` 
 The [cask](../packaging/homebrew/aos-photo.rb) tracks the published binary. It targets Apple Silicon and macOS 14 or later. After each approved release, download both assets into a fresh folder and verify them together.
 
 ```bash
-gh release download v1.1.1 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64.dmg' --pattern SHA256SUMS.txt
-shasum -a 256 -c SHA256SUMS.txt
+gh release download v1.1.1 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64-notarized.dmg' --pattern SHA256SUMS-notarized.txt
+shasum -a 256 -c SHA256SUMS-notarized.txt
 ```
 
 Use the new tag when updating. Compare the checksum with GitHub's asset digest. Set the cask version and hash from the verified release. Check `brew info --cask --json=v2` for the resolved URL, checksum, architecture and OS requirement in a test tap. Keep the catalog and original folders out of the cleanup list. The cask in this repository is a recipe for a tap. Publishing the tap is a separate operation.
 
 ## 6. Optional Apple Silicon verification
 
-For images built from current source, use the matching verifier on an Apple Silicon Mac.
+For the official installer, require both notarization tickets, Gatekeeper approval and the Agency OS LLC team ID on an Apple Silicon Mac.
 
 ```bash
-bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64.dmg --checksums SHA256SUMS.txt
+bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64-notarized.dmg --checksums SHA256SUMS-notarized.txt --require-notarized 2S67DD4AW8
 ```
 
-The verifier requires exactly one matching filename in the supplied checksum file. It mounts the image read-only, checks the app version and bundle identifier, requires an arm64 host and engine, and checks for the desktop UI, ExifTool, DINOv2 and YuNet. A failed deep code signature check stops verification. Gatekeeper assessment is reported separately. An ad hoc signature can pass integrity checks while Gatekeeper rejects the app. Review the assessment before distributing a build.
+The verifier requires exactly one matching filename in the supplied checksum file. It mounts the image read-only, checks the app version and bundle identifier, requires an arm64 host and engine, and checks for the desktop UI, ExifTool, DINOv2 and YuNet. A failed deep code signature check stops verification. Without `--require-notarized`, Gatekeeper is advisory for local builds. Use the strict command above before distributing the signed installer.
 
 For trusted local builds, [build the Adobe test client](BENCHMARKS.md#adobe-xmpcore-round-trip) first. The following command runs the bundled engine from the read-only image, using disposable libraries and public fixtures. It requires the Python environment created by the Mac packaging script.
 

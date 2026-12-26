@@ -4,33 +4,17 @@ Practical fixes for the Mac app and a local checkout. Photographs stay on disk. 
 
 Also see [README.md](../README.md), [BUILD-macOS.md](BUILD-macOS.md), and [BENCHMARKS.md](BENCHMARKS.md).
 
-## macOS Gatekeeper (unsigned builds)
+## macOS Gatekeeper
 
-Open-source GitHub builds are ad-hoc signed when Apple signing secrets are not set. Gatekeeper treats a downloaded `.dmg` as unsigned.
+Use the [notarized installer and matching checksum](../README.md#download) on an Apple Silicon Mac with macOS 14 or newer. The app bundles its own engine.
 
-1. Open `AOS-Photo-macOS-arm64.dmg`.
-2. Drag **AOS Photo** to Applications.
-3. Eject the disk image.
-4. In Finder, open Applications.
-5. Control-click (or right-click) **AOS Photo** and choose **Open**.
-6. Click **Open** in the dialog.
-7. If macOS still blocks it: **System Settings → Privacy & Security → Open Anyway**.
-
-If the download stays quarantined:
+If macOS blocks the app, confirm you downloaded `AOS-Photo-macOS-arm64-notarized.dmg`. The release also retains the earlier ad hoc build. Run the following in the download folder to verify the signed release.
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/AOS Photo.app"
+shasum -a 256 -c SHA256SUMS-notarized.txt
 ```
 
-Then Control-click the app and choose **Open** again.
-
-Signed and notarized builds skip that step. Confirm a download with `SHA256SUMS.txt` from the same GitHub Release:
-
-```bash
-shasum -a 256 -c SHA256SUMS.txt
-```
-
-The Mac app is Apple Silicon, macOS 12 or newer. It bundles the engine. You do not install Python to run the `.app`.
+If verification fails, delete the incomplete download and fetch both files again. If macOS still blocks the app, keep Gatekeeper enabled and report the exact message and macOS version. Maintainers can [verify both tickets and the publisher](BUILD-macOS.md#check-a-direct-download).
 
 ## Lightroom Classic: Read Metadata from File
 
