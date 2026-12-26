@@ -8,6 +8,15 @@
 
 ## December 26 acceptance review
 
+### December 26 · Native cutouts, brush cleanup and 2× PNGs
+
+**Still 2 of 10 accepted.** [Finish a copy](MACOS.md#finish-a-copy) lives in Photo actions. The packaged Mac app now uses Apple Vision foreground instances, ordered Hide and Restore strokes, local inpainting, a zoomable proof and optional 2× Lanczos resizing. A changed base render blocks stale brush coordinates. No photo is uploaded. The saver strips hidden RGB under fully transparent pixels, writes a tagged sRGB PNG without source EXIF and preserves previous saves.
+
+- **Real exports.** Four public portraits and wedding photos produced RGBA files at twice the developed dimensions. The wedding pair produced 420,213 partially transparent pixels at 2560 × 3480. The isolated [packaged verification script](../scripts/verify-mac-finish.py) checked ordered mask corrections, transparent pixel values, color profile, collision behavior and input hash. These tests measure file integrity and pipeline behavior. A soft edge count cannot establish segmentation quality.
+- **Public Sony RAW.** The packaged app developed 6024 × 4024 and saved 12048 × 8048 with brush cleanup in 6.77 seconds on this Mac. Output was 158,691,195 bytes. PNG verification passed and the RAW stayed byte-identical. Pillow warned about the 96.96 MP pixel count. Enlargement stays optional and limited to 26 MP inputs.
+- **Regression checks.** Local engine selection 65 passed, UI 15 passed, lint and build passed. Three packaged journeys passed in both WebKit and Chromium, including drawing, undo, mask controls, zoom, comparison, save, preset persistence and keyboard delivery. Local DMG checksum and deep signature passed. Gatekeeper rejected the ad hoc build as expected. [Hosted checks](https://github.com/eyerke/aos-photo-community/actions) are tracked separately.
+- **Open work.** Inspect fine hair and translucent fabrics on diverse backgrounds, compare independent reference outputs, and test more large RAWs. Inpainting targets small distractions and may smear structured backgrounds. Learned super-resolution and generative removal remain future work. The existing eight acceptance dependencies still apply.
+
 ### December 26 · Group blink repair and reusable presets
 
 **Still 2 of 10 accepted.** [Repair eyes](MACOS.md#repair-closed-eyes) now keeps the chosen composition even when another whole frame has open eyes. The review shows each matched person and allows different source frames. Apple Vision supplies four eye corners but lacks the forehead landmarks needed by the old mask. The new Vision path aligns those corners and blends two feathered eye regions. It rechecks the faces before publishing. An unavailable saved repair now blocks that photo’s rendered delivery. [Save as preset](MACOS.md#copy-adjustments-or-save-a-preset) is available in the current photo’s actions alongside copy, paste and sync.

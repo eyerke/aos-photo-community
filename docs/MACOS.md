@@ -197,6 +197,19 @@ In the Mac app, finish an export and review its file list. Choose **Add to Photo
 
 The [Mac verification notes](BENCHMARKS.md#apple-photos-handoff) identify what still needs a disposable system photo library.
 
+### Finish a copy
+
+In Edit, open **More edit actions → Finish a copy** on an edited photo. The working image includes the grade, crop, local edits and any saved blink repair. Work stays on this Mac.
+
+- **Remove background** uses the foreground subjects found by Apple Vision. Inspect hair, fabric and openings between people against the checkerboard. Select **Hide** to remove remaining background, or **Restore** to bring back missing detail. These corrections apply in stroke order after segmentation.
+- **Eraser brush** fills small distractions from nearby pixels before segmentation. Select a brush size and draw directly on the image. **Undo stroke** reverses one stroke and **Clear** resets all strokes. The brush supports 64 strokes totaling 16,384 points, with cleanup limited to 12% of the image. Large objects and patterned backgrounds can leave visible smears.
+- **Fit**, **2×** and **4×** below the image zoom the preview. Scroll to inspect an edge. **Enlarge 2×** in the controls changes the file dimensions. It uses Lanczos interpolation and accepts edited frames up to 26 megapixels. A doubled 24 MP photo can produce a 150 MiB PNG.
+- Choose **Preview changes**, compare with the current edit and return to **Show result**. Choose **Save PNG** and **Show in Finder**. A changed base image requires reopening the tools. Closing the dialog discards unsaved strokes.
+
+Copies are 8-bit sRGB PNGs in `exports/Finished` under the app data folder. Each save has its own name. No source EXIF is copied. RGB is cleared where the final alpha is zero. Partially transparent edges still contain color information. Inspect the result before publishing sensitive photos.
+
+The native cutout needs the macOS 14+ package. For an isolated check, run `engine/.venv/bin/python scripts/verify-mac-finish.py "/path/to/AOS Photo.app" "/path/to/public-portrait.jpg"` with a small public portrait. The test creates and removes its own library.
+
 ### Copy adjustments or save a preset
 
 In Edit open **More edit actions → Copy adjustments** (⇧⌘C), select the groups to transfer, then move to another edited frame and use **Paste adjustments** (⇧⌘V). For multiple destinations use **Sync adjustments**. The copy stays linked to the source photo in this shoot.

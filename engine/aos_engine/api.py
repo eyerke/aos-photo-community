@@ -78,6 +78,8 @@ def create_app(root: Path | None = None) -> FastAPI:
     register_keywords(app, guard)
     from aos_photo.apple import register_apple
     register_apple(app, guard)
+    from aos_photo.finish import register_finish
+    register_finish(app, guard)
     register_finder(app, guard)
 
     @app.get("/shoots/{shoot_id}/proof")

@@ -133,3 +133,48 @@ void aos_end_activity(void *handle) {
         }
     }
 }
+
+// Return a full-size, soft alpha matte for all foreground instances.
+// The caller owns both buffers. No images leave this process.
+#import <CoreVideo/CoreVideo.h>
+int aos_foreground(const unsigned char *rgb, int width, int height, unsigned char *alpha) {
+    @autoreleasepool {
+        if (!rgb || !alpha || width < 1 || height < 1) return -1;
+        CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, rgb, (size_t)width*height*3, NULL);
+        CGImageRef image = CGImageCreate(width,height,8,24,width*3,color,(CGBitmapInfo)kCGImageAlphaNone,
+                                          provider,NULL,false,kCGRenderingIntentDefault);
+        CGDataProviderRelease(provider);
+        CGColorSpaceRelease(color);
+        if (!image) return -1;
+        CVPixelBufferRef mask = NULL;
+        BOOL locked = NO;
+        @try {
+            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
+            VNGenerateForegroundInstanceMaskRequest *request = [VNGenerateForegroundInstanceMaskRequest new];
+            if (![handler performRequests:@[request] error:nil]) return -1;
+            VNInstanceMaskObservation *result = request.results.firstObject;
+            if (!result.allInstances.count) return 0;
+            mask = [result generateScaledMaskForImageForInstances:result.allInstances
+                                                fromRequestHandler:handler error:nil];
+            if (!mask || CVPixelBufferGetWidth(mask)!=width || CVPixelBufferGetHeight(mask)!=height ||
+                CVPixelBufferGetPixelFormatType(mask)!=kCVPixelFormatType_OneComponent32Float) return -1;
+            if (CVPixelBufferLockBaseAddress(mask,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess) return -1;
+            locked = YES;
+            const unsigned char *base = CVPixelBufferGetBaseAddress(mask);
+            size_t stride = CVPixelBufferGetBytesPerRow(mask);
+            if (!base || stride < width*sizeof(float)) return -1;
+            for (int y=0;y<height;y++) {
+                const float *row = (const float *)(base+y*stride);
+                for (int x=0;x<width;x++)
+                    alpha[(size_t)y*width+x] = (unsigned char)lrintf(255*fminf(1,fmaxf(0,row[x])));
+            }
+            return (int)result.allInstances.count;
+        } @catch (NSException *exception) { return -1; }
+        @finally {
+            if (locked) CVPixelBufferUnlockBaseAddress(mask,kCVPixelBufferLock_ReadOnly);
+            if (mask) CVPixelBufferRelease(mask);
+            CGImageRelease(image);
+        }
+    }
+}

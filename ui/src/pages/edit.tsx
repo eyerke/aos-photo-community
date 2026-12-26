@@ -1,3 +1,4 @@
+import {FinishCopy} from "../edit/FinishCopy.tsx"
 import { flushSync } from "react-dom"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {EditReview, ReviewDock} from "../cull/PhotoDecision.tsx"
@@ -168,6 +169,7 @@ function EditWorkspace() {
   const [presetError,setPresetError] = useState("")
   const [savingPreset,setSavingPreset] = useState(false)
   const [looksOpen, setLooksOpen] = useState(false)
+  const [finishId,setFinishId]=useState("")
   const [actionsOpen, setActionsOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
   const [faceBoxes, setFaceBoxes] = useState<FaceBox[]>([])
@@ -1393,6 +1395,7 @@ function EditWorkspace() {
             </div>
           </form>
         </Modal>
+        {finishId && <FinishCopy key={finishId} id={finishId} close={()=>setFinishId("")}/>}
         <Modal open={actionsOpen} onOpenChange={setActionsOpen} title="Photo actions" testId="photo-actions" wide>
           <div className="photo-action-groups" onClick={e=>{if ((e.target as Element).closest("button")) setActionsOpen(false)}}>
             <section aria-label="Adjustments">
@@ -1410,6 +1413,9 @@ function EditWorkspace() {
             </section>
             <section aria-label="Delivery">
               <h3>Delivery</h3>
+              <button disabled={!prediction || savingGrade || editing || !activeId} onClick={()=>activeId && setFinishId(activeId)}>
+                Finish a copy… <span>Cutout · Erase · 2×</span>
+              </button>
               <button data-testid="export-jpeg" disabled={!prediction} onClick={()=>void exportStill("jpeg")}>Quick export JPEG</button>
               <button data-testid="export-tiff" disabled={!prediction} onClick={()=>void exportStill("tiff")}>Quick export TIFF</button>
             </section>

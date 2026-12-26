@@ -76,7 +76,7 @@ fi
 
 if [[ "$(uname -s)" == Darwin ]]; then
   xcrun clang -O2 -dynamiclib -fobjc-arc -mmacosx-version-min=14.0 \
-    -framework Vision -framework CoreGraphics -framework Foundation \
+    -framework Vision -framework CoreGraphics -framework Foundation -framework CoreVideo \
     -install_name @rpath/libAOSFaces.dylib "$ROOT/src-tauri/packaging/FaceLandmarks.m" \
     -o "$internal/libAOSFaces.dylib"
   "$VENV/bin/python" "$ROOT/scripts/stage-mac-runtime.py"

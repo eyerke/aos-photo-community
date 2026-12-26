@@ -336,3 +336,21 @@
 .library-drop span {color:var(--accent-tint); font-weight:600; margin:16px}
 .library-drop-error {color:var(--warn); margin-bottom:16px; font-size:13px}
 .library-drop-error button {padding:6px; margin-left:auto}
+
+.finish-copy {display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:22px}
+.finish-stage {background:#0c0d0f;border-radius:10px;min-width:0;overflow:hidden}
+.finish-scroll {height:47vh;overflow:auto;overscroll-behavior:contain}
+.finish-scroll>div {min-height:100%}
+.finish-zoom,.finish-brush {display:flex;gap:3px;justify-content:center;padding:5px}
+.finish-brush {border-radius:9px;background:var(--hover);margin-bottom:7px}
+:is(.finish-brush,.finish-zoom) button {font-size:12px;padding:5px 9px;border-radius:6px}
+:is(.finish-brush,.finish-zoom) button:is([aria-pressed=true],:hover:not(:disabled)) {background:var(--raised);color:var(--accent-tint)}
+.finish-brush button:disabled {opacity:.45}
+.finish-scroll>div>div {position:relative;background:repeating-conic-gradient(#393b40 0 25%,#303237 0 50%) 0 0/22px 22px}
+.finish-stage :is(img,svg) {position:absolute;inset:0;width:100%;height:100%;user-select:none}
+.finish-stage svg {cursor:crosshair;touch-action:none}
+.finish-copy label {display:flex;align-items:center;gap:9px;color:var(--ink);font-weight:500;margin:6px 0}
+.finish-copy p {font-size:12px;margin-bottom:14px}
+.finish-copy fieldset>label:not(:first-child) {border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+.finish-copy input[type=range] {min-width:0;width:108px}
+@media(max-width:720px){.finish-copy{grid-template-columns:1fr;gap:10px}}
