@@ -1,4 +1,5 @@
-import {uncertainEyes} from "./geometry.ts"
+import {ZoomStage} from "./board.tsx"
+import {hasEyeWarning, reviewFaces, uncertainEyes, type ZoomMode} from "./geometry.ts"
 import {useState,useRef,useLayoutEffect} from "react"
 import {ChevronLeft, ChevronRight, LockKeyhole, ScanEye, X} from "lucide-react"
 import {PhotoThumb} from "../components/PhotoThumb.tsx"
@@ -13,12 +14,21 @@ export type Shortlist = {
 
 type Choice="pin"|"exclude"
 
-export function ShortlistReview({plan,frames,overrides,change}:{
+export function ShortlistReview({plan,frames,overrides,change,escapeRef}:{
+  escapeRef:{current:(()=>boolean)|null}
   plan:Shortlist;frames:Frame[];overrides:Record<string,Choice>;change:(id:string,choice?:Choice)=>void
 }) {
   const [filter,setFilter]=useState("Picks")
   const [limit,setLimit]=useState(24)
-  const [detail,inspect]=useState("")
+  const [detail,setDetail]=useState("")
+  const [mode,setMode]=useState<ZoomMode>("fit")
+  const [custom,setCustom]=useState({scale:1,panX:0,panY:0})
+  const [faceIndex,setFaceIndex]=useState(0)
+  function inspect(id:string) {
+    setDetail(id)
+    setMode("fit")
+    setFaceIndex(0)
+  }
   const [search,find]=useState("")
   const back=useRef<HTMLButtonElement>(null)
   const opened=useRef<string>("")
@@ -32,6 +42,18 @@ export function ShortlistReview({plan,frames,overrides,change}:{
     }
     opened.current=detail
   },[detail])
+  useLayoutEffect(()=>{
+    escapeRef.current=()=>{
+      if(!detail) return false
+      if(mode==="fit") inspect("")
+      else {
+        setMode("fit")
+        back.current?.focus({preventScroll:true})
+      }
+      return true
+    }
+    return ()=>{escapeRef.current=null}
+  },[escapeRef,detail,mode])
   const selected=new Set(plan.selected_ids)
   const covered=new Set(frames.filter(f=>selected.has(f.id)).map(f=>f.scene_id||"S0001"))
   const uncovered=frames.filter(f=>!covered.has(f.scene_id||"S0001")).map(f=>f.id)
@@ -52,6 +74,13 @@ export function ShortlistReview({plan,frames,overrides,change}:{
     }
   }
   const current=photos.find(frame=>frame.id===detail)
+  const faces=current ? reviewFaces(current) : []
+  const face=faces[faceIndex]
+  function cycle(delta:number){
+    if(!faces.length) return
+    setFaceIndex(i=>mode==="face" ? (i+delta+faces.length)%faces.length : delta<0 ? faces.length-1 : 0)
+    setMode("face")
+  }
   const locked=new Set(plan.locked_ids)
   const added=new Set(plan.added_ids)
   const removed=new Set(plan.removed_ids)
@@ -59,7 +88,7 @@ export function ShortlistReview({plan,frames,overrides,change}:{
     return [overrides[f.id]==="pin"?"Pinned":overrides[f.id]==="exclude"?"Left out":
       locked.has(f.id)?"Locked pick":added.has(f.id)?"Added":removed.has(f.id)?"Set aside":
       selected.has(f.id)?"Pick":"Outside shortlist",
-      f.eyes==="closed"?"Closed-eye warning":f.eyes==="partial"?"Partial-eye warning":null,
+      f.eyes==="closed"?"Closed-eye warning":f.eyes==="partial"?"Partial-eye warning":hasEyeWarning(f)?"Group eye warning":null,
       uncertainEyes(f)?"Eye state uncertain":null,
       f.blur?"Soft focus":null].filter(Boolean).join(" · ")
   }
@@ -69,12 +98,32 @@ export function ShortlistReview({plan,frames,overrides,change}:{
         onClick={()=>{setFilter(name);inspect("");setLimit(24);find("")}}>{name} <span>{items.length}</span></button>)}
     </div>
     {current?<div className="short-detail" onKeyDown={event=>{
+      if(event.metaKey||event.ctrlKey||event.altKey) return
+      if(event.key.toLowerCase()==="f" && faces.length){
+        event.preventDefault()
+        event.stopPropagation()
+        if(!event.repeat) cycle(event.shiftKey?-1:1)
+      }
       if(event.key==="ArrowLeft"||event.key==="ArrowRight"){
         event.preventDefault()
         move(event.key==="ArrowLeft"?-1:1)
       }
     }}>
-      <PhotoThumb key={current.id} src={previewUrl(current.id,"full")} alt={current.filename} eager/>
+      <div className="short-stage">
+        <ZoomStage key={current.id} src={previewUrl(current.id,"full")} thumbnail={previewUrl(current.id)}
+          alt={current.filename} mode={mode} onMode={setMode} custom={custom} onCustom={setCustom}
+          zoomToken={0} nudge={null} faceBox={face?.box} testId="shortlist-preview"/>
+        {(faces.length>0 || mode!=="fit") && <div className="short-face-controls">
+          {mode==="face" && faces.length>1 && <button type="button" aria-label="Previous face" title="Previous face (Shift F)" onClick={()=>cycle(-1)}><ChevronLeft size={16}/></button>}
+          <button key="toggle" type="button" title={mode==="fit"?"Inspect faces (F)":"Fit photo (Esc)"}
+            onClick={()=>mode==="fit"?cycle(1):setMode("fit")}>
+            {mode==="fit"?<><ScanEye size={15}/>Inspect {faces.length} {faces.length===1?"face":"faces"}</>:<>Fit</>}
+          </button>
+          <span role="status" data-testid="shortlist-face-state">{mode==="face" && face &&
+            <>Face {faceIndex+1} / {faces.length} · {["Closed","Partial","Uncertain","Open"][face.priority]}</>}</span>
+          {mode==="face" && faces.length>1 && <button type="button" aria-label="Next face" title="Next face (F)" onClick={()=>cycle(1)}><ChevronRight size={16}/></button>}
+        </div>}
+      </div>
       <div className="short-actions">
         <button ref={back} type="button" onClick={()=>inspect("")}><X size={14}/> Back to photos</button>
         {plan.available_ids.includes(current.id) && (overrides[current.id]
@@ -99,9 +148,9 @@ export function ShortlistReview({plan,frames,overrides,change}:{
           aria-label={f.filename+" · "+status(f)} onClick={()=>inspect(f.id)}>
           <PhotoThumb src={previewUrl(f.id)}/>
           <span>{overrides[f.id]==="pin"?"Pinned · ":overrides[f.id]?"Out · ":""}{f.filename}</span>
-          {(locked.has(f.id)||f.eyes==="closed"||f.eyes==="partial")&&<i>
+          {(locked.has(f.id)||hasEyeWarning(f))&&<i>
             {locked.has(f.id)&&<LockKeyhole size={12}/>}
-            {(f.eyes==="closed"||f.eyes==="partial")&&<ScanEye size={14}/>}
+            {(hasEyeWarning(f))&&<ScanEye size={14}/>}
           </i>}
         </button>)}
       </div>

@@ -81,9 +81,14 @@ test("shortlist separates uncertain eyes from blink warnings and no-face photos"
   await expect(t("cull-tile")).toHaveCount(3,{timeout:60000})
   const path=new URL(page.url()).pathname.replace(/\/cull$/,"")
   const {frames}=await (await page.request.get("/engine"+path+"/frames?review=true")).json()
-  const eyes=["cant_tell","partial","no_faces"]
+  const eyes=["cant_tell","open","no_faces"]
+  const group=[
+    {bbox:[.12,.2,.14,.18],eye_open_score:.92},
+    {bbox:[.42,.25,.13,.17],eye_open_score:.4},
+    {bbox:[.72,.35,.16,.18],eye_open_score:.1},
+  ]
   await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({
-    json:{frames:frames.map((f:{id:string},i:number)=>({...f,eyes:eyes[i]}))}
+    json:{frames:frames.map((f:{id:string},i:number)=>({...f,eyes:eyes[i],faces:i===1?group:[],blink_faces:[]}))}
   }))
   await page.route("**/engine"+path+"/select-top",route=>{
     const {avoid_blinks,preview}=route.request().postDataJSON()
@@ -99,6 +104,25 @@ test("shortlist separates uncertain eyes from blink warnings and no-face photos"
   await page.reload()
   await t("select-top-n").click()
   const sheet=t("cull-targets-sheet")
+  await sheet.getByRole("button",{name:"Check eyes 1"}).click()
+  const card=sheet.getByRole("button",{name:/Group eye warning/})
+  await card.click()
+  const state=t("shortlist-face-state")
+  await page.keyboard.press("f")
+  await expect(state).toHaveText("Face 1 / 3 · Closed")
+  await expect.poll(()=>t("shortlist-preview").evaluate(img=>img.clientWidth>img.parentElement!.clientWidth)).toBe(true)
+  await page.keyboard.press("Shift+f")
+  await expect(state).toHaveText("Face 3 / 3 · Open")
+  await sheet.getByRole("button",{name:"Previous face"}).click()
+  await expect(state).toHaveText("Face 2 / 3 · Partial")
+  await page.keyboard.press("Escape")
+  await sheet.getByRole("button",{name:"Inspect 3 faces"}).click()
+  await expect(state).toHaveText("Face 1 / 3 · Closed")
+  await page.setViewportSize({width:320,height:720})
+  expect(await state.evaluate(el=>el.parentElement!.clientWidth<=el.parentElement!.parentElement!.clientWidth)).toBe(true)
+  await sheet.getByRole("button",{name:"Fit",exact:true}).click()
+  await page.keyboard.press("Escape")
+  await expect(card).toBeFocused()
   const filter=sheet.getByRole("button",{name:"Uncertain eyes 1"})
   await filter.click()
   const photos=t("shortlist-photos").getByRole("button")

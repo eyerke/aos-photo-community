@@ -153,3 +153,26 @@ def test_undo_cull_is_atomic_and_scoped_to_one_shoot(catalog):
     assert catalog.undo_to_ingest("s")["status"] == "ingested"
     assert all(rows == [] for rows in snapshot("s")[2:])
     assert snapshot("other") == other
+
+
+@pytest.mark.parametrize("exact", [True, False])
+@pytest.mark.parametrize("score", [.12, .54])
+def test_group_eye_warnings_cover_secondary_faces_and_protect_manual_picks(client, catalog, exact, score):
+    catalog.db.executemany("INSERT INTO faces(shoot_id,frame_id,face_idx,eye_open,main) VALUES ('s','c',?,?,?)",
+                           [(0,.95,1), (1,score,0), (2,None,0)])
+    opts = dict(n=2, exact=exact, avoid_blinks=True, preview=True)
+    def preview(**overrides):
+        result = client.post(URL, headers=AUTH, json={**opts, **overrides})
+        assert result.status_code == 200, result.text
+        return result.json()
+    assert set(preview()["selected_ids"]) == {"a", "d"}
+    assert preview(pinned=["c"])["warning_ids"] == ["a", "c"]
+    assert preview(n=4, avoid_blinks=False)["warning_ids"] == ["a", "b", "c"]
+    # A changed face invalidates a pending plan even when a pin keeps the selection identical.
+    original = preview(pinned=["c"])
+    catalog.db.execute("UPDATE faces SET eye_open=.55 WHERE frame_id='c' AND face_idx=1")
+    stale = client.post(URL, headers=AUTH, json=dict(opts, preview=False, pinned=["c"], revision=original["revision"]))
+    assert stale.status_code == 400 and "Refresh the shortlist" in stale.text
+    assert catalog.get_frame("c")["pick"] == -1
+    assert preview(pinned=["c"])["warning_ids"] == ["a"]
+    assert set(preview()["selected_ids"]) == {"a","c"}

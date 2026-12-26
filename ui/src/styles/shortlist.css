@@ -14,7 +14,7 @@
 .short-photos button > span:last-of-type {display:block;padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .short-photos i {position:absolute;top:6px;left:6px;display:flex;align-items:center;gap:6px;border-radius:5px;padding:5px;background:#101114df;color:#fff}
 .short-detail {display:grid;gap:8px;overflow-wrap:anywhere}
-.short-detail .photo-thumb {width:100%;height:min(49vh,460px);border-radius:9px}
+.short-stage {position:relative;overflow:hidden;width:100%;height:min(49vh,460px);border-radius:9px}
 .short-detail button {display:flex;gap:6px;align-items:center;justify-self:start}
 .short-detail strong {color:var(--ink)}
 .short-more {width:100%;margin-top:12px}
@@ -31,5 +31,15 @@
 @media(min-width:761px){
   [role=dialog]:has(.short-plan) {height:min(86vh,820px)}
   .short-review {max-height:min(calc(86vh - 145px),675px);overflow:auto;padding:2px 6px 2px 2px;scrollbar-width:thin;overscroll-behavior:contain}
-  .short-detail .photo-thumb {height:min(43vh,410px)}
+  .short-stage {height:min(43vh,410px)}
 }
+
+.short-face-controls {
+  position:absolute;bottom:10px;left:50%;transform:translateX(-50%);
+  display:flex;align-items:center;gap:3px;padding:3px;border-radius:10px;
+  background:rgb(12 12 14 / .87);backdrop-filter:blur(14px);color:white;
+  white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums
+}
+.short-face-controls button {background:transparent;color:white}
+.short-face-controls button:hover {background:rgb(255 255 255 / .15);color:white}
+.short-face-controls span:not(:empty) {padding:0 5px}

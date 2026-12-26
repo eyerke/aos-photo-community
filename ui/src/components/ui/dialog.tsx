@@ -10,6 +10,7 @@ export function Modal({
   wide,
   xl,
   testId,
+  onEscapeKeyDown,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -19,6 +20,7 @@ export function Modal({
   wide?: boolean
   xl?: boolean
   testId?: string
+  onEscapeKeyDown?: (event:KeyboardEvent)=>void
 }) {
   // These controlled dialogs have no Radix Trigger. Remember the actual
   // launcher, including keyboard focus inside another dialog.
@@ -28,6 +30,7 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
         <Dialog.Content
+          onEscapeKeyDown={onEscapeKeyDown}
           aria-describedby={undefined}
           onOpenAutoFocus={() => {
             const active = document.activeElement

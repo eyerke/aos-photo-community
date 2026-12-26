@@ -867,7 +867,7 @@ class Engine:
         """Flag a diverse delivery set. Locked picks stay and count toward ``n``."""
         if not self.get_shoot(shoot_id):
             raise KeyError(shoot_id)
-        from aos_engine.shortlist import publish
+        from aos_engine.shortlist import has_eye_warning, publish
         frames = self.list_frames(shoot_id, include_embeddings=not exact)
         if not frames:
             raise RuntimeError("This shoot has no frames.")
@@ -875,7 +875,7 @@ class Engine:
             raise RuntimeError("Run cull first. Select top N uses those scores.")
         if n < 1:
             raise RuntimeError("Select at least one photo.")
-        warnings = {f["id"] for f in frames if f.get("eyes") in ("closed", "partial")}
+        warnings = {f["id"] for f in frames if has_eye_warning(f)}
         # Neither mode should recruit an unscored import or discard its existing flag.
         fixed = [f for f in frames if f["locked_manual"] or f["cull_score"] is None]
         locked = [f["id"] for f in fixed if f["pick"] == 1]

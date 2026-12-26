@@ -1,4 +1,4 @@
-import { LABEL_COLOR } from "./review.ts"
+import { LABEL_COLOR, checkEyes } from "./review.ts"
 import "../styles/darkroom.css"
 import { Check, X, ScanEye, Star } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
@@ -433,7 +433,7 @@ export function CullGrid({
                 }
                 const frame = item.frame
                 const focused = frame.id === focusId
-                const eyeWarning = frame.pick !== -1 && (frame.eyes === "closed" || frame.eyes === "partial")
+                const eyeWarning = checkEyes(frame)
                 const picked = selected.has(frame.id)
                 const groupFrames = groupLookup.get(frame.group_id || frame.id) || [frame]
                 const v2 = frameV2Meta(frame, groupFrames, infantMode)
@@ -459,7 +459,7 @@ export function CullGrid({
                     aria-label={Array.from(new Set([`Frame ${frame.filename}`,unscored?"manual review":stMeta.label,!unscored && v2.reasonChip,
                       frame.pick===1?"Picked":frame.pick===-1?"Rejected":null,
                       frame.rating ? `${frame.rating} ${frame.rating===1?"star":"stars"}`:null,
-                      frame.label,eyeWarning && (frame.eyes==="closed"?"Eyes closed":"Eyes partly closed")].filter(Boolean))).join(", ")}
+                      frame.label,eyeWarning && eyeLabel(frame)].filter(Boolean))).join(", ")}
                     onClick={(event) => {
                       if (event.metaKey || event.ctrlKey) {
                         onMeta(frame.id)

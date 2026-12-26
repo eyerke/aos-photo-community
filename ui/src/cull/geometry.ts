@@ -137,9 +137,13 @@ export function uncertainEyes(frame:AssessedFrame) {
   return frame.eyes==="cant_tell" || !!frame.faces?.some(f=>priorityFor(f)===2)
 }
 
+export function hasEyeWarning(frame:AssessedFrame) {
+  return frame.eyes==="closed" || frame.eyes==="partial" || !!frame.faces?.some(f=>priorityFor(f)<2)
+}
+
 export function eyeLabel(frame:AssessedFrame) {
   if (frame.eyes==="closed") return "Eyes closed"
-  if (frame.eyes==="partial" || frame.faces?.some(f=>priorityFor(f)<2)) return "Check eyes"
+  if (hasEyeWarning(frame)) return "Check eyes"
   if (uncertainEyes(frame)) return "Eyes uncertain"
   if (frame.eyes==="open") return "Eyes open"
   return frame.eyes==="no_faces" ? "No face" : "Eyes uncertain"

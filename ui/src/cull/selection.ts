@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { eyeLabel } from "./geometry.ts"
+import { eyeLabel, hasEyeWarning } from "./geometry.ts"
 import type { Frame } from "../lib/api.ts"
 export type V2CullState = "picked" | "extra" | "mine" | "look" | "not" | "rej"
 
@@ -88,7 +88,7 @@ export function frameV2Meta(
   else if (frame.misfire) reasonChip = "Misfire"
   else if (frame.eyes === "closed") reasonChip = "Eyes closed"
   else if (frame.blur) reasonChip = "Soft focus"
-  else if (frame.eyes === "partial") reasonChip = "Check eyes"
+  else if (hasEyeWarning(frame)) reasonChip = "Check eyes"
   else if (frame.exposure_badge === "overexposed") reasonChip = "Bright exposure"
   else if (frame.exposure_badge === "underexposed") reasonChip = "Dark exposure"
   else if (frame.pick === 1 && frame.eyes === "open") {
@@ -97,7 +97,7 @@ export function frameV2Meta(
   }
   else if (frame.pick === 1) reasonChip = groupSize > 1 && idx === 0 ? "Top in burst" : "Selected"
   else if (state === "look") reasonChip = groupSize > 1 ? "Alternate" : "Review"
-  if (!manualPick(frame) && (frame.blur || frame.eyes === "closed" || frame.eyes === "partial" ||
+  if (!manualPick(frame) && (frame.blur || hasEyeWarning(frame) ||
       frame.exposure_badge === "overexposed" || frame.exposure_badge === "underexposed")) positiveReason = false
 
   return { state, rankLabel, rankIndex: idx + 1, groupSize, reasonChip, positiveReason }

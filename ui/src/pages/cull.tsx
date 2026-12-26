@@ -81,6 +81,7 @@ export function CullPage() {
   const [targetsOpen, setTargetsOpen] = useState(false)
   const [exactMode, setExactMode] = useState<"number" | "percent">("number")
   const [exactValue, setExactValue] = useState(10)
+  const shortlistEscape=useRef<(()=>boolean)|null>(null)
   const [shortlistUndo,setShortlistUndo] = useState<string|null>(null)
   const [overrides,setOverrides]=useState<Record<string,"pin"|"exclude">>({})
   const pinned=Object.keys(overrides).filter(id=>overrides[id]==="pin")
@@ -1050,6 +1051,7 @@ export function CullPage() {
       )}
 
       <Modal xl open={targetsOpen} onOpenChange={open => { if (!applying) setTargetsOpen(open) }} title="Shortlist" testId="cull-targets-sheet"
+        onEscapeKeyDown={event=>{if(shortlistEscape.current?.())event.preventDefault()}}
         footer={<div className="flex items-center justify-end gap-2">
           <Button disabled={applying} onClick={() => setTargetsOpen(false)}>Cancel</Button>
           <Button variant="primary" disabled={applying || decisionBusy || !plan || !validTarget || !!exactNote || !plan.selected}
@@ -1095,11 +1097,11 @@ export function CullPage() {
             <span>{pinned.length} pinned · {excluded.length} left out</span>
             <button className="underline" type="button" onClick={()=>setOverrides({})}>Clear changes</button>
           </div>}
-          <p>Open a photo to pin it or leave it out for this shortlist. Pins and locked picks take priority over eye warnings. Ratings stay unchanged.</p>
+          <p>Open a photo and press F to inspect faces. Eye warnings include everyone detected. Pins and locked picks take priority. Ratings stay unchanged.</p>
           {shortlistUndo && <button className="underline" disabled={decisionBusy||!!job} onClick={()=>void undoShortlist()}>Undo last shortlist</button>}
           {exactNote && <button className="block underline" onClick={()=>void load().catch(()=>setError("Couldn’t refresh photos."))}>Refresh shortlist</button>}
           </div>
-          {plan && frames && <ShortlistReview key={plan.revision} plan={plan} frames={frames} overrides={overrides}
+          {plan && frames && <ShortlistReview escapeRef={shortlistEscape} key={plan.revision} plan={plan} frames={frames} overrides={overrides}
             change={(id,choice)=>setOverrides(prev=>{
               const next={...prev}
               if(choice) next[id]=choice
