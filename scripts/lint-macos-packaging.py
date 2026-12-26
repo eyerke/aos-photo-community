@@ -135,6 +135,10 @@ def main() -> None:
         fail("workflow must use macos-15")
     if "macos-14" in workflow:
         fail("workflow must not use the retired macos-14 runner")
+    mac_job = workflow.partition("  unsigned-dmg:")[2].partition("  linux-packaging-check:")[0]
+    probe = mac_job.find("run: bash scripts/check-imageio.sh")
+    if probe < 0 or probe >= mac_job.find("run: bash scripts/build-macos.sh"):
+        fail("Run ImageIO readback on the packaging runner before building")
     if "upload-artifact" not in workflow:
         fail("workflow must upload the dmg")
     if "APPLE_PASSWORD:" in workflow or "APPLE_ID:" in workflow:

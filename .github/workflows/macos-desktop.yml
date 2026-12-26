@@ -14,21 +14,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  imageio:
-    name: ImageIO native packet readback
-    runs-on: macos-15
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Diagnose ImageIO packet compatibility
-        run: bash scripts/check-imageio.sh
-
   unsigned-dmg:
     name: Unsigned Apple Silicon dmg
     runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: ImageIO native packet readback
+        timeout-minutes: 5
+        run: bash scripts/check-imageio.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin

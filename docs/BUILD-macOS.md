@@ -209,10 +209,10 @@ PyInstaller warned that a few test submodules (`pytest`, `onnx_ir`) were not col
 
 `.github/workflows/macos-desktop.yml`:
 
-- `macos-14` runs `bash scripts/build-macos.sh` with no Apple secrets and uploads the `.dmg` plus `SHA256SUMS.txt`.
+- `macos-15` first runs `bash scripts/check-imageio.sh` with a five-minute timeout. The same runner then runs `bash scripts/build-macos.sh` with no Apple secrets and uploads the `.dmg` plus `SHA256SUMS.txt`.
 - `ubuntu-24.04` runs `bash scripts/check-packaging.sh`.
 
-`.github/workflows/release.yml` runs on a `v*` tag or `workflow_dispatch`. It repeats the Linux packaging check, builds the Apple Silicon `.dmg` on `macos-14`, writes SHA-256 checksums, and attaches `AOS-Photo-macOS-arm64.dmg` to the GitHub Release. Signing and notarization run only when the Apple secrets above are set.
+`.github/workflows/release.yml` runs on a `v*` tag or `workflow_dispatch`. It repeats the Linux packaging check, builds the Apple Silicon `.dmg` on `macos-15`, writes SHA-256 checksums, and attaches `AOS-Photo-macOS-arm64.dmg` to the GitHub Release. Signing and notarization run only when the Apple secrets above are set.
 
 ## Troubleshooting
 
