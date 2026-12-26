@@ -26,7 +26,7 @@ export type CullCommand =
   | { type: "zoom-preset"; preset: "fit" | "fill" | "100" | "200" }
   | { type: "compare" }
   | { type: "survey" }
-  | { type: "face-focus" }
+  | { type: "face-focus"; reverse?:boolean }
   | { type: "info" }
   | { type: "auto-advance" }
   | { type: "columns"; delta: number }
@@ -61,7 +61,7 @@ export function cullCommand(input: KeyInput, place: CullPlace): CullCommand | nu
   if (key === "z" || key === "Z") return { type: "zoom" }
   if (key === "g" || key === "G" || key === "Escape") return { type: "grid" }
   if (key === "c" || key === "C") return { type: "compare" }
-  if (key === "f" || key === "F") return { type: "face-focus" }
+  if (key === "f" || key === "F") return input.shift ? { type: "face-focus", reverse:true } : { type: "face-focus" }
   if (key === "n" || key === "N") return { type: "survey" }
   if (key === "i" || key === "I") return { type: "info" }
   if (key === "CapsLock") return { type: "auto-advance" }

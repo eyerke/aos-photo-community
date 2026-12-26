@@ -253,3 +253,40 @@ test("wide-gamut print retains Display P3 when saved with a sidecar", async ({pa
     if(saved.id)await page.request.delete("/engine/export/delivery/presets/"+saved.id)
   }
 })
+
+test("inspect group faces by warning and follow a unique burst match",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires a disposable sample library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{frame_count:number;status:string})=>s.frame_count===3 && s.status==="edited")
+  const path="/shoots/"+sample.id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  for (const f of frames) { f.group_id="burst"; f.blink_faces=[] }
+  frames[0].faces=[
+    {bbox:[.2,.4,.1,.1],person_key:"a",eye_open_score:.8},
+    {bbox:[.65,.4,.1,.1],person_key:"b",eye_open_score:.5,eyes_unmeasured:true}
+  ]
+  frames[1].faces=[{bbox:[.45,.4,.1,.1],person_key:"b",eye_open_score:.9}]
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
+  await page.goto(path+"/loupe/"+frames[0].id)
+  const bar=page.getByRole("group",{name:"Face review"})
+  await expect(bar).toContainText("Review 2 faces")
+  await page.keyboard.press("f")
+  await expect(bar).toContainText("Face 1 of 2 · Uncertain")
+  await page.keyboard.press("Shift+f")
+  await expect(bar).toContainText("Face 2 of 2 · Open")
+  await page.keyboard.press("Escape")
+  await expect(bar).toContainText("Review 2 faces")
+  await page.getByRole("button",{name:"Compare",exact:true}).click()
+  await bar.getByRole("button",{name:"Review 2 faces"}).click()
+  await expect(page.getByText("Burst match",{exact:true})).toBeVisible()
+  const centers=()=>page.locator(".compare-tile .loupe-photo").evaluateAll(images=>images.map(img=>{
+    const r=img.getBoundingClientRect(), p=img.parentElement!.getBoundingClientRect()
+    return Math.round(100*(p.left+p.width/2-r.left)/r.width)
+  }))
+  await expect.poll(centers).toEqual([70,50])
+  await bar.getByLabel("Next face").click()
+  await expect(page.getByText("No match · Fit")).toBeVisible()
+  await expect.poll(centers).toEqual([25,50])
+  await bar.getByLabel("End face review").click()
+  await expect.poll(centers).toEqual([50,50])
+})

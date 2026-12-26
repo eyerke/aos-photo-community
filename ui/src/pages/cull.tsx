@@ -28,7 +28,7 @@ import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
-import { burstItems, firstFaceBox, gridTarget, type ZoomMode } from "../cull/geometry.ts"
+import { burstItems, reviewFaces, sameBox, gridTarget, type ZoomMode } from "../cull/geometry.ts"
 import { prefetchUrls } from "../cull/prefetch.ts"
 import { copy } from "../copy.ts"
 import { friendlyCamera } from "../lib/camera.ts"
@@ -122,8 +122,6 @@ export function CullPage() {
   const [blinkNote, setBlinkNote] = useState<string | null>(null)
   const [blinkfixOn, setBlinkfixOn] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
-  const [faceToken, setFaceToken] = useState(0)
-  const [faceNote, setFaceNote] = useState<string | null>(null)
 
   useEffect(() => {
     void api<{ name?: string; last_ingest_at?: string }>(`/shoots/${shootId}`)
@@ -305,6 +303,7 @@ export function CullPage() {
   const focused = visible.find((frame) => frame.id === activeId) || null
   const eyeSwap = useEyeSwap(shootId, focused, frames, decisionBusy || job?.status === "running", setBlinkNote,
     (before, after) => setFrames(current=>current && mergeSwap(current, before, after)))
+  const focus = useFaceFocus(focused,zoomMode,setZoomMode)
   const focusedGroup = focused ? groupLookup.get(focused.group_id || focused.id) || [focused] : []
   const focusedV2 = focused ? frameV2Meta(focused, focusedGroup, infantMode) : null
 
@@ -400,6 +399,10 @@ export function CullPage() {
       )
       if (!command || command.type === "loupe") return
       event.preventDefault()
+      if (event.key==="Escape" && zoomMode==="face" && view!=="survey") {
+        setZoomMode("fit")
+        return
+      }
       if (event.repeat && ["pick","reject","unflag","rate","label"].includes(command.type)) return
       runCommand(command)
     }
@@ -411,10 +414,10 @@ export function CullPage() {
     }
   })
 
-  function openLoupe(id?: string | null) {
+  function openLoupe(id?: string | null, inspect=false) {
     const target = selecting && chosenIds.length ? editTarget : id ?? activeId
     if (target && visible.some(frame=>frame.id===target)) navigate(`/shoots/${shootId}/loupe/${target}`, {
-      state: {review:selecting && chosenIds.length ? editReview : criteriaState}
+      state: {review:selecting && chosenIds.length ? editReview : criteriaState, inspect}
     })
   }
 
@@ -548,13 +551,8 @@ export function CullPage() {
       return
     }
     if (command.type === "face-focus") {
-      const box = focused ? firstFaceBox(focused) : null
-      if (!box) {
-        setFaceNote("No face box on this frame.")
-        return
-      }
-      setFaceNote(null)
-      setFaceToken((current) => current + 1)
+      if (view==="grid" && focus.faces.length) openLoupe(focused?.id,true)
+      else if(view!=="survey") focus.step(command.reverse)
       return
     }
     if (command.type === "zoom-by") {
@@ -974,9 +972,9 @@ export function CullPage() {
             <p>{summary ? "No photos match these filters." : query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
             <Button size="sm" onClick={clearFilters}>Show all photos</Button>
           </div>}
-          {faceNote && (
+          {focus.missing && (
             <p className="px-3 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
-              {faceNote}
+              No face box on this frame.
             </p>
           )}
           {visible.length > 0 && view === "grid" && (
@@ -1007,6 +1005,7 @@ export function CullPage() {
           )}
           {visible.length > 0 && view === "compare" && (
             <CompareView
+              controls={<FaceNavigator focus={focus}/>}
               activeId={activeId} onFocus={setFocusId}
               frames={visible.filter((frame) => selected.has(frame.id)).slice(0, 4)}
               mode={zoomMode}
@@ -1016,8 +1015,7 @@ export function CullPage() {
               zoomToken={zoomToken}
               nudge={nudge}
               info={info}
-              faceToken={faceToken}
-              faceBox={focused ? firstFaceBox(focused) : null}
+              faceBox={focus.box}
             />
           )}
           {visible.length > 0 && view === "survey" && focused && (
@@ -1127,9 +1125,9 @@ export function CullPage() {
 function eyeLabel(eyes: string | null): string {
   if (eyes === "open") return "Eyes open"
   if (eyes === "closed") return "Eyes closed"
-  if (eyes === "partial") return "Eyes partial"
+  if (eyes === "partial") return "Check eyes"
   if (eyes === "no_faces") return "No face"
-  return "Can't tell"
+  return "Eyes uncertain"
 }
 
 function useEyeSwap(shootId: string, frame: Frame | undefined | null, frames: Frame[] | null,
@@ -1260,6 +1258,43 @@ async function undoBlink(shootId: string, frame: Frame, onFrames: (frames: Frame
   onNote(null)
 }
 
+function useFaceFocus(frame:Frame|null|undefined, mode:ZoomMode, setMode:(m:ZoomMode)=>void) {
+  const [chosen,setChosen] = useState<{id:string;box:number[]|null}>()
+  const faces = useMemo(()=>frame ? reviewFaces(frame) : [],[frame])
+  const current = chosen?.id===frame?.id ? chosen?.box : null
+  const box = mode==="face" ? current ?? faces[0]?.box ?? null : null
+  const index = box ? faces.findIndex(f=>sameBox(f.box,box)) : -1
+  function choose(next:number[]) {
+    if (!frame) return
+    setChosen({id:frame.id,box:next})
+    setMode("face")
+  }
+  function step(reverse=false) {
+    if (!frame) return
+    if (!faces.length) {
+      setChosen({id:frame.id,box:null})
+      return
+    }
+    const i = index<0 ? reverse ? faces.length-1 : 0 : (index+(reverse?-1:1)+faces.length)%faces.length
+    choose(faces[i].box)
+  }
+  return {faces,index,box,step,choose,fit:()=>setMode("fit"),
+    missing:!!frame && !faces.length && (mode==="face" || chosen?.id===frame.id && !chosen.box)}
+}
+
+function FaceNavigator({focus}:{focus:ReturnType<typeof useFaceFocus>}) {
+  const {faces,index,box,step,fit} = focus
+  if (!faces.length && !box) return null
+  return <div className="face-navigator cinema-hide" role="group" aria-label="Face review">
+    {!box ? <button title="Review detected faces (F)" onClick={()=>step()}><ScanEye/> {faces.length===1?"Review face":`Review ${faces.length} faces`}</button> : <>
+      {faces.length>1 && <button aria-label="Previous face" title="Previous face (Shift F)" onClick={()=>step(true)}><ChevronLeft/></button>}
+      <span role="status">{index<0?"Face":`Face ${index+1} of ${faces.length} · ${["Closed","Partial","Uncertain","Open"][faces[index].priority]}`}</span>
+      {faces.length>1 && <button aria-label="Next face" title="Next face (F)" onClick={()=>step()}><ChevronRight/></button>}
+      <button aria-label="End face review" title="Fit photo (Esc)" onClick={fit}><X/></button>
+    </>}
+  </div>
+}
+
 export function LoupePage() {
   const {shootId} = useParams()
   return <ReviewSession key={shootId}/>
@@ -1277,7 +1312,6 @@ function ReviewSession() {
   const frames = useMemo(()=>queue ? allFrames.filter(f=>queue.has(f.id)) : allFrames,[queue,allFrames])
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
   const [inspector, setInspector] = useState(() => window.matchMedia("(min-width: 900px)").matches)
-  const [chosenFace, setChosenFace] = useState<{id:string; box:number[]}>()
   const [issue, setIssue] = useState("")
   const [loaded, setLoaded] = useState(false)
   const decision = usePhotoDecision(shootId, updated =>
@@ -1288,7 +1322,8 @@ function ReviewSession() {
   useEffect(()=>{shareFocus({id:frameId ?? null,review:review && {...review,autoAdvance}});return ()=>shareFocus(null)},[frameId,shareFocus,review,autoAdvance])
   const [view, setView] = useState<"loupe" | "survey" | "compare">("loupe")
   const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
-  const [zoomMode, setZoomMode] = useState<ZoomMode>("fit")
+  const inspect = useLocation().state?.inspect === true
+  const [zoomMode, setZoomMode] = useState<ZoomMode>(inspect ? "face" : "fit")
   const [customZoom, setCustomZoom] = useState({ scale: 1, panX: 0, panY: 0 })
   const [zoomToken, setZoomToken] = useState(0)
   const [nudge, setNudge] = useState<{ factor: number; id: number } | null>(null)
@@ -1296,18 +1331,14 @@ function ReviewSession() {
   const [fullFor, setFullFor] = useState<string | null>(null)
   const [blinkNote, setBlinkNote] = useState<string | null>(null)
   const [blinkfixOn, setBlinkfixOn] = useState(false)
-  const [faceToken, setFaceToken] = useState(0)
-  const [faceNote, setFaceNote] = useState<string | null>(null)
   const [holdBefore, setHoldBefore] = useState(false)
   const [showRegion, setShowRegion] = useState(false)
   const [eyeHot, setEyeHot] = useState(false)
   const [previousId, setPreviousId] = useState(frameId)
   if (previousId !== frameId) {
     setPreviousId(frameId)
-    setChosenFace(undefined)
-    setFaceNote(null)
     setBlinkNote(null)
-    if (zoomMode==="custom") setZoomMode("fit")
+    if (zoomMode==="custom" || zoomMode==="face") setZoomMode("fit")
   }
 
   useEffect(() => {
@@ -1358,7 +1389,8 @@ function ReviewSession() {
   const libraryIndex = queue ? allFrames.indexOf(frame) : index
   const resumeReview = useMemo(() => review && {...review, autoAdvance}, [review, autoAdvance])
   useLibraryPlace(shootId, frame?.id === frameId ? frameId : undefined, "loupe", libraryIndex, resumeReview)
-  const faceBox = chosenFace && chosenFace.id === frameId ? chosenFace.box : frame ? firstFaceBox(frame) : null
+  const focus = useFaceFocus(frame,zoomMode,setZoomMode)
+  const faceBox = focus.box
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
 
   useEffect(() => {
@@ -1418,6 +1450,10 @@ function ReviewSession() {
       )
       if (!command || command.type === "loupe") return
       event.preventDefault()
+      if (event.key==="Escape" && zoomMode==="face" && view!=="survey") {
+        setZoomMode("fit")
+        return
+      }
       if (command.type === "grid") {
         if (view !== "loupe") setView("loupe")
         else backToGrid()
@@ -1442,13 +1478,7 @@ function ReviewSession() {
         return
       }
       if (command.type === "face-focus") {
-        const box = faceBox
-        if (!box) {
-          setFaceNote("No face box on this frame.")
-          return
-        }
-        setFaceNote(null)
-        setFaceToken((current) => current + 1)
+        if (!event.repeat && view!=="survey") focus.step(command.reverse)
         return
       }
       if (command.type === "zoom-by") {
@@ -1558,7 +1588,6 @@ function ReviewSession() {
     zoomToken,
     nudge,
     info,
-    faceToken,
     faceBox,
   }
 
@@ -1596,9 +1625,9 @@ function ReviewSession() {
           {compareNote}
         </p>
       )}
-      {faceNote && (
+      {focus.missing && (
         <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
-          {faceNote}
+          No face box on this frame.
         </p>
       )}
       {blinkNote && (
@@ -1607,7 +1636,7 @@ function ReviewSession() {
         </p>
       )}
       {view === "compare" && compared.length >= 2 ? (
-        <CompareView frames={compared} activeId={frame.id} onFocus={showPhoto} {...stage} />
+        <CompareView controls={<FaceNavigator focus={focus}/>} frames={compared} activeId={frame.id} onFocus={showPhoto} {...stage} />
       ) : view === "survey" ? (
         <div className="flex min-h-0 flex-1" data-testid="survey-view">
           <BurstSurvey
@@ -1637,26 +1666,22 @@ function ReviewSession() {
               zoomToken={zoomToken}
               nudge={nudge}
               boxes={boxes}
-              faceToken={faceToken}
               faceBox={faceBox}
             />
             {info && <InfoOverlay frame={frame} />}
+            <FaceNavigator focus={focus} />
           </div>
           <aside id="review-details" hidden={!inspector} className="review-details cinema-hide" data-testid="key-faces">
             <div className="review-summary">
               <span data-testid="loupe-state-pill" style={{color:stMeta.textColor}}>{stMeta.label}</span>
               <span>{v2.groupSize > 1 ? v2.rankLabel : null}</span>
             </div>
-            <p data-testid="loupe-reason">{decisionSummary(frame).replace(/^Kept: best available frame in B[0-9]+$/, v2.groupSize > 1 ? "Highest ranked in this burst" : "Selected by AI")}</p>
+            <p data-testid="loupe-reason">{decisionSummary(frame).replace(/ · Eyes: can't tell/g,"").replace(/^Kept: best available frame in B[0-9]+/, v2.groupSize > 1 ? "Highest ranked in this burst" : "Selected by AI")}</p>
             <div className="review-tags">
               {frame.eyes && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame.eyes)}</span>}
               {frame.blur != null && <span>{frame.blur ? "Soft" : "In focus"}</span>}
             </div>
-            {inspector && <EyeZoomStrip frameId={frame.id} onFocusFace={box=>{
-              setChosenFace({id:frame.id,box})
-              setFaceToken(token=>token+1)
-              setFaceNote(null)
-            }}/>}
+            {inspector && <EyeZoomStrip frameId={frame.id} selected={focus.box} onFocusFace={focus.choose}/>}
             <div className="review-meta">
               <span data-testid="loupe-camera">{friendlyCamera(frame.camera)}</span>
               {frame.iso != null && <span>ISO {frame.iso}</span>}

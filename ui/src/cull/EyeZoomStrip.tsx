@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
+import {sameBox} from "./geometry.ts"
 import { api } from "../lib/api.ts"
 
 export type EyeCrop = {
@@ -7,9 +8,10 @@ export type EyeCrop = {
   face_idx: number
   sharpness: number
   sharp: boolean
-  eyes_open: boolean
+  eyes_open: boolean | null
+  eyes?: "closed"|"partial"|"unknown"|"open"
   blink: boolean
-  expression: number
+  expression: number|null
   face_url: string
   eye_url: string
   main: boolean
@@ -32,13 +34,14 @@ function cropSrc(path: string) {
   return `/engine${path}`
 }
 
-type EyeProps = { frameId: string; compact?: boolean; onFocusFace?: (box: number[])=>void }
+type EyeProps = { selected?:number[]|null; frameId: string; compact?: boolean; onFocusFace?: (box: number[])=>void }
 
 export function EyeZoomStrip(props: EyeProps) {
   return <EyeDetails key={props.frameId} {...props}/>
 }
 
-function EyeDetails({ frameId, compact = false, onFocusFace }: EyeProps) {
+function EyeDetails({ selected, frameId, compact = false, onFocusFace }: EyeProps) {
+  const active = useRef<HTMLButtonElement>(null)
   const [payload, setPayload] = useState<EyeZoomPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -56,6 +59,10 @@ function EyeDetails({ frameId, compact = false, onFocusFace }: EyeProps) {
     }
   }, [frameId])
 
+  useEffect(()=>{
+    active.current?.closest("article")?.scrollIntoView({block:"nearest",inline:"nearest"})
+  },[selected,payload])
+
   return (
     <section
       className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[#101012] ${compact ? "p-2" : "p-3"}`}
@@ -71,7 +78,7 @@ function EyeDetails({ frameId, compact = false, onFocusFace }: EyeProps) {
       {!error && !payload && <p className="text-[12px] text-[var(--muted)]">Reading faces…</p>}
       {payload && !payload.detected && (
         <p className="text-[12px] text-[var(--muted)]" data-testid="eye-zoom-empty">
-          No faces detected
+          {payload.message || "No faces detected"}
         </p>
       )}
       {payload?.detected && (
@@ -79,7 +86,10 @@ function EyeDetails({ frameId, compact = false, onFocusFace }: EyeProps) {
           {payload.crops.map((crop,index) => (
             <article key={crop.face_idx} className="min-w-0 rounded-md border border-[var(--line)] bg-[#141416] p-2" data-testid="eye-zoom-face">
               <div className="relative grid grid-cols-2 gap-2">
-                {onFocusFace && crop.bbox?.length === 4 && <button className="face-target" aria-label={`Zoom to face ${index+1}`} title="Zoom to face" onClick={()=>onFocusFace(crop.bbox)}><span>Zoom</span></button>}
+                {onFocusFace && crop.bbox?.length === 4 && <button className="face-target"
+                  ref={selected && sameBox(crop.bbox,selected) ? active : null}
+                  aria-pressed={!!selected && sameBox(crop.bbox,selected)}
+                  aria-label={`Zoom to face ${index+1}`} title="Zoom to face" onClick={()=>onFocusFace(crop.bbox)}><span>Zoom</span></button>}
                 <figure className="relative aspect-square min-w-0 overflow-hidden rounded bg-black" data-photo-slot="">
                   <img
                     src={cropSrc(crop.face_url)}
@@ -107,9 +117,9 @@ function EyeDetails({ frameId, compact = false, onFocusFace }: EyeProps) {
                 </span>
                 <span
                   data-testid="eye-zoom-eyes"
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${crop.eyes_open ? "bg-[#12302f] text-[var(--good)]" : "bg-white/10 text-[var(--bad)]"}`}
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${crop.eyes_open==null ? "bg-white/10 text-[var(--muted)]" : crop.eyes_open ? "bg-[#12302f] text-[var(--good)]" : "bg-white/10 text-[var(--bad)]"}`}
                 >
-                  {crop.eyes_open ? "Eyes open" : "Check eyes"}
+                  {crop.eyes_open==null ? "Uncertain" : crop.eyes_open ? "Eyes open" : crop.eyes==="partial" ? "Partial" : "Eyes closed"}
                 </span>
                 <span className="num rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
                   {index+1} / {payload.crops.length}

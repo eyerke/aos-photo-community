@@ -109,14 +109,52 @@ export function faceZoom(
   }
 }
 
-export function firstFaceBox(frame: { blink_faces?: { bbox?: number[] }[] | null }): number[] | null {
-  for (const face of frame.blink_faces || []) {
-    if (face.bbox && face.bbox.length >= 4) return face.bbox
-  }
-  return null
+type FaceSource = {
+  group_id?: string | null
+  faces?: {bbox?: number[] | null; main?:boolean; person_key?:string|null; eyes_unmeasured?:boolean; eye_open_score?:number|null}[]
+  blink_faces?: {bbox?: number[]; person_key?:string|null}[] | null
 }
 
-export type ZoomMode = "fit" | "fill" | "100" | "200" | "custom"
+function usableBox(box?:number[]|null): box is number[] {
+  return !!box && box.length===4 && box.every(Number.isFinite) &&
+    box[0]>=0 && box[1]>=0 && box[2]>0 && box[3]>0 && box[0]+box[2]<=1.00002 && box[1]+box[3]<=1.00002
+}
+
+export function sameBox(a:number[], b:number[]) {
+  return a.every((v,i)=>Math.abs(v-b[i])<.00002)
+}
+
+/** Include secondary faces. Keep older blink-only records inspectable. */
+export function reviewFaces(frame:FaceSource) {
+  const faces = (frame.faces ?? []).flatMap(face=>{
+    if (!usableBox(face.bbox)) return []
+    const score = face.eye_open_score
+    const priority = face.eyes_unmeasured || score==null || !Number.isFinite(score) || score<0 || score>1
+      ? 2 : score<.35 ? 0 : score<.55 ? 1 : 3
+    return [{box:face.bbox, key:face.person_key, priority}]
+  })
+  for (const blink of frame.blink_faces ?? []) {
+    const box=blink.bbox
+    if (usableBox(box) && !faces.some(f=>sameBox(f.box,box))) faces.push({box,key:blink.person_key,priority:0})
+  }
+  return faces.sort((a,b)=>a.priority-b.priority || a.box[0]-b.box[0] || a.box[1]-b.box[1])
+}
+
+export function firstFaceBox(frame:FaceSource) {
+  return reviewFaces(frame)[0]?.box ?? null
+}
+
+// Keys describe spatial tracks inside one burst. Never infer identity across groups.
+export function linkedBox(source:FaceSource, box:number[], other:FaceSource) {
+  if (!source.group_id || source.group_id!==other.group_id) return null
+  const faces = reviewFaces(source)
+  const key = faces.find(f=>sameBox(f.box,box))?.key
+  if (!key || faces.filter(f=>f.key===key).length!==1) return null
+  const matches = reviewFaces(other).filter(f=>f.key===key)
+  return matches.length===1 ? matches[0].box : null
+}
+
+export type ZoomMode = "fit" | "fill" | "100" | "200" | "custom" | "face"
 
 export function placedImage(
   mode: ZoomMode,
@@ -130,7 +168,7 @@ export function placedImage(
 ) {
   const fit = fitScale(viewW, viewH, imageW, imageH)
   const fill = fillScale(viewW, viewH, imageW, imageH)
-  const scale = mode === "fit" ? fit : mode === "fill" ? fill : mode === "100" ? 1 : mode === "200" ? 2 : clampZoom(customScale)
+  const scale = mode === "fit" || mode === "face" ? fit : mode === "fill" ? fill : mode === "100" ? 1 : mode === "200" ? 2 : clampZoom(customScale)
   const centered = centerPan(viewW, viewH, imageW, imageH, scale)
   const pan = mode === "custom" ? { panX, panY } : centered
   return { scale, ...pan, width: imageW * scale, height: imageH * scale }

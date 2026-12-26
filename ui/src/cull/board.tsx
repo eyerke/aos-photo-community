@@ -8,7 +8,7 @@ import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { friendlyCamera } from "../lib/camera.ts"
 import { previewUrl, type Frame } from "../lib/api.ts"
 import { readNaturalSize } from "../lib/image.ts"
-import { boundedOffset, type BurstItem, containNormBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
+import { boundedOffset, type BurstItem, containNormBox, linkedBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
 import { prefetchUrls } from "./prefetch.ts"
 
 
@@ -63,15 +63,14 @@ type ZoomProps = {
   imageW?: number | null
   imageH?: number | null
   boxes?: OverlayBox[]
-  faceToken?: number
   faceBox?: number[] | null
 }
 
-export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceToken, faceBox }: ZoomProps) {
+export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceBox }: ZoomProps) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
   const cursor = useRef<{x:number;y:number}|null>(null)
-  const seen = useRef({zoomToken,faceToken,nudge})
+  const seen = useRef({zoomToken,nudge})
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; scale: number } | null>(null)
   const [view, setView] = useState({ w: 800, h: 600 })
   // Sensor width/height are often landscape even when the preview JPEG is portrait.
@@ -106,7 +105,11 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
   }, [src])
 
   const ready = natural.w > 0 && natural.h > 0
-  const raw = placedImage(mode, custom.scale, custom.panX, custom.panY, view.w, view.h, ready ? natural.w : 1, ready ? natural.h : 1)
+  // Recompute when the full preview arrives or the inspector changes the viewport.
+  const face = mode==="face" && ready && faceBox ? faceZoom(view.w,view.h,natural.w,natural.h,faceBox) : null
+  const position = face ?? custom
+  const raw = placedImage(face ? "custom" : mode, position.scale, position.panX, position.panY,
+    view.w, view.h, ready ? natural.w : 1, ready ? natural.h : 1)
 
   const placed = {
     ...raw,
@@ -129,16 +132,6 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
     // The token is the trigger. placed is read at the moment Z is pressed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomToken])
-
-  useEffect(() => {
-    if (seen.current.faceToken===faceToken) return
-    seen.current.faceToken=faceToken
-    if (!active || !ready || !faceBox || faceBox.length < 4) return
-    const next = faceZoom(view.w, view.h, natural.w, natural.h, faceBox)
-    onCustom(next)
-    onMode("custom")
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceToken])
 
   useEffect(() => {
     if (seen.current.nudge===nudge) return
@@ -702,15 +695,17 @@ type StageProps = {
   zoomToken: number
   nudge: { factor: number; id: number } | null
   info: boolean
-  faceToken?: number
   faceBox?: number[] | null
 }
 
-export function CompareView({ frames, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceToken, faceBox, activeId, onFocus }: StageProps & {activeId:string|null;onFocus:(id:string)=>void}) {
+export function CompareView({ frames, controls, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceBox, activeId, onFocus }: StageProps & {controls?:React.ReactNode;activeId:string|null;onFocus:(id:string)=>void}) {
+  const active = frames.find(f=>f.id===activeId)
   return (
     <div className={`grid min-h-0 flex-1 ${frames.length > 2 ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`} data-testid="compare-view">
-      {frames.map((frame, index) => (
-        <div key={frame.id} className="compare-tile" data-active={activeId===frame.id} data-photo-stage=""
+      {frames.map((frame, index) => {
+        const target = mode!=="face" || !active || !faceBox ? null :
+          active===frame ? faceBox : linkedBox(active,faceBox,frame)
+        return <div key={frame.id} className="compare-tile" data-active={activeId===frame.id} data-photo-stage=""
           onPointerDownCapture={()=>{if(activeId!==frame.id) onFocus(frame.id)}}>
           <ZoomStage
             active={frame.id===activeId}
@@ -726,17 +721,18 @@ export function CompareView({ frames, info, mode, custom, onCustom, onMode, zoom
             onMode={setZoomModeSafe(onMode)}
             zoomToken={zoomToken}
             nudge={nudge}
-            faceToken={faceToken}
-            faceBox={faceBox}
+            faceBox={target}
           />
           {info && <InfoOverlay frame={frame} />}
+          {activeId===frame.id && controls}
           <button className="compare-name" aria-pressed={activeId===frame.id} onClick={()=>onFocus(frame.id)}>
             <span>{frame.filename}</span>
+            {mode==="face" && <small>{target ? active===frame ? "Face" : "Burst match" : "No match · Fit"}</small>}
             {!!frame.rating && <small>{frame.rating} ★</small>}
             {frame.pick===1?"Pick":frame.pick===-1?"Reject":""}
           </button>
         </div>
-      ))}
+      })}
     </div>
   )
 }
@@ -828,7 +824,6 @@ export function SurveyView({ frames, active, onOpen, boxes, ...stage }: StagePro
           imageW={active.width}
           imageH={active.height}
           boxes={boxes}
-          faceToken={stage.faceToken}
           faceBox={stage.faceBox}
         />
         {stage.info && <InfoOverlay frame={active} />}

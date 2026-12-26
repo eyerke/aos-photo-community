@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
+import { inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, linkedBox, reviewFaces, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
 import { cullCommand } from "./keys.ts"
 
 test("columns stay between 2 and 12", () => {
@@ -146,4 +146,19 @@ test("keyboard grid positions respect incomplete rows, paging and boundaries",()
   assert.equal(target("PageDown",849),853)
   assert.equal(target("Space",5),null)
   assert.equal(gridTarget("End",0,0,3,1),null)
+})
+
+test("face inspection prioritizes warnings and follows only unique tracks inside a burst",()=>{
+  const a=[.65,.2,.15,.2], b=[.3,.2,.1,.1], c=[.1,.2,.1,.1]
+  const source={group_id:"group",faces:[
+    {bbox:c,eye_open_score:.8}, {bbox:b,eyes_unmeasured:true,eye_open_score:.5},
+    {bbox:a,eye_open_score:.45,person_key:"p2"}, {bbox:[2,.1,.5,.5]}, {bbox:[0,0,NaN,.5]}
+  ],blink_faces:[{bbox:a}]}
+  const next={group_id:"group",faces:[{bbox:b,person_key:"p2"}]}
+  assert.deepEqual(reviewFaces(source).map(f=>f.box),[a,b,c])
+  assert.deepEqual(linkedBox(source,a,next),b)
+  assert.equal(linkedBox(source,b,next),null)
+  assert.equal(linkedBox(source,a,{...next,group_id:"different"}),null)
+  assert.equal(linkedBox(source,a,{...next,faces:[...next.faces,...next.faces]}),null)
+  assert.deepEqual(cullCommand({key:"F",shift:true},"compare"),{type:"face-focus",reverse:true})
 })

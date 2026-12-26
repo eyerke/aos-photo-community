@@ -41,7 +41,7 @@ export type Frame = {
   scene_id: string | null
   eyes: string | null
   open_eye_alternate_id?: string | null
-  faces?: { main:boolean; bbox: [number,number,number,number] | null }[]
+  faces?: { main:boolean; person_key?:string|null; eyes_unmeasured?:boolean; eye_open_score?:number|null; bbox: [number,number,number,number] | null }[]
   blink_faces?: { face_idx?: number; person_key?: string | null; bbox?: number[]; eye_open_score?: number; donor_frame_id?: string | null }[] | null
   patchable?: boolean | number | null
   blink_patch?: { id: string; donor_frame_id?: string | null; region?: number[] | null; proof?: string } | null
