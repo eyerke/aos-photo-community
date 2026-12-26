@@ -60,6 +60,8 @@ def score_shoots(shoots, scenes, failures):
 
 
 def score(key, ballot):
+    if "panel" in key:
+        raise ValueError("Use score_panel with all assigned reviewer sessions")
     pairs, votes = key["pairs"], ballot["votes"]
     failures = key.get("failures", [])
     expected = key.get("expected", len(pairs))
@@ -124,9 +126,77 @@ def score(key, ballot):
             "strata": strata}
 
 
+def score_panel(key, ballots):
+    """Require all assigned sessions, then count each scene once per shoot."""
+    base = dict(key)
+    panel = base.pop("panel", [])
+    if not 2 <= len(panel) <= 20 or "shoots" not in key:
+        raise ValueError("A panel requires assigned reviewers and shoot IDs")
+    by_id = {row["pair"]: row for row in base["pairs"]}
+    assigned = {entry["session"] for entry in panel}
+    submitted = {ballot["session"]: ballot for ballot in ballots}
+    if (len(assigned) != len(panel) or len(submitted) != len(ballots)
+            or submitted.keys() != assigned or base["session"] != panel[0]["session"]):
+        raise ValueError("Supply exactly one ballot per assigned reviewer")
+    votes = {}
+    reviewers = []
+    for index, entry in enumerate(panel, 1):
+        order, sides = entry["order"], entry["sides"]
+        if (any(type(n) is not int for n in order) or set(order) != by_id.keys()
+                or len(order) != len(by_id) or len(order) != len(sides)):
+            raise ValueError("Invalid panel order")
+        pairs = [dict(by_id[n], pair=i, candidate=side) for i, (n, side) in enumerate(zip(order, sides), 1)]
+        if index == 1 and pairs != base["pairs"]:
+            raise ValueError("Invalid primary assignment")
+        member = dict(base, session=entry["session"], pairs=pairs)
+        report = score(member, submitted[entry["session"]])
+        reviewers.append(dict(reviewer=index, scenes=report["totals"], faces=report["faces"]["totals"]))
+        for row in report["results"] + report["faces"]["results"]:
+            votes.setdefault((row["file"], row.get("face")), []).append(row)
+
+    aggregate = dict(session=base["session"], total=len(by_id), votes={}, faceVotes={})
+    disputes = []
+    for pair in base["pairs"]:
+        for face in range(pair["face_count"] + 1):
+            rows = votes[pair["file"], face or None]
+            totals = summarize(rows)["totals"]
+            majority = next((option for option, count in totals.items() if count * 2 > len(panel)), None)
+            # Do not infer a complete panel from an early majority.
+            if totals["missing"]:
+                majority = "missing"
+            if majority is None or totals.get(majority, 0) != len(panel):
+                disputes.append(dict(file=pair["file"], face=face or None, votes=totals,
+                                     outcome=majority or "split"))
+            if majority == "missing":
+                continue
+            side = pair["candidate"]
+            encoded = {"candidate": side, "reference": "B" if side == "A" else "A",
+                       "tie": "Tie", "unusable": "Neither usable", None: "Tie"}[majority]
+            number = str(pair["pair"])
+            if face:
+                aggregate["faceVotes"][f"{number}:{face}"] = encoded
+            else:
+                aggregate["votes"][number] = encoded
+    result = score(base, aggregate)
+    complete = result["by_shoot"]["complete"] and not result["faces"]["totals"]["missing"]
+    if not complete:
+        result["by_shoot"].pop("wilson_95", None)
+    result["panel"] = dict(reviewers=reviewers, complete=complete, disagreements=disputes,
+                           splits=sum(row["outcome"] == "split" for row in disputes))
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("key", type=Path)
-    parser.add_argument("ballot", type=Path)
+    parser.add_argument("ballots", type=Path, nargs="+")
     args = parser.parse_args()
-    print(json.dumps(score(json.loads(args.key.read_text()), json.loads(args.ballot.read_text())), indent=2))
+    key = json.loads(args.key.read_text())
+    ballots = [json.loads(path.read_text()) for path in args.ballots]
+    if "panel" in key:
+        result = score_panel(key, ballots)
+    elif len(ballots) == 1:
+        result = score(key, ballots[0])
+    else:
+        parser.error("Multiple ballots require a panel key")
+    print(json.dumps(result, indent=2))

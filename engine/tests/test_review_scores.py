@@ -379,3 +379,66 @@ def test_reference_comparison_weights_photos_equally():
     assert result["baseline"] == 4 and result["candidate"] == pytest.approx(11.05/3)
     assert result["closer"] == result["similar"] == result["farther"] == 1
     assert result["review"] == [rows[4]]
+
+
+def test_review_panel_reconciles_reordered_sides_and_preserves_disagreement(tmp_path):
+    panel = runpy.run_path(str(SCRIPTS / "score-review.py"))["score_panel"]
+    a, b, out = (tmp_path / name for name in "abc")
+    names = ["first.jpg", "second.jpg", "third.jpg", "fourth.jpg"]
+    for folder, offset in [(a, 60), (b, 180)]:
+        folder.mkdir()
+        for i, name in enumerate(names):
+            Image.new("RGB", (40, 40), (offset, i * 45, 0)).save(folder / name)
+    shoots = {name: str(i // 2) for i, name in enumerate(names)}
+    faces = {names[0]: {"faces": [dict(main=True, bbox=[0, .1, .3, .5], skin_tone="sample")]}}
+    with pytest.raises(ValueError):
+        build(a, b, out, names, faces, reviewers=3)
+    build(a, b, out, names, faces, shoots, reviewers=3)
+    key = json.loads((out / "key.json").read_text())
+    ballots = []
+    for reviewer, entry in enumerate(key["panel"], 1):
+        folder = out / f"Review-{reviewer:02d}"
+        html = (folder / "index.html").read_text()
+        assert entry["session"] in html and all(name not in html for name in names)
+        ballot = dict(session=entry["session"], total=4, votes={}, faceVotes={})
+        for n, (pos, side) in enumerate(zip(entry["order"], entry["sides"]), 1):
+            pair = key["pairs"][pos-1]
+            idx = names.index(pair["file"])
+            other = "B" if side == "A" else "A"
+            with Image.open(folder / f"{n}-{side}.png") as photo:
+                red, green, _ = photo.getpixel((0, 0))
+                assert abs(red - 60) < 4 and abs(green - idx * 45) < 4
+            ballot["votes"][str(n)] = [side, [side, other, "Tie"][reviewer-1], other, "Neither usable"][idx]
+            if idx == 0:
+                ballot["faceVotes"][f"{n}:1"] = other if reviewer == 1 else side
+        ballots.append(ballot)
+    report = panel(key, ballots[::-1])
+    assert report["panel"]["complete"] and report["panel"]["splits"] == 1
+    assert len(report["panel"]["disagreements"]) == 2
+    assert report["by_shoot"]["expected"] == report["by_shoot"]["decisive"] == 2
+    assert report["by_shoot"]["candidate_share"] == .5 and "wilson_95" in report["by_shoot"]
+    assert report["by_face_tone"]["sample"]["totals"]["candidate"] == 1
+    assert report["totals"] == dict(candidate=1, reference=1, tie=1, unusable=1, missing=0)
+    with pytest.raises(ValueError):
+        panel(key, [ballots[0], ballots[0], ballots[2]])
+    with pytest.raises(ValueError):
+        edit(key, ballots[0])
+    ballots[0]["faceVotes"].clear()
+    incomplete = panel(key, ballots)
+    assert not incomplete["panel"]["complete"] and "wilson_95" not in incomplete["by_shoot"]
+    assert incomplete["faces"]["totals"]["missing"] == 1
+
+
+def test_panel_does_not_hide_failed_renders(tmp_path):
+    panel = runpy.run_path(str(SCRIPTS / "score-review.py"))["score_panel"]
+    a, b, out = (tmp_path / name for name in "abc")
+    for folder in (a, b):
+        folder.mkdir()
+        Image.new("RGB", (20, 20)).save(folder / "ok.jpg")
+    shoots = {"ok.jpg": "event1", "missing.jpg": "event2"}
+    build(a, b, out, list(shoots), {}, shoots, reviewers=2)
+    key = json.loads((out / "key.json").read_text())
+    ballots = [dict(session=r["session"], total=1, votes={"1": r["sides"][0]}) for r in key["panel"]]
+    report = panel(key, ballots)
+    assert report["expected"] == 2 and len(report["render_failures"]) == 1
+    assert not report["panel"]["complete"] and "wilson_95" not in report["by_shoot"]
