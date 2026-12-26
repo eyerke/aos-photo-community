@@ -537,3 +537,9 @@ The score report lists individual face results under `by_face_tone` and scene br
 The [builder](../scripts/blind-review.py) checks both input folders when no cohort is supplied. It stores render hashes in the private key and checks them again before masking. A changed input aborts publication of the entire review. With a frozen cohort, missing or invalid inputs appear in the failure list.
 
 A local dry run used 80 pairs of existing AOS and Imagen renders from credited public sources. SHA-256 checks matched all 80 original files. All 160 review PNGs contained only the common ICC profile as image metadata. Chromium and WebKit each exported mock votes for all 80 scenes and 100 faces across 60 single-face, 16 two-face, two four-face and two unmarked photos. The test supplied no individual skin-tone labels. All 100 face results stayed in the unknown group. No human preferences or competitive result can be inferred from these votes.
+
+### Apple sidecar compatibility across macOS versions
+
+On December 26, 2026, the [macOS 15 diagnostic](https://github.com/eyerke/aos-photo-community/actions/runs/51915641323/job/160510812034) read the city from Apple's own XMP and a bare XMP document. ImageIO rejected the same city with an XML declaration or an XMP packet wrapper. All 16 wrapped variants failed there, including both attribute and element forms and padded packets. Local macOS 26.6.2 accepted all 16. This explains why local testing alone missed the issue.
+
+Build `21fd965` writes bare XMP documents and still accepts older wrapped inputs. Existing files stay unchanged until an explicit write. Run `bash scripts/check-imageio.sh` on Mac to verify both the Apple control and a city-only packet from the engine. The packaged test separately requires Apple ImageIO to read the original JPEG, a city-only sidecar and a RAW sidecar containing accented text and a rating. Adobe XMPCore and ExifTool provide separate checks.
