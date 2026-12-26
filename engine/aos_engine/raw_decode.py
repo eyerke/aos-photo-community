@@ -703,6 +703,20 @@ def _sony_linear_levels(path: Path) -> tuple[int | None, int | None]:
     return None, None
 
 
+def jpeg_display_pixels(path: Path, long_side: int | None = None) -> np.ndarray:
+    """Display-oriented sRGB pixels before the deterministic float expansion."""
+    image = load_display_image(path)
+    if long_side:
+        image = _resize_display(image, long_side)
+    return np.asarray(image, dtype=np.uint8)
+
+
+def jpeg_linear(pixels: np.ndarray) -> np.ndarray:
+    from aos_engine.pipeline import srgb_to_linear
+
+    return srgb_to_linear(pixels.astype(np.float32) / 255)
+
+
 def render_scene_linear(
     path: Path,
     *,
@@ -717,11 +731,7 @@ def render_scene_linear(
     preview. Export passes ``full_resolution=True`` and skips the downscale.
     """
     if Path(path).suffix.lower() in JPEG_SUFFIXES:
-        from aos_engine.pipeline import srgb_to_linear
-        image = load_display_image(Path(path))
-        if not full_resolution and long_side:
-            image = _resize_display(image, long_side)
-        return srgb_to_linear(np.asarray(image, dtype=np.float32) / 255)
+        return jpeg_linear(jpeg_display_pixels(Path(path), None if full_resolution else long_side))
     from aos_engine.ciraw import ciraw_available, render_ciraw
 
     if ciraw_available():

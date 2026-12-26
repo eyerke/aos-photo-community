@@ -850,7 +850,9 @@ def pick_groups(frames: list[dict], keepers_per_group: int = 2) -> list[dict]:
                 reasons.append("Rejected: misfire")
             elif kept < keep_n and id(frame) not in soft:
                 frame["pick"] = 1
-                uncertain = eyes in {"closed", "partial"} or frame.get("exposure_badge") in {"overexposed", "underexposed"}
+                uncertain = (eyes in {"closed", "partial"}
+                             or eyes == "cant_tell" and any(face.get("main") for face in frame.get("faces") or [])
+                             or frame.get("exposure_badge") in {"overexposed", "underexposed"})
                 frame["rating"] = 2 if frame.get("blur") else 3 if uncertain else 5
                 frame["label"] = "Yellow" if frame.get("blur") or uncertain else None
                 reasons.append(f"Kept: best available frame in {frame.get('group_id') or 'this burst'}")

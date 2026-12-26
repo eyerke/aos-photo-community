@@ -165,3 +165,22 @@ def test_mixed_offsets_utc_local_and_unknown_clocks():
     assert not _within_seconds(times[0], times[1], .3)
     assert not _within_seconds(times[1], times[2], 2)
     assert not _within_seconds(times[4], times[2], 2)
+
+
+def test_unmeasured_eyes_are_not_blinks_or_a_pass(monkeypatch):
+    import ctypes
+    from aos_engine import faces
+
+    def detect(_image, _width, _height, address, _cap):
+        data = np.ctypeslib.as_array(ctypes.cast(address, ctypes.POINTER(ctypes.c_float)), shape=(24,))
+        data[:4] = [.1, .2, .6, .6]
+        return 1
+
+    monkeypatch.setattr(faces, "_vision_bridge", lambda: detect)
+    unknown = faces._vision_faces(np.zeros((100, 100, 3), dtype=np.uint8))[0]
+    assert faces.eye_state([unknown]) == "cant_tell"
+    from dataclasses import replace
+    other = replace(unknown, extra={})
+    for value, expected in ((.9, "cant_tell"), (.5, "partial"), (.2, "closed")):
+        other.eye_open_score = value
+        assert faces.eye_state([unknown, other]) == expected

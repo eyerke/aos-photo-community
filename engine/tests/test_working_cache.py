@@ -44,3 +44,32 @@ def test_optional_cache_never_blocks_development(data_root, monkeypatch, state):
         assert np.array_equal(np.load(cache), image)
     else:
         assert not list(cache.parent.iterdir())
+
+
+def test_jpeg_cache_roundtrip_and_budget(data_root, tmp_path):
+    from PIL import Image
+    from aos_engine.raw_decode import render_linear
+    engine = service.Engine(data_root)
+    source = tmp_path / "color.jpg"
+    pixels = np.arange(256 * 80 * 3, dtype=np.uint8).reshape(80, 256, 3)
+    Image.fromarray(pixels).save(source, quality=95)
+    frame = dict(id="frm_color", path=str(source), filename=source.name)
+    expected = render_linear(source, long_side=1400)
+    engine.working_limit = pixels.nbytes + 256
+    assert np.array_equal(engine._linear(frame), expected)
+    used = engine.cache_bytes(("linear",))
+    assert 0 < used < expected.nbytes / 3
+    assert np.array_equal(engine._linear({**frame, "id":"frm_second"}), expected)
+    assert engine.cache_bytes(("linear",)) == used
+    source.unlink()
+    assert np.array_equal(engine._linear(frame), expected)
+    assert engine.clear_preview_cache(linear_only=True) == {"removed":1, "freed_bytes":used}
+    assert engine.cache_bytes(("linear",)) == 0
+
+
+def test_legacy_jpeg_float_cache_remains_readable_offline(data_root):
+    engine = service.Engine(data_root)
+    image = np.ones((10, 10, 3), dtype=np.float32)
+    np.save(data_root / "linear/frm_old-sat15360-orient-rgbcam-f32.npy", image)
+    engine.working_limit = 0
+    assert np.array_equal(engine._linear(dict(id="frm_old", path="offline.jpg")), image)

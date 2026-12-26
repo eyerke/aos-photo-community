@@ -56,6 +56,8 @@ from aos_engine.raw_decode import (
     extract_preview,
     finalize_preview,
     JPEG_SUFFIXES,
+    jpeg_display_pixels,
+    jpeg_linear,
     render_camera as _render_camera,
     load_display_image,
     render_full,
@@ -173,6 +175,7 @@ class Engine:
         self._cancelled: set[str] = set()
         self._progress_ranges: dict[str, tuple[float, float]] = {}
         self._preview_lock = threading.RLock()
+        self._working_bytes = None
         self._sidecar_lock = threading.RLock()
         self._lighting_undo: dict[str, list[dict]] = {}
         self.log_path = self.root / "logs" / "engine.log"
@@ -1494,35 +1497,53 @@ class Engine:
         self.db.execute("UPDATE shoots SET consistency_score=? WHERE id=?", (score, shoot_id))
         return {"shoot_id": shoot_id, "frames": written, "preset": f"{preset['id']}@{preset['version']}", "model": brain.version, "consistency_score": score, "intensity": look}
 
+    # Limit new working files without evicting existing offline edits.
+    working_limit = 2 * 1024**3
+
     def _linear(self, frame: dict):
-        # sat15360-orient-rgbcam: white point, flip read before postprocess, and
-        # the explicit camera 3x3. Older sat15360-orient files predate that matrix.
-        cache = self.root / "linear" / f"{frame['id']}-sat15360-orient-rgbcam-f32.npy"
+        folder = self.root / "linear"
+        raw = folder / f"{frame['id']}-sat15360-orient-rgbcam-f32.npy"
+        jpeg = Path(frame["path"]).suffix.lower() in JPEG_SUFFIXES
+        cache = folder / f"{frame['id']}-srgb-u8.npy" if jpeg else raw
         with self._preview_lock:
-            if cache.is_file():
+            # Older versions stored expanded float arrays even for JPEGs.
+            for path in ((cache, raw) if jpeg else (raw,)):
+                if not path.is_file():
+                    continue
                 try:
-                    image = np.load(cache, allow_pickle=False)
-                    if image.ndim == 3 and image.shape[2] == 3 and image.dtype == np.float32:
-                        return image
+                    image = np.load(path, allow_pickle=False)
+                    if image.ndim == 3 and image.shape[2] == 3:
+                        if path == raw and image.dtype == np.float32:
+                            return image
+                        if path != raw and image.dtype == np.uint8:
+                            return jpeg_linear(image)
                 except (ValueError, EOFError, OSError):
-                    pass  # Regenerate an interrupted cache write from the original.
+                    pass
             if frame.get("preview_only"):
                 return None
             try:
-                linear = render_linear(frame["path"], long_side=1400)
+                if jpeg:
+                    pixels = jpeg_display_pixels(Path(frame["path"]), long_side=1400)
+                    linear = jpeg_linear(pixels)
+                else:
+                    linear = render_linear(frame["path"], long_side=1400)
+                    pixels = linear.astype(np.float32, copy=False)
             except Exception as exc:
                 self.log(f"render failed {frame['filename']}: {exc}")
                 return None
-            # Optional intermediates must leave room for the catalog and deliverables.
             tmp = cache.with_name(f".{cache.name}.{uuid.uuid4().hex}.partial.npy")
             try:
-                if shutil.disk_usage(self.root).free < 8 * 1024**3 + linear.size * 4:
+                if self._working_bytes is None:
+                    self._working_bytes = self.cache_bytes(("linear",))
+                if (self._working_bytes + pixels.nbytes + 256 > self.working_limit
+                        or shutil.disk_usage(self.root).free < 8 * 1024**3 + pixels.nbytes):
                     return linear
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                np.save(tmp, linear.astype(np.float32, copy=False))
+                folder.mkdir(parents=True, exist_ok=True)
+                np.save(tmp, pixels)
+                size = tmp.stat().st_size
                 tmp.replace(cache)
+                self._working_bytes += size
             except OSError:
-                # A full or read-only cache must not fail an otherwise usable decode.
                 try:
                     tmp.unlink(missing_ok=True)
                 except OSError:
@@ -2912,13 +2933,14 @@ class Engine:
         for path in root.rglob("*"):
             if path.is_symlink() or not path.is_file():
                 continue
-            if folder == "linear" and not path.name.endswith("-sat15360-orient-rgbcam-f32.npy"):
+            if folder == "linear" and not path.name.endswith(("-sat15360-orient-rgbcam-f32.npy", "-srgb-u8.npy")):
                 continue
             yield path
 
     def clear_preview_cache(self, *, linear_only: bool = False) -> dict:
         removed = freed = 0
         with self._preview_lock:
+            self._working_bytes = None
             for folder in (("linear",) if linear_only else ("previews", "renders", "linear")):
                 for path in self._cache_files(folder):
                     try:

@@ -510,7 +510,7 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
 
 export function SettingsPage() {
   const [tab, setTab] = useState<"General" | "Storage" | "Privacy" | "Providers" | "About">("General")
-  const [info, setInfo] = useState<{ data_location: string; preview_cache_bytes: number; free_bytes?: number; linear_cache_bytes?: number; app: string; engine: string; models: { id: string; version: string }[]; pairing_target: number; blinkfix_enabled?: boolean } | null>(null)
+  const [info, setInfo] = useState<{ data_location: string; preview_cache_bytes: number; free_bytes?: number; linear_cache_bytes?: number; working_limit_bytes?: number; app: string; engine: string; models: { id: string; version: string }[]; pairing_target: number; blinkfix_enabled?: boolean } | null>(null)
   const [confirm, setConfirm] = useState<"linear" | "all" | null>(null)
   const [clearing, setClearing] = useState(false)
   const [storageError, setStorageError] = useState("")
@@ -581,10 +581,10 @@ export function SettingsPage() {
             <div className="my-5 flex h-1.5 overflow-hidden rounded-full bg-[var(--line)]" aria-hidden>
               <div className="bg-[var(--accent-tint)]" style={{width: (info.linear_cache_bytes ?? 0) * 100 / Math.max(1, info.preview_cache_bytes) + "%"}} />
             </div>
-            <div className="flex justify-between gap-2"><span>RAW working files</span><span className="num">{formatBytes(info.linear_cache_bytes ?? 0)}</span></div>
+            <div className="flex justify-between gap-2"><span>Working files</span><span className="num">{formatBytes(info.linear_cache_bytes ?? 0)}</span></div>
             <div className="mt-2 flex justify-between gap-2"><span>Thumbnails and edit previews</span><span className="num">{formatBytes(Math.max(0, info.preview_cache_bytes - (info.linear_cache_bytes ?? 0)))}</span></div>
           </div>
-          <p className="text-[var(--muted)]">Clear working files to keep previews available. Clearing the entire cache also removes previews. Reconnect originals to rebuild them.</p>
+          <p className="text-[var(--muted)]">{info.working_limit_bytes ? `AOS stops saving new working files at ${formatBytes(info.working_limit_bytes)}. ` : ""}Clear working files to keep previews available. Clearing the entire cache also removes previews. Reconnect originals to rebuild them.</p>
           {!confirm ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" disabled={clearing || !info.linear_cache_bytes} onClick={() => setConfirm("linear")}>Clear working files</Button>

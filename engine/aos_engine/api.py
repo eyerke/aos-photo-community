@@ -356,6 +356,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             "data_location": str(engine.root),
             "free_bytes": shutil.disk_usage(engine.root).free,
             "linear_cache_bytes": linear,
+            "working_limit_bytes": engine.working_limit,
             "preview_cache_bytes": linear + engine.cache_bytes(("renders", "previews")),
             "pairing_target": pairing_target(),
             "app": APP_VERSION,

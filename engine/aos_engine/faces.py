@@ -11,6 +11,8 @@ returns ``None`` and the frame stays ``cant_tell``.
 
 from __future__ import annotations
 
+import math
+
 import ctypes
 from functools import lru_cache
 import sys
@@ -105,12 +107,14 @@ def eye_state(faces: list[Face] | None) -> str:
     mains = [face for face in faces if face.main]
     if not mains:
         return "no_faces"
-    scores = [float(face.eye_open_score) for face in mains]
+    scores = [float(face.eye_open_score) for face in mains
+              if not face.extra.get("eyes_unmeasured") and math.isfinite(face.eye_open_score)]
     if any(score < 0.35 for score in scores):
         return "closed"
     if any(score < 0.55 for score in scores):
         return "partial"
-    return "open"
+    # A placeholder for an unmeasured eye is neither an open eye nor a blink.
+    return "open" if len(scores) == len(mains) else "cant_tell"
 
 
 def detect_faces(image_rgb_u8) -> list[Face] | None:
@@ -169,6 +173,7 @@ def _vision_faces(image: np.ndarray) -> list[Face] | None:
         points = _empty_landmarks()
         bbox = tuple(float(v) for v in row[:4])
         yaw, pitch, roll = np.degrees(row[4:7])
+        measured = bool(row[7]) and bbox[2] * rgb.shape[1] >= 40 and abs(yaw) < 45
         if row[7] and bbox[2] * rgb.shape[1] >= 40:
             eyes = row[8:].reshape(2, 4, 2)
             eyes = eyes[np.argsort(eyes[:, :, 0].mean(axis=1))]
@@ -182,6 +187,8 @@ def _vision_faces(image: np.ndarray) -> list[Face] | None:
             ear, score = 0.0, 0.5
         faces.append(_make_face(index, bbox, points, yaw, pitch, roll, 1-score, 1-score,
                                 ear, score, _eye_sharpness(rgb, points, bbox), "vision"))
+        if not measured:
+            faces[-1].extra["eyes_unmeasured"] = True
     return faces
 
 
@@ -354,6 +361,7 @@ def _yunet_faces(image: np.ndarray) -> list[Face] | None:
         # Box-only pupil contrast is unreliable on distant ceremony guests.
         if face.bbox[2] * width < 40:
             face.eye_open_score = 0.5
+            face.extra["eyes_unmeasured"] = True
     return faces
 
 
