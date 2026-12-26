@@ -280,6 +280,8 @@ def test_blinkfix_job_and_undo(client, data_root, monkeypatch):
     tif = Path(engine.blink_patch(patch_id)["out_path"])
     assert tif.name.endswith("_blinkfix.tif")
     assert tif.is_file()
+    saved = tif.read_bytes()
+    assert not engine.blinkfix("sht", "hero")["ok"]
 
     undone = client.delete(f"/blink-patches/{patch_id}", headers=AUTH)
     assert undone.status_code == 200
@@ -289,6 +291,10 @@ def test_blinkfix_job_and_undo(client, data_root, monkeypatch):
     listed = client.get("/shoots/sht/frames", headers=AUTH).json()["frames"]
     hero = next(row for row in listed if row["id"] == "hero")
     assert hero["blink_patch"] is None
+    again = engine.blinkfix("sht","hero")
+    assert again["ok"]
+    assert Path(engine.blink_patch(again["patch_id"])["out_path"]) != tif
+    assert tif.read_bytes() == saved
 
 
 def test_swap_failure_rolls_back_both_decisions_and_history(client, data_root):
@@ -323,3 +329,69 @@ def test_swap_ignores_stale_group_and_decisions(client, data_root):
     assert client.post(url, headers=AUTH, json=expected).status_code == 400
     assert engine.get_frame("donor")["pick"] == 1
     assert len(engine.db.query("SELECT * FROM overrides WHERE scope='swap-alternate'")) == 4
+
+
+def test_motion_tracks_survive_crossing_and_detector_reordering():
+    def subject(x):
+        return _face(0, (x, .25, .1, .15), .9)
+    group = [{"filename": str(i), "faces": [subject(x) for x in xs]} for i, xs in enumerate(
+        [(.2, .56), (.46, .3), (.36, .4), (.5, .26)])]
+    link_faces(group)
+    assert [[f["person_key"] for f in row["faces"]] for row in group] == [
+        ["B0001:p1", "B0001:p2"], ["B0001:p2", "B0001:p1"],
+        ["B0001:p2", "B0001:p1"], ["B0001:p1", "B0001:p2"]]
+
+
+def test_ambiguous_or_missing_face_cannot_supply_a_donor():
+    for boxes in ([ [.3, .4, .1, .1], [.4, .4, .1, .1] ], [], [[.25, .3, .3, .3]],
+                  [[.35, .4, 0, .1]], [[float("nan"), .4, .1, .1]]):
+        hero = {"id": "a", "eyes": "closed", "faces": [_face(0, [.35,.4,.1,.1], .12)]}
+        other = {"id": "b", "eyes": "open", "faces": [_face(i,b,.95) for i,b in enumerate(boxes)]}
+        group = [hero, other]
+        link_faces(group)
+        assign_open_eye_alternates(group)
+        assert not hero["patchable"] and hero["open_eye_alternate_id"] is None
+        assert hero["blink_faces"][0]["donor_frame_id"] is None
+
+
+def test_patch_publication_handles_failed_write_and_stale_donor(data_root, monkeypatch):
+    import cv2
+    import pytest
+    from aos_engine import blinkfix
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    engine.set_blinkfix_enabled(True)
+    monkeypatch.setattr("aos_engine.faces.detect_faces", lambda img: faces_from_boxes(img, [(40,32,80,96)]))
+    monkeypatch.setattr("aos_engine.service._measured_open", lambda face: .9)
+    real_write = cv2.imwrite
+    with monkeypatch.context() as patch:
+        patch.setattr(cv2, "imwrite", lambda path, *args: False if path.endswith(".jpg") else real_write(path,*args))
+        with pytest.raises(OSError, match="preview"):
+            engine.blinkfix("sht","hero")
+    original = blinkfix.save_patch
+
+    def reject_while_writing(*args):
+        original(*args)
+        engine.db.execute("UPDATE frames SET locked_manual=1, pick=-1 WHERE id='donor'")
+
+    monkeypatch.setattr(blinkfix,"save_patch",reject_while_writing)
+    assert not engine.blinkfix("sht","hero")["ok"]
+    assert not list((data_root/"blinkfix").rglob("*.*"))
+    assert not engine.db.query("SELECT * FROM blink_patches")
+    assert not engine.db.query("SELECT * FROM audit WHERE action='blinkfix'")
+
+
+def test_repair_requires_all_donors_and_unique_tracks(data_root, monkeypatch):
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    engine.set_blinkfix_enabled(True)
+    def unexpected(*args):
+        raise AssertionError("An incomplete repair should stop before decoding")
+    monkeypatch.setattr(engine, "_linear_for_blink", unexpected)
+    blinks = engine.get_frame("hero")["blink_faces"]
+    engine.db.execute("UPDATE frames SET blink_faces_json=? WHERE id='hero'",
+                      (json.dumps(blinks + [{"person_key":"B0007:p2"}]),))
+    assert not engine.blinkfix("sht","hero")["ok"]
+    engine.db.execute("UPDATE frames SET blink_faces_json=? WHERE id='hero'", (json.dumps(blinks),))
+    engine.db.execute("INSERT INTO faces (frame_id,shoot_id,person_key) VALUES ('donor','sht','B0007:p1')")
+    assert not engine.blinkfix("sht","hero")["ok"]

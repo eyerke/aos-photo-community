@@ -203,10 +203,12 @@ def save_patch(image_linear, tif_path: Path, jpeg_path: Path) -> None:
     jpeg_path.parent.mkdir(parents=True, exist_ok=True)
     linear = np.clip(_as_linear(image_linear), 0.0, 1.0)
     u16 = np.round(linear * 65535.0).astype(np.uint16)
-    cv2.imwrite(str(tif_path), cv2.cvtColor(u16, cv2.COLOR_RGB2BGR))
+    if not cv2.imwrite(str(tif_path), cv2.cvtColor(u16, cv2.COLOR_RGB2BGR)):
+        raise OSError("Could not save the repaired TIFF.")
     proof = np.clip(linear ** (1.0 / 2.2), 0.0, 1.0)
     u8 = np.round(proof * 255.0).astype(np.uint8)
-    cv2.imwrite(str(jpeg_path), cv2.cvtColor(u8, cv2.COLOR_RGB2BGR), [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    if not cv2.imwrite(str(jpeg_path), cv2.cvtColor(u8, cv2.COLOR_RGB2BGR), [int(cv2.IMWRITE_JPEG_QUALITY), 90]):
+        raise OSError("Could not save the repaired preview.")
 
 
 def read_linear_tiff(path: str | Path) -> np.ndarray:

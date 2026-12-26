@@ -616,122 +616,91 @@ def load_preview_faces(path: str | None) -> tuple[str, list[dict]]:
 
 
 def link_faces(group: list[dict]) -> list[dict]:
-    """Give each face a stable ``person_key`` inside one burst.
-
-    Neighbors are matched with Hungarian assignment. A match is kept only
-    when the centers are within 12% of the frame width. The key looks like
-    ``B0007:p1``.
-    """
-    if not group:
-        return group
+    """Follow unambiguous motion inside a single burst, without identifying people."""
     ordered = sorted(group, key=lambda row: ((row.get("captured_at") or ""), row.get("filename") or "", row.get("id") or ""))
     next_id = 1
-    previous: list[dict] | None = None
-    group_name = ordered[0].get("group_id") or "B0001"
+    previous = []
+    last_group = None
+    history = {}
     for frame in ordered:
+        group_name = frame.get("group_id") or "B0001"
         faces = list(frame.get("faces") or [])
-        width = float(frame.get("width") or 0) or _infer_width(frame)
-        if previous is None:
-            for face in faces:
+        if last_group != group_name:
+            previous, history = [], {}
+        last_group = group_name
+        boxes = [_track_box(face, frame) for face in faces]
+        inherited = _track_pairs(previous, boxes, history)
+        for j, face in enumerate(faces):
+            if j in inherited:
+                face["person_key"] = previous[inherited[j]][0]
+            else:
                 face["person_key"] = f"{group_name}:p{next_id}"
                 next_id += 1
-            frame["faces"] = faces
-            previous = faces
-            continue
-        pairs = _assign(previous, faces, width)
-        used = set()
-        for left_i, right_i in pairs:
-            faces[right_i]["person_key"] = previous[left_i].get("person_key")
-            used.add(right_i)
-        for index, face in enumerate(faces):
-            if index in used:
-                continue
-            face["person_key"] = f"{group_name}:p{next_id}"
-            next_id += 1
         frame["faces"] = faces
-        previous = faces
+        history = dict(previous)
+        previous = [(face["person_key"], box) for face, box in zip(faces, boxes)]
     return ordered
 
 
-def _infer_width(frame: dict) -> float:
-    preview = frame.get("preview_path")
-    if preview:
-        try:
-            from PIL import Image
-
-            return float(Image.open(preview).size[0])
-        except OSError:
-            pass
-    return 1.0
-
-
-def _assign(previous: list[dict], current: list[dict], frame_w: float) -> list[tuple[int, int]]:
-    if not previous or not current or frame_w <= 0:
-        return []
-    cost = np.zeros((len(previous), len(current)), dtype=np.float64)
-    accepted = np.zeros_like(cost, dtype=bool)
-    for i, left in enumerate(previous):
-        for j, right in enumerate(current):
-            iou = _iou(left.get("bbox"), right.get("bbox"), frame_w)
-            dist = _center_dist(left, right, frame_w)
-            geometry = _procrustes(left.get("landmarks"), right.get("landmarks"))
-            cost[i, j] = (1.0 - iou) + dist / (0.12 * frame_w) + 0.01 * geometry
-            accepted[i, j] = dist < 0.12 * frame_w
-    pairs = []
-    for row, col in hungarian(cost):
-        if row < accepted.shape[0] and col < accepted.shape[1] and accepted[row, col]:
-            pairs.append((row, col))
-    return pairs
-
-
-def _box_pixels(bbox, frame_w: float) -> tuple[float, float, float, float] | None:
-    if not bbox or len(bbox) < 4:
+def _track_box(face, frame):
+    """Return normalized center and size. Invalid boxes cannot supply a donor."""
+    try:
+        raw = face["bbox"]
+        if not isinstance(raw, (list, tuple, np.ndarray)) or len(raw) != 4:
+            return None
+        x, y, w, h = map(float, raw)
+        if max(x, y, w, h) > 1.5:
+            width, height = float(frame["width"]), float(frame.get("height") or frame["width"])
+            if width <= 0 or height <= 0:
+                return None
+            x, y, w, h = x/width, y/height, w/width, h/height
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError):
         return None
-    x, y, w, h = (float(v) for v in bbox[:4])
-    # Normalized boxes are at most 1. Pixel boxes are larger than the frame width only when width is 1.
-    if max(x, y, w, h) <= 1.5:
-        return x * frame_w, y * frame_w, w * frame_w, h * frame_w
-    return x, y, w, h
+    if not (0 <= x < x+w <= 1.00002 and 0 <= y < y+h <= 1.00002):
+        return None
+    return x+w/2, y+h/2, w, h
 
 
-def _center_dist(left: dict, right: dict, frame_w: float) -> float:
-    la = _box_pixels(left.get("bbox"), frame_w)
-    rb = _box_pixels(right.get("bbox"), frame_w)
-    if la and rb:
-        lcx, lcy = la[0] + la[2] / 2, la[1] + la[3] / 2
-        rcx, rcy = rb[0] + rb[2] / 2, rb[1] + rb[3] / 2
-        return float(np.hypot(lcx - rcx, lcy - rcy))
-    return float(frame_w)
+def _track_pairs(previous, boxes, history):
+    """Require a clear nearest neighbor in both directions, allowing unmatched faces."""
+    choices = [[] for _ in previous]
+    reverse = [[] for _ in boxes]
+    for i, (key, old) in enumerate(previous):
+        if old is None:
+            continue
+        x, y, w, h = old
+        prior = history.get(key)
+        # A damped one-step prediction helps when subjects approach each other.
+        dx = .9*(x-prior[0]) if prior else 0
+        dy = .9*(y-prior[1]) if prior else 0
+        for j, new in enumerate(boxes):
+            if new is None:
+                continue
+            u, v, a, b = new
+            if math.hypot(x-u, y-v) >= .12 or not (.6 <= a/w <= 1/.6 and .6 <= b/h <= 1/.6):
+                continue
+            distance = math.hypot((u-x-dx)/((a+w)/2), (v-y-dy)/((b+h)/2))
+            if distance > 1.5:
+                continue
+            cost = distance + .5*(abs(math.log(a/w)) + abs(math.log(b/h)))
+            choices[i].append((cost, j))
+            reverse[j].append((cost, i))
 
+    def clear(options):
+        if not options:
+            return None
+        options.sort()
+        cost, index = options[0]
+        if len(options) > 1 and options[1][0] - cost < .025:
+            return None
+        return index
 
-def _iou(left_box, right_box, frame_w: float) -> float:
-    left = _box_pixels(left_box, frame_w)
-    right = _box_pixels(right_box, frame_w)
-    if not left or not right:
-        return 0.0
-    ax, ay, aw, ah = left
-    bx, by, bw, bh = right
-    ix0, iy0 = max(ax, bx), max(ay, by)
-    ix1, iy1 = min(ax + aw, bx + bw), min(ay + ah, by + bh)
-    inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
-    union = aw * ah + bw * bh - inter
-    if union <= 0:
-        return 0.0
-    return float(inter / union)
-
-
-def _procrustes(left, right) -> float:
-    if not left or not right:
-        return 0.0
-    a = np.asarray(left, dtype=np.float64).reshape(-1, 3)[:, :2]
-    b = np.asarray(right, dtype=np.float64).reshape(-1, 3)[:, :2]
-    count = min(a.shape[0], b.shape[0], 12)
-    if count < 3:
-        return 0.0
-    a = a[:count] - a[:count].mean(axis=0)
-    b = b[:count] - b[:count].mean(axis=0)
-    scale = float(np.linalg.norm(a)) or 1.0
-    return float(np.linalg.norm(a / scale - b / (float(np.linalg.norm(b)) or 1.0)))
+    matches = {}
+    for i, options in enumerate(choices):
+        j = clear(options)
+        if j is not None and clear(reverse[j]) == i:
+            matches[j] = i
+    return matches
 
 
 def hungarian(cost: np.ndarray) -> list[tuple[int, int]]:

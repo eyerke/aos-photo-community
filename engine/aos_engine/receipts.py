@@ -285,7 +285,10 @@ def build() -> dict:
 
 def record_blink_patch(record: dict) -> None:
     """Append one blink-fix receipt. No catalog names, no pixels."""
-    root = Path(os.environ.get("AOS_RECEIPT_ROOT", "/tmp/aos-blink-receipts"))
+    destination = os.environ.get("AOS_RECEIPT_ROOT")
+    if not destination:
+        return  # The local catalog audit is authoritative. File receipts are opt-in.
+    root = Path(destination)
     root.mkdir(parents=True, exist_ok=True)
     path = root / "blink-patches.jsonl"
     with path.open("a", encoding="utf-8") as handle:

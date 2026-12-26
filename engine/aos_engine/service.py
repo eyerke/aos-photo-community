@@ -92,10 +92,8 @@ def _within_seconds(left: str | None, right: str | None, limit: float) -> bool:
 def _stored_face(frame: dict, person_key: str | None) -> dict | None:
     faces = frame.get("faces") or []
     if person_key:
-        for face in faces:
-            if face.get("person_key") == person_key:
-                return face
-        return None
+        matches = [face for face in faces if face.get("person_key") == person_key]
+        return matches[0] if len(matches) == 1 else None
     mains = [face for face in faces if face.get("main")]
     return mains[0] if mains else (faces[0] if faces else None)
 
@@ -135,9 +133,16 @@ def _detect_for_blink(image: np.ndarray, bbox, detect_faces):
     return candidates[0] if len(candidates) == 1 else None
 
 
+def _measured_open(face) -> float:
+    if face is None or face.extra.get("eyes_unmeasured"):
+        return 0.0
+    score = float(face.eye_open_score)
+    return score if 0 <= score <= 1 else 0.0
+
+
 def _recheck_open(detect_faces, image: np.ndarray, bbox) -> float:
     face = _detect_for_blink(image, bbox, detect_faces)
-    return float(face.eye_open_score) if face else 0.0
+    return _measured_open(face)
 
 
 def _now() -> str:
@@ -1010,6 +1015,16 @@ class Engine:
         self._put_setting("blinkfix_enabled", bool(enabled))
         return bool(enabled)
 
+    @staticmethod
+    def _blink_revision(conn, ids):
+        # Snapshot only inputs to this repair, never hold the lock while rendering.
+        marks = ",".join("?" for _ in ids)
+        frames = conn.execute(f"""SELECT id, shoot_id, group_id, path, preview_path, captured_at,
+                                 eyes, patchable, blink_faces_json, blur, misfire, duplicate_of,
+                                 locked_manual, pick FROM frames WHERE id IN ({marks}) ORDER BY id""", ids)
+        faces = conn.execute(f"SELECT * FROM faces WHERE frame_id IN ({marks}) ORDER BY id", ids)
+        return list(frames), list(faces)
+
     def blinkfix(self, shoot_id: str, frame_id: str) -> dict:
         """Graft open eyes from the burst donor. A failed gate keeps the original."""
         from aos_engine.blinkfix import ABORT, fix_blink_arrays, save_patch
@@ -1020,8 +1035,15 @@ class Engine:
         hero = self.get_frame(frame_id)
         if not hero or hero.get("shoot_id") != shoot_id:
             raise KeyError(frame_id)
-        blinks = [item for item in (hero.get("blink_faces") or []) if item.get("donor_frame_id")]
-        if hero.get("eyes") != "closed" or not blinks:
+        blinks = hero.get("blink_faces") or []
+        if (hero.get("eyes") != "closed" or not hero.get("patchable") or hero.get("blink_patch")
+                or not blinks or not all(b.get("donor_frame_id") and b.get("person_key") for b in blinks)
+                or len({b["person_key"] for b in blinks}) != len(blinks)):
+            return {"ok": False, "message": ABORT, "frame_id": frame_id}
+        ids = sorted({frame_id, *(b["donor_frame_id"] for b in blinks)})
+        with self.db.transaction() as conn:
+            revision = self._blink_revision(conn, ids)
+        if self.get_frame(frame_id) != hero:
             return {"ok": False, "message": ABORT, "frame_id": frame_id}
         image = None
         alignments = []
@@ -1036,18 +1058,20 @@ class Engine:
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
             if not _within_seconds(hero.get("captured_at"), donor.get("captured_at"), 1.5):
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
-            if not blink.get("person_key") or donor.get("blur") or donor.get("misfire"):
+            if (donor["id"] == frame_id or donor.get("blur") or donor.get("misfire")
+                    or donor.get("duplicate_of") or (donor.get("locked_manual") and donor.get("pick") != 1)):
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
             if not _pose_close(hero, donor, blink.get("person_key")):
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
             donor_face_row = _stored_face(donor, blink.get("person_key"))
-            if donor_face_row is not None and float(donor_face_row.get("eye_open_score") or 0) < 0.65:
+            if (not donor_face_row or donor_face_row.get("eyes_unmeasured")
+                    or not .65 <= float(donor_face_row.get("eye_open_score") or 0) <= 1):
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
             hero_linear = image if image is not None else self._linear_for_blink(hero)
             donor_linear = self._linear_for_blink(donor)
             hero_face = _detect_for_blink(hero_linear, blink.get("bbox"), detect_faces)
             donor_face = _detect_for_blink(donor_linear, (donor_face_row or {}).get("bbox"), detect_faces)
-            if hero_face is None or donor_face is None or donor_face.eye_open_score < .65:
+            if hero_face is None or _measured_open(donor_face) < .65:
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
             result = fix_blink_arrays(
                 hero_linear,
@@ -1064,52 +1088,63 @@ class Engine:
             donor_ids.append(donor["id"])
             gate = result.get("gate")
             params = result.get("mask_params")
-            person = blink.get("person_key") or person
-            if blink.get("face_idx") is not None:
-                face_idx = blink.get("face_idx")
         stem = Path(hero.get("filename") or hero["id"]).stem
-        dest_dir = self.root / "blinkfix" / shoot_id
+        patch_id = _id("blk")
+        dest_dir = self.root / "blinkfix" / shoot_id / patch_id
         tif_path = dest_dir / f"{stem}_blinkfix.tif"
         jpg_path = dest_dir / f"{stem}_blinkfix.jpg"
-        save_patch(image, tif_path, jpg_path)
-        patch_id = _id("blk")
-        now = _now()
-        self.db.execute(
-            """INSERT INTO blink_patches (
-                id, shoot_id, hero_frame_id, donor_frame_id, person_key, face_idx, M_json, mask_params_json, gate_json, out_path, proof_path, created_at, undone_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL)""",
-            (
-                patch_id,
-                shoot_id,
-                frame_id,
-                donor_ids[0],
-                person,
-                face_idx,
-                json.dumps(alignments),
-                json.dumps(params),
-                json.dumps(gate),
-                str(tif_path),
-                str(jpg_path),
-                now,
-            ),
-        )
-        from aos_engine.receipts import record_blink_patch
+        dest_dir.mkdir(parents=True, exist_ok=False)
+        committed = False
+        try:
+            save_patch(image, tif_path, jpg_path)
+            now = _now()
+            with self.db.transaction() as conn:
+                active = conn.execute("SELECT 1 FROM blink_patches WHERE hero_frame_id=? AND undone_at IS NULL",
+                                      (frame_id,)).fetchone()
+                if active or self._blink_revision(conn, ids) != revision:
+                    return {"ok": False, "message": "The burst changed. Review it again.", "frame_id": frame_id}
+                conn.execute(
+                    """INSERT INTO blink_patches (
+                        id, shoot_id, hero_frame_id, donor_frame_id, person_key, face_idx, M_json, mask_params_json, gate_json, out_path, proof_path, created_at, undone_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL)""",
+                    (
+                        patch_id,
+                        shoot_id,
+                        frame_id,
+                        donor_ids[0],
+                        person,
+                        face_idx,
+                        json.dumps(alignments),
+                        json.dumps(params),
+                        json.dumps(gate),
+                        str(tif_path),
+                        str(jpg_path),
+                        now,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO audit (at, action, detail) VALUES (?, 'blinkfix', ?)",
+                    (now, json.dumps({"patch_id": patch_id, "shoot_id": shoot_id, "frame_id": frame_id, "donor_frame_id": donor_ids[0]})),
+                )
+            committed = True
+        finally:
+            if not committed:
+                shutil.rmtree(dest_dir, ignore_errors=True)
+        try:
+            from aos_engine.receipts import record_blink_patch
 
-        record_blink_patch(
-            {
-                "patch_id": patch_id,
-                "shoot_id": shoot_id,
-                "hero_frame_id": frame_id,
-                "donor_frame_id": donor_ids[0],
-                "person_key": person,
-                "created_at": now,
-                "out_name": tif_path.name,
-            }
-        )
-        self.db.execute(
-            "INSERT INTO audit (at, action, detail) VALUES (?, 'blinkfix', ?)",
-            (now, json.dumps({"patch_id": patch_id, "shoot_id": shoot_id, "frame_id": frame_id, "donor_frame_id": donor_ids[0]})),
-        )
+            record_blink_patch(
+                {
+                    "patch_id": patch_id,
+                    "shoot_id": shoot_id,
+                    "hero_frame_id": frame_id,
+                    "donor_frame_id": donor_ids[0],
+                    "person_key": person,
+                    "created_at": now,
+                }
+            )
+        except OSError:
+            self.log("Optional blink receipt unavailable. The repair is saved in the catalog.")
         return {
             "ok": True,
             "message": "",
