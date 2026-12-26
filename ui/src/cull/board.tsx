@@ -234,6 +234,13 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
             />
           ) : null,
         )}
+      {face && faceBox && <span aria-hidden="true" data-testid="active-face" className="active-face"
+        style={{
+          left:Math.max(3,placed.panX+Math.max(0,faceBox[0])*placed.width),
+          top:Math.max(3,placed.panY+Math.max(0,faceBox[1])*placed.height),
+          right:Math.max(3,view.w-placed.panX-Math.min(1,faceBox[0]+faceBox[2])*placed.width),
+          bottom:Math.max(3,view.h-placed.panY-Math.min(1,faceBox[1]+faceBox[3])*placed.height),
+        }}/>}
     </div>
   )
 }

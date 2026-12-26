@@ -128,3 +128,21 @@
 @media (max-width:720px) {.darkroom-filters .manual-review {display:none}}
 
 [data-testid=cull-grid] [data-focused]:focus-visible {outline:2px solid var(--accent-tint);outline-offset:2px}
+
+/* Keep the active subject identifiable when zoom is constrained by a photo edge. */
+.photo-stage .active-face {
+  position:absolute;
+  pointer-events:none;
+  color:rgb(255 255 255 / .88);
+  --mark:linear-gradient(currentColor,currentColor);
+  background:
+    var(--mark) left top, var(--mark) right top,
+    var(--mark) left bottom, var(--mark) right bottom,
+    var(--mark) left top, var(--mark) right top,
+    var(--mark) left bottom, var(--mark) right bottom;
+  background-size:
+    min(22%,13px) 2px,min(22%,13px) 2px,min(22%,13px) 2px,min(22%,13px) 2px,
+    2px min(22%,13px),2px min(22%,13px),2px min(22%,13px),2px min(22%,13px);
+  background-repeat:no-repeat;
+  filter:drop-shadow(0 1px 2px rgb(0 0 0 / .75));
+}

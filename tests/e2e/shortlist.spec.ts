@@ -116,13 +116,16 @@ test("shortlist separates uncertain eyes from blink warnings and no-face photos"
   await expect.poll(()=>t("shortlist-preview").evaluate(img=>{
     const photo=img.getBoundingClientRect(), stage=img.parentElement!.getBoundingClientRect()
     const x=photo.x+.93*photo.width, y=photo.y+.44*photo.height
-    return x>=stage.left && x<=stage.right && y>=stage.top && y<=stage.bottom
+    const mark=img.parentElement!.querySelector('[data-testid="active-face"]')?.getBoundingClientRect()
+    return !!mark && mark.left>=stage.left && mark.right<=stage.right &&
+      x>=mark.left && x<=mark.right && y>=mark.top && y<=mark.bottom
   })).toBe(true)
   await page.keyboard.press("Shift+f")
   await expect(state).toHaveText("Face 3 / 3 · Open")
   await sheet.getByRole("button",{name:"Previous face"}).click()
   await expect(state).toHaveText("Face 2 / 3 · Partial")
   await page.keyboard.press("Escape")
+  await expect(sheet.getByTestId("active-face")).toHaveCount(0)
   await sheet.getByRole("button",{name:"Inspect 3 faces"}).click()
   await expect(state).toHaveText("Face 1 / 3 · Closed")
   await page.setViewportSize({width:320,height:720})
