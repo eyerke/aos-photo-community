@@ -47,14 +47,21 @@ export function PhotoFinder(){
   const [state,setState]=useState(last)
   const [saved,setSaved]=useState(savedSearches)
   const [problem,setProblem]=useState(false)
-  const [result,setResult]=useState<Results>()
+  const previousInput=useRef(-Infinity)
+  const typing=useRef(false)
+  const [pending,setPending]=useState(true)
+  const [matches,setResult]=useState<Results>()
+  const result=pending ? undefined : matches
   const [failed,setFailed]=useState(false)
   const [retry,setRetry]=useState(0)
   const {filters,offset}=state
   const stored=saved.some(f=>same(f,filters))
   const active=!same(filters,blank)
   function change(patch:Partial<Filters>,page=0) {
-    setResult(undefined)
+    const now=performance.now()
+    typing.current=!!patch.text && now-previousInput.current<180
+    previousInput.current=patch.text ? now : -Infinity
+    setPending(true)
     setFailed(false)
     setProblem(false)
     last={filters:{...filters,...patch},offset:page,photo:""}
@@ -79,9 +86,9 @@ export function PhotoFinder(){
     const filename=/\.[a-z0-9]{3,5}$/i.test(filters.text.trim())
     const timer=window.setTimeout(()=>{
       api<Results>("/library/photos",{method:"POST",signal:controller.signal,body:JSON.stringify({...filters,offset})})
-        .then(rows=>{if(!controller.signal.aborted)setResult(rows)})
-        .catch(()=>{if(!controller.signal.aborted)setFailed(true)})
-    },filename ? 0 : filters.text.length >= 3 ? 65 : filters.text ? 150 : 0)
+        .then(rows=>{if(!controller.signal.aborted){setResult(rows);setPending(false)}})
+        .catch(()=>{if(!controller.signal.aborted){setResult(undefined);setFailed(true)}})
+    },filename ? 0 : typing.current ? 150 : filters.text.length >= 3 ? 65 : filters.text ? 150 : 0)
     return ()=>{controller.abort();window.clearTimeout(timer)}
   },[filters,offset,retry])
   useEffect(()=>{
@@ -154,9 +161,9 @@ export function PhotoFinder(){
     {failed && <Button onClick={()=>{setFailed(false);setRetry(n=>n+1)}}>Retry search</Button>}
     {result?.total===0 && <div className="studio-empty library-no-results"><Search size={22}/><strong>No matching photos</strong>
       <p>Try a filename, camera, shoot, lens, keyword or date like 2026-05.</p></div>}
-    <div className="finder-grid" aria-busy={!result&&!failed}>
-      {result?.items.map((photo,i)=><Link key={photo.id} to={pathFor(photo)} state={{fromFinder:true}} aria-current={state.photo===photo.id || undefined}
-        onClick={()=>{last={filters,offset:result.offset,photo:photo.id}}}
+    <div className="finder-grid" inert={pending} aria-busy={pending&&!failed}>
+      {matches?.items.map((photo,i)=><Link key={photo.id} to={pathFor(photo)} state={{fromFinder:true}} aria-current={state.photo===photo.id || undefined}
+        onClick={()=>{last={filters,offset:matches.offset,photo:photo.id}}}
         title={[photo.shoot,photo.filename,photo.camera,photo.lens,photo.captured_at,...(photo.personal_keywords||[])].filter(Boolean).join(" · ")}>
         <PhotoThumb src={previewUrl(photo.id)} eager={i<8}/>
         <div className="finder-caption">

@@ -75,3 +75,29 @@ test("a stale photo link never opens or rates another frame",async({page})=>{
   await expect(page).toHaveURL(/\/cull/)
   expect(decisions).toBe(0)
 })
+
+test("typing keeps previous thumbnails inert until the filename resolves",async({page})=>{
+  const first=(await (await page.request.post("/engine/library/photos",{data:{}})).json()).items[0]
+  const queries:string[]=[]
+  let release!:()=>void
+  const wait=new Promise<void>(resolve=>{release=resolve})
+  await page.route("**/engine/library/photos",async route=>{
+    const {text}=route.request().postDataJSON()
+    if(text){queries.push(text);await wait}
+    await route.fulfill({json:{items:[{...first,filename:text||"previous.jpg"}],total:1,offset:0}})
+  })
+  await page.goto("/shoots?view=photos")
+  const finder=page.getByTestId("photo-finder")
+  const search=finder.getByRole("searchbox")
+  await expect(finder.getByRole("link")).toContainText("previous.jpg")
+  try {
+    await search.pressSequentially("DSC_0023.ARW",{delay:35})
+    await expect(finder.locator(".finder-grid[inert]")).toContainText("previous.jpg")
+    await finder.locator(".finder-grid a").evaluate(el=>el.focus())
+    await expect(search).toBeFocused()
+    await search.press("Enter")
+    await expect(page).toHaveURL(/shoots\?view=photos/)
+    await expect.poll(()=>queries).toEqual(["DSC_0023.ARW"])
+  } finally {release()}
+  await expect(finder.getByRole("link")).toContainText("DSC_0023.ARW")
+})

@@ -755,6 +755,9 @@ def save_jpeg(encoded: np.ndarray, path, quality: int = 90) -> None:
             tmp,
             format="JPEG",
             quality=quality,
+            # Keep full chroma detail at print quality. Subsampling can push
+            # individual channels into clipping near high-contrast edges.
+            subsampling=0 if quality >= 95 else 2,
             optimize=True,
             icc_profile=srgb_icc(),
         )

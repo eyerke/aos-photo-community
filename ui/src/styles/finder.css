@@ -51,3 +51,7 @@
   .library-toolbar .library-title:not(:has(p)) h1 {font-size:22px}
   .library-toolbar .library-title:not(:has(p)) button {font-size:16px}
 }
+.finder-grid[aria-busy="true"] {opacity:.55;transition:opacity .12s ease .12s}
+@media (prefers-reduced-motion:reduce) {
+  .finder-grid[aria-busy="true"] {transition:none}
+}

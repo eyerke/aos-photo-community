@@ -441,3 +441,20 @@ def test_grid_reuses_editor_jpeg_and_falls_back_when_missing(data_root, tmp_path
     assert engine.screen_preview(fid) == str(edited) and not calls
     edited.unlink()
     assert engine.screen_preview(fid) == str(preview) and calls == [1]
+
+
+def test_print_preserves_fine_color_detail_without_growing_web_previews(tmp_path):
+    from PIL.JpegImagePlugin import get_sampling
+
+    # Adjacent colors with similar JPEG luma lose their distinction in 4:2:0.
+    pixels = np.empty((32, 32, 3), dtype=np.float32)
+    pixels[:, ::2] = [0.98, 0.36, 0.22]
+    pixels[:, 1::2] = [0.20, 0.70, 0.50]
+    for quality, sampling in [(88, 2), (94, 2), (95, 0), (100, 0)]:
+        path = tmp_path / f"{quality}.jpg"
+        save_jpeg(pixels, path, quality=quality)
+        with Image.open(path) as image:
+            assert get_sampling(image) == sampling
+            assert image.info["icc_profile"]
+            if sampling == 0:
+                assert np.abs(np.asarray(image) / 255 - pixels).mean() < 0.015

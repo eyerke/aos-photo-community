@@ -111,3 +111,28 @@ def test_eye_measurement_excludes_unjudged():
     assert eyes(rows, [])["precision"] is None
     with pytest.raises(ValueError):
         eyes(rows, ["4"])
+
+
+def test_face_highlight_diagnostics(tmp_path):
+    import hashlib
+
+    check = runpy.run_path(str(SCRIPTS / "check-face-highlights.py"))["check"]
+    output = tmp_path / "delivery"
+    output.mkdir()
+    name = "example.jpeg"
+    Image.new("RGB", (80, 80), "gray").save(tmp_path / name)
+    Image.new("RGB", (80, 80), "white").save(output / "example.jpg")
+    digest = hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+    frame = dict(filename=name, file_hash="sha256:" + digest,
+                 faces=[dict(main=True, bbox=[0, 0, size, size]) for size in (1, .01)])
+    result = check([frame], tmp_path, output)
+    assert result["small_skipped"] == len(result["flags"]) == 1
+    assert result["output_mean_pct"] == 100 and result["source_mean_pct"] == 0
+    assert name not in json.dumps(result)
+    with pytest.raises(ValueError, match="Duplicate"):
+        check([frame, frame], tmp_path, output)
+    Image.new("RGB", (40, 40)).save(output / "example.jpg")
+    with pytest.raises(ValueError, match="Geometry"):
+        check([frame], tmp_path, output)
+    with pytest.raises(ValueError, match="Source changed"):
+        check([dict(frame, file_hash="")], tmp_path, output)

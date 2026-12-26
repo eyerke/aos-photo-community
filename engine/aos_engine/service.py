@@ -1462,11 +1462,10 @@ class Engine:
                 before = apply_develop(linear, {"Exposure2012": 0, "Contrast2012": 0, "Temperature": as_shot, "Tint": as_tint}, as_shot, as_tint, camera=camera)
                 after = apply_develop(linear, {**{item["name"]: item["value"] for item in rows}, **(self._curve_token(frame["id"]) or {})}, as_shot, as_tint, camera=camera)
                 after = self._apply_local(after, {"local": previous_local, "intensity": look}, frame)
-                after = self._grade(frame, apply_geometry(after, recipe), review=True)
                 before_path = self.root / "renders" / shoot_id / f"{frame['id']}-before.jpg"
                 after_path = self.root / "renders" / shoot_id / f"{frame['id']}-after.jpg"
                 save_jpeg(before, before_path)
-                save_jpeg(after, after_path)
+                self._save_review(frame, apply_geometry(after, recipe), after_path)
             self.db.execute(
                 """INSERT INTO predictions (frame_id, shoot_id, prediction_id, preset, model_version, sliders_json, guardrails_json, crop_json, before_path, after_path, created_at, local_json, intensity)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1972,6 +1971,12 @@ class Engine:
         updated["crop"] = recipe
         return updated
 
+    def _save_review(self, frame, image, path):
+        # Active color grades produce a separate array. Match print sampling
+        # for those proofs while keeping ordinary review caches compact.
+        graded = self._grade(frame, image, review=True)
+        save_jpeg(graded, path, quality=90 if graded is image else 95)
+
     def _apply_local(self, image, pred: dict | None, frame=None):
         local = None
         if isinstance(pred, dict):
@@ -2219,9 +2224,8 @@ class Engine:
         plain_path = self.root / "renders" / frame["shoot_id"] / f"{frame_id}-after-plain.jpg"
         save_jpeg(after, plain_path)
         after = apply_geometry(after, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
-        after = self._grade(frame, after, review=True)
         after_path = self.root / "renders" / frame["shoot_id"] / f"{frame_id}-after.jpg"
-        save_jpeg(after, after_path)
+        self._save_review(frame, after, after_path)
         self.db.execute("UPDATE predictions SET after_path=? WHERE frame_id=?", (str(after_path), frame_id))
         self._invalidate_preview_cache(frame_id, frame.get("shoot_id"))
         return True
