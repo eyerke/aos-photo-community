@@ -171,6 +171,10 @@ verify_macos_dmg() {
   local plist="$app/Contents/Info.plist"
   [[ -f "$plist" ]] || fail "Info.plist is missing from $APP_NAME"
 
+  [[ -n "$(plist_value "$plist" NSPhotoLibraryAddUsageDescription)" ]] || fail "Photos add-only purpose missing"
+  if plist_value "$plist" NSPhotoLibraryUsageDescription >/dev/null 2>&1; then
+    fail "Unexpected Photos read access purpose"
+  fi
   local version bundle_id
   version="$(plist_value "$plist" CFBundleShortVersionString)"
   bundle_id="$(plist_value "$plist" CFBundleIdentifier)"

@@ -96,6 +96,15 @@ def main():
                                 for preset in ("web", "print") for i in range(1, 4)}
                     if set(saved) != expected or set(map(Path, shared)) != expected or job["file_count"] != 6:
                         raise RuntimeError(f"Output mismatch: {list(saved)}")
+                    receipt = request(route + "/photos-receipt")
+                    if len(receipt) != 6 or {Path(row["path"]) for row in receipt} != expected:
+                        raise RuntimeError("Wrong Photos selection after recovery")
+                    for row in receipt:
+                        info = Path(row["path"]).stat()
+                        if (row["identity"] != [info.st_dev, info.st_ino, info.st_mtime_ns]
+                                or row["size"] != info.st_size):
+                            raise RuntimeError("Photos receipt identity mismatch")
+                    print("Verified six exact JPEG identities for Photos without importing.")
                     for photo in saved:
                         with Image.open(photo) as image:
                             image.load()

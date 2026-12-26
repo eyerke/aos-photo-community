@@ -1,3 +1,4 @@
+import { AddToPhotos } from "../components/AddToPhotos.tsx"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { useEffect, useMemo, useState } from "react"
 
@@ -233,6 +234,7 @@ export function ExportDialog({
   const [jobId, setJobId] = useState<string | null>(null)
   const [job, setJob] = useState<DeliveryJob | null>(null)
   const [sharing, setSharing] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [shoot, setShoot] = useState<{name: string; shot_at?: string | null}>()
@@ -509,12 +511,13 @@ export function ExportDialog({
   const shareCount = finished && job.finder && isTauri() && !paused && !job.result?.cancelled
     && job.result?.identities?.length === job.file_count
     ? job.result.files?.filter(file => /\.(jpe?g|tiff?)$/i.test(file)).length ?? 0 : 0
+  const photoCount = shareCount ? job?.result?.files?.filter(file=>/\.jpe?g$/i.test(file)).length ?? 0 : 0
   const progressPct = job?.total ? Math.round((job.completed / job.total) * 100) : Math.round((job?.progress || 0) * 100)
 
   return (
     <Modal
       open={open}
-      onOpenChange={value => { if (!busy && !sharing) onOpenChange(value) }}
+      onOpenChange={value => { if (!busy && !sharing && !adding) onOpenChange(value) }}
       title={recovered || job?.result?.interrupted && remaining ? "Interrupted export" : disconnected ? "Check export status" : paused ? "Export paused" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
       xl={!finished && !recovered}
       wide={finished}
@@ -522,7 +525,7 @@ export function ExportDialog({
       footer={
         <div className={`flex flex-wrap items-center justify-between gap-2 ${finished ? "delivery-receipt-actions" : ""}`}>
           <div className="min-w-0 flex-1" data-testid="export-progress">
-            {finished && <Button variant="ghost" size="sm" disabled={sharing} onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
+            {finished && <Button variant="ghost" size="sm" disabled={sharing || adding} onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
             {!finished && (busy || job) && (
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
@@ -545,7 +548,7 @@ export function ExportDialog({
                 {stopping ? "Stopping…" : "Cancel"}
               </Button>
             ) : (
-              <Button disabled={sharing} onClick={() => onOpenChange(false)}>{job || recovered ? "Close" : "Cancel"}</Button>
+              <Button disabled={sharing || adding} onClick={() => onOpenChange(false)}>{job || recovered ? "Close" : "Cancel"}</Button>
             )}
             {disconnected ? <Button variant="primary" onClick={() => void track(disconnected)}>Check status</Button>
             : recovered ? <Button variant="primary" data-testid="export-restore" onClick={() => void confirm(recovered.job_id)}>
@@ -559,7 +562,7 @@ export function ExportDialog({
               <Button variant={job.finder ? "outline" : "primary"} onClick={() => {
               void navigator.clipboard.writeText(job.output_folder).then(()=>setCopied(true)).catch(()=>setLoadError("Select the folder path to copy it."))
               }}><Copy size={14} aria-hidden />{copied ? "Copied" : "Copy folder path"}</Button>
-              {shareCount > 0 && <Button disabled={sharing} data-testid="export-share"
+              {shareCount > 0 && <Button disabled={sharing || adding} data-testid="export-share"
                 title="Open the macOS share menu for JPEG and TIFF files only"
                 onClick={() => {
                   setSharing(true)
@@ -584,6 +587,8 @@ export function ExportDialog({
         <span>{previous.remaining} unfinished from your last export</span>
         <Button size="sm" data-testid="export-restore" onClick={() => void confirm(previous.job_id)}>Resume previous export</Button>
       </div>}
+      {photoCount>0 && job && <AddToPhotos key={"photos-"+job.job_id} job={job.job_id} count={photoCount}
+        busy={sharing || adding} onBusy={value=>{setAdding(value);if(value) setLoadError(null)}}/>}
       {loadError && <p role="alert" className="text-[var(--bad)]">{loadError}</p>}
       {!!job?.result?.skipped?.length && <details open className="mb-3 text-[var(--warn)]">
         <summary>{job.result.skipped.length} skipped</summary>

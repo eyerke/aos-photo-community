@@ -15,6 +15,22 @@ mod engine;
 mod error;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod photos;
+#[cfg(target_os = "macos")]
+use photos::{add_to_photos, photos_progress, stop_photos};
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn add_to_photos() -> Result<(), String> { Err("Requires macOS.".into()) }
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn stop_photos() {}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn photos_progress() -> usize { 0 }
 mod menu;
 mod paths;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -150,7 +166,7 @@ fn main() {
     engine::install_panic_hook();
     tauri::Builder::default()
         .menu(menu::native_menu)
-        .invoke_handler(tauri::generate_handler![share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
+        .invoke_handler(tauri::generate_handler![add_to_photos, photos_progress, stop_photos, share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
         .setup(|app| {
             if let Err(err) = launch(app) {
                 eprintln!("AOS Photo startup failed: {err}");

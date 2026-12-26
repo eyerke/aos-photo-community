@@ -241,7 +241,7 @@ def cancel_delivery(
     }
 
 
-def share_files(engine, job_id):
+def share_files(engine, job_id, *, photos=False):
     """Resolve only intact image outputs from a completed job. Exclude XMP and galleries."""
     job = engine.get_job(job_id) or {}
     result = job.get("result") or {}
@@ -277,7 +277,19 @@ def share_files(engine, job_id):
         selected.append(str(path))
     if not selected or len(set(selected)) != len(selected):
         raise HTTPException(409, "No unique images available.")
+    if photos:
+        # Never let a webview supply paths. Send exact 64-bit identities directly
+        # to the native worker, which rechecks the open file before and after reading.
+        return [dict(path=path, size=size, identity=identity)
+                for path, size, identity in zip(files, sizes, identities)
+                if Path(path).suffix.lower() in (".jpeg", ".jpg")]
     return selected
+
+
+@router.get("/export/delivery/jobs/{job_id}/photos-receipt")
+def photos_receipt(job_id: str, request: Request, authorization: str | None = Header(default=None)):
+    _authorized(request, authorization, None)
+    return share_files(_engine(request), job_id, photos=True)
 
 
 # One full-resolution TIFF decode at a time, including concurrent windows.

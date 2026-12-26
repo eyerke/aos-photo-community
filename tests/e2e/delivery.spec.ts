@@ -1,5 +1,17 @@
 import { expect, test } from "@playwright/test"
 
+test.beforeAll(async ({request})=>{
+  if(process.env.AOS_STUDIO_TEST!=="1") return
+  const {path,exists}=await (await request.get("/engine/fixtures/sample-shoot")).json()
+  expect(exists).toBe(true)
+  const job=await (await request.post("/engine/shoots",{data:{path,workflow:"edit",name:"Delivery QA "+Date.now()}})).json()
+  expect(job.job_id).toBeTruthy()
+  await expect.poll(async ()=>{
+    const info=await (await request.get("/engine/jobs/"+job.job_id)).json()
+    return info.status
+  },{timeout:120000}).toBe("done")
+})
+
 test("preview multiple formats and reconnect to the same export after reload", async ({page}) => {
   test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
   const {shoots} = await (await page.request.get("/engine/shoots")).json()
@@ -88,6 +100,11 @@ test("Mac Share sends the completed job and image count only, and recovers on fa
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: { async invoke(command: string, args: unknown) {
+        if (command === "add_to_photos") {
+          const retry=!!document.body.dataset.photos
+          document.body.dataset.photos=JSON.stringify(args)
+          return retry ? {status:"done",added:0,skipped:1} : {status:"denied",added:0,skipped:0}
+        }
         if (command === "share_delivery") {
           document.body.dataset.share = JSON.stringify(args)
           throw new Error("Unavailable")
@@ -110,6 +127,15 @@ test("Mac Share sends the completed job and image count only, and recovers on fa
     await expect(t("export-share")).toBeInViewport({ratio:1})
     await expect(t("export-reveal")).toBeInViewport({ratio:1})
   }
+  await expect(page.getByText("Apple Photos · 1 JPEG")).toBeVisible()
+  await expect(page.locator("body")).not.toHaveAttribute("data-photos",/.+/)
+  await t("export-photos").click()
+  await expect(t("export-dialog").getByRole("alert")).toContainText("Photos access is off")
+  await expect(page.getByRole("region",{name:"Apple Photos"})).toHaveCount(1)
+  await expect(page.locator("body")).toHaveAttribute("data-photos",JSON.stringify({job:"job_share",count:1}))
+  await t("export-photos").click()
+  await expect(t("export-dialog")).toContainText("1 previously added")
+  await expect(t("export-photos")).toHaveCount(0)
   await t("export-share").focus()
   await page.keyboard.press("Enter")
   await expect(t("export-dialog").getByRole("alert")).toContainText("Couldn’t open Share")

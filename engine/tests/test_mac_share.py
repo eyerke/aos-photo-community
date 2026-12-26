@@ -92,3 +92,17 @@ def test_saved_preview_uses_color_profile_and_discards_metadata(delivery):
     with pytest.raises(HTTPException) as exc:
         _saved_preview(engine, "job", 1)
     assert exc.value.status_code == 409
+
+
+def test_photos_receipt_only_includes_completed_jpegs(delivery):
+    engine, job, files = delivery
+    info = files[0].stat()
+    assert share_files(engine, "job", photos=True) == [
+        dict(path=str(files[0]), size=info.st_size, identity=[info.st_dev, info.st_ino, info.st_mtime_ns])]
+    files[0].unlink()
+    with pytest.raises(HTTPException):
+        share_files(engine, "job", photos=True)
+
+
+def test_photos_receipt_requires_authorization_header(client):
+    assert client.get("/export/delivery/jobs/job_1/photos-receipt").status_code == 401
