@@ -460,6 +460,46 @@ These are cold file-cache reads on the internal SSD. The controller cache, brows
 
 The previous packaged reader missed French title, Mexican Spanish description and German rights when the embedded XMP lacked default-language values. The fill preview proposed replacements. The revised reader checks language alternatives. The [packaged test](../scripts/verify-mac-iptc.py) requires ExifTool in the bundle and Xcode command line tools on the test Mac. On 486c84e, it kept all three fields, wrote only the missing city to the JPEG sidecar and verified the original hash. [Apple ImageIO](../scripts/verify-mac-metadata.swift) separately read the translations, the city and the title, accented caption and updated rating in a public RAW sidecar. Bridge and Lightroom round trips remain open.
 
+## Cross-camera print and upgrade checks
+
+December 26, 2026 · Apple Silicon engine `49d2404` and checks `70f2bac`. Download the eight linked CC0 files from [raw.pixls.us](https://raw.pixls.us/) and save each under the short filename shown. The checks verify SHA-256 digests and use disposable copies. No camera files are distributed with the code.
+
+```sh
+engine/.venv/bin/python scripts/verify-mac-delivery.py "$APP" --camera-folder "$SAMPLES"
+engine/.venv/bin/python scripts/verify-raf-upgrade.py "$PREVIOUS_APP" "$APP" "$SAMPLES"
+```
+
+### Print pairs
+
+The packaged engine edited eight RAWs and exported eight JPEGs, one TIFF and sixteen paired archive and Display P3 TIFFs. Each pair matched LibRaw dimensions. Source hashes survived export and Undo cull. Across 157,293,889 pixels, no projected P3 channel differed from the sRGB archive by a full 8-bit level. The check uses the 16-bit files, inverts the linear primary conversion and clips to sRGB before measuring. The last column counts pixels outside the sRGB interval by more than 0.002 in linear light.
+
+| Source | Camera | Pixels | Maximum error in 8-bit levels | Outside sRGB |
+| --- | --- | ---: | ---: | ---: |
+| [2545.RW2](https://raw.pixls.us/getfile.php/2545/nice/Panasonic%20-%20DMC-GX85%20-%204:3.RW2) | DMC-GX85 | 15,962,112 | 0.6042 | 23,242 |
+| [2783.RAF](https://raw.pixls.us/getfile.php/2783/nice/Fujifilm%20-%20X-T3%20-%2014bit%2014bit%20compressed%20%283:2%29.RAF) | X-T3 | 26,045,820 | 0.7857 | 1,251,134 |
+| [3069.RAF](https://raw.pixls.us/getfile.php/3069/nice/Fujifilm%20-%20X-T30%20-%2014bit%2014bit%20compressed%20%283:2%29.RAF) | X-T30 | 26,045,820 | 0.0502 | 261 |
+| [4659.CR3](https://raw.pixls.us/getfile.php/4659/nice/Canon%20-%20EOS%20R6%20-%203:2.CR3) | EOS R6 | 7,737,297 | 0.0074 | 8,114 |
+| [771.CR2](https://raw.pixls.us/getfile.php/771/nice/Canon%20-%20EOS%205D%20Mark%20III.CR2) | EOS 5D Mark III | 22,430,520 | 0.0171 | 56,529 |
+| [772.CR2](https://raw.pixls.us/getfile.php/772/nice/Canon%20-%20EOS%205D%20Mark%20III%20-%20sRAW1%20%28mRAW%29.CR2) | EOS 5D Mark III mRAW | 10,454,400 | 0.0135 | 9,708 |
+| [865.RAF](https://raw.pixls.us/getfile.php/865/nice/Fujifilm%20-%20X-T2%20-%2014bit%2014bit%20compressed%20%283:2%29.RAF) | X-T2 | 24,296,896 | 0.6692 | 622,482 |
+| [898.NEF](https://raw.pixls.us/getfile.php/898/nice/Nikon%20-%20D750%20-%2014bit%2014bit%20compressed%20%28Lossless%29%20%283:2%29.NEF) | D750 | 24,321,024 | 0.0118 | 1,731,001 |
+
+These are digital consistency measurements. A shared cast can survive both paths. Physical prints and a calibrated comparison under controlled lighting remain open.
+
+### Existing edits and new imports
+
+Build `a79f34c` edited three RAFs. We reopened its library with `49d2404` and re-exported all three. Each JPEG matched its own earlier decoded RGB hash. A fresh import changed only the two expected deliveries. The control retained its original pixels.
+
+For each engine's neutral developed preview, we compared a 64 × 44 grid of area-averaged sRGB samples with the embedded camera JPEG. The table reports median ΔE76 across cells. Camera film simulation, tone settings and framing can differ. The camera JPEG is a diagnostic reference. Both corrected examples informed the change and cannot serve as independent validation.
+
+| Camera | Numeric RAW bias | New correction | Previous | Fresh |
+| --- | ---: | ---: | ---: | ---: |
+| X-T2 | −1.72 | +1 EV | 15.842 | 4.597 |
+| X-T30 | +0.28 | −1 EV | 19.149 | 2.634 |
+| X-T3 | −0.72 | 0 EV | 15.211 | 15.211 |
+
+The X-T3 discrepancy remains. Its embedded image uses Classic Chrome and custom highlight and shadow settings. Validate both sensor offsets on independent examples before expanding coverage. Exposure compensation and non-RAF metadata cannot trigger this correction.
+
 ## Burst tracking under motion
 
 We used the public [Head Tracking 21](https://motchallenge.net/data/Head_Tracking_21/) training sequences for two checks. These are internal splits. They do not establish wedding accuracy, blink precision or repair quality. The two checks share sequences and their scores should stay separate.

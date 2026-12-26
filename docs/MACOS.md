@@ -42,6 +42,12 @@ The Apple Silicon package builds the Objective-C bridge in `src-tauri/packaging/
 
 Select **Share** on a completed export receipt to open the [macOS share picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker). The app loads the job from the local engine and checks paths, sizes, device IDs, inodes and modification times before opening the picker. Only the JPEG and TIFF files listed on that receipt are eligible. Metadata can still be present. Cancel with Escape. The app never picks a recipient. A changed or older receipt may require a new export.
 
+### Fujifilm RAW exposure
+
+New RAF imports with a sensor bias of −1.72 EV or +0.28 EV receive a one-stop lift or reduction respectively. The correction happens before the Exposure slider. It leaves the camera's exposure compensation alone. Existing library entries retain their earlier rendering. Importing a fresh copy of the same file can therefore look different.
+
+The embedded preview includes the camera's film simulation and tone settings. Check the developed preview before batch export. [See the three-camera comparison](BENCHMARKS.md#cross-camera-print-and-upgrade-checks).
+
 ### Display P3 print delivery
 
 In Export, select **Wide-gamut print** for a 16-bit Display P3 TIFF. Clear the default print JPEG if you only want the TIFF. Select **Archival 16-bit TIFF** as well to save an sRGB version. **Save as a preset** retains the color profile, including when adding an XMP sidecar. Settings also offers a profile selector for custom TIFF presets.
@@ -50,7 +56,7 @@ Use P3 when your lab accepts it and your viewing software honors embedded profil
 
 After delivery, select **Preview** beside a JPEG or TIFF. The local engine checks the receipt and reads the saved image, including crop, sharpening and watermark. Previous and Next skip sidecars. The scaled 8-bit PNG keeps the file's color profile and excludes EXIF. Previewing a receipt never rewrites the file. The preview cannot show full 16-bit detail or simulate paper, ink and printer behavior. Inspect the full TIFF in a color-managed viewer before committing a print order.
 
-The editor preview is sRGB. The P3 preset develops in different primaries, so saturated highlights and channel-specific adjustments can look different. It uses LibRaw and a camera color matrix even when experimental Core Image decoding is enabled. A missing matrix or unreadable embedded JPEG profile can prevent delivery. Review skipped files. A pre-existing blink repair uses its stored linear sRGB image and cannot restore colors lost in that image. Untagged JPEGs are treated as sRGB.
+The editor preview is sRGB. For RAW files the P3 preset applies edits in the same color space as the archival version, then preserves additional color where a channel would fall below the sRGB boundary. It uses LibRaw and a camera color matrix even when experimental Core Image decoding is enabled. A missing matrix or unreadable embedded JPEG profile can prevent delivery. Review skipped files. A pre-existing blink repair uses its stored linear sRGB image and cannot restore colors lost in that image. Untagged JPEGs are treated as sRGB.
 
 ### Check backups after removing a card
 
