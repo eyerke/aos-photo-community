@@ -97,7 +97,7 @@ Under **Local storage**, clear working files to reclaim the older cache. Reconne
 
 ### Write IPTC metadata
 
-In **Write to Lightroom**, select edited photos. Save pending Lightroom changes to XMP first. AOS cannot see changes held only in the catalog. Keep a separate backup.
+In **Write to Lightroom**, select edited photos. Save pending Lightroom changes to XMP first. Keep a separate backup. Use the optional catalog check below to review differences before writing beside originals.
 
 - **Edits + ratings** writes the AOS recipe and culling decisions. Ratings and labels can change. Optional IPTC fields fill gaps in adjacent XMP or, if absent, a previous staged sidecar. This mode does not check embedded IPTC.
 - **IPTC only** checks the original and adjacent XMP for existing descriptive fields. A translated title, caption or rights notice counts as existing text even when there is no default translation. Blank camera placeholders containing only spaces can be filled. Review the preview for fields preserved because of a TIFF alias or additional language entries. No AOS recipe, label or rating is applied. Enter a creator, copyright, title, city, caption or comma-separated keywords, then choose **Preview changes**. Review each photo for preserved text and new keyword counts. Private library tags remain separate.
@@ -111,6 +111,17 @@ If the preview fails, **Recheck selection** repeats the read-only check. If only
 **Staging folder** keeps the results separate. Metadata-only staging rebuilds a snapshot in the `metadata-only` subfolder from the original and adjacent XMP each time. It backs up any staged file it replaces. Move staged sidecars only after comparing them against the latest adjacent files. **Beside originals** changes the adjacent sidecars directly. Neither mode modifies the photo.
 
 **Apply** checks for changes since preview, skips unchanged photos and reports failures individually. If another program changed a file, review a fresh plan before trying again. A new plan clears the form. Save any text you need to reuse.
+
+### Compare a closed Lightroom catalog
+
+1. In **Write to Lightroom**, choose **Edits + ratings** and **Beside originals**. Select the photos you plan to update.
+2. Quit Lightroom Classic. Expand **Lightroom catalog**, paste the path to your local `.lrcat` file and choose **Check selected photos**. Keep Lightroom closed until the write finishes. If a lock or journal remains, let Lightroom finish saving. Never delete those files to bypass the check.
+3. Review the marked rows. **Keep checked matches only** removes unresolved photos from the selection. You can also switch to staging. To reconcile a difference, decide which version to keep in Lightroom, save the chosen metadata to disk, close Lightroom and choose **Check again**. This refreshes the on-disk files while keeping your selection and draft. The check never changes a catalog or imports its adjustments.
+4. Confirm any existing sidecars that you want AOS to replace. Once you provide a catalog path, selected files must pass the check before the adjacent write. Adding an unchecked photo requires a new check. The engine compares the selected records again and checks for a changed or reopened catalog before replacing each file.
+
+The check matches original paths and ignores virtual copies when the catalog identifies them. It compares ratings and picks, plus available numeric settings for exposure, temperature, tint, contrast, highlights, shadows, whites, blacks, vibrance and saturation. Missing matches, ambiguous masters, missing sidecars and unsupported develop records require review. A difference does not identify the newer version. Masks, crops, labels, curves, profiles and other metadata still require separate inspection.
+
+This optional comparison reads the selected closed catalog in place. The separate **Check a catalog** inventory in Styles makes a local copy for reporting. It counts a develop record as paired only when that record's original is available. A record with saved settings does not prove a person edited it.
 
 ### Check progress from Shortcuts
 
