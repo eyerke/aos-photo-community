@@ -13,6 +13,10 @@ def build(folder, manifest, output):
     if not isinstance(manifest, dict) or not manifest or output.exists():
         raise ValueError("Use a nonempty filename manifest and a new output folder")
     display = runpy.run_path(str(Path(__file__).with_name("blind-review.py")))["display_image"]
+    grouped = any("shoot" in row for row in manifest.values())
+    if grouped and any(not isinstance(row.get("shoot"), str) or not row["shoot"].strip()
+                       or row["shoot"].strip() != row["shoot"] for row in manifest.values()):
+        raise ValueError("Provide a shoot ID for every frame")
     session = secrets.token_hex(16)
     # Preserve the frozen order so adjacent burst frames stay together.
     rows = []
@@ -32,7 +36,10 @@ def build(folder, manifest, output):
                 raise ValueError(f"Source changed at frame {number}")
             with display(io.BytesIO(raw)) as image:
                 image.save(review / f"{number}.png", compress_level=2)
-            rows.append({"id": name, "sha256": digest})
+            entry = {"id": name, "sha256": digest}
+            if grouped:
+                entry["shoot"] = row["shoot"]
+            rows.append(entry)
         (root / "key.json").write_text(json.dumps(dict(session=session, frames=rows), indent=2))
         html = Path(__file__).with_suffix(".html").read_text()
         (review / "index.html").write_text(html.replace("__COUNT__", str(len(rows))).replace("__SESSION__", session))
@@ -50,6 +57,8 @@ def decode(key, ballot):
         if row.get("label") not in ("must", "acceptable", "reject") or row.get("eyes") not in ("clear", "blink", "unknown"):
             raise ValueError(f"Check label and eyes for frame {index}")
         labeled = dict(id=frame["id"], label=row["label"], eyes=row["eyes"])
+        if "shoot" in frame:
+            labeled["shoot"] = frame["shoot"]
         if row.get("moment"):
             labeled["moment"] = row["moment"].strip()
         result.append(labeled)

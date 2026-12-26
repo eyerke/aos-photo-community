@@ -42,13 +42,20 @@ def score(labels, candidate, reference):
     reject = {name for name in ids if values[name] == "reject"}
     if not must or not reject:
         raise ValueError("Include must-keep and rejected photos")
+    grouped = any("shoot" in row for row in labels)
+    shoots = {}
     moments = {}
     for row in labels:
+        if grouped:
+            shoot = row.get("shoot")
+            if not isinstance(shoot, str) or not shoot.strip() or shoot.strip() != shoot:
+                raise ValueError("Provide a shoot ID for every frame")
+            shoots.setdefault(shoot, set()).add(row["id"])
         moment = row.get("moment")
         if moment is not None:
             if not isinstance(moment, str) or not moment.strip():
                 raise ValueError("Use a nonempty name for each required moment")
-            moments.setdefault(moment, set()).add(row["id"])
+            moments.setdefault((row.get("shoot"), moment), set()).add(row["id"])
     if any(not choices - reject for choices in moments.values()):
         raise ValueError("Every required moment needs a usable frame")
     selections = {"candidate": unique(candidate, "candidate"), "reference": unique(reference, "reference")}
@@ -56,17 +63,30 @@ def score(labels, candidate, reference):
         raise ValueError("Compare equal delivery counts. Do not truncate ratings or break ties after scoring.")
     results = {"frames":len(ids), "labels":dict(Counter(values.values())), "required_moments":len(moments),
                "delivered_per_system":len(candidate)}
+    if grouped:
+        results["by_shoot"] = {name: {"frames": len(group)} for name, group in shoots.items()}
     for system, picks in selections.items():
         if picks - ids:
             raise ValueError(f"Unlabeled selection in {system}")
         missed = sorted(key for key, choices in moments.items() if not (choices - reject) & picks)
         results[system] = {
-            "must_recall":len(must & picks) / len(must),
-            "missed_must":sorted(must - picks),
-            "false_keeps":len(picks & reject),
-            "rejected_deliveries":sorted(picks & reject),
-            "missed_moments":missed,
+            "must_recall": len(must & picks) / len(must),
+            "missed_must": sorted(must - picks),
+            "false_keeps": len(picks & reject),
+            "rejected_deliveries": sorted(picks & reject),
+            "missed_moments": [dict(shoot=s, moment=m) if grouped else m for s, m in missed],
         }
+        for name, group in shoots.items():
+            report = results["by_shoot"][name]
+            count = len(group & picks)
+            if not count or report.setdefault("delivered_per_system", count) != count:
+                raise ValueError("Compare equal nonzero delivery counts in every shoot")
+            required = group & must
+            report[system] = {
+                "must_recall": len(required & picks) / len(required) if required else None,
+                "false_keeps": len(group & picks & reject),
+                "missed_moments": [m for s, m in missed if s == name],
+            }
     return results
 
 

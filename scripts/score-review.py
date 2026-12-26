@@ -30,6 +30,35 @@ def summarize(results, *, interval=False):
     return report
 
 
+def score_shoots(shoots, scenes, failures):
+    """Give each complete shoot at most one decisive result."""
+    files = {row["file"] for row in scenes + failures}
+    if (not isinstance(shoots, dict) or shoots.keys() != files
+            or any(not isinstance(value, str) or not value.strip() or value != value.strip()
+                   for value in shoots.values())):
+        raise ValueError("Supply one shoot ID per expected file, including failed renders")
+    groups = {name: [] for name in sorted(set(shoots.values()))}
+    for row in scenes:
+        groups[shoots[row["file"]]].append(row)
+    failed = {shoots[row["file"]] for row in failures}
+    results = []
+    for name, rows in groups.items():
+        totals = summarize(rows)["totals"]
+        margin = totals["candidate"] - totals["reference"]
+        if name in failed or totals["missing"]:
+            outcome = "missing"
+        elif margin:
+            outcome = "candidate" if margin > 0 else "reference"
+        elif totals["unusable"] == len(rows):
+            outcome = "unusable"
+        else:
+            outcome = "tie"
+        results.append({"shoot": name, "choice": outcome, "scene_votes": totals,
+                        "render_failure": name in failed})
+    complete = all(row["choice"] != "missing" for row in results)
+    return {**summarize(results, interval=complete), "complete": complete, "results": results}
+
+
 def score(key, ballot):
     pairs, votes = key["pairs"], ballot["votes"]
     failures = key.get("failures", [])
@@ -60,7 +89,10 @@ def score(key, ballot):
             group = groups.setdefault(field, {}).setdefault(value, ([], []))
             group[0].append(scene)
             group[1].extend(people)
-    report = summarize(scenes, interval=True)
+    report = summarize(scenes, interval="shoots" not in key and not failures
+                       and all(row["choice"] != "missing" for row in scenes))
+    if "shoots" in key:
+        report["by_shoot"] = score_shoots(key["shoots"], scenes, failures)
     strata = {field: {value: {"scenes": summarize(s), "faces": summarize(f)}
                       for value, (s, f) in rows.items()} for field, rows in groups.items()}
     return {**report, "expected": expected, "render_failures": failures, "results": scenes,

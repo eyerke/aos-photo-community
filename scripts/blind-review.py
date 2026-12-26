@@ -46,13 +46,17 @@ def display_image(path):
         return rgb
 
 
-def build(a, b, output, cohort=None, faces=None):
+def build(a, b, output, cohort=None, faces=None, shoots=None):
     # The frozen cohort keeps failed renders in the denominator even if both sides failed.
     expected = set(cohort) if cohort is not None else {p.name for p in a.glob("*.jpg")}
     if cohort is not None and (not isinstance(cohort, list) or len(expected) != len(cohort)):
         raise ValueError("Expected a list of unique filenames")
     if not expected or any(Path(n).name != n or not n.endswith(".jpg") for n in expected):
         raise ValueError("Supply JPEG filenames without paths")
+    if shoots is not None:
+        if (cohort is None or not isinstance(shoots, dict) or shoots.keys() != expected
+                or any(not isinstance(v, str) or not v.strip() or v != v.strip() for v in shoots.values())):
+            raise ValueError("Supply a frozen cohort and one shoot ID per expected file")
     names, failures, targets = [], [], {}
     for name in sorted(expected):
         sizes = {}
@@ -94,7 +98,10 @@ def build(a, b, output, cohort=None, faces=None):
                 strata[field] = value.strip()
         key.append(dict(pair=index, file=name, candidate=side, face_count=len(targets[name]), strata=strata))
     code = secrets.token_hex(8)
-    (output / "key.json").write_text(json.dumps(dict(session=code, pairs=key, failures=failures, expected=len(expected)), indent=2))
+    private = dict(session=code, pairs=key, failures=failures, expected=len(expected))
+    if shoots is not None:
+        private["shoots"] = shoots
+    (output / "key.json").write_text(json.dumps(private, indent=2))
     template = Path(__file__).with_name("blind-review.html").read_text()
     template = template.replace("__FACES__", json.dumps([targets[n] for n in names]))
     (review / "index.html").write_text(template.replace("__COUNT__", str(len(names))).replace("__SESSION__", code))
@@ -106,8 +113,11 @@ if __name__ == "__main__":
         parser.add_argument(arg, type=Path)
     parser.add_argument("--cohort", type=Path, help="Frozen JSON list of expected JPEG filenames")
     parser.add_argument("--faces", type=Path, help="Source face boxes keyed by filename")
+    parser.add_argument("--shoots", type=Path, help="Map every frozen filename to a private shoot ID")
     args = parser.parse_args()
     cohort = json.loads(args.cohort.read_text()) if args.cohort else None
     if cohort is not None and (not isinstance(cohort, list) or len(set(cohort)) != len(cohort)):
         parser.error("Expected a list of unique filenames")
-    build(args.candidate, args.reference, args.output, cohort, json.loads(args.faces.read_text()) if args.faces else None)
+    build(args.candidate, args.reference, args.output, cohort,
+          json.loads(args.faces.read_text()) if args.faces else None,
+          json.loads(args.shoots.read_text()) if args.shoots else None)

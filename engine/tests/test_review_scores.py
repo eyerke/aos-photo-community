@@ -136,3 +136,76 @@ def test_face_highlight_diagnostics(tmp_path):
         check([frame], tmp_path, output)
     with pytest.raises(ValueError, match="Source changed"):
         check([dict(frame, file_hash="")], tmp_path, output)
+
+
+def test_burst_votes_do_not_outweigh_other_shoots(tmp_path):
+    a, b, out = (tmp_path / n for n in "abc")
+    a.mkdir()
+    b.mkdir()
+    shoots = {f"{i}.jpg": "private-burst" if i < 6 else f"single-{i}" for i in range(8)}
+    for name in shoots:
+        for folder in (a, b):
+            Image.new("RGB", (20, 20)).save(folder / name)
+    with pytest.raises(ValueError, match="shoot ID"):
+        build(a, b, out, list(shoots), shoots={"0.jpg": "only"})
+    build(a, b, out, list(shoots), shoots=shoots)
+    assert "private-burst" not in (out / "Review/index.html").read_text()
+    key = json.loads((out / "key.json").read_text())
+    votes = {}
+    for row in key["pairs"]:
+        side = row["candidate"]
+        votes[str(row["pair"])] = side if shoots[row["file"]] == "private-burst" else {"A":"B", "B":"A"}[side]
+    ballot = dict(session=key["session"], total=8, votes=votes)
+    result = edit(key, ballot)
+    assert result["candidate_share"] == .75 and "wilson_95" not in result
+    assert result["by_shoot"]["candidate_share"] == 1 / 3
+    assert "wilson_95" in result["by_shoot"]
+    votes.pop("1")
+    partial = edit(key, ballot)["by_shoot"]
+    assert not partial["complete"] and partial["totals"]["missing"] == 1
+    assert "wilson_95" not in partial
+    with pytest.raises(ValueError, match="shoot ID"):
+        edit(dict(key, shoots={}), ballot)
+
+
+def test_shoots_include_ties_unusable_and_failed_renders():
+    key = dict(session="test", pairs=[
+        dict(pair=i, file=str(i), candidate="A") for i in range(1, 5)
+    ], failures=[dict(file="5", failed=["candidate"])], expected=5,
+        shoots={"1":"first", "2":"first", "3":"second", "4":"third", "5":"third"})
+    report = edit(key, dict(session="test", total=4, votes={
+        "1":"A", "2":"B", "3":"Neither usable", "4":"A"
+    }))["by_shoot"]
+    assert report["expected"] == 3 and report["decisive"] == 0
+    assert report["totals"] == dict(tie=1, unusable=1, missing=1, candidate=0, reference=0)
+    assert report["results"][-1]["render_failure"]
+
+
+def test_moments_and_budgets_do_not_cross_weddings():
+    labels = [dict(id=f"{s}-{i}", shoot=s, label=value, moment="rings" if i == 0 else None)
+              for s in ("one", "two") for i, value in enumerate(("must", "reject"))]
+    picks = ["one-0", "two-1"]
+    result = cull(labels, picks, ["one-0", "two-0"])
+    assert result["required_moments"] == 2
+    assert result["candidate"]["missed_moments"] == [{"shoot":"two", "moment":"rings"}]
+    assert result["by_shoot"]["two"]["candidate"]["false_keeps"] == 1
+    assert result["by_shoot"]["one"]["candidate"]["must_recall"] == 1
+    with pytest.raises(ValueError, match="every shoot"):
+        cull(labels, picks, ["one-0", "one-1"])
+    del labels[0]["shoot"]
+    with pytest.raises(ValueError, match="shoot ID"):
+        cull(labels, picks, picks)
+
+
+def test_shoot_id_comes_from_private_key(tmp_path):
+    import hashlib
+    kit = runpy.run_path(str(SCRIPTS / "label-culling.py"))
+    source = tmp_path / "public.jpg"
+    Image.new("RGB", (30, 20)).save(source)
+    out = tmp_path / "kit"
+    manifest = {source.name: dict(sha256=hashlib.sha256(source.read_bytes()).hexdigest(), shoot="private-ID")}
+    kit["build"](tmp_path, manifest, out)
+    key = json.loads((out / "key.json").read_text())
+    assert "private-ID" not in (out / "Review/index.html").read_text()
+    ballot = dict(session=key["session"], labels={"1":dict(shoot="different", label="must", eyes="clear")})
+    assert kit["decode"](key, ballot)[0]["shoot"] == "private-ID"
