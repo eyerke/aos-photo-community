@@ -65,8 +65,18 @@ test("verify both copies, search the receipt and reuse the primary folder", asyn
     await expect(dialog.getByRole("alert")).toContainText("Receipt mismatch")
     await expect(dialog.getByRole("button",{name:"Use primary copy"})).toHaveCount(0)
     expect(await readFile(copy)).toEqual(altered)
+    // Keep the first status read pending through initial paint. Opening the
+    // blank form here used to hide the interrupted audit until another click.
+    let release!:()=>void
+    const gate=new Promise<void>(resolve=>{release=resolve})
+    await page.route("**/engine/backups/latest",async route=>{
+      await gate
+      await route.continue()
+    })
     await page.reload()
-    await page.getByTestId("open-backup").click()
+    const launch=page.getByTestId("open-backup")
+    try { await expect(launch).toBeDisabled() } finally { release() }
+    await launch.click()
     await expect(dialog.getByRole("heading",{name:"Check paused"})).toBeVisible()
     await writeFile(copy,data)
     await click("Check again")

@@ -120,6 +120,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
   const [plan,setPlan]=useState<Plan>()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState("")
+  const [loadingLatest,setLoadingLatest]=useState(true)
   const [offline,setOffline]=useState(false)
   const running=run?.state==="running"
   useEffect(()=>{
@@ -131,9 +132,10 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
         if(closed)return
         setOffline(false)
         setRun(data.run)
+        setLoadingLatest(false)
         if(data.run?.state==="running") timer=window.setTimeout(poll,850)
       } catch {
-        if(!closed){setOffline(true);timer=window.setTimeout(poll,3000)}
+        if(!closed){setLoadingLatest(false);setOffline(true);timer=window.setTimeout(poll,3000)}
       }
     }
     void poll()
@@ -219,7 +221,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
     else navigate("/import",{state:{backupPath:path}})
   }
   return <>
-    <Button className="backup-launch" data-testid="open-backup" aria-label="Back up photos" title="Back up photos" onClick={show}>
+    <Button className="backup-launch" disabled={loadingLatest} aria-busy={loadingLatest} data-testid="open-backup" aria-label="Back up photos" title="Back up photos" onClick={show}>
       {running?<LoaderCircle size={16} className="motion-safe:animate-spin"/>:<ShieldCheck size={16}/>}
       <span>{running?percent+"%":run?.state==="paused"?"Paused":"Backup"}</span>
     </Button>

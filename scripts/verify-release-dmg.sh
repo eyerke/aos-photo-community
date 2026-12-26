@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-EXPECTED_VERSION="1.0.0"
+EXPECTED_VERSION="1.1.0"
 EXPECTED_BUNDLE_ID="app.aos.photo"
 APP_NAME="AOS Photo.app"
 DMG_NAME="AOS-Photo-macOS-arm64.dmg"
@@ -41,7 +41,7 @@ Verify an AOS Photo Apple Silicon disk image.
   --help                   Show this help
 
 On macOS the script mounts the image read-only, checks AOS Photo.app,
-CFBundleShortVersionString 1.0.0, the frozen aos-engine sidecar, DINOv2
+CFBundleShortVersionString 1.1.0, the frozen aos-engine sidecar, DINOv2
 and YuNet. Requires arm64 binaries and a valid code signature. Reports spctl.
 On Linux, or with --self-test, only the syntax and checksum self-test run.
 EOF

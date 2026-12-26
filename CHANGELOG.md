@@ -4,6 +4,16 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.1.0] - 2026-12-26
+
+- Choose open eyes from matching burst frames, compare people side by side and undo the repair.
+- Save a look in Edit, collect favorite edits for local training and sync selected settings across photos.
+- Finish separate PNG copies with Apple Vision cutouts, edge adjustments, an eraser and optional 2× resizing.
+- Restore paused backup checks after reopening the app, even when the first status request takes longer than the interface.
+- Check local progress from a file in Shortcuts. See the [Mac guide](docs/MACOS.md) for setup and limitations.
+
+Community builds for Apple Silicon require macOS 14 or later. This release uses ad hoc signing. Apple notarization remains deferred.
+
 ## [1.0.0] - 2026-12-22
 
 First public Mac release of AOS Photo: a local cull, edit, and export app for Apple Silicon. Photographs stay on disk. There is no core language model and no per-photo cloud fee.
