@@ -4,13 +4,15 @@ from __future__ import annotations
 from contextlib import closing
 import hashlib
 import math
+import re
 from pathlib import Path
 import sqlite3
 import unicodedata
 
 from aos_engine.catalog import CatalogError, closed_catalog_stamp
 from aos_engine.develop_text import parse_develop_text
-from aos_engine.xmp import (CROP_EDGES, HSL_BANDS, TONE_CURVES, destination_revision,
+from aos_engine.xmp import (CROP_EDGES, HSL_BANDS, PARAMETRIC, REVIEW_ONLY, TONE_CURVES,
+                            destination_revision,
                             find_sidecar, read_lightroom_sidecar)
 
 CONTROLS = ("Exposure2012", "Temperature", "Tint", "Contrast2012", "Highlights2012",
@@ -38,7 +40,7 @@ LOCAL_EDITS = {
 }
 ANGLES = ("CropAngle", "StraightenAngle")
 CROP = (*CROP_EDGES, *ANGLES)
-CHECK_FIELDS = frozenset((*CONTROLS, "CustomTemperature", "CustomTint", *CROP, "HasCrop"))
+CHECK_FIELDS = frozenset((*CONTROLS, "CustomTemperature", "CustomTint", *CROP, "HasCrop", *REVIEW_ONLY))
 DEFAULT_EDGES = dict(CropLeft=0, CropTop=0, CropRight=1, CropBottom=1)
 
 
@@ -113,6 +115,47 @@ def _curve_changes(values, disk):
     return issues
 
 
+def _parametric(values):
+    result = {}
+    for key, (_, neutral) in PARAMETRIC.items():
+        value = values.get(key, neutral)
+        if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]{1,3}(?:[.]0+)?", value):
+            value = float(value)
+        if _number(value) is None or not -100 <= value <= 100 or int(value) != value:
+            return None
+        result[key] = int(value)
+    if not (0 < result["ParametricShadowSplit"] < result["ParametricMidtoneSplit"]
+            < result["ParametricHighlightSplit"] < 100):
+        return None
+    return result
+
+
+def _develop_changes(values, packet, details):
+    changes = []
+    left, right = _parametric(values), _parametric(packet)
+    if left is None or right is None:
+        changes.append("Unverified parametric curve")
+    else:
+        for key, (label, _) in PARAMETRIC.items():
+            if left[key] != right[key]:
+                changes.append(label)
+                details[label] = [left[key], right[key]]
+
+    # Never send free-form profile names, paths or digests to the browser.
+    profile = values.get("CameraProfile")
+    adjacent = packet.get("CameraProfile")
+    if profile is not None or adjacent not in (None, "Adobe Standard"):
+        if not isinstance(profile, str) or not profile.strip() or profile != adjacent:
+            changes.append("Camera profile")
+    key = "CameraProfileDigest"
+    if key in values or key in packet:
+        digests = (values.get(key), packet.get(key))
+        if (not all(isinstance(d, str) and re.fullmatch(r"[a-fA-F0-9]{32}", d) for d in digests)
+                or digests[0].lower() != digests[1].lower()):
+            changes.append("Camera profile digest")
+    return changes
+
+
 def _differences(raw, record, details):
     side = find_sidecar(raw)
     if not side:
@@ -137,7 +180,7 @@ def _differences(raw, record, details):
         try:
             if isinstance(text, str):
                 values = parse_develop_text(text, populated_tables=tables, check_fields=CHECK_FIELDS,
-                                            capture_tables=frozenset(TONE_CURVES))
+                                            capture_tables=frozenset((*TONE_CURVES, "Look")))
         except ValueError:
             return [*changes, "Unrecognized settings"]
         if not CHECK_FIELDS.intersection(values) and not tables.intersection(TONE_CURVES):
@@ -156,6 +199,17 @@ def _differences(raw, record, details):
                 label = COLOR_LABELS.get(name, name.removesuffix("2012"))
                 changes.append(label)
                 details[label] = [_number(value), _number(actual)]
+    changes.extend(_develop_changes(values, disk["develop_fields"], details))
+    # A named creative look can override a matching base camera profile.
+    # Read its identity flags only. Nested sliders must never become global.
+    if "Look" in fields or "Look" in tables:
+        try:
+            identity = frozenset(("Name", "UUID", "Amount", "Group", "SupportsAmount"))
+            look = parse_develop_text("s = {" + values.get("Look", "") + "}", check_fields=identity)
+            if "Look" in fields or identity.intersection(look):
+                changes.append("Creative profile needs review")
+        except ValueError:
+            changes.append("Creative profile needs review")
     changes.extend(_compare_geometry(values, disk, fields, details))
     changes.extend(_curve_changes(values, disk["curves"]))
     if LOCAL_EDITS.intersection(tables | fields | {key for key, value in values.items() if value}):

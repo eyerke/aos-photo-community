@@ -257,3 +257,77 @@ def test_curve_defaults_and_unsupported_encodings(client, catalog):
     assert check_first(client, cat, "ToneCurvePV2012={0,0,255,255}") == ([], {})
     for points in ("0,1,2", "0,1,0,3", "0,0,255,256", "0,0,255,nan", "{0,0},{255,255}"):
         assert check_first(client, cat, "ToneCurvePV2012={"+points+"}") == (["Unverified composite curve"], {})
+
+
+@pytest.mark.parametrize("key,label,neutral,adjusted", [
+    ("ParametricShadows", "Curve shadows", 0, -34),
+    ("ParametricDarks", "Curve darks", 0, 11),
+    ("ParametricLights", "Curve lights", 0, -9),
+    ("ParametricHighlights", "Curve highlights", 0, 55),
+    ("ParametricShadowSplit", "Shadow split", 25, 20),
+    ("ParametricMidtoneSplit", "Midtone split", 50, 57),
+    ("ParametricHighlightSplit", "Highlight split", 75, 85),
+])
+def test_parametric_curve_guard_in_both_directions(client, catalog, key, label, neutral, adjusted):
+    from aos_engine.xmp import read_lightroom_sidecar
+    cat, _ = catalog
+    setting = f"{key}={adjusted}"
+    assert check_first(client, cat, setting) == ([label], {label: [adjusted, neutral]})
+    path = cat.parent/"1/same.xmp"
+    original = read_lightroom_sidecar(path)
+    path.write_text(path.read_text().replace('crs:CameraProfile=', f'crs:{key}="{adjusted:+d}" crs:CameraProfile='))
+    assert check_first(client, cat, setting) == ([], {})
+    assert check_first(client, cat, f"Look={{ {setting} }}") == ([label], {label: [neutral, adjusted]})
+    assert original == read_lightroom_sidecar(path)
+
+
+@pytest.mark.parametrize("setting", ["ParametricHighlights=101", "ParametricShadows=false",
+                                     "ParametricDarks=1.5", "ParametricShadowSplit=50",
+                                     "ParametricMidtoneSplit=85", "ParametricHighlightSplit=100"])
+def test_invalid_parametric_values_cannot_match(client, catalog, setting):
+    cat, _ = catalog
+    assert check_first(client, cat, setting) == (["Unverified parametric curve"], {})
+
+
+def test_compare_profile_identity_without_leaking_names(client, catalog):
+    cat, _ = catalog
+    path = cat.parent/"1/same.xmp"
+    assert check_first(client, cat, 'CameraProfile="Adobe Standard"') == ([], {})
+    setting = 'CameraProfile="PRIVATE"'
+    assert check_first(client, cat, setting) == (["Camera profile"], {})
+    digest = 'ab' * 16
+    path.write_text(path.read_text().replace('crs:CameraProfile="Adobe Standard"',
+                    f'crs:CameraProfile="PRIVATE" crs:CameraProfileDigest="{digest}"'))
+    both = setting + ', CameraProfileDigest="' + digest.upper() + '"'
+    assert check_first(client, cat, both) == ([], {})
+    assert check_first(client, cat, setting) == (["Camera profile digest"], {})
+    assert check_first(client, cat, both.replace("AB", "CD")) == (["Camera profile digest"], {})
+    assert check_first(client, cat, "") == (["Camera profile", "Camera profile digest"], {})
+
+
+def test_expanded_parametric_value_and_conflicting_attributes(client, catalog):
+    import xml.etree.ElementTree as ET
+    from aos_engine.xmp import NAMESPACES
+    cat, _ = catalog
+    path = cat.parent/"1/same.xmp"
+    doc = ET.parse(path)
+    desc = doc.find(".//rdf:Description", NAMESPACES)
+    key = "{%s}ParametricDarks" % NAMESPACES["crs"]
+    field = ET.SubElement(desc, key)
+    doc.write(path)
+    assert check_first(client, cat, "") == (["Unverified parametric curve"], {})
+    field.text = "+14"
+    doc.write(path)
+    assert check_first(client, cat, "ParametricDarks=14") == ([], {})
+    desc.set(key, "-9")
+    doc.write(path)
+    assert check_first(client, cat, "ParametricDarks=14") == (["Unreadable XMP"], {})
+
+
+
+def test_named_look_requires_manual_review_even_when_base_profile_matches(client, catalog):
+    cat, _ = catalog
+    settings = 'CameraProfile="Adobe Standard", Look={ Name="PRIVATE", Parameters={ParametricHighlights=50} }'
+    assert check_first(client, cat, settings) == (["Creative profile needs review"], {})
+    assert check_first(client, cat, 'Look={ UUID="PRIVATE", Amount=0 }') == (["Creative profile needs review"], {})
+    assert check_first(client, cat, 'Look={}') == ([], {})

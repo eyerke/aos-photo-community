@@ -59,6 +59,8 @@ def verify_catalog(root, request, sid, item):
         old_texture = None if texture is None else float(texture)
         new_texture = 5 if old_texture != 5 else 6
         settings = ("s = { Exposure2012 = " + str(exposure) + ", Texture = " + str(new_texture) +
+                    ', CameraProfile="Private profile", ParametricShadows=-14, ParametricMidtoneSplit=53, '
+                    'Look={ Name="Private look", Parameters={ParametricShadows=-20} }' +
                     ", ToneCurvePV2012Blue = {0,0,128,134,255,255}" +
                     ", CropTop = 0, CropBottom = 1, CropLeft = 0.125, CropRight = 1, "
                     "MaskGroupBasedCorrections = { { Exposure2012 = 4 } } }")
@@ -66,11 +68,13 @@ def verify_catalog(root, request, sid, item):
         db.commit()
     before = cat.read_bytes()
     changed = request(base+"/check-catalog", body)
-    if (changed["issues"] != {fid:["Texture", "Crop Left", "Blue curve", "Local edits need review"]}
-            or changed["comparisons"] != {fid: {"Texture": [new_texture, old_texture], "Crop Left": [.125, 0]}}
+    if (changed["issues"] != {fid:["Texture", "Curve shadows", "Midtone split", "Camera profile",
+                                    "Creative profile needs review", "Crop Left", "Blue curve", "Local edits need review"]}
+            or changed["comparisons"] != {fid: {"Texture": [new_texture, old_texture], "Curve shadows": [-14, 0],
+                                                "Midtone split": [53, 50], "Crop Left": [.125, 0]}}
             or cat.read_bytes() != before or path.read_bytes() != sidecar):
         raise RuntimeError("Crop or mask difference was missed or modified")
-    print("Verified texture, blue curve, crop and local adjustment differences on the packaged reader.", flush=True)
+    print("Verified camera and creative profiles, parametric and blue curves, texture, crop and local edits on the packaged reader.", flush=True)
 
 
 def verify_eye_review(request, sid, originals):

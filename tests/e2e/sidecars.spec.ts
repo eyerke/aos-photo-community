@@ -252,8 +252,8 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
     expect(Object.values(body.revisions)).toEqual(ids.map(()=>"xmp-"+generation))
     checks.push(ids)
     await route.fulfill({json:{revision:"review-"+checks.length,
-      comparisons:{[ids[1]]:{Rating:[5,4],Exposure:[1,0.5],Pick:[1,0],"Crop Left":[.125,.075],Angle:[-.2,0]}},issues:Object.fromEntries(
-      ids.map((id,i)=>[id,i===1?["Rating","Exposure","Pick","Crop Left","Angle","Local edits need review"]:[]]))}})
+      comparisons:{[ids[1]]:{Rating:[5,4],Exposure:[1,0.5],Pick:[1,0],"Crop Left":[.125,.075],Angle:[-.2,0],"Curve shadows":[-14,0],"Midtone split":[53,50]}},issues:Object.fromEntries(
+      ids.map((id,i)=>[id,i===1?["Rating","Exposure","Pick","Crop Left","Angle","Curve shadows","Midtone split","Camera profile","Local edits need review"]:[]]))}})
   })
   await page.route("**/shoots/*/write-xmp",async route=>{
     const body=route.request().postDataJSON()
@@ -267,11 +267,11 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   await page.getByLabel("Catalog path").fill("/tmp/Mock catalog.lrcat")
   await expect(t("write-xmp")).toBeDisabled()
   await page.getByRole("button",{name:"Check selected photos"}).click()
-  await expect(t("xmp-files")).toContainText("Rating, Exposure")
+  await expect(t("xmp-files")).toContainText("9 catalog differences · Camera profile · Local edits need review")
   await expect(t("write-xmp")).toBeDisabled()
   const comparison=page.getByRole("table",{name:"Differences before writing"})
   await expect(comparison.getByRole("columnheader")).toHaveText(["Field","Lightroom","XMP"])
-  await expect(comparison.getByRole("cell")).toHaveText(["5","4","1","0.5","Pick","Unflagged","12.5%","7.5%","-0.2°","0°"])
+  await expect(comparison.getByRole("cell")).toHaveText(["5","4","1","0.5","Pick","Unflagged","12.5%","7.5%","-0.2°","0°","-14","0","53%","50%"])
   await expect(page.getByText(/Masks or retouching detected/)).toBeVisible()
   await page.getByRole("button",{name:"Review flagged (1)"}).click()
   await expect(t("xmp-files").locator("input:checked")).toHaveCount(1)
@@ -289,7 +289,7 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   generation++
   await expect(t("write-xmp")).toBeDisabled()
   await page.getByRole("button",{name:"Check selected photos"}).click()
-  await expect(t("xmp-files")).toContainText("Rating, Exposure")
+  await expect(t("xmp-files")).toContainText("9 catalog differences · Camera profile · Local edits need review")
   expect(checks[1]).toEqual(written)
   await page.getByText("Staging folder",{exact:true}).click()
   await expect(page.getByLabel("Catalog path")).toHaveCount(0)

@@ -30,6 +30,7 @@ function CatalogValues({values}:{values:Comparison}) {
   function format(name:string,value:number|null) {
     if(value===null) return "Unknown"
     if(name.startsWith("Crop ")) return Number((value*100).toFixed(6))+"%"
+    if(name.endsWith(" split")) return value+"%"
     if(name==="Angle") return Number(value.toFixed(6))+"°"
     if(name==="Pick") return value===1?"Pick":value===-1?"Reject":value===0?"Unflagged":String(value)
     if(name==="Rating" && value===0) return "Unrated"
@@ -322,7 +323,11 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             const display = !beside ? dest.slice(stage.length+1) : dest.split("/").slice(-2).join("/")
             const differences=catalogIssues?.[item.id]
             const values=differences?.length ? catalogReview?.comparisons?.[item.id] : undefined
-            const problem = failures.get(item.id) || problemFor(item) || (differences?.length?"Catalog check · "+differences.join(", "):"") || (changedIds.has(item.id) ? "Changed since review" : "")
+            const other=differences?.filter(field=>!values?.[field]) ?? []
+            const summary=differences?.length
+              ? [differences.length+" catalog difference"+(differences.length===1?"":"s"), ...other].join(" · ")
+              : ""
+            const problem = failures.get(item.id) || problemFor(item) || summary || (changedIds.has(item.id) ? "Changed since review" : "")
             return <label key={item.id} data-selected={selected.has(item.id)}>
               {!result && <input type="checkbox" aria-label={item.filename} checked={selected.has(item.id)} disabled={busy} onChange={e=>{
                 const next = new Set(selected)

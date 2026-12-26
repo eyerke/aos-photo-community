@@ -62,6 +62,18 @@ SIGNED_INT = {
 }
 CROP_EDGES = ("CropTop", "CropLeft", "CropBottom", "CropRight")
 TONE_CURVES = ("ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue")
+# Only the optional catalog guard reads these. Do not add to import or writer sliders.
+PARAMETRIC = {
+    "ParametricShadows": ("Curve shadows", 0),
+    "ParametricDarks": ("Curve darks", 0),
+    "ParametricLights": ("Curve lights", 0),
+    "ParametricHighlights": ("Curve highlights", 0),
+    "ParametricShadowSplit": ("Shadow split", 25),
+    "ParametricMidtoneSplit": ("Midtone split", 50),
+    "ParametricHighlightSplit": ("Highlight split", 75),
+}
+PROFILE_FIELDS = ("CameraProfile", "CameraProfileDigest")
+REVIEW_ONLY = frozenset((*PARAMETRIC, *PROFILE_FIELDS))
 HSL_BANDS = ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")
 for _band in HSL_BANDS:
     for _kind in ("HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment"):
@@ -182,12 +194,21 @@ def _properties(text: str, *, structures: set[str] | None = None) -> dict[tuple[
         if structures is not None:
             for child in node:
                 if len(child) and child.tag.startswith("{" + NAMESPACES["crs"] + "}"):
+                    if child.tag.split("}", 1)[1] in REVIEW_ONLY:
+                        raise ValueError("Expected a scalar develop property")
                     # Adobe frequently emits empty lists even for untouched images.
                     if not (len(child) == 1 and child[0].tag in {_q("rdf", "Seq"), _q("rdf", "Bag")}
                             and not len(child[0]) and not child[0].attrib and not (child[0].text or "").strip()):
                         structures.add(child.tag.split("}", 1)[1])
         entries = list(node.attrib.items())
-        entries.extend((child.tag, child.text) for child in node if not len(child))
+        for child in node:
+            if len(child):
+                continue
+            value = child.text
+            if structures is not None and child.tag.startswith("{" + NAMESPACES["crs"] + "}"):
+                if child.tag.split("}", 1)[1] in REVIEW_ONLY:
+                    value = value or ""
+            entries.append((child.tag, value))
         for key, value in entries:
             if not key.startswith("{") or value is None:
                 continue
@@ -195,7 +216,7 @@ def _properties(text: str, *, structures: set[str] | None = None) -> dict[tuple[
             if uri in names:
                 field = (names[uri], local)
                 if (structures is not None and field in values and values[field] != value.strip()
-                        and names[uri] == "crs" and (local in _DEVELOP or local in SIGNED_INT or local == "HasCrop")):
+                        and names[uri] == "crs" and (local in _DEVELOP or local in SIGNED_INT or local == "HasCrop" or local in REVIEW_ONLY)):
                     raise ValueError("Conflicting XMP adjustments")
                 values.setdefault(field, value.strip())
     return values
@@ -636,6 +657,7 @@ def read_lightroom_sidecar(path: Path, *, review_fields: set[str] | None = None)
 
     review = {}
     if review_fields is not None:
+        review["develop_fields"] = {key: attrs["crs", key] for key in REVIEW_ONLY if ("crs", key) in attrs}
         review["has_crop"] = attrs.get(("crs", "HasCrop"))
         if any(("crs", name) in attrs for name in TONE_CURVES):
             raise ValueError("Expected point sequences for tone curves")
