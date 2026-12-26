@@ -58,6 +58,11 @@ jobs:
         run: |
           app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
           src-tauri/.packaging-venv/bin/python scripts/verify-mac-delivery.py "$app"
+      - name: Recover a missing backup after restart on APFS and exFAT
+        timeout-minutes: 8
+        run: |
+          app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
+          src-tauri/.packaging-venv/bin/python scripts/verify-mac-rebuild.py "$app"
       - name: Check recovered exports and Shortcuts status after two forced stops
         run: |
           app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
