@@ -171,3 +171,19 @@ test("face inspection prioritizes warnings and follows only unique tracks inside
   assert.equal(linkedBox(source,a,{...next,faces:[...next.faces,...next.faces]}),null)
   assert.deepEqual(cullCommand({key:"F",shift:true},"compare"),{type:"face-focus",reverse:true})
 })
+
+test("partially visible faces stay linked and zoom to the visible region",()=>{
+  for(const [box,visible] of [
+    [[-.125,.25,.25,.25],[0,.25,.125,.25]],
+    [[.875,.25,.25,.25],[.875,.25,.125,.25]],
+    [[.25,-.125,.25,.25],[.25,0,.25,.125]],
+    [[.25,.875,.25,.25],[.25,.875,.25,.125]],
+  ]){
+    const faces=reviewFaces({faces:[{bbox:box}],blink_faces:[{bbox:box}]})
+    assert.deepEqual(faces.map(f=>f.box),[box])
+    assert.deepEqual(faceZoom(800,600,1600,1200,box),faceZoom(800,600,1600,1200,visible))
+  }
+  for(const bbox of [[-.3,0,.2,.2],[0,-.3,.2,.2],[1,0,.2,.2],[0,1,.2,.2],[0,0,0,.2]]){
+    assert.equal(reviewFaces({faces:[{bbox}]}).length,0)
+  }
+})

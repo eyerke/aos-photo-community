@@ -93,10 +93,12 @@ export function faceZoom(
   imageH: number,
   bbox: number[],
 ) {
-  const x = bbox[0] ?? 0
-  const y = bbox[1] ?? 0
-  const w = Math.max(0.02, bbox[2] ?? 0.2)
-  const h = Math.max(0.02, bbox[3] ?? 0.2)
+  // Keep the detector box for matching. Center the zoom on its visible portion.
+  const [left=0,top=0,width=.2,height=.2] = bbox
+  const x = Math.max(0,left)
+  const y = Math.max(0,top)
+  const w = Math.max(.02,Math.min(1,left+width)-x)
+  const h = Math.max(.02,Math.min(1,top+height)-y)
   const faceW = w * imageW
   const faceH = h * imageH
   const scale = clampZoom(Math.min(viewW / (faceW * 2.4), viewH / (faceH * 2.4), 4))
@@ -117,7 +119,7 @@ type FaceSource = {
 
 function usableBox(box?:number[]|null): box is number[] {
   return !!box && box.length===4 && box.every(Number.isFinite) &&
-    box[0]>=0 && box[1]>=0 && box[2]>0 && box[3]>0 && box[0]+box[2]<=1.00002 && box[1]+box[3]<=1.00002
+    box[0]<1 && box[1]<1 && box[2]>0 && box[3]>0 && box[0]+box[2]>0 && box[1]+box[3]>0
 }
 
 export function sameBox(a:number[], b:number[]) {
