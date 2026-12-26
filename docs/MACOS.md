@@ -49,3 +49,17 @@ On volumes that reject exclusive rename, including the tested exFAT image, Backu
 | 3 | Expose a small set of [Shortcuts actions](https://developer.apple.com/documentation/appintents) for starting an import and checking progress. | Confirm a shortcut cannot silently overwrite files or expand export scope. |
 
 Keep catalog text, filenames and detected words out of system-wide indexes by default.
+
+### Reconnect a moved shoot
+
+Use **Reconnect originals** on the library card or list row. Choose the new root folder in the native picker and select **Check folder**. AOS matches relative paths and compares the entire contents of each original using SHA-256. Select **Reconnect folder** to update the catalog in one transaction. Picks, ratings, edits and photo IDs stay in place. An adjacent XMP is left untouched. Reconnecting does not import external edits.
+
+New imports record full checksums, which adds a sequential read of each original. For an older catalog, connect the original drive first. Check its current folder and choose **Save verification** before moving the files. An older partial fingerprint cannot establish the identity of an offline file. Preserve the folder structure and filenames. A changed file, unavailable original, symbolic link or incomplete match stops the move. Check again if a photo or sidecar changes after review.
+
+### Check progress from Shortcuts
+
+[shortcut-status.sh](../scripts/shortcut-status.sh) is an optional helper for the **Run Shell Script** action. Paste its contents into the action using /bin/sh. No input is needed. Connect **Get Dictionary from Input** to the result and read the status, task, percent or age_seconds fields. The helper can also run from Terminal.
+
+The helper reports the latest recorded import, cull, edit, export or folder check. A saved running status may be stale after a crash. Check the age and open AOS Photo to confirm. An interrupted or unfinished export can be resumed in AOS Photo. With no catalog or no matching jobs the helper returns no_library or no_jobs. A database access failure returns unavailable.
+
+This action only queries the catalog. SQLite may create shared locking files for an existing WAL database. It does not launch an import, write photos, return paths, return error messages or read API keys. No shortcut is installed automatically. Photos integration still requires independent permission and duplicate-handling tests.

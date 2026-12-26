@@ -188,3 +188,25 @@ python scripts/score-review.py new-output/key.json votes.json
 ```
 
 Open `new-output/Review/index.html` locally. Keep the key separate. Choose A, B, Tie or Neither usable. A, B, T and N are keyboard shortcuts. Left and right revisit pairs. Toggle Compare detail for linked zoom. Save votes downloads a JSON ballot. File-page storage varies by browser, so save before closing. Confirm the session matches when scoring. The report keeps missing and unusable votes visible. Its Wilson interval describes decisive votes under independent sampling. Repeated people and related frames require shoot-level analysis before drawing competitive conclusions.
+
+### Moving a shoot between volumes
+
+Run `python scripts/verify-mac-relink.py` on macOS with the public RAW samples. The script creates two 320 MiB sparse images, mounts each in a temporary folder and ejects its own images. The three originals are copies of the repository fixtures. The drill paused at the start of copy and before verification of each destination, then verified all six copies. Detaching the exFAT destination after the folder check blocked catalog changes. After remount, all six copies were reused and the same shoot reconnected to exFAT with its rating, IDs and original hashes intact. The checksum inventory excludes macOS AppleDouble metadata. Both images used one physical SSD.
+
+### Public JPEG interaction timings
+
+Apple M5 Pro, internal SSD, frozen engine, production UI in local WebKit. Each run used the same 48 previously evaluated public photographs. At 1440 × 900, navigation through the first animation frame with 24 loaded thumbnails, including a change to a denser grid, took 2,527 ms before the change, 569 ms after, and 435 ms on a fresh import after the change. The default grid mounts fewer than 24 thumbnails. Results include the layout change. The edited grid now reads the existing editor JPEG where available.
+
+After four warm-up transitions, p95 over 20 left/right steps between two photos fell from 107 ms to 51 and 47 ms. The fresh import measured 63 ms. At 2560 × 1600, 20 exposure steps after one warm-up measured p95 12 ms to a changed slider value and 179 ms to the first animation frame after a replacement image loaded. Animation-frame callbacks approximate readiness. They do not measure display scanout, uncached RAW development or sustained navigation through a full wedding.
+
+### Evaluation safeguards
+
+Pass `--cohort expected.json --faces faces.json` to [blind-review.py](../scripts/blind-review.py) to include a frozen JSON array of unique JPEG names and optional source coordinates. The face file maps each filename to an object with a faces array. Each main face uses a normalized bbox array in x, y, width, height order. Press F to center the same region on both photos, cycle through people and return to the scene. Only coordinates enter the review page. The private key tracks unreadable, missing and dimension-mismatched pairs. Review these failures alongside the ballot. The 48 public pairs in this pass had no failed renders. WebKit completed a mock ballot. No human preference is inferred.
+
+Use `python scripts/score-culling.py labels.json candidate.json reference.json` after a photographer labels the complete set without seeing the system picks. Both selection files are JSON lists of unique photo IDs with the same count. The labels file is a JSON array of rows containing id and label (must, acceptable or reject). Add a moment name to each possible frame of an essential moment. A rejected frame cannot satisfy that moment. The report lists false keeps, missed must-keep IDs and uncovered moments. The historical 64 versus 14 selections are ineligible for this comparison.
+
+### ColorSync and keyboard checks
+
+Run `python scripts/verify-mac-color.py` on a Mac with the system Display P3 and sRGB profiles. The script sends a 17 × 17 × 17 RGB cube through the AOS input conversion and tagged 16-bit sRGB TIFF writer, then compares it with a separate macOS ColorSync conversion using sips. Across 4,913 swatches the largest channel difference in 8-bit levels was zero at the median, one at p95 and one at maximum. This is a P3 input to sRGB output check. The source passes through an 8-bit display conversion. It does not establish a 16-bit wide-gamut working space, soft proof accuracy or print fidelity on paper.
+
+The [keyboard journey](../tests/e2e/keyboard.spec.ts) at 1100 × 720 uses keyboard navigation and activation from sample import through a five-star rating, AI edit, exposure adjustment, export and Escape. It checks return focus to the export button. Chromium used Tab and WebKit used Option-Tab for controls. The [reconnection test](../tests/e2e/reconnect.spec.ts) also checks focus after closing the dialog. These are browser tests. Native dialogs, system keyboard preferences and spoken VoiceOver output need their own pass.
