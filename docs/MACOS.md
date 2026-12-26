@@ -72,7 +72,7 @@ On volumes that reject exclusive rename, including the tested exFAT image, Backu
 | Priority | Workflow | Acceptance test |
 | --- | --- | --- |
 | 1 | Offer optional bookmark refresh for previously selected external folders. | Cancel, reconnect and rename an external folder. Confirm correct resolution, writable destination access and no duplicate access scopes. |
-| 2 | Offer an explicit [Photos library](https://developer.apple.com/documentation/photos/phphotolibrary) export for selected finished JPEGs. | Request permission only on use. Test denial, limited access, duplicate detection and partial completion before release. |
+| 2 | Validate the [add-only Photos transfer](#add-finished-jpegs-to-photos) in a disposable Mac user account. | Request permission only on use. Test denial, limited access, duplicate detection and partial completion before release. |
 | 3 | Expose a small set of [Shortcuts actions](https://developer.apple.com/documentation/appintents) for starting an import and checking progress. | Confirm a shortcut cannot silently overwrite files or expand export scope. |
 
 Keep catalog text, filenames and detected words out of system-wide indexes by default.
@@ -123,13 +123,24 @@ The check matches original paths and ignores virtual copies when the catalog ide
 
 This optional comparison reads the selected closed catalog in place. The separate **Check a catalog** inventory in Styles makes a local copy for reporting. It counts a develop record as paired only when that record's original is available. A record with saved settings does not prove a person edited it.
 
+### Add finished JPEGs to Photos
+
+In the Mac app, finish an export and review its file list. Choose **Add to Photos…** to see a native confirmation with the JPEG count. **Cancel** returns to the receipt before any permission request. Confirm to request [add-only access](https://developer.apple.com/documentation/photos/phaccesslevel/addonly). If access was denied, review **System Settings → Privacy & Security → Photos**.
+
+- All finished JPEG versions in this export are eligible, including any embedded metadata. TIFFs, sidecars and gallery pages stay on disk. Choose only the desired presets and photos before exporting. If iCloud Photos is enabled, Apple may sync the added images.
+- Each JPEG is checked against the saved file identity and size, then read into memory and checked again. The 128 MiB per-file limit bounds memory use. A missing or changed image can prevent the transfer. Check the original export in Finder.
+- **Stop** takes effect between JPEGs. Files already added remain in Photos. After a partial failure, use **Add to Photos…** again on the receipt. The app skips identical bytes previously added by this local AOS library, even if the filename changed.
+- The app stores a SHA-256 record in its local `photos-receipts` directory. It cannot detect imports from other apps, deletions in Photos, or a change of system photo library. If the app exits between reserving an image and recording success, it stops on the uncertain entry. Check Photos before manually adding any missing images. Never assume the remaining images were added.
+
+The [Mac verification notes](BENCHMARKS.md#apple-photos-handoff) identify what still needs a disposable system photo library.
+
 ### Check progress from Shortcuts
 
 [shortcut-status.sh](../scripts/shortcut-status.sh) is an optional helper for the **Run Shell Script** action. Paste its contents into the action using /bin/sh. No input is needed. Connect **Get Dictionary from Input** to the result and read the status, task, percent or age_seconds fields. The helper can also run from Terminal.
 
 The helper reports the latest recorded import, cull, edit, export or folder check. A saved running status may be stale after a crash. Check the age and open AOS Photo to confirm. Open AOS Photo to resume an interrupted or unfinished export. For an incomplete export, check the skipped files and available disk space. A cancelled job reports cancelled. Missing files in the receipt, malformed lists and inconsistent file counts report unknown. A gallery creation error reports incomplete even if the JPEGs were saved. The helper checks the recorded result only. Confirm the files in AOS Photo before sharing. Check status before relying on the percentage, since an incomplete job can reach 100%. With no catalog or no matching jobs the helper returns no_library or no_jobs. A database access failure returns unavailable.
 
-This action only queries the catalog. SQLite may create shared locking files for an existing WAL database. It does not launch an import, write photos, return paths, return error messages or read API keys. No shortcut is installed automatically. Photos integration still requires independent permission and duplicate-handling tests.
+This action only queries the catalog. SQLite may create shared locking files for an existing WAL database. It does not launch an import, write photos, return paths, return error messages or read API keys. No shortcut is installed automatically.
 
 ### Review a shortlist
 
