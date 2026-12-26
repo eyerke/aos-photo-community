@@ -513,7 +513,7 @@ npx playwright install chromium webkit
 engine/.venv/bin/python scripts/verify-studio.py
 ```
 
-The script copies the public sample shoot into a temporary directory, starts a fresh engine with a random local token and launches its own Vite instance. It runs both browsers serially, then stops the engine and removes the temporary library. Failure screenshots go to `test-results/studio`. Keep the sample directory limited to the three bundled public RAWs.
+The script copies the public sample shoot into a temporary directory, starts a fresh engine with a random local token and launches its own Vite instance. It runs folder, culling and sidecar tests in both browsers serially, then stops the engine and removes the temporary library. Failure screenshots go to `test-results/studio`. Keep the sample directory limited to the three bundled public RAWs.
 
 ### Keep tuning photos out of a review
 
@@ -543,3 +543,10 @@ A local dry run used 80 pairs of existing AOS and Imagen renders from credited p
 On December 26, 2026, the [macOS 15 diagnostic](https://github.com/eyerke/aos-photo-community/actions/runs/51915641323/job/160510812034) read the city from Apple's own XMP and a bare XMP document. ImageIO rejected the same city with an XML declaration or an XMP packet wrapper. All 16 wrapped variants failed there, including both attribute and element forms and padded packets. Local macOS 26.6.2 accepted all 16. This explains why local testing alone missed the issue.
 
 Build `21fd965` writes bare XMP documents and still accepts older wrapped inputs. Existing files stay unchanged until an explicit write. Run `bash scripts/check-imageio.sh` on Mac to verify both the Apple control and a city-only packet from the engine. The packaged test separately requires Apple ImageIO to read the original JPEG, a city-only sidecar and a RAW sidecar containing accented text and a rating. Adobe XMPCore and ExifTool provide separate checks.
+
+
+### Staged XMP conflict recovery
+
+On December 26, 2026, the [engine tests](../engine/tests/test_sidecar_delivery.py) used temporary originals to test changes after planning, including a newly created staged copy, a modified staged copy and a new adjacent XMP. A separate case replaced the staged bytes as the engine flushed its temporary file. The writer detected the new contents, kept the external edit and removed its temporary output. A subsequent approved write retained a backup. The same test covers an offline original and a symbolic link in place of the staged file.
+
+The [packaged check](../scripts/verify-mac-delivery.py) wrote one selected XMP, obtained a fresh plan, changed the staged file externally and attempted to use the old approval. The file stayed byte-identical to the external version. The check used copies of the three public Sony RAWs. This covers on-disk metadata only. Lightroom changes held in a catalog remain invisible until saved to disk.
