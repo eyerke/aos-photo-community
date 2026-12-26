@@ -18,13 +18,17 @@ use std::{
 use tauri::Manager;
 
 extern "C" {
-    fn aos_photos_confirm(count: usize) -> i32;
+    fn aos_photos_confirm(count: usize, stopped: extern "C" fn() -> i32) -> i32;
     fn aos_photos_save(bytes: *const u8, len: usize, name: *const c_char) -> i32;
 }
 
 static ACTIVE: Mutex<Option<String>> = Mutex::new(None);
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn stopped() -> i32 {
+    i32::from(STOP.load(Ordering::Acquire))
+}
 
 #[derive(Deserialize)]
 struct Photo {
@@ -90,6 +94,7 @@ fn transfer(
         1 => "done",
         0 => "cancelled",
         -1 => "denied",
+        -3 => "timeout",
         _ => "unavailable",
     };
     let mut out = Report {
@@ -242,7 +247,7 @@ pub(crate) async fn add_to_photos(
         Ok(transfer(
             &dir,
             &photos,
-            |n| unsafe { aos_photos_confirm(n) },
+            |n| unsafe { aos_photos_confirm(n, stopped) },
             |name, data| unsafe { aos_photos_save(data.as_ptr(), data.len(), name.as_ptr()) == 1 },
             &STOP,
         ))
@@ -280,7 +285,12 @@ mod tests {
     #[test]
     fn cancellation_and_denial_create_no_files() {
         let (root, photos) = fixture("denial");
-        for (code, status) in [(0, "cancelled"), (-1, "denied"), (-2, "unavailable")] {
+        for (code, status) in [
+            (0, "cancelled"),
+            (-1, "denied"),
+            (-2, "unavailable"),
+            (-3, "timeout"),
+        ] {
             let result = transfer(
                 &root.join("receipts"),
                 &photos,

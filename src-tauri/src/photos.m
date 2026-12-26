@@ -1,9 +1,21 @@
 #import <AppKit/AppKit.h>
 #import <Photos/Photos.h>
 
+// TCC can wait behind another window. A late reply only signals the
+// retained block and can never start a cancelled transfer.
+static int wait_for_photos_permission(dispatch_semaphore_t done, int (*stopped)(void),
+                                      NSTimeInterval timeout) {
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + timeout;
+    while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC))) {
+        if (stopped()) return 0;
+        if (NSProcessInfo.processInfo.systemUptime >= deadline) return -3;
+    }
+    return stopped() ? 0 : 1;
+}
+
 // The Rust worker always calls these off the main queue. No Photos request
 // occurs until the person confirms the exact scope in a native dialog.
-int aos_photos_confirm(size_t count) {
+int aos_photos_confirm(size_t count, int (*stopped)(void)) {
     @autoreleasepool {
         if (![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"]
             || [NSThread isMainThread]) return -2;
@@ -17,7 +29,7 @@ int aos_photos_confirm(size_t count) {
             [alert addButtonWithTitle:@"Add to Photos"];
             confirmed = [alert runModal] == NSAlertSecondButtonReturn;
         });
-        if (!confirmed) return 0;
+        if (!confirmed || stopped()) return 0;
         __block PHAuthorizationStatus status =
             [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
         if (status == PHAuthorizationStatusNotDetermined) {
@@ -27,7 +39,8 @@ int aos_photos_confirm(size_t count) {
                     status = result;
                     dispatch_semaphore_signal(done);
                 }];
-            dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+            int result = wait_for_photos_permission(done, stopped, 120);
+            if (result != 1) return result;
         }
         return (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited) ? 1 : -1;
     }

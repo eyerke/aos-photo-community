@@ -17,9 +17,8 @@ def workflow():
         "WFWorkflowActions": [{
             "WFWorkflowActionIdentifier": "is.workflow.actions.runshellscript",
             "WFWorkflowActionParameters": {
-                "WFShell": "/bin/sh",
-                "WFShellScript": Path(__file__).with_name("shortcut-status.sh").read_text(),
-                "WFInput": "",
+                "Shell": "/bin/sh",
+                "Script": Path(__file__).with_name("shortcut-status.sh").read_text(),
             },
         }],
     }

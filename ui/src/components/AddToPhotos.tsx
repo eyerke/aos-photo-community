@@ -7,6 +7,7 @@ const messages = {
   done: "Photos transfer complete.",
   cancelled: "Stopped. Your exported files are still available.",
   denied: "Photos access is off. Allow AOS Photo in System Settings → Privacy & Security → Photos to try again.",
+  timeout: "Photos permission timed out. No images were added. Respond to the macOS prompt, then try again.",
   unavailable: "Photos needs the packaged Mac app. Your export is still available in Finder.",
   changed: "A JPEG changed, couldn’t be read or exceeds 128 MiB. Check the export in Finder.",
   storage: "Can’t save import records. Check free space and try again.",
@@ -62,7 +63,7 @@ export function AddToPhotos({job,count,busy,onBusy}:{
     <div className="min-w-0 flex-1 basis-44">
       <strong className="font-medium">Apple Photos · {count} JPEG{count===1?"":"s"}</strong>
       <p className="mt-1 text-[var(--muted)]" role={warning || problem?"alert":"status"}>
-        {problem || (running ? stopping?"Stopping after the current JPEG…":current?"Checking JPEG "+current+" of "+count+"…":"Waiting for confirmation on your Mac…"
+        {problem || (running ? stopping?(current?"Stopping after the current JPEG…":"Cancelling the Photos request…"):current?"Checking JPEG "+current+" of "+count+"…":"Waiting for confirmation. Check for a macOS Photos permission prompt behind this window."
           : report ? report.added+" added · "+report.skipped+" previously added. "+messages[report.status]
           : "Only finished JPEGs. iCloud Photos may sync them.")}
       </p>

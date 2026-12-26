@@ -105,6 +105,10 @@ test("Mac Share sends the completed job and image count only, and recovers on fa
       isTauri: true,
       __TAURI_INTERNALS__: { async invoke(command: string, args: unknown) {
         if (command === "add_to_photos") {
+          if (!document.body.dataset.waited) {
+            document.body.dataset.waited="yes"
+            return {status:"timeout",added:0,skipped:0}
+          }
           const retry=!!document.body.dataset.photos
           document.body.dataset.photos=JSON.stringify(args)
           return retry ? {status:"done",added:0,skipped:1} : {status:"denied",added:0,skipped:0}
@@ -133,6 +137,9 @@ test("Mac Share sends the completed job and image count only, and recovers on fa
   }
   await expect(page.getByText("Apple Photos · 1 JPEG")).toBeVisible()
   await expect(page.locator("body")).not.toHaveAttribute("data-photos",/.+/)
+  await t("export-photos").click()
+  await expect(t("export-dialog").getByRole("alert")).toContainText("Photos permission timed out")
+  await expect(t("export-share")).toBeEnabled()
   await t("export-photos").click()
   await expect(t("export-dialog").getByRole("alert")).toContainText("Photos access is off")
   await expect(page.getByRole("region",{name:"Apple Photos"})).toHaveCount(1)

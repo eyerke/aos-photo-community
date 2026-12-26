@@ -106,8 +106,8 @@ def test_shortcut_package_returns_only_helper_output(client):
     action, = plistlib.loads(encoded)["WFWorkflowActions"]
     assert action["WFWorkflowActionIdentifier"] == "is.workflow.actions.runshellscript"
     params = action["WFWorkflowActionParameters"]
-    assert params == {"WFShell": "/bin/sh", "WFShellScript": SCRIPT.read_text(), "WFInput": ""}
+    assert params == {"Shell": "/bin/sh", "Script": SCRIPT.read_text()}
     root = client.app.state.engine.root
-    output = subprocess.check_output([params["WFShell"], "-c", params["WFShellScript"]],
+    output = subprocess.check_output([params["Shell"], "-c", params["Script"]],
                                      env={**os.environ, "AOS_DATA_DIR": str(root)})
     assert json.loads(output) == {"status": "no_jobs"}

@@ -21,6 +21,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
+      - name: PhotoKit permission recovery
+        timeout-minutes: 2
+        run: |
+          xcrun clang -Wall -Werror -fobjc-arc -fblocks -framework Photos -framework AppKit scripts/test-photos-permission.m -o "$RUNNER_TEMP/permission-test"
+          "$RUNNER_TEMP/permission-test"
       - name: ImageIO native packet readback
         timeout-minutes: 5
         run: bash scripts/check-imageio.sh
