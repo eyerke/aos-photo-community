@@ -437,3 +437,31 @@ These are cold file-cache reads on the internal SSD. The controller cache, brows
 ### Multilingual metadata on Mac
 
 The previous packaged reader missed French title, Mexican Spanish description and German rights when the embedded XMP lacked default-language values. The fill preview proposed replacements. The revised reader checks language alternatives. The [packaged test](../scripts/verify-mac-iptc.py) requires ExifTool in the bundle and Xcode command line tools on the test Mac. On 486c84e, it kept all three fields, wrote only the missing city to the JPEG sidecar and verified the original hash. [Apple ImageIO](../scripts/verify-mac-metadata.swift) separately read the translations, the city and the title, accented caption and updated rating in a public RAW sidecar. Bridge and Lightroom round trips remain open.
+
+## Independent eye warning check
+
+On December 26, 2026, we reserved all 1,521 images in the [BioID Face Database v1.2](https://www.bioid.com/face-database/) for evaluation, using the BioID index lists in [Song et al.'s CEW materials](https://parnec.nuaa.edu.cn/_upload/tpl/02/db/731/template731/pages/xtan/ClosedEyeDatabases.html). These are grayscale faces from 23 people, with 66 closed and 1,455 open labels. We used no BioID labels for training or threshold selection. No photos or labels are bundled.
+
+| Input on Apple Silicon | Closed alerts on 66 closed | Closed alerts on 1,455 open | Closed or partial hits | False warnings | Misses | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct PGM | 29 | 0 | 47 | 3 | 19 | 94.0% | 71.2% |
+| Direct quality-95 JPEG | 30 | 0 | 44 | 7 | 22 | 86.3% | 66.7% |
+| Packaged JPEG import and cull | 31 | 0 | 46 | 4 | 20 | 92.0% | 69.7% |
+
+The final two columns count both warning types. The packaged app marked 15 closed examples as partial, 19 as open and one as uncertain. Four open examples were marked partial and five were uncertain. Its false warning rate was 4/1,455 (0.27%). Keep human review in the workflow. A photo without a warning can still contain a blink.
+
+The direct JPEG row isolates the initial conversion. The packaged row includes preview creation, detection and saved review state for every imported photo, including rejected frames. The script checks all staged source hashes after culling. Compression and processing affect results. The original PGM counts were unchanged before and after the swap safeguards.
+
+A separate diagnostic on 1,192 closed-eye CEW images produced 660 closed, 212 partial, 156 open, 162 uncertain and two without detected faces. That diagnostic lacks open controls and cannot estimate precision. Repeated subjects and controlled portraits limit generalization. Neither exercise measures group identity matching, wedding must-keep recall or preference against Imagen.
+
+### Reproduce the eye check
+
+Download the original BioID archive under its research terms and extract BioID_closedFaces.txt and BioID_openFaces.txt from the CEW BioID materials into a local directory. The script checks SHA-256 digests and label coverage. Use the same Mac and native detector for comparisons. After setup, run the following commands from the checkout with the paths adjusted.
+
+```bash
+archive="/path/BioID-FaceDatabase-V1.2.zip"
+labels="/path/labels"
+./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels"
+./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --jpeg
+./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --app "/path/AOS Photo.app"
+```
