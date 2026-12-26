@@ -599,3 +599,61 @@ December 26, 2026 · Community build `15fb6f3`. Run `engine/.venv/bin/python scr
 - The grid test reused one public frame to simulate 854 entries. Fewer than 80 tiles were mounted after the jump to the end. The test checked one Tab stop, row position, paging, rating focus, a three-frame burst and zero decision requests when holding Reject on its cover. This measures navigation behavior. It cannot establish decode speed or culling quality across 854 distinct photos.
 - On macOS the rebuilt app reopened a disposable catalog and retained the second frame’s four stars. F2 reached the first star from window focus, Right moved to two stars and Escape returned to the photo. Native labels exposed each pick or reject once. A subsequent three-star change on the second frame was confirmed by reading back the catalog. Spoken VoiceOver output and picker behavior remain untested.
 - The local package reused the unchanged native host and frozen engine. A separate delivery check recorded 1.59 s boot, 4.01 s from import to proof and 12.60 s for export and verification. Four files and six additional 16-bit TIFFs passed. ImageIO and Adobe XMPCore metadata checks passed. Two forced stops recovered six JPEGs without importing them into Photos. The disk image passed integrity and signature checks. Gatekeeper rejected the local ad hoc signature. Notarization is deferred.
+
+## Matched print regressions and masked review
+
+December 26, 2026 · Mac engine `15fb6f3`, diagnostic and review tools `3c48c87`. The two tuning sets contained 310 distinct public JPEGs. Their SHA-256 digests matched the frozen lists before and after processing. Each set ran in a separate temporary catalog through automatic import, culling, editing and quality-95 print JPEG export with XMP. The 230-photo run took 187.73 seconds and the 80-photo run 67.03 seconds. The jobs overlapped. All 620 files were delivered with no skips. Verification checked JPEG profiles, XMP prediction IDs, ratings and pick states.
+
+**Culling.** The automatic pass kept all 310 photos. It made no selection between these unrelated scenes. All 230 eye states in the larger set matched the previous run by source hash, including seven closed and nine partial. The smaller set reported one closed and three partial. Matching previous output measures stability. Photographer judgments are still needed for precision, must-keep recall and event coverage.
+
+**Rendering.** The 230-photo run used saved print deliveries from `23b4131` as its baseline. Across 400 measurable main faces and one tiny excluded sample, mean near-clipped cheek area fell by 0.393 percentage points to 0.069%. The maximum increase in white clipping over the 222 qualifying bright regions was 1.018 percentage points. The largest increase in crushed dark samples was 0.0032 points. Across 73 groups the maximum spread of face lightness changes was 0.248 L*. No qualifying cheek region across either set gained more than two percentage points of near-clipping over its original.
+
+**Matched 80.** The set includes 40 portraits and 40 wedding photos. A fresh AOS ey@1.0.0 export and the archived AOS delivery from the earlier 80-photo study were measured against the same saved Adobe Camera Raw renders of Imagen True Tone Portrait JPEG edits. Both sides use mean CIELAB samples from the same fixed cheek ellipses here. The previous study used medians and a different aggregation order, so use only the paired values below for comparisons. No new Imagen run or cloud charge. Two frames without marked faces remain in the scene review. On the remaining 78, average the distances for all marked faces in each photo before averaging photos. An absolute difference of at most 0.1 counts as similar.
+
+| Mean distance to the saved render | Earlier AOS | Current AOS | Closer / similar / farther |
+| --- | ---: | ---: | ---: |
+| L* | 4.302 | 3.864 | 43 / 11 / 24 |
+| a*b* plane | 4.569 | 3.563 | 55 / 9 / 14 |
+| ΔE76 | 6.675 | 5.722 | 52 / 10 / 16 |
+
+The following overlapping diagnostics give every marked face equal weight. Bins use the mean CIELAB value of two fixed cheek regions in the source. Bright means L* ≥ 70, dark means L* < 40, and strong color means chroma above 35. These are pixel measurements. They do not identify complexion, determine whether lighting has a cast, or establish accurate color.
+
+| Sample | Faces | Earlier ΔE76 | Current ΔE76 | Earlier L* gap | Current L* gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bright | 11 | 9.022 | 7.318 | 5.982 | 4.317 |
+| Midrange | 69 | 6.371 | 5.579 | 4.040 | 3.815 |
+| Dark | 20 | 5.498 | 5.451 | 3.270 | 3.353 |
+| Strong color | 21 | 6.217 | 6.041 | 3.451 | 3.481 |
+| Group | 40 | 5.972 | 5.969 | 3.526 | 3.604 |
+
+Review the higher lightness gaps in dark, strong-color and group samples. Against the saved reference, 33 of 100 faces differed by more than 5 L*, 30 by more than 5 in the a*b* plane, and one of 18 groups had a range of signed lightness differences above 5 L*. Two individual faces moved more than two units farther away in the a*b* plane. A smaller distance can still represent a less desirable edit. There are no human preferences from this run.
+
+**Reproduce.** Use full-size uncropped JPEGs with matching stems and orientation. Keep the same ordered source boxes in all runs. The optional reference measures both versions against a third fixed rendering. Omitting it still compares the two deliveries.
+
+```sh
+engine/.venv/bin/python scripts/check-face-highlights.py frames.json originals current \
+  --baseline earlier --reference fixed-renders > measurements.json
+```
+
+The script applies display orientation and sRGB conversion. It checks original hashes and dimensions but cannot detect a misnamed output or a crop preserving dimensions. Verify render identities separately. For scene diagnostics it samples matching source coordinates on a grid up to 1,024 pixels per side. Bright near-neutral pixels have encoded luma from 180 to below 250 with RGB range ≤ 24. Dark pixels have luma from 8 to below 55. Require at least 100 samples, then measure output luma ≥ 253 or ≤ 3 respectively. Cheek near-clipping uses any channel ≥ 254 at full resolution. These thresholds flag areas for inspection. A bright near-neutral region may be fabric, a wall or sky.
+
+**Masked review.** All 160 JPEG hashes matched the saved review key. The candidate appeared on each side 40 times. Both browsers completed mock ballots for 80 scenes and 100 faces. Use **Save votes** to keep a partial JSON file and **Load votes** to resume the same review. Unknown IDs, conflicting votes and other sessions are rejected before any merge. **Next unrated** cycles through missing scenes and then missing faces. Keep the key and measurements separate from the reviewer folder.
+
+## Shortlist eye uncertainty
+
+December 26, 2026 · Tested the packaged engine from `15fb6f3`. Both catalogs used the same target for all four preview variants. Each preview left decisions unchanged. Each application matched the preview exactly. Undo restored 130 flags on each large run and 40 on each small run with no skips. A database comparison after each undo verified picks, ratings, labels, manual locks, adjustment sliders, crop, local settings and intensity.
+
+| Selected / input | Mode | Blink warnings before skipping | Warnings after skipping | Uncertain after skipping | No detected face after skipping |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 100 / 230 | Exact count | 5 | 0 | 30 | 4 |
+| 100 / 230 | Variety | 9 | 0 | 45 | 13 |
+| 40 / 80 | Exact count | 0 | 0 | 5 | 0 |
+| 40 / 80 | Variety | 2 | 0 | 10 | 1 |
+
+The [shortlist](MACOS.md#review-a-shortlist) in `8921fe4` gives uncertain picks their own filter. The UI test supplied controlled eye states for a three-RAW library to distinguish unknown, partial and no-face classifications. The counts above are from actual classifications, without overrides or human judgments. Locked or explicitly pinned picks may still have warnings.
+
+In a separate WebKit run the production UI connected to both public catalogs through the packaged engine. With Variety and warning exclusion enabled the filter listed exactly 45 and 10 uncertain picks, respectively. The larger list started with 24 cards. Expanding it and opening the last photo showed 45 of 45. The smaller list reached 10 of 10. Neither preview wrote new decisions.
+
+A file-based recovery drill also loaded a partial mock ballot with all scenes and 99 of 100 faces. Both browsers resumed at the third face in a four-person photo. Importing the remaining vote and saving again produced data identical to the original complete ballot. The separate automated test covers conflicting votes, incorrect sessions, unknown face IDs and resuming a skipped scene.
+
+Local verification for `8921fe4` included 66 Playwright checks in 3.5 minutes, 33 per browser. The app reused the byte-identical engine from `15fb6f3`. The new disk image passed checksum, mount and strict signature checks. The packaged three-RAW test recorded 1.71 seconds to boot, 4.66 seconds from import to proof and 13.05 seconds for export and verification. The data-store integration test remained skipped. The local signature remains unsuitable for public Gatekeeper distribution.
