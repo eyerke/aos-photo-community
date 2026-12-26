@@ -322,3 +322,60 @@ def test_holdout_rejects_prior_shoot_source_and_metadata_only_copies(tmp_path):
         make(tmp_path, other, output, [{"frames": [{"sha256": "bad"}]}])
     make(tmp_path, other, output, [key])
     assert "example.com" not in (output / "Review/index.html").read_text()
+
+
+def test_matched_tones_and_group_changes(tmp_path):
+    import hashlib
+
+    check = runpy.run_path(str(SCRIPTS / "check-face-highlights.py"))["check"]
+    output = tmp_path / "print"
+    output.mkdir()
+    name = "private.jpg"
+    original = Image.new("RGB", (240, 120), (212, 210, 211))
+    original.paste((32, 32, 32), (120, 0, 240, 120))
+    original.save(tmp_path / name, quality=100)
+    current = Image.new("RGB", original.size, "white")
+    current.paste((0, 0, 0), (120, 0, 240, 120))
+    current.save(output / name, quality=100)
+    digest = hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+    frame = dict(filename=name, file_hash="sha256:" + digest,
+                 faces=[dict(main=True, bbox=[x, 0, .5, 1]) for x in (0, .5)])
+    report = check([frame], tmp_path, output, tmp_path)
+    assert name not in json.dumps(report)
+    comparisons = report["comparison"]
+    for key in ("shadow", "bright_neutral", "face_peak", "group_lightness_spread"):
+        assert len(comparisons[key]["review"]) == 1
+    assert len(comparisons["lightness"]["review"]) == 2
+    assert comparisons["group_lightness_spread"]["maximum"] > 20
+    assert not comparisons["chroma_plane"]["review"]
+    paired = check([frame], tmp_path, output, tmp_path, output)
+    assert paired["reference_trend"]["delta_e76"]["closer"] == 1
+    assert paired["reference_by_face"]["group"]["lightness"]["faces"] == 2
+    for bucket in ("dark", "bright"):
+        result = paired["reference_by_face"][bucket]["delta_e76"]
+        assert result["faces"] == 1 and result["baseline"] > 5 and result["candidate"] == 0
+    # Single face and identical render. No group or change can be inferred.
+    frame["faces"].pop()
+    same = check([frame], tmp_path, output, output)["comparison"]
+    assert same["group_lightness_spread"]["mean"] is None
+    assert all(not c["review"] for c in same.values())
+    assert same["face_peak"]["maximum"] == 0
+    Image.new("RGB", original.size, "orange").save(output / name)
+    assert check([frame], tmp_path, output, tmp_path)["comparison"]["chroma_plane"]["review"]
+    Image.new("RGB", (20, 20)).save(output / name)
+    with pytest.raises(ValueError, match="Baseline geometry"):
+        check([frame], tmp_path, tmp_path, output)
+
+
+def test_reference_comparison_weights_photos_equally():
+    funcs = runpy.run_path(str(SCRIPTS / "check-face-highlights.py"))
+    with pytest.raises(ValueError, match="requires a baseline"):
+        funcs["check"]([], None, None, reference=Path("."))
+    rows = [dict(frame=1, face=i, baseline=10, candidate=5) for i in range(4)]
+    rows.extend([dict(frame=2, face=1, baseline=0, candidate=4),
+                 dict(frame=3, face=1, baseline=2, candidate=2.05)])
+    result = funcs["distance_trend"](rows)
+    assert result["photos"] == 3 and result["faces"] == 6
+    assert result["baseline"] == 4 and result["candidate"] == pytest.approx(11.05/3)
+    assert result["closer"] == result["similar"] == result["farther"] == 1
+    assert result["review"] == [rows[4]]

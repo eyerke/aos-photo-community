@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Photo review</title>
 <style>
-*{box-sizing:border-box}body{margin:0;padding:18px;background:#111;color:#eee;font:14px -apple-system,system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr auto auto;gap:14px;height:100dvh}
+*{box-sizing:border-box}body{margin:0;padding:18px;background:#111;color:#eee;font:14px -apple-system,system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(280px,1fr) auto auto;gap:14px;height:100dvh}
 header,footer,nav{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
 header{justify-content:space-between}strong{font-size:16px}small,span{color:#bfbfbf;font-variant-numeric:tabular-nums}
 main{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-height:0}
@@ -24,7 +24,7 @@ button:disabled{opacity:.42}footer{justify-content:space-between}#note{text-alig
 <header><strong>Photo review</strong><span id="progress" role="status"></span><button id="face" hidden>Compare faces</button><button id="zoom" aria-pressed="false">Compare detail</button></header>
 <main><figure><img alt="Version A"><figcaption>A</figcaption></figure><figure><img alt="Version B"><figcaption>B</figcaption></figure></main>
 <nav aria-label="Choose the version you would deliver"><span id="scope" role="status"></span><button>A</button><button>B</button><button>Tie</button><button>Neither usable</button></nav>
-<footer><button id="prev">Previous</button><small id="note">Which version would you deliver? Check skin, light and detail.</small><button id="next">Next</button><button id="miss" hidden>Next unrated</button><button id="save">Save votes</button></footer>
+<footer><button id="prev">Previous</button><small id="note" role="status">Which version would you deliver? Check skin, light and detail.</small><button id="next">Next</button><button id="miss" hidden>Next unrated</button><button id="restore">Load votes</button><input id="ballot" type="file" accept=".json,application/json" hidden><button id="save">Save votes</button></footer>
 <script>
 const total=__COUNT__, session="__SESSION__", $=s=>document.querySelector(s)
 const images=[...document.images], buttons=[...document.querySelectorAll('nav button')]
@@ -35,6 +35,10 @@ const faceKey=()=>i+':'+(face+1)
 const scenePrompt='Which photo would you deliver? A or B · T for tie · N for neither.'
 function promptReview(){
  $('#scope').textContent=face<0?'Scene':'Face '+(face+1)
+ if(Object.keys(votes).length===total&&Object.keys(faceVotes).length===faceTotal){
+  $('#note').textContent='Review complete. Save your votes.'
+  return
+ }
  $('#note').textContent=face<0?scenePrompt:'Compare skin color, detail and highlights. F skips to the next view.'
 }
 function centerFace(){
@@ -59,10 +63,53 @@ $('#face').onclick=()=>{
  promptReview()
 }
 window.addEventListener('resize',centerFace)
+const validVotes=new Set(buttons.map(button=>button.textContent))
+const sceneIds=new Set(faces.map((_,index)=>String(index+1)))
+const faceIds=new Set(faces.flatMap((list,index)=>list.map((_,j)=>(index+1)+':'+(j+1))))
+function validate(data,ids){
+ if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Missing votes')
+ for(const [id,value] of Object.entries(data)){
+  if(!ids.has(id)||!validVotes.has(value))throw Error('Unknown vote')
+ }
+ return data
+}
+function persist(){
+ try{localStorage.setItem(session,JSON.stringify({votes,faceVotes}));persistent=true}
+ catch{persistent=false}
+}
 try{
  const saved=JSON.parse(localStorage.getItem(session))
- if(saved){votes=saved.votes||{};faceVotes=saved.faceVotes||{}}
+ if(saved){
+  const scenes=validate(saved.votes,sceneIds)
+  faceVotes=validate(saved.faceVotes??{},faceIds)
+  votes=scenes
+ }
 }catch{persistent=false}
+$('#restore').onclick=()=>$('#ballot').click()
+$('#ballot').onchange=async event=>{
+ const file=event.target.files[0]
+ event.target.value=''
+ if(!file)return
+ try{
+  if(file.size>Math.max(1048576,(total+faceTotal)*128))throw Error('File too large')
+  const data=JSON.parse(await file.text())
+  if(data.session!==session||data.total!==total){
+   $('#note').textContent='Choose a vote file saved from this review.'
+   return
+  }
+  const scenes=validate(data.votes,sceneIds), people=validate(data.faceVotes??{},faceIds)
+  // Never replace decisions already made on this device.
+  const conflicts=(saved,local)=>Object.keys(saved).some(k=>k in local&&saved[k]!==local[k])
+  if(conflicts(scenes,votes)||conflicts(people,faceVotes)){
+   $('#note').textContent='Votes conflict. Open the saved file in a fresh browser profile to keep both versions.'
+   return
+  }
+  votes={...votes,...scenes}
+  faceVotes={...faceVotes,...people}
+  persist()
+  resume()
+ }catch{$('#note').textContent='Invalid vote file. Your current votes are unchanged.'}
+}
 function detail(enabled){
  face=-1
  $('#face').textContent='Compare faces'
@@ -72,8 +119,9 @@ function detail(enabled){
  for(const img of images)img.style.transformOrigin='center'
 }
 function status(){
- $('#progress').textContent='Pair '+i+' of '+total+' · '+Object.keys(votes).length+' scenes'+(faceTotal?' · '+Object.keys(faceVotes).length+'/'+faceTotal+' faces':'')+(persistent?'':' · Save before closing')
- $('#miss').hidden=Object.keys(votes).length!==total||Object.keys(faceVotes).length===faceTotal
+ const scenes=Object.keys(votes).length
+ $('#progress').textContent='Pair '+i+' of '+total+' · '+scenes+(scenes===1?' scene':' scenes')+(faceTotal?' · '+Object.keys(faceVotes).length+'/'+faceTotal+(faceTotal===1?' face':' faces'):'')+(persistent?'':' · Save before closing')
+ $('#miss').hidden=Object.keys(votes).length===total&&Object.keys(faceVotes).length===faceTotal
  for(const b of buttons)b.setAttribute('aria-pressed',String((face<0?votes[i]:faceVotes[faceKey()])===b.textContent))
 }
 async function show(n,target=-1){
@@ -102,7 +150,7 @@ async function show(n,target=-1){
 for(const b of buttons)b.onclick=()=>{
  if(face<0)votes[i]=b.textContent
  else faceVotes[faceKey()]=b.textContent
- try{localStorage.setItem(session,JSON.stringify({votes,faceVotes}))}catch{persistent=false}
+ persist()
  if(face>=0){$('#face').click();return}
  status()
  if(i<total)show(i+1)
@@ -127,7 +175,7 @@ $('#save').onclick=()=>{
  setTimeout(()=>URL.revokeObjectURL(a.href),5000)
 }
 document.onkeydown=e=>{
- if(e.metaKey||e.ctrlKey||e.altKey||e.repeat)return
+ if(e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.isComposing||e.defaultPrevented)return
  const b={f:$('#face').hidden?null:$('#face'),a:buttons[0],b:buttons[1],t:buttons[2],n:buttons[3],arrowleft:$('#prev'),arrowright:$('#next')}[e.key.toLowerCase()]
  if(b){e.preventDefault();b.click()}
 }
@@ -140,7 +188,13 @@ function resume(){
  if(!pair)return show(1)
  show(pair,faces[pair-1].findIndex((_,j)=>!faceVotes[pair+':'+(j+1)]))
 }
-$('#miss').onclick=resume
+$('#miss').onclick=()=>{
+ const ordered=[...pairs.slice(i),...pairs.slice(0,i)]
+ const scene=ordered.find(n=>!votes[n])
+ if(scene)return show(scene)
+ const pair=ordered.find(n=>faces[n-1].some((_,j)=>!faceVotes[n+':'+(j+1)]))
+ if(pair)show(pair,faces[pair-1].findIndex((_,j)=>!faceVotes[pair+':'+(j+1)]))
+}
 resume()
 </script>
 </html>
