@@ -10,6 +10,7 @@ import threading
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Response, APIRouter, Header, HTTPException, Query, Request
 
@@ -360,6 +361,23 @@ def preview_delivery(job_id: str, index: int, request: Request,
 def share_delivery(job_id: str, request: Request, authorization: str | None = Header(default=None)):
     _authorized(request, authorization, None)
     return share_files(_engine(request), job_id)
+
+
+@router.post("/export/delivery/jobs/{job_id}/image/{index}/{action}")
+def open_saved_image(job_id: str, index: int, action: Literal["finder", "preview"], request: Request,
+                     authorization: str | None = Header(default=None)):
+    """Open exactly the saved image selected in the receipt, never a client-supplied path."""
+    _authorized(request, authorization, None)
+    if sys.platform != "darwin":
+        raise HTTPException(400, "Available on macOS only.")
+    image, = _checked_images(_engine(request), job_id, index)
+    args = ["-R"] if action == "finder" else ["-a", "/System/Applications/Preview.app"]
+    try:
+        subprocess.run(["/usr/bin/open", *args, image["path"]], check=True, timeout=8,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        raise HTTPException(503, "macOS couldn’t open this image. Check the saved file and try again.") from None
+    return {"ok": True}
 
 
 @router.post("/export/delivery/jobs/{job_id}/reveal")

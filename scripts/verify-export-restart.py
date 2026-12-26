@@ -127,9 +127,11 @@ def main():
                         raise RuntimeError("Could not stage an equivalent replacement")
                     for suffix in ("/preview/0", "/share-files", "/photos-receipt"):
                         request(route + suffix, expected=409)
+                    for action in ("finder", "preview"):
+                        request(route + "/image/0/" + action, {}, expected=409)
                     request(route + "/preview/1")
                     shortcut("done")  # Only reads the recorded result, never the files.
-                    print("Replacement blocked for preview, Share and Photos. Intact preview available.")
+                    print("Replacement blocked for saved preview, Finder, Apple Preview, Share and Photos. Intact preview available.")
             finally:
                 if proc.poll() is None:
                     stop_engine(proc)

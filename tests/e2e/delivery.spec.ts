@@ -424,9 +424,16 @@ test("large receipt search, paging and saved preview keep original indices and f
   const files=Array.from({length:3000},(_,i)=>"/output/"+(i%3===2?"Print":"Web")+"/Photo-"+i+(i%3===2?".tif":i%3===1?".xmp":".jpg"))
   await page.route("**/export/delivery",route=>route.fulfill({json:{job_id:"job_many"}}))
   await page.route("**/export/delivery/jobs/job_many",route=>route.fulfill({json:{
-    job_id:"job_many",status:"done",file_count:files.length,output_folder:"/output",
+    job_id:"job_many",finder:true,status:"done",file_count:files.length,output_folder:"/output",
     total:3000,completed:3000,result:{files,identities:files.map((_,i)=>[1,i,123])},
   }}))
+  const handoffs:string[]=[]
+  await page.route("**/jobs/job_many/image/**",route=>{
+    const request=route.request()
+    handoffs.push([request.method(),request.url().split("/image/")[1],request.postData()??""].join(" "))
+    return handoffs.length===1 ? route.fulfill({status:409,json:{detail:"Export files changed."}}) :
+      route.fulfill({json:{ok:true}})
+  })
   await page.route("**/jobs/job_many/preview/*",route=>route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'}))
   await page.goto("/shoots/"+sample.id+"/edit")
   await t("open-export").click()
@@ -452,7 +459,17 @@ test("large receipt search, paging and saved preview keep original indices and f
   }
   await sheet.getByLabel("Preview Print/Photo-2.tif").click()
   await page.keyboard.press("ArrowRight")
+  const actions=sheet.getByRole("group",{name:"Selected image"})
   await expect(t("saved-image")).toHaveAttribute("src",/preview\/5$/)
+  expect(handoffs).toEqual([])
+  await actions.getByRole("button",{name:"Open in Preview"}).click()
+  await expect(actions.getByRole("alert")).toContainText("Export files changed")
+  await page.keyboard.press("ArrowRight")
+  await expect(t("saved-image")).toHaveAttribute("src",/preview\/8$/)
+  await expect(actions.getByRole("alert")).toHaveCount(0)
+  await actions.getByRole("button",{name:"Reveal in Finder"}).click()
+  await expect.poll(()=>handoffs).toEqual(["POST 5/preview ","POST 8/finder "])
+  await page.keyboard.press("ArrowLeft")
   await sheet.getByRole("button",{name:"Back to files"}).click()
   await expect(search).toHaveValue("PRINT/")
   await expect(sheet.getByLabel("Preview Print/Photo-5.tif")).toBeFocused()

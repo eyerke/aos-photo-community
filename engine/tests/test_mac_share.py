@@ -137,3 +137,29 @@ def test_invalid_receipt_is_a_conflict(delivery, key, value):
     with pytest.raises(HTTPException) as exc:
         share_files(engine, "job")
     assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("action,args", [("finder", ["-R"]), ("preview", ["-a", "/System/Applications/Preview.app"])])
+def test_single_image_mac_handoff(client, delivery, monkeypatch, action, args):
+    from aos_photo import routes_export as routes
+    engine, _, files = delivery
+    calls = []
+    monkeypatch.setattr(routes, "_engine", lambda request: engine)
+    monkeypatch.setattr(routes, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(routes, "subprocess", SimpleNamespace(
+        run=lambda command, **opts: calls.append(command), DEVNULL=-3))
+    path = "/export/delivery/jobs/job/image/"
+    auth = {"Authorization": "Bearer test-token"}
+    assert client.post(path + "1/" + action + "?access_token=test-token").status_code == 401
+    assert client.post(path + "1/other", headers=auth).status_code == 422
+    for index in [-1, 2, 3]:
+        assert client.post(f"{path}{index}/{action}", headers=auth).status_code == 404
+    assert not calls
+    files[0].unlink()
+    assert client.post(path + "1/" + action, headers=auth, json={"path": "/ignore"}).json() == {"ok": True}
+    assert calls == [["/usr/bin/open", *args, str(files[1])]]
+    other = files[1].with_suffix(".new")
+    other.write_bytes(b"same")
+    other.replace(files[1])
+    assert client.post(path + "1/" + action, headers=auth).status_code == 409
+    assert len(calls) == 1

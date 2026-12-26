@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Button } from "../components/ui/button.tsx"
 import { Input } from "../components/ui/input.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
-import { ChevronLeft, ChevronRight, CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd, Share } from "lucide-react"
+import { ChevronLeft, ChevronRight, CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd, ScanEye, Share } from "lucide-react"
 import { SocialFraming, type Framing } from "./social-framing.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { api, ApiError, previewUrl, type Frame } from "../lib/api.ts"
@@ -138,6 +138,30 @@ function SavedImage({ jobId, index, name }: {jobId:string; index:number; name:st
   </div>
 }
 
+function MacImageActions({job,index}:{job:string;index:number}) {
+  const [opening,setOpening]=useState<"finder"|"preview"|null>(null)
+  const [error,setError]=useState("")
+  async function openImage(action:"finder"|"preview"){
+    if(opening)return
+    setOpening(action)
+    setError("")
+    try{
+      await api(`/export/delivery/jobs/${job}/image/${index}/${action}`,{method:"POST"})
+    }catch(e){
+      setError(e instanceof Error ? e.message : "Check the saved file and try again.")
+    }finally{setOpening(null)}
+  }
+  return <div role="group" aria-label="Selected image" className="mt-2 flex flex-wrap items-center gap-1 text-xs">
+    <Button size="sm" variant="ghost" disabled={!!opening} onClick={()=>void openImage("preview")}>
+      <ScanEye size={14} aria-hidden/>{opening==="preview"?"Opening…":"Open in Preview"}
+    </Button>
+    <Button size="sm" variant="ghost" disabled={!!opening} onClick={()=>void openImage("finder")}>
+      <FolderOpen size={14} aria-hidden/>{opening==="finder"?"Revealing…":"Reveal in Finder"}
+    </Button>
+    {error && <p className="w-full text-[var(--warn)]" role="alert">{error}</p>}
+  </div>
+}
+
 const receiptPageSize = 50
 const emptyReceiptFiles: string[] = []
 
@@ -223,6 +247,7 @@ function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
           <Button size="sm" disabled={position===images.length-1} onClick={()=>setActive(images[position+1].index)}>Next</Button>
         </div>}
       </div>
+      {job.finder && <MacImageActions key={active} job={job.job_id} index={active}/>}
       <p className="mt-2 text-xs text-[var(--muted)]">Scaled from the saved file with its embedded color profile.</p>
     </section> : <>
       {files.length>12 && <div className="flex flex-wrap items-center gap-2 text-xs">
