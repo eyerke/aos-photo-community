@@ -110,6 +110,8 @@ def resume(app, data, step, card):
             result = engine.export_frames(sid, selected, "jpeg")
             assert not result["skipped"] and len(result["files"]) == len(selected)
         for name in result["files"]:
+            if Path(name).suffix == ".xmp":
+                continue
             with Image.open(name) as image:
                 image.load()
                 assert image.format == "JPEG" and image.info.get("icc_profile")
@@ -132,7 +134,9 @@ def restart_delivery(app, data, step, split):
     folder = engine.root / "exports" / sid
     client = TestClient(app, headers={"Authorization": "Bearer isolated-drill"})
     if step == "interrupt":
-        plan = {"frame_ids": ids, "preset_ids": ["print"], "template": "Event-{seq:04d}"}
+        from aos_photo.export_presets import PresetStore
+        preset = PresetStore(engine.root).upsert(dict(name="Event pairs", xmp=True, quality=95))
+        plan = {"frame_ids": ids, "preset_ids": [preset["id"]], "template": "Event-{seq:04d}"}
         original = exporting.publish_unique
         saved = {}
 
@@ -140,7 +144,10 @@ def restart_delivery(app, data, step, split):
             path = original(*args, **kwargs)
             saved[str(path)] = [digest(path), path.stat().st_ino, path.stat().st_mtime_ns]
             if len(saved) == split:
-                # Exit the disposable worker before the caller receives the final linked path.
+                # The last JPEG exists, but its companion XMP hasn't been written.
+                for companion in folder.rglob("*.xmp"):
+                    st = companion.stat()
+                    saved[str(companion)] = [digest(companion), st.st_ino, st.st_mtime_ns]
                 (engine.root / "checkpoint.json").write_text(json.dumps(saved))
                 os._exit(71)
             return path
@@ -149,8 +156,8 @@ def restart_delivery(app, data, step, split):
     else:
         saved = json.loads((engine.root / "checkpoint.json").read_text())
         state = client.get(prefix + "/unfinished").raise_for_status().json()
-        assert state["interrupted"] and state["saved"] == len(saved) == split
-        assert state["remaining"] == len(ids) - split and state["frame_ids"] == ids
+        assert state["interrupted"] and state["saved"] == len(saved) == 2 * split - 1
+        assert state["remaining"] == len(ids) - split + 1 and state["frame_ids"] == ids
         plan = {"resume_job": state["job_id"]}
     job = client.post(prefix + "/delivery", json=plan).raise_for_status().json()
     deadline = time.monotonic() + 600
@@ -161,9 +168,24 @@ def restart_delivery(app, data, step, split):
         time.sleep(.2)
     assert step == "recover" and job_state["status"] == "done", job_state["message"]
     result = job_state["result"]
-    assert not result["skipped"] and len(result["files"]) == len(ids)
-    assert {Path(p) for p in result["files"]} == set(folder.rglob("*.jpg"))
-    assert {Path(p).stem for p in result["files"]} == {f"Event-{n:04d}" for n in range(1, len(ids) + 1)}
+    assert not result["skipped"] and len(result["files"]) == 2 * len(ids), result["skipped"][:1]
+    photos, sidecars = set(folder.rglob("*.jpg")), set(folder.rglob("*.xmp"))
+    assert {Path(p) for p in result["files"]} == photos | sidecars
+    assert len(photos) == len(sidecars) == len(ids)
+    assert {p.with_suffix(".xmp") for p in photos} == sidecars
+    predictions = engine.predictions_for(sid)
+    from aos_engine.xmp import NAMESPACES, read_lightroom_sidecar
+    for path in sidecars:
+        seq = int(path.stem.split("-")[-1])
+        assert 1 <= seq <= len(ids) and path.stem == f"Event-{seq:04d}"
+        fid = ids[seq - 1]
+        desc = ElementTree.parse(path).find(".//rdf:Description", NAMESPACES)
+        assert desc.get("{%s}PredictionId" % NAMESPACES["aos"]) == predictions[fid]["prediction_id"]
+        settings = read_lightroom_sidecar(path)
+        assert settings["rating"] == 5 and settings["pick"] == 1
+        if fid in ids[:11]:
+            assert settings["sliders"]["Exposure2012"] == .35
+    print(f"Verified {len(sidecars)} paired sidecars against prediction IDs, stars and picks", flush=True)
     for name, value in saved.items():
         path = Path(name)
         assert [digest(path), path.stat().st_ino, path.stat().st_mtime_ns] == value

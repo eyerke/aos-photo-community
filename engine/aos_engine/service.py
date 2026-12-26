@@ -81,14 +81,9 @@ STATUSES = ["ingested", "culled", "edited", "written", "delivered", "learned"]
 
 
 def _within_seconds(left: str | None, right: str | None, limit: float) -> bool:
-    if not left or not right:
-        return False
-    try:
-        a = datetime.fromisoformat(str(left).replace("Z", "+00:00"))
-        b = datetime.fromisoformat(str(right).replace("Z", "+00:00"))
-    except ValueError:
-        return True
-    return abs((a - b).total_seconds()) <= limit
+    from aos_engine.cull import _parse_time, capture_delta
+
+    return abs(capture_delta(_parse_time(left), _parse_time(right))) <= limit
 
 
 def _stored_face(frame: dict, person_key: str | None) -> dict | None:

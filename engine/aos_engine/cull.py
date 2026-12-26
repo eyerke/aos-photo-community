@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 
 from aos_engine.features import sharpness_score
 
@@ -20,11 +20,25 @@ from aos_engine.features import sharpness_score
 def _parse_time(value: str | None) -> datetime | None:
     if not value:
         return None
-    text = value.replace("Z", "")
+    text = str(value).strip().replace("Z", "+00:00")
     try:
-        return datetime.fromisoformat(text)
-    except ValueError:
+        stamp = datetime.fromisoformat(text)
+        return stamp.astimezone(timezone.utc) if stamp.tzinfo else stamp
+    except (ValueError, OverflowError):
         return None
+
+
+def capture_delta(later: datetime | None, earlier: datetime | None) -> float:
+    """Treat an unknown clock offset as incomparable, never as the Mac's zone."""
+    if later is None or earlier is None or (later.tzinfo is None) != (earlier.tzinfo is None):
+        return math.inf
+    return (later - earlier).total_seconds()
+
+
+def _capture_order(row):
+    stamp = _parse_time(row.get("captured_at"))
+    return (0 if stamp is None else 1 if stamp.tzinfo is None else 2,
+            stamp or datetime.min, row.get("filename") or "")
 
 
 def _continuous_release(frame: dict) -> bool:
@@ -180,7 +194,7 @@ def cosine_gate(sensitivity: float, base: float) -> float:
 def _group_by_time(frames: list[dict], sensitivity: float) -> list[dict]:
     """Time-only bursts. Used when this cull has no DINOv2 vectors."""
     burst_gap = 3.0 - min(1.0, max(0.0, float(sensitivity))) * 2.0
-    ordered = sorted(frames, key=lambda row: (row.get("captured_at") or "", row.get("filename") or ""))
+    ordered = sorted(frames, key=_capture_order)
     burst_i = 0
     scene_i = 0
     prev: dict | None = None
@@ -190,10 +204,10 @@ def _group_by_time(frames: list[dict], sensitivity: float) -> list[dict]:
         if prev is not None and _sequence_continues(prev, row):
             pass
         elif prev_t is None or current is None:
-            if prev is not None and current is None:
+            if prev is not None:
                 burst_i += 1
         else:
-            delta = abs((current - prev_t).total_seconds())
+            delta = abs(capture_delta(current, prev_t))
             if delta > 120:
                 scene_i += 1
                 burst_i += 1
@@ -202,8 +216,7 @@ def _group_by_time(frames: list[dict], sensitivity: float) -> list[dict]:
         row["group_id"] = f"B{burst_i + 1:04d}"
         row["scene_id"] = f"S{scene_i + 1:04d}"
         prev = row
-        if current is not None:
-            prev_t = current
+        prev_t = current
     return ordered
 
 
@@ -236,7 +249,7 @@ def _scene_of_frame(times: list[datetime | None], medoids: list, burst_of_frame:
         scene = 0
         previous: datetime | None = None
         for stamp in stamps:
-            if previous is not None and stamp is not None and abs((stamp - previous).total_seconds()) > 120:
+            if previous is not None and stamp is not None and abs(capture_delta(stamp, previous)) > 120:
                 scene += 1
             scene_of_burst.append(scene)
             if stamp is not None:
@@ -248,7 +261,7 @@ def _scene_of_frame(times: list[datetime | None], medoids: list, burst_of_frame:
         for right in range(left + 1, min(burst_count, left + 9)):
             if stamps[left] is None or stamps[right] is None or centers[left] is None or centers[right] is None:
                 continue
-            delta = abs((stamps[right] - stamps[left]).total_seconds())
+            delta = abs(capture_delta(stamps[right], stamps[left]))
             if delta > 120:
                 continue
             cosine = _cosine(centers[left], centers[right])
@@ -322,7 +335,7 @@ def group_frames(frames: list[dict], sensitivity: float = 0.5, vectors: list | N
         return _group_by_time(frames, sensitivity)
     if len(vectors) != len(frames):
         raise ValueError("vectors and frames must be the same length")
-    order = sorted(range(len(frames)), key=lambda index: ((frames[index].get("captured_at") or ""), frames[index].get("filename") or ""))
+    order = sorted(range(len(frames)), key=lambda index: _capture_order(frames[index]))
     ordered = [frames[index] for index in order]
     units = [_unit_vector(vectors[index]) for index in order]
     times = [_parse_time(row.get("captured_at")) for row in ordered]
@@ -330,7 +343,7 @@ def group_frames(frames: list[dict], sensitivity: float = 0.5, vectors: list | N
     for index in range(1, len(ordered)):
         if times[index - 1] is None or times[index] is None:
             continue
-        delta = abs((times[index] - times[index - 1]).total_seconds())
+        delta = abs(capture_delta(times[index], times[index - 1]))
         if delta > 2:
             continue
         cosine = _cosine(units[index - 1], units[index])
@@ -350,7 +363,7 @@ def group_frames(frames: list[dict], sensitivity: float = 0.5, vectors: list | N
             continue
         delta = None
         if times[index - 1] is not None and times[index] is not None:
-            delta = abs((times[index] - times[index - 1]).total_seconds())
+            delta = abs(capture_delta(times[index], times[index - 1]))
         cosine = _cosine(units[index - 1], units[index])
         linked = False
         if delta is not None and cosine is not None:
@@ -432,7 +445,7 @@ def link_static_repeats(ordered: list[dict], sensitivity: float) -> None:
                or not f.get("preview_path") for f in (left, right)):
             continue
         a, b = (_parse_time(f.get("captured_at")) for f in (left, right))
-        if not a or not b or not 0 < (b - a).total_seconds() <= horizon:
+        if not a or not b or not 0 < capture_delta(b, a) <= horizon:
             continue
         if left.get("camera") != right.get("camera") or exposure_separated(left, right):
             continue

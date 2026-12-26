@@ -13,6 +13,26 @@ def unique(items, name):
     return set(items)
 
 
+def eye_score(labels, warnings):
+    """One judgment per photograph. Exclude unsure labels and report their count."""
+    ids = unique([row["id"] for row in labels], "labels")
+    flagged = unique(warnings, "warnings") if warnings != [] else set()
+    if flagged - ids:
+        raise ValueError("Unknown warning ID")
+    truth = {row["id"]: row.get("eyes") for row in labels}
+    if set(truth.values()) - {"clear", "blink", "unknown"}:
+        raise ValueError("Label eyes for every photo before measuring warnings")
+    blink = {fid for fid in ids if truth[fid] == "blink"}
+    clear = {fid for fid in ids if truth[fid] == "clear"}
+    known = blink | clear
+    hits = len(flagged & blink)
+    return {"judged": len(known), "unknown": len(ids - known), "correct_warnings": hits,
+            "unjudged_warnings": len(flagged - known), "false_warnings": sorted(flagged & clear),
+            "missed_blinks": sorted(blink - flagged),
+            "precision": hits / len(flagged & known) if flagged & known else None,
+            "recall": hits / len(blink) if blink else None}
+
+
 def score(labels, candidate, reference):
     ids = unique([row["id"] for row in labels], "labels")
     values = {row["id"]: row["label"] for row in labels}
@@ -54,6 +74,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("labels", "candidate", "reference"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--warnings", type=Path, help="Optional candidate eye warning ID list")
     args = parser.parse_args()
-    print(json.dumps(score(*(json.loads(file.read_text()) for file in
-                             (args.labels, args.candidate, args.reference))), indent=2))
+    labels = json.loads(args.labels.read_text())
+    result = score(labels, json.loads(args.candidate.read_text()), json.loads(args.reference.read_text()))
+    if args.warnings:
+        result["candidate_eyes"] = eye_score(labels, json.loads(args.warnings.read_text()))
+    print(json.dumps(result, indent=2))

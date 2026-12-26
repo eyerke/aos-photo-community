@@ -39,11 +39,11 @@ class Journal:
     def start(self, plan):
         self.db.execute("UPDATE delivery_runs SET plan=? WHERE job=?", (json.dumps(plan), self.job))
 
-    def before_link(self, key, needs_sidecar=False):
+    def before_link(self, key, needs_sidecar=False, fingerprint=None):
         def record(temp, destination):
             # Both names refer to the same inode after a successful hard link.
             # Record each candidate before link(), including collision retries.
-            entry = [*key, needs_sidecar, str(destination), _identity(temp)]
+            entry = [*key, needs_sidecar, str(destination), _identity(temp), fingerprint]
             self.db.execute("INSERT INTO delivery_links(job, entry) VALUES (?,?)",
                             (self.job, json.dumps(entry)))
         return record
@@ -62,7 +62,7 @@ def _replay(conn, job, plan):
     validate_saved(plan)
     pending = {(fid, pid): stem for fid, pid, stem in plan["remaining"]}
     for row in conn.execute("SELECT entry FROM delivery_links WHERE job=? ORDER BY rowid", (job,)):
-        fid, pid, needs_sidecar, name, identity = json.loads(row["entry"])
+        fid, pid, needs_sidecar, name, identity, *extra = json.loads(row["entry"])
         path = Path(name)
         try:
             if _identity(path) != identity:
@@ -76,7 +76,10 @@ def _replay(conn, job, plan):
         plan["sizes"].append(identity[3])
         if needs_sidecar:
             pending[fid, pid] = path.stem
+            if extra and extra[0]:
+                plan.setdefault("sidecar_fingerprints", {})[str(path.with_suffix(".xmp"))] = extra[0]
         else:
+            plan.get("sidecar_fingerprints", {}).pop(name, None)
             del pending[fid, pid]
     plan.update(interrupted=True, skipped=[], low_space=False, cancelled=bool(pending), completed=plan["total"] - len(pending),
                 count=len(plan["files"]), file_count=len(plan["files"]),

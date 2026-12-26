@@ -8,6 +8,7 @@ decode and metadata copy; they are never opened for write.
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import shutil
 import os
@@ -376,6 +377,9 @@ def apply_watermark(image: np.ndarray, mark: dict | None) -> np.ndarray:
     return composite_stamp(image, stamp, pos, opacity)
 
 
+_preset_lock = threading.RLock()
+
+
 class PresetStore:
     """Custom export presets on disk as JSON. Built-ins are never deleted."""
 
@@ -412,6 +416,10 @@ class PresetStore:
         }
 
     def upsert(self, body: dict) -> dict:
+        with _preset_lock:
+            return self._save(body)
+
+    def _save(self, body: dict) -> dict:
         name = str(body.get("name") or "").strip()
         if not name:
             raise ValueError("A preset needs a name.")
@@ -420,6 +428,8 @@ class PresetStore:
             raise ValueError("Built-in presets stay as they are.")
         if not preset_id:
             preset_id = "custom-" + safe_token(name).lower()
+            if any(item["id"] == preset_id for item in self.load_custom()):
+                raise ValueError("A preset already uses this name. Choose another name.")
         fmt = str(body.get("format") or "jpeg").lower()
         if fmt in {"jpg", "jpeg"}:
             fmt = "jpeg"
@@ -438,6 +448,7 @@ class PresetStore:
             "long_edge": int(body["long_edge"]) if body.get("long_edge") else None,
             "short_edge": int(body["short_edge"]) if body.get("short_edge") else None,
             "percent": float(body["percent"]) if body.get("percent") else None,
+            "allow_upscale": body.get("allow_upscale") is True,
             "sharpen": str(body.get("sharpen") or "off"),
             "aspect": str(body["aspect"]) if body.get("aspect") else None,
             "icc": "srgb" if fmt != "xmp" else None,
@@ -450,6 +461,10 @@ class PresetStore:
         return item
 
     def delete(self, preset_id: str) -> dict:
+        with _preset_lock:
+            return self._delete(preset_id)
+
+    def _delete(self, preset_id: str) -> dict:
         if preset_id in builtin_ids():
             raise ValueError("Built-in presets cannot be deleted.")
         custom = self.load_custom()
@@ -534,19 +549,51 @@ def _preset_resize(preset: dict, override: dict | None) -> dict:
         "long_edge": body.get("long_edge", preset.get("long_edge")),
         "short_edge": body.get("short_edge", preset.get("short_edge")),
         "percent": body.get("percent", preset.get("percent")),
-        "allow_upscale": bool(body.get("allow_upscale", False)),
+        "allow_upscale": bool(body.get("allow_upscale", preset.get("allow_upscale", False))),
     }
 
 
-def _copy_xmp(engine, shoot_id: str, frame: dict, dest_dir: Path, stem: str, before_link=None) -> Path | None:
-    text = engine.write_xmp(shoot_id, delivery_frame=frame).get("text")
+def _sidecar_text(engine, shoot_id, frame):
+    result = engine.write_xmp(shoot_id, delivery_frame=frame)
+    if result.get("failures"):
+        raise OSError(result["failures"][0]["error"])
+    return result.get("text")
+
+
+def _image_link(journal, key, fingerprint):
+    record = journal.before_link(key, bool(fingerprint), fingerprint) if journal else None
+
+    def check(tmp, candidate):
+        if fingerprint and any(os.path.lexists(candidate.with_suffix(ext)) for ext in (".xmp", ".XMP")):
+            return False
+        if record:
+            record(tmp, candidate)
+
+    return check
+
+
+def _copy_xmp(engine, shoot_id: str, frame: dict, dest_dir: Path, stem: str, before_link=None,
+              *, paired=False, text=None, expected=None) -> Path | None:
+    if text is None:
+        text = _sidecar_text(engine, shoot_id, frame)
     if not text:
         return None
+    if expected and hashlib.sha256(text.encode()).hexdigest() != expected:
+        raise ValueError("Edits changed after the image was saved. Start a new paired export.")
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{stem}.xmp"
     tmp = _atomic_image_path(dest)
     try:
         tmp.write_text(text, encoding="utf-8")
+        if paired:
+            # After image publication the stem is fixed, including on retry.
+            if before_link:
+                before_link(tmp, dest)
+            try:
+                os.link(tmp, dest)
+            except FileExistsError as exc:
+                raise ValueError(f"{dest.name} already exists. Review the sidecar before retrying.") from exc
+            return dest
         return publish_unique(tmp, dest, before_link)
     finally:
         tmp.unlink(missing_ok=True)
@@ -652,8 +699,9 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     cancelled = False
     low_space = False
 
+    fingerprints = dict(previous.get("sidecar_fingerprints", {}))
     if journal:
-        journal.start(dict(plan=body, settings=presets, order=order, total=total,
+        journal.start(dict(plan=body, sidecar_fingerprints=fingerprints, settings=presets, order=order, total=total,
                            output_folder=str(export_root), files=written,
                            sizes=previous.get("sizes", []), identities=previous.get("identities", []),
                            remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()]))
@@ -722,7 +770,16 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                 folder.mkdir(parents=True, exist_ok=True)
                 if preset.get("format") == "xmp" or pending[key]:
                     stem = pending[key] or stem
-                    path = _copy_xmp(engine, shoot_id, frame, folder, stem, journal.before_link(key) if journal else None)
+                    paired = bool(pending[key])
+                    sidecar = str(folder / f"{stem}.xmp")
+                    record = journal.before_link(key) if journal else None
+                    if paired:
+                        path = _copy_xmp(engine, shoot_id, frame, folder, stem, record,
+                                         paired=True, expected=fingerprints.get(sidecar))
+                    else:
+                        path = _copy_xmp(engine, shoot_id, frame, folder, stem, record)
+                    if path and paired:
+                        fingerprints.pop(sidecar, None)
                     if path is None:
                         skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
                     else:
@@ -762,12 +819,21 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                         # copy created during metadata transfer as well.
                         if fmt == "tiff":
                             _check_space(engine.root, rendered.size * 4)
+                        text = _sidecar_text(engine, shoot_id, frame) if preset.get("xmp") else None
+                        if preset.get("xmp") and not text:
+                            raise ValueError("Could not prepare the matching XMP sidecar.")
+                        fingerprint = hashlib.sha256(text.encode()).hexdigest() if text else None
                         path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality, preserve_existing=True,
-                                            before_link=journal.before_link(key, bool(preset.get("xmp"))) if journal else None)
+                                            before_link=_image_link(journal, key, fingerprint))
                         written.append(str(path))
                         if preset.get("xmp"):
                             pending[key] = path.stem
-                            extra = _copy_xmp(engine, shoot_id, frame, folder, path.stem, journal.before_link(key) if journal else None)
+                            sidecar = str(path.with_suffix(".xmp"))
+                            fingerprints[sidecar] = fingerprint
+                            extra = _copy_xmp(engine, shoot_id, frame, folder, path.stem,
+                                              journal.before_link(key) if journal else None,
+                                              paired=True, text=text)
+                            fingerprints.pop(sidecar, None)
                             if not extra:
                                 raise OSError("Could not stage the XMP sidecar")
                             written.append(str(extra))
@@ -817,7 +883,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
             except (OSError, ValueError) as exc:
                 result["gallery_error"] = str(exc)
     if pending:
-        result.update(plan=body, settings=presets, order=order,
+        result.update(plan=body, settings=presets, order=order, sidecar_fingerprints=fingerprints,
                       remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()])
     if job_id:
         status = "cancelled" if cancelled else "done"

@@ -17,6 +17,7 @@ export type ExportPreset = {
   long_edge: number | null
   short_edge?: number | null
   percent?: number | null
+  allow_upscale?: boolean
   resize_mode?: string
   sharpen: string | number
   xmp: boolean
@@ -110,7 +111,7 @@ function previewFilename(
 
 function describePreset(item: ExportPreset) {
   if (item.format === "xmp") return "Lightroom sidecar, no pixel rewrite"
-  const edge = item.long_edge ? `${item.long_edge}px long edge` : item.short_edge ? `${item.short_edge}px short edge` : "full resolution"
+  const edge = item.percent ? `${item.percent}%` : item.long_edge ? `${item.long_edge}px long edge` : item.short_edge ? `${item.short_edge}px short edge` : "full resolution"
   const quality = item.format === "tiff" ? "16-bit TIFF" : `JPEG ${item.quality}`
   const extra = [item.sharpen && item.sharpen !== "off" && item.sharpen !== 0 ? "screen sharpen" : "", item.aspect ? item.aspect : "", item.xmp ? "with XMP" : ""]
     .filter(Boolean)
@@ -212,6 +213,9 @@ export function ExportDialog({
     catch { return null }
   })
   const [customName, setCustomName] = useState("")
+  const [pairSidecar, setPairSidecar] = useState<boolean>()
+  const [savingPreset, setSavingPreset] = useState(false)
+  const [presetMessage, setPresetMessage] = useState("")
   const frameKey = useMemo(() => frameIds.join(","), [frameIds])
   const photos = useMemo(() => {
     const ids = new Set(frameIds)
@@ -268,6 +272,7 @@ export function ExportDialog({
   }, [open, shootId])
 
   const chosen = selected.flatMap(id => [...builtin, ...custom].filter(item => item.id === id))
+  const source = chosen.length === 1 ? chosen[0] : null
   const social = chosen.some(item => item.aspect === "4:5")
   const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
   const includeGallery = canGallery && gallery
@@ -283,30 +288,45 @@ export function ExportDialog({
   const fileCount = photos.length * chosen.reduce((n, item) => n + (item.xmp && item.format !== "xmp" ? 2 : 1), 0)
 
   function togglePreset(id: string) {
+    setPairSidecar(undefined)
+    setPresetMessage("")
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
   }
 
   async function saveCustom() {
-    if (!customName.trim()) return
+    if (!customName.trim() || !source || savingPreset || invalidSize) return
+    setSavingPreset(true)
+    setPresetMessage("")
+    const inherit = resizeMode === "none"
+    const mode = inherit ? source.resize_mode : resizeMode
+    const size = (key: "long_edge" | "short_edge" | "percent") =>
+      mode === key ? (inherit ? source[key] : Number(resizeValue)) : null
     try {
       const saved = await api<ExportPreset>("/export/delivery/presets", {
         method: "POST",
         body: JSON.stringify({
           name: customName.trim(),
-          format: "jpeg",
-          quality: 90,
-          resize_mode: resizeMode,
-          long_edge: resizeMode === "long_edge" ? Number(resizeValue) || null : null,
-          short_edge: resizeMode === "short_edge" ? Number(resizeValue) || null : null,
-          percent: resizeMode === "percent" ? Number(resizeValue) || null : null,
-          sharpen: sharpen === "Preset" ? "standard" : sharpen.toLowerCase(),
+          format: source.format,
+          quality: source.quality,
+          aspect: source.aspect,
+          xmp: pairSidecar ?? source.xmp,
+          resize_mode: mode,
+          long_edge: size("long_edge"),
+          short_edge: size("short_edge"),
+          percent: size("percent"),
+          allow_upscale: inherit ? source.allow_upscale : allowUpscale,
+          sharpen: sharpen === "Preset" ? source.sharpen : sharpen.toLowerCase(),
         }),
       })
       setCustom((rows) => [...rows.filter((row) => row.id !== saved.id), saved])
-      setSelected((rows) => (rows.includes(saved.id) ? rows : [...rows, saved.id]))
+      setSelected([saved.id])
+      setPairSidecar(undefined)
       setCustomName("")
+      setPresetMessage(`Saved and selected ${saved.name}.`)
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Could not save that preset.")
+      setPresetMessage(err instanceof Error ? err.message : "Could not save that preset.")
+    } finally {
+      setSavingPreset(false)
     }
   }
 
@@ -521,7 +541,7 @@ export function ExportDialog({
                 void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })
                   .catch(() => setLoadError("Finder couldn't open this folder. Check the folder location below."))
               }}><FolderOpen size={16} aria-hidden />Open in Finder</Button>}
-            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || checking || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
+            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || savingPreset || checking || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
               {busy ? "Exporting…" : chosen.length > 1 ? `Export ${fileCount} files` : `Export ${frameIds.length}`}
             </Button>}
           </div>
@@ -593,6 +613,7 @@ export function ExportDialog({
                 <input
                   type="checkbox"
                   className="mt-0.5"
+                  disabled={savingPreset}
                   checked={selected.includes(item.id)}
                   onChange={() => togglePreset(item.id)}
                 />
@@ -608,24 +629,35 @@ export function ExportDialog({
                 data-testid={`export-preset-${item.id}`}
                 className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-[12px] ${selected.includes(item.id) ? "border-[var(--accent)] bg-white/5" : "border-[var(--line)]"}`}
               >
-                <input type="checkbox" className="mt-0.5" checked={selected.includes(item.id)} onChange={() => togglePreset(item.id)} />
+                <input type="checkbox" aria-label={item.name} disabled={savingPreset} className="mt-0.5" checked={selected.includes(item.id)} onChange={() => togglePreset(item.id)} />
                 <span className="min-w-0 flex-1">
                   <span className="font-medium text-[var(--ink)]">{item.name}</span>
                   <span className="mt-0.5 block text-[11px] text-[var(--faint)]">Custom · {describePreset(item)}</span>
                 </span>
-                <button type="button" className="text-[11px] text-[var(--faint)]" data-testid={`export-preset-delete-${item.id}`} onClick={() => void removeCustom(item.id)}>
+                <button type="button" className="text-[11px] text-[var(--faint)]" aria-label={`Delete ${item.name}`} disabled={savingPreset} data-testid={`export-preset-delete-${item.id}`} onClick={() => void removeCustom(item.id)}>
                   Delete
                 </button>
               </div>
             ))}
           </div>
           <details className="studio-disclosure mt-3"><summary>Save as a preset</summary>
-          <div className="mt-2 flex gap-2">
-            <Input data-testid="export-custom-name" className="h-8" value={customName} placeholder="Save current as preset" onChange={(event) => setCustomName(event.target.value)} />
-            <Button size="sm" data-testid="export-custom-save" disabled={!customName.trim() || invalidSize} onClick={() => void saveCustom()}>
-              Save
-            </Button>
-          </div>
+            {!source || source.format === "xmp" ? <p className="mt-2 text-xs text-[var(--muted)]">Select one JPEG or TIFF preset to customize.</p> :
+              <div className="mt-2 grid gap-3 text-xs">
+                <p className="text-[var(--muted)]">Save {source.name} with your size and sharpening. Naming, gallery and watermark stay with this export.</p>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={pairSidecar ?? source.xmp} disabled={savingPreset}
+                    onChange={e=>{setPairSidecar(e.target.checked);setPresetMessage("")}}/>
+                  Include a matching XMP for each photo
+                </label>
+                <div className="flex gap-2">
+                  <Input aria-label="Preset name" data-testid="export-custom-name" className="h-8 min-w-0" value={customName} disabled={savingPreset}
+                    placeholder="Preset name" onChange={event=>{setCustomName(event.target.value);setPresetMessage("")}}/>
+                  <Button size="sm" data-testid="export-custom-save" disabled={savingPreset || !customName.trim() || invalidSize} onClick={()=>void saveCustom()}>
+                    {savingPreset?"Saving…":"Save"}
+                  </Button>
+                </div>
+                {presetMessage && <p role="status" className="break-words text-[var(--muted)]">{presetMessage}</p>}
+              </div>}
           </details>
         </section>
         {social && frameIds.length > 0 && <SocialFraming ids={frameIds} mode={framing} overrides={overrides}

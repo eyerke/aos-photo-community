@@ -541,3 +541,65 @@ def test_tiff_staging_reserve(monkeypatch, tmp_path):
     with pytest.raises(OSError) as err:
         delivery._check_space(tmp_path, 11)
     assert err.value.errno == errno.ENOSPC
+
+
+def test_paired_export_reserves_both_names(data_root, tmp_path):
+    engine, sid, _ = _ready_shoot(data_root, tmp_path)
+    preset = PresetStore(engine.root).upsert(dict(name="Pairs", xmp=True, long_edge=320))
+    folder = engine.root / "exports" / sid / preset["id"]
+    folder.mkdir(parents=True)
+    (folder / "Pair.xmp").write_text("prior metadata")
+    (folder / "Pair-2.jpg").write_bytes(b"prior photo")
+    result = run_delivery(engine, sid, {"preset_ids": [preset["id"]], "template": "Pair"})
+    assert not result["skipped"]
+    assert [Path(p).name for p in result["files"]] == ["Pair-3.jpg", "Pair-3.xmp"]
+    assert (folder / "Pair.xmp").read_text() == "prior metadata"
+    assert (folder / "Pair-2.jpg").read_bytes() == b"prior photo"
+
+
+def test_paired_export_race_and_recipe_change(data_root, tmp_path, monkeypatch):
+    from aos_photo import export_presets as delivery
+    engine, sid, frames = _ready_shoot(data_root, tmp_path)
+    preset = PresetStore(engine.root).upsert(dict(name="Pairs", xmp=True, long_edge=320))
+    folder = engine.root / "exports" / sid / preset["id"]
+    sidecar = folder / "Pair.xmp"
+    export = delivery.export_image
+
+    def race(*args, **kwargs):
+        image = export(*args, **kwargs)
+        sidecar.write_text("other app")
+        return image
+
+    def attempt(plan):
+        job = engine.create_job("export", sid)
+        result = run_delivery(engine, sid, plan)
+        engine.finish_job(job["id"], result)
+        return result, dict(resume_job=job["id"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "export_image", race)
+        first, retry = attempt({"preset_ids": [preset["id"]], "template": "Pair"})
+    assert "already exists" in first["skipped"][0]["error"]
+    assert sidecar.read_text() == "other app" and not (folder / "Pair-2.xmp").exists()
+    sidecar.unlink()
+    fid = frames[0]["id"]
+    engine.set_flag(fid, rating=1)
+    second, retry = attempt(retry)
+    assert "Edits changed" in second["skipped"][0]["error"] and not sidecar.exists()
+    engine.db.execute("UPDATE frames SET rating=4 WHERE id=?", (fid,))
+    final, _ = attempt(retry)
+    assert not final["skipped"] and len(final["files"]) == 2
+    assert final["files"] == first["files"] + [str(sidecar)]
+
+
+def test_preset_name_collision_never_replaces_existing_format(tmp_path):
+    from aos_photo.export_presets import _preset_resize
+    store = PresetStore(tmp_path)
+    saved = store.upsert(dict(name="Gallery Print", format="tiff", xmp=True,
+                              resize_mode="percent", percent=125.5, allow_upscale=True))
+    with pytest.raises(ValueError, match="another name"):
+        store.upsert(dict(name="gallery print", format="jpeg"))
+    assert store.load_custom() == [saved]
+    size = _preset_resize(saved, None)
+    assert size["allow_upscale"] and size["percent"] == 125.5
+    assert not _preset_resize(saved, {"allow_upscale": False})["allow_upscale"]

@@ -47,3 +47,67 @@ def test_masked_failures_and_partial_face(tmp_path):
         {"file":"missing.jpg", "failed":["candidate", "reference"]},
     ]
     assert "wilson_95" not in report
+
+
+def test_review_masks_metadata_and_keeps_face_votes_separate(tmp_path):
+    a, b, out = (tmp_path / n for n in "abc")
+    for folder in (a, b):
+        folder.mkdir()
+        tags = Image.Exif()
+        tags[305] = "Identifying software " + folder.name
+        tags[274] = 6
+        Image.new("RGB", (30, 20), "green").save(folder / "frame.jpg", exif=tags)
+    face = dict(main=True, bbox=[.25, .1, .2, .3])
+    build(a, b, out, ["frame.jpg"], {"frame.jpg": {"faces": [face, face], "lighting": "mixed"}})
+    key = json.loads((out / "key.json").read_text())
+    assert (out / "Review/1-A.png").read_bytes() == (out / "Review/1-B.png").read_bytes()
+    with Image.open(out / "Review/1-A.png") as photo:
+        assert photo.size == (20, 30) and not photo.getexif() and photo.info["icc_profile"]
+    side = key["pairs"][0]["candidate"]
+    ballot = dict(session=key["session"], total=1, votes={"1":"Tie"}, faceVotes={"1:2":side})
+    report = edit(key, ballot)
+    assert report["decisive"] == 0 and report["totals"]["tie"] == 1
+    assert report["faces"]["totals"]["candidate"] == report["faces"]["totals"]["missing"] == 1
+    assert "wilson_95" not in report["faces"]
+    assert report["strata"]["lighting"]["mixed"]["faces"]["candidate_share"] == 1
+    assert report["strata"]["visible_faces"]["2"]["scenes"]["expected"] == 1
+    with pytest.raises(ValueError):
+        edit(key, {**ballot, "faceVotes":{"1:3":"B"}})
+    with pytest.raises(ValueError):
+        edit({**key, "expected":2, "failures":[{"file":"frame.jpg"}]}, ballot)
+
+
+def test_label_kit_integrity_and_blind_decisions(tmp_path):
+    import hashlib
+    from PIL import ImageCms
+    kit = runpy.run_path(str(SCRIPTS / "label-culling.py"))
+    source = tmp_path / "unpublished-name.jpg"
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    Image.new("L", (50, 60), 80).save(source, icc_profile=profile)
+    output = tmp_path / "new-kit"
+    with pytest.raises(ValueError, match="Source changed"):
+        kit["build"](tmp_path, {source.name: {"sha256":"incorrect"}}, output)
+    assert not output.exists()
+    manifest = {source.name: {"sha256": hashlib.sha256(source.read_bytes()).hexdigest()}}
+    kit["build"](tmp_path, manifest, output)
+    key = json.loads((output / "key.json").read_text())
+    assert source.name not in (output / "Review/index.html").read_text()
+    with Image.open(output / "Review/1.png") as image:
+        assert image.mode == "RGB" and image.size == (50, 60)
+    vote = {"session":key["session"], "labels":{"1":{"eyes":"blink","label":"reject"}}}
+    assert kit["decode"](key, vote) == [{"id":source.name,"eyes":"blink","label":"reject"}]
+    for invalid in ({"labels":{}}, {"session":"unrelated"}, {"labels":{"1":{"label":"must"}}}):
+        with pytest.raises(ValueError):
+            kit["decode"](key, {**vote, **invalid})
+
+
+def test_eye_measurement_excludes_unjudged():
+    eyes = runpy.run_path(str(SCRIPTS / "score-culling.py"))["eye_score"]
+    rows = [dict(id=str(i), eyes=label) for i, label in enumerate(["blink","clear","unknown","blink"])]
+    result = eyes(rows, ["0","1","2"])
+    assert result["precision"] == result["recall"] == .5
+    assert result["false_warnings"] == ["1"] and result["missed_blinks"] == ["3"]
+    assert result["unknown"] == result["unjudged_warnings"] == 1
+    assert eyes(rows, [])["precision"] is None
+    with pytest.raises(ValueError):
+        eyes(rows, ["4"])

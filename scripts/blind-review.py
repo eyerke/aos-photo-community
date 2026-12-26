@@ -4,9 +4,9 @@ import json
 import math
 from pathlib import Path
 import secrets
-import shutil
+import io
 
-from PIL import Image
+from PIL import Image, ImageCms, ImageOps
 
 
 def boxes(data):
@@ -25,9 +25,32 @@ def boxes(data):
     return result
 
 
+def display_image(path):
+    """Decode once into a common display space. Never pass input metadata through."""
+    with Image.open(path) as image:
+        if image.format != "JPEG":
+            raise ValueError("Expected JPEG")
+        rgb = ImageOps.exif_transpose(image)
+        icc = image.info.get("icc_profile")
+        if icc:
+            profile = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+            if rgb.mode == "L" and profile.profile.xcolor_space.strip() == "RGB":
+                rgb = rgb.convert("RGB")
+            rgb = ImageCms.profileToProfile(rgb, profile,
+                                            ImageCms.createProfile("sRGB"), outputMode="RGB")
+        elif image.getexif().get(34665) and image.getexif().get_ifd(34665).get(40961) == 2:
+            raise ValueError("Adobe RGB requires an embedded profile")
+        else:
+            rgb = rgb.convert("RGB")
+        rgb.info.clear()
+        return rgb
+
+
 def build(a, b, output, cohort=None, faces=None):
     # The frozen cohort keeps failed renders in the denominator even if both sides failed.
     expected = set(cohort) if cohort is not None else {p.name for p in a.glob("*.jpg")}
+    if cohort is not None and (not isinstance(cohort, list) or len(expected) != len(cohort)):
+        raise ValueError("Expected a list of unique filenames")
     if not expected or any(Path(n).name != n or not n.endswith(".jpg") for n in expected):
         raise ValueError("Supply JPEG filenames without paths")
     names, failures, targets = [], [], {}
@@ -35,12 +58,9 @@ def build(a, b, output, cohort=None, faces=None):
         sizes = {}
         for label, folder in (("candidate", a), ("reference", b)):
             try:
-                with Image.open(folder / name) as image:
-                    if image.format != "JPEG":
-                        raise ValueError("Expected JPEG")
-                    image.load()
+                with display_image(folder / name) as image:
                     sizes[label] = image.size
-            except (ValueError, OSError):
+            except (ValueError, OSError, ImageCms.PyCMSError):
                 pass
         if len(sizes) != 2 or len(set(sizes.values())) != 1:
             if cohort is None:
@@ -60,11 +80,19 @@ def build(a, b, output, cohort=None, faces=None):
     output.mkdir()
     review = output / "Review"
     review.mkdir()
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
     key = []
     for index, (name, side) in enumerate(zip(names, sides), start=1):
         for letter in ("A", "B"):
-            shutil.copyfile((a if side == letter else b) / name, review / f"{index}-{letter}.jpg")
-        key.append(dict(pair=index, file=name, candidate=side))
+            with display_image((a if side == letter else b) / name) as image:
+                image.save(review / f"{index}-{letter}.png", icc_profile=profile, compress_level=2)
+        source = (faces or {}).get(name, {})
+        strata = {"visible_faces": str(len(targets[name])) if name in (faces or {}) else "unknown"}
+        for field in ("lighting", "skin_tone", "group_size"):
+            value = source.get(field)
+            if isinstance(value, str) and value.strip():
+                strata[field] = value.strip()
+        key.append(dict(pair=index, file=name, candidate=side, face_count=len(targets[name]), strata=strata))
     code = secrets.token_hex(8)
     (output / "key.json").write_text(json.dumps(dict(session=code, pairs=key, failures=failures, expected=len(expected)), indent=2))
     template = Path(__file__).with_name("blind-review.html").read_text()

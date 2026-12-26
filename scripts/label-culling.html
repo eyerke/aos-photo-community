@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Selection review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111214;color:#fafafa;font:14px/1.4 -apple-system,system-ui,sans-serif;padding:18px;min-height:100dvh;display:grid;grid-template-rows:auto 1fr;gap:16px}
+header,footer,nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between}strong{letter-spacing:-.04em;font-size:20px}
+small,span,p{color:#acb1b8;font-variant-numeric:tabular-nums}p{margin:0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px}
+figure{margin:0;position:relative;background:#08090a;border-radius:10px;overflow:auto;min-height:360px}
+img{display:block;position:absolute;width:100%;height:100%;object-fit:contain;cursor:zoom-in}
+figure.full img{width:auto;height:auto;cursor:zoom-out}
+aside{display:flex;flex-direction:column;gap:20px;min-width:0}
+fieldset{display:grid;gap:6px;padding:0;border:0;min-width:0}legend,label{font-weight:550;padding:0 0 8px}
+button,input{background:#23262a;color:inherit;border:1px solid #393c40;padding:10px 12px;border-radius:8px;font:inherit}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button:hover:enabled{background:#34383c}
+fieldset button{display:flex;justify-content:space-between}
+button[aria-pressed=true],#save{background:#c7efdd;color:#102219}
+button[aria-pressed=true] small{color:inherit}
+:focus-visible{outline:2px solid #9ee7e1;outline-offset:2px}
+input{width:100%;margin-top:8px}footer{margin-top:auto}footer button{flex:auto}
+@media(max-width:740px){body{padding:12px}main{grid-template-columns:1fr;gap:14px}figure{min-height:46dvh}aside{gap:14px}fieldset{grid-template-columns:repeat(3,minmax(0,1fr))}fieldset button{padding:8px;justify-content:center}small{display:none}header strong{font-size:17px}}
+</style>
+<header><strong>Selection review</strong><span id="progress" role="status"></span><button id="save">Save labels</button></header>
+<main>
+<figure><img alt="Current photograph"></figure>
+<aside>
+<nav><button id="zoom">Actual size</button><button id="missing">Next unlabeled</button></nav>
+<fieldset id="eyes"><legend>Any distracting blink?</legend>
+<button value="clear">No<small>O</small></button><button value="blink">Yes<small>B</small></button><button value="unknown">Unsure<small>U</small></button></fieldset>
+<label>Required moment · optional<input id="moment" maxlength="100" placeholder="e.g. First kiss" autocomplete="off"></label>
+<fieldset id="label"><legend>Would you deliver this frame?</legend>
+<button value="must">Must keep<small>1</small></button><button value="acceptable">Usable<small>2</small></button><button value="reject">Reject<small>3</small></button></fieldset>
+<p id="note" role="status"></p>
+<footer><button id="prev">Previous</button><button id="next">Next</button></footer>
+</aside></main>
+<script>
+const session="__SESSION__",total=__COUNT__,$=s=>document.querySelector(s)
+const photo=$('img'),area=$('figure'),buttons=[...document.querySelectorAll('fieldset button')]
+let labels={},current=1,ticket=0,persistent=true
+try{labels=JSON.parse(localStorage.getItem(session))||{}}catch{persistent=false}
+const complete=n=>labels[n]?.label&&labels[n]?.eyes
+const numbers=Array.from({length:total},(_,i)=>i+1)
+function status(){
+ const done=numbers.filter(complete).length
+ $('#progress').textContent='Photo '+current+' / '+total+' · '+done+' labeled'
+ $('#missing').disabled=done===total
+ for(const b of buttons)b.setAttribute('aria-pressed',String(labels[current]?.[b.parentNode.id]===b.value))
+ $('#note').textContent=done===total?'All labeled. Save your review.':'Choose eyes and delivery to advance. Use the same moment name across alternatives.'
+ if(!persistent)$('#note').textContent+=' Save before closing this window.'
+}
+function zoom(full){
+ area.classList.toggle('full',full)
+ $('#zoom').textContent=full?'Fit photo':'Actual size'
+ area.scrollTo((photo.clientWidth-area.clientWidth)/2,(photo.clientHeight-area.clientHeight)/2)
+}
+async function show(n){
+ current=n
+ const id=++ticket
+ $('#prev').disabled=n===1
+ $('#next').disabled=n===total
+ $('#moment').value=labels[n]?.moment||''
+ for(const control of [...buttons,$('#moment'),$('#zoom')])control.disabled=true
+ status()
+ zoom(false)
+ photo.src=n+'.png'
+ try{
+  await photo.decode()
+  if(id!==ticket)return
+  for(const control of [...buttons,$('#moment'),$('#zoom')])control.disabled=false
+ }catch{if(id===ticket)$('#note').textContent='Image unavailable. Check the review folder.'}
+}
+function set(field,value){
+ labels[current]={...labels[current],[field]:value}
+ try{localStorage.setItem(session,JSON.stringify(labels))}catch{persistent=false}
+ status()
+}
+for(const b of buttons)b.onclick=()=>{
+ const wasComplete=complete(current)
+ set(b.parentNode.id,b.value)
+ if(!wasComplete&&complete(current)&&current<total)show(current+1)
+}
+$('#moment').oninput=e=>set('moment',e.target.value.trim())
+$('#zoom').onclick=()=>zoom(!area.classList.contains('full'))
+photo.onclick=()=>$('#zoom').click()
+$('#next').onclick=()=>show(current+1)
+$('#prev').onclick=()=>show(current-1)
+$('#missing').onclick=()=>show(numbers.find(n=>!complete(n))||1)
+$('#save').onclick=()=>{
+ const a=document.createElement('a')
+ a.download='labels-'+session+'.json'
+ a.href=URL.createObjectURL(new Blob([JSON.stringify({session,labels},null,2)],{type:'application/json'}))
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+document.onkeydown=e=>{
+ if(e.target.tagName==='INPUT'||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return
+ const action={1:buttons[3],2:buttons[4],3:buttons[5],o:buttons[0],b:buttons[1],u:buttons[2],z:$('#zoom'),arrowright:$('#next'),arrowleft:$('#prev')}[e.key.toLowerCase()]
+ if(action){e.preventDefault();action.click()}
+}
+show(numbers.find(n=>!complete(n))||1)
+</script></html>

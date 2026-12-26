@@ -75,12 +75,11 @@ def publish_unique(tmp: Path, dest: Path, before_link=None) -> Path:
     candidate = dest
     index = 1
     while True:
-        if before_link is not None:
-            if os.path.lexists(candidate):
-                index += 1
-                candidate = dest.with_name(f"{dest.stem}-{index}{dest.suffix}")
-                continue
-            before_link(tmp, candidate)
+        # A paired export can decline an occupied sidecar stem before linking.
+        if before_link is not None and (os.path.lexists(candidate) or before_link(tmp, candidate) is False):
+            index += 1
+            candidate = dest.with_name(f"{dest.stem}-{index}{dest.suffix}")
+            continue
         try:
             os.link(tmp, candidate)
             return candidate

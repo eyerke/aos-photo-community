@@ -1,43 +1,70 @@
-"""Decode one masked review. Keep missing votes, ties and unusable pairs visible."""
+"""Decode masked scene and face votes without treating faces as independent scenes."""
 import argparse
 import json
 import math
 from pathlib import Path
 
 
-def score(key, ballot):
-    pairs, votes = key["pairs"], ballot["votes"]
-    if (len({p["pair"] for p in pairs}) != len(pairs)
-            or len({p["file"] for p in pairs}) != len(pairs)
-            or any(p["candidate"] not in ("A", "B") for p in pairs)
-            or len(pairs) + len(key.get("failures", [])) != key.get("expected", len(pairs))):
-        raise ValueError("Invalid review key")
-    if (key["session"] != ballot["session"] or ballot["total"] != len(pairs)
-            or not isinstance(votes, dict) or set(votes) - {str(p["pair"]) for p in pairs}):
-        raise ValueError("Ballot does not match this review")
+def choice(vote, side):
+    if vote in ("A", "B"):
+        return "candidate" if vote == side else "reference"
+    if vote in (None, "Tie", "Neither usable"):
+        return {None: "missing", "Tie": "tie", "Neither usable": "unusable"}[vote]
+    raise ValueError("Unrecognized vote")
+
+
+def summarize(results, *, interval=False):
     totals = dict(candidate=0, reference=0, tie=0, unusable=0, missing=0)
-    results = []
-    for pair in pairs:
-        vote = votes.get(str(pair["pair"]))
-        if vote in ("A", "B"):
-            choice = "candidate" if vote == pair["candidate"] else "reference"
-        elif vote in (None, "Tie", "Neither usable"):
-            choice = {None: "missing", "Tie": "tie", "Neither usable": "unusable"}[vote]
-        else:
-            raise ValueError("Unrecognized vote")
-        totals[choice] += 1
-        results.append({"file": pair["file"], "choice": choice})
+    for row in results:
+        totals[row["choice"]] += 1
     n = totals["candidate"] + totals["reference"]
-    report = {"totals": totals, "decisive": n, "expected": key.get("expected", len(pairs)),
-              "render_failures": key.get("failures", [])}
+    report = {"totals": totals, "decisive": n, "expected": len(results)}
     if n:
         p = totals["candidate"] / n
-        z = 1.96
-        center = p + z*z/(2*n)
-        radius = z * math.sqrt((p*(1-p) + z*z/(4*n))/n)
-        report.update(candidate_share=p, wilson_95=[max(0, (center-radius)/(1+z*z/n)),
-                                                  min(1, (center+radius)/(1+z*z/n))])
-    return {**report, "results": results}
+        report["candidate_share"] = p
+        if interval:
+            z = 1.96
+            center = p + z*z/(2*n)
+            radius = z * math.sqrt((p*(1-p) + z*z/(4*n))/n)
+            report["wilson_95"] = [max(0, (center-radius)/(1+z*z/n)), min(1, (center+radius)/(1+z*z/n))]
+    return report
+
+
+def score(key, ballot):
+    pairs, votes = key["pairs"], ballot["votes"]
+    failures = key.get("failures", [])
+    expected = key.get("expected", len(pairs))
+    names = [p["file"] for p in pairs + failures]
+    if (not pairs or len(names) != expected or len(set(names)) != expected
+            or {p["pair"] for p in pairs} != set(range(1, len(pairs)+1))
+            or any(p["candidate"] not in ("A", "B") or type(p.get("face_count", 0)) is not int
+                   or not 0 <= p.get("face_count", 0) <= 1000 for p in pairs)):
+        raise ValueError("Invalid review key")
+    face_votes = ballot.get("faceVotes", {})
+    ids = {str(p["pair"]) for p in pairs}
+    face_ids = {f"{p['pair']}:{i+1}" for p in pairs for i in range(p.get("face_count", 0))}
+    if (key["session"] != ballot["session"] or ballot["total"] != len(pairs)
+            or not isinstance(votes, dict) or set(votes) - ids
+            or not isinstance(face_votes, dict) or set(face_votes) - face_ids):
+        raise ValueError("Ballot does not match this review")
+    scenes, faces, groups = [], [], {}
+    for pair in pairs:
+        number, side = pair["pair"], pair["candidate"]
+        scene = {"file": pair["file"], "choice": choice(votes.get(str(number)), side)}
+        people = [{"file": pair["file"], "face": i+1,
+                   "choice": choice(face_votes.get(f"{number}:{i+1}"), side)}
+                  for i in range(pair.get("face_count", 0))]
+        scenes.append(scene)
+        faces.extend(people)
+        for field, value in pair.get("strata", {}).items():
+            group = groups.setdefault(field, {}).setdefault(value, ([], []))
+            group[0].append(scene)
+            group[1].extend(people)
+    report = summarize(scenes, interval=True)
+    strata = {field: {value: {"scenes": summarize(s), "faces": summarize(f)}
+                      for value, (s, f) in rows.items()} for field, rows in groups.items()}
+    return {**report, "expected": expected, "render_failures": failures, "results": scenes,
+            "faces": {**summarize(faces), "results": faces}, "strata": strata}
 
 
 if __name__ == "__main__":

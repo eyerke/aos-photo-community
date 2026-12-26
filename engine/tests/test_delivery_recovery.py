@@ -111,3 +111,28 @@ def test_recovery_before_start_and_after_last_link(sample):
     assert sample.get_job(job)["status"] == "done"
     assert sample.get_job(job)["result"]["file_count"] == 1
     assert not sample.db.query("SELECT * FROM delivery_runs")
+
+
+def test_recovery_preserves_sidecar_fingerprint_across_two_crashes(sample):
+    job, journal = begin(sample, "s")
+    folder = sample.root / "exports/s"
+    folder.mkdir(parents=True)
+    journal.start(dict(plan={}, order=["0"], settings=[dict(name="Print")], files=[], sizes=[], identities=[],
+                       output_folder=str(folder), remaining=[["0", "print", None]], total=1))
+    temp = folder / "work.tmp"
+    temp.write_bytes(b"jpeg")
+    photo = publish_unique(temp, folder / "A.jpg", journal.before_link(("0", "print"), True, "first-edit"))
+    temp.unlink()
+    crash(sample.db, job)
+    result = sample.get_job(job)["result"]
+    assert result["sidecar_fingerprints"] == {str(photo.with_suffix(".xmp")): "first-edit"}
+    with sample.db.transaction() as conn:
+        retry = sample.create_job("export", "s", connection=conn)
+        journal = Journal(sample.db, retry["id"], conn, result)
+    temp.write_bytes(b"xmp")
+    sidecar = publish_unique(temp, folder / "A.xmp", journal.before_link(("0", "print")))
+    temp.unlink()
+    crash(sample.db, retry["id"])
+    final = sample.get_job(retry["id"])["result"]
+    assert not final["remaining"] and not final["sidecar_fingerprints"]
+    assert final["files"] == [str(photo), str(sidecar)]
