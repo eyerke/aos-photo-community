@@ -2,6 +2,14 @@
 
 AOS Photo runs on the machine in front of you. These numbers come from `scripts/benchmark.py` on the public CC0 sample shoot in `tests/fixtures/raws/sample-shoot`. They are wall-clock measurements, not marketing estimates.
 
+## Card-free recovery on macOS
+
+Run `engine/.venv/bin/python scripts/verify-mac-rebuild.py "/path/to/AOS Photo.app"` on a Mac with space for three temporary 320 MiB sparse images. The script uses the packaged engine, a temporary library, the three public Sony RAWs and one test XMP. It terminates only its own test engine. All images are detached after use.
+
+Two local runs passed on `b19d769` and a third passed on `8d73082` after the folder display update. With the source path offline and the original exFAT archive detached, the APFS survivor was remounted at a new path. A same-size XMP conflict stopped recovery before any RAW was written. Filling the new exFAT destination after review blocked confirmation. Terminating a running rebuild and reopening the library left the interrupted job paused and out of verified history. A fresh review restored three RAWs, preserved the existing XMP timestamp and left the original receipt unchanged. After another remount, an independent SHA-256 read matched all eight files against the initial inputs.
+
+This covers an engine stop during a running job. It does not establish the exact interruption point, sudden power loss, USB disconnect behavior or independent physical disks.
+
 ## Reproduce
 
 From a checkout, after `./setup.sh`:

@@ -156,7 +156,11 @@ All routes require engine authentication. One job can run at a time. Paths are l
 | --- | --- | --- |
 | POST | `/backups/plan` | Send `{source, destinations: [primary, second]}` with three separate existing folders. Returns a source inventory token, output paths, file counts, bytes, free space and a shared volume warning. No writes. |
 | POST | `/backups` | Send the reviewed plan including its token. Returns `{id}`. A changed source inventory, changed roots, invalid plan or busy worker yields HTTP 409. |
-| GET | `/backups/latest` | Returns `{run}` or `{run:null}`. States are `running`, `paused` and `verified`. Progress counts destination files out of twice the source file count. |
+| GET | `/backups/history?before={cursor}` | Returns up to ten verified runs, newest first. Omit the cursor for page one. Use `next` until null. Each item includes the receipt ID, source, destinations, count, finish time and `checked` and `rebuilt` flags. |
+| POST | `/backups/{id}/audit` | Send `{destinations: [primary, second]}` for a verified receipt. Returns a job ID. Check the two copies against the receipt without writing to either or reading the original. |
+| POST | `/backups/{id}/rebuild/plan` | Send `{destinations: [survivor, replacement]}`. Both must be existing parent folders. Returns a read-only inventory with `rebuild_of`, a review token and missing byte counts. The inventory alone does not prove file contents. |
+| POST | `/backups/{id}/rebuild` | Submit the reviewed plan. A stale plan or insufficient space returns 409. Poll the returned ID via latest. The worker checks all existing file hashes before writing, fills missing files only and reads both copies again. Only a successful job gets a new receipt. Destination zero is the survivor. |
+| GET | `/backups/latest` | Returns `{run}` or `{run:null}`. States are `running`, `paused` and `verified`. Total progress units equal twice the source file count. For rebuilds, the first half covers recovery and the second covers the final two-copy check. |
 | POST | `/backups/{id}/pause` | Requests a cooperative pause. Poll latest until settled. To resume, review the same folders and submit the new plan. Existing files are verified again. |
 | GET | `/backups/{id}/receipt?search=&offset=0` | Verified runs only. Returns total and up to 50 items with relative name, destination index (0 primary, 1 second), size, SHA-256 and copied flag. Search matches a case-insensitive filename substring. |
 

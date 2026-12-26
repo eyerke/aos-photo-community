@@ -80,6 +80,14 @@ Open **Backup**. If you see the folder form, choose **Latest backup**. Use **His
 
 The check never repairs a missing copy. With the original card available, use **Check with card** on the original backup or start **New backup** to copy missing files. AOS leaves conflicting files in place. Two folders on the same physical device remain vulnerable to one device failure, even on different volumes.
 
+### Rebuild a lost backup without the card
+
+1. In **Backup → History**, open the receipt for the shoot. Choose **Rebuild a copy**. If you have two complete copies, use **Check without card** instead.
+2. Pick **Primary** or **Second** for the copy you still have. Browse to its new parent folder if the drive moved. For `Archive/Wedding`, choose `Archive`. This copy stays read-only.
+3. Choose a replacement parent on a separate physical drive. **Review rebuild** shows the destination, bytes to copy and space available. Keep the original shoot folder name.
+4. Choose **Rebuild and verify**. The app matches existing files against the original receipt before copying missing photos and sidecars. A conflicting file stops the job. Preserve the conflicting version and choose an empty replacement folder. If the survivor itself has changed, find a copy that matches the receipt.
+5. After a pause or restart, use **Review and resume** to check the folders again. A successful rebuild creates a separate receipt after checking both locations. **Use primary copy** opens the survivor, even if you selected the old second copy.
+
 ### Storage limits
 
 On volumes that reject exclusive rename, including the tested exFAT image, Backup creates the destination exclusively and copies from the verified temporary file. This needs additional free space for one file and may expose a partially written filename until copying finishes. The app reads the destination again before reporting verification. Wait for the verified receipt before removing media. After a hard disconnect, compare any conflicting file with the original and move the incomplete copy aside before retrying. Never delete the only copy.
