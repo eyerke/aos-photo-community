@@ -26,13 +26,14 @@ export type Refinement = {
   exact?: boolean
   colors?: string[]
   issues?: string[]
+  noBurstPick?: boolean
 }
 
 export function filterSummary(refine?: Refinement) {
   if (!refine) return ""
   const {rating,exact,colors,issues} = refine
   const stars = rating === undefined ? "" : rating === 0 ? "Unrated" : rating+"★"+(exact || rating===5 ? "" : "+")
-  return [stars,colors?.map(color=>color==="None" ? "No label":color).join(" / "),issues?.join(" / ")].filter(Boolean).join(" · ")
+  return [refine.noBurstPick ? "Bursts without a pick" : "",stars,colors?.map(color=>color==="None" ? "No label":color).join(" / "),issues?.join(" / ")].filter(Boolean).join(" · ")
 }
 
 function matchesRefinement(frame:Frame, {rating,exact,colors,issues}:Refinement) {
@@ -78,14 +79,26 @@ export function groupIndex(frames: Frame[]) {
   return map
 }
 
+// Use the whole shoot. A keeper hidden by a filename or rating filter still counts.
+export function unpickedBursts(groups: Map<string, Frame[]>) {
+  const ids = new Set<string>()
+  for (const [id, members] of groups) {
+    if (members.length > 1 && !members.some(frame => frame.pick === 1)) ids.add(id)
+  }
+  return ids
+}
+
 export function matchingFrames(frames: Frame[], groupLookup: Map<string, Frame[]>,
-  {query,filter,v2Filter,infantMode,refine,batch}: Pick<ReviewState, "batch" | "refine" | "query" | "filter" | "v2Filter" | "infantMode">) {
+  {query,filter,v2Filter,infantMode,refine,batch}: Pick<ReviewState, "batch" | "refine" | "query" | "filter" | "v2Filter" | "infantMode">,
+  burstIds?: ReadonlySet<string>) {
     if (batch) {
       const ids = new Set(batch)
       return frames.filter(frame=>ids.has(frame.id))
     }
+    const missing = refine?.noBurstPick ? burstIds ?? unpickedBursts(groupLookup) : null
     const term = query.trim().toLowerCase()
     return frames.filter((frame) => {
+      if (missing && (!frame.group_id || !missing.has(frame.group_id))) return false
       if (term && !frame.filename.toLowerCase().includes(term)) return false
       if (refine && !matchesRefinement(frame,refine)) return false
       if (v2Filter !== "all") {

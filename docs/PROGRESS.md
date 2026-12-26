@@ -76,6 +76,14 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 | Mac | Native folder panels, Share picker, opt-in JPEG transfer to Photos, Finder reveal, local Vision subject and text suggestions, idle-sleep protection, startup error alerts, Shortcuts status helper | Physical Finder gesture, Photos permissions, installed Shortcuts testing |
 | Open source | Public community repository, offline core, optional BYOK critique with explicit preview confirmation | Fresh-machine build, privacy regression checks, release artifact verification |
 
+## Product direction · December 26
+
+[Seven exploratory ideas and feedback](IDEAS.md) are parked. Prioritize fewer manual checks, faster review and fewer missing photographs. Keep the eight acceptance checks unchanged.
+
+**Cull → Filters → Bursts without a pick** shows multi-frame groups with no keeper anywhere in the shoot. A pick hidden by a filename or rating filter still counts. Opening the filter from Keepers clears that conflicting view without changing decisions. Press P to pick a frame and remove its burst from review. Leave deliberately skipped bursts untouched.
+
+All 14 keyboard and shortlist checks passed across Chromium and WebKit. The new regression also passed in both browsers against the locally signed Mac bundle. The six-frame test uses simulated burst assignments and decisions. Real-world grouping accuracy and time savings still need independent measurement.
+
 ## Next work in order
 
 ### P0 · Protect the shoot

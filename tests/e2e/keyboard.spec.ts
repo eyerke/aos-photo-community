@@ -206,3 +206,52 @@ test("masked review restores partial votes and refuses mismatched files without 
   await ready()
   await expect(page.locator("nav button").first()).toHaveAttribute("aria-pressed","true")
 })
+
+test("burst review counts hidden picks and updates only after a decision", async ({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires the public sample")
+  await page.setViewportSize({width:1100,height:720})
+  const t=(id:string)=>page.getByTestId(id)
+  await page.goto("/import?sample=1")
+  await expect(t("import-contact").locator("img")).toHaveCount(3)
+  await t("start-import").click()
+  await expect(t("cull-tile")).toHaveCount(3,{timeout:90000})
+  const path=new URL(page.url()).pathname.split("/cull")[0]
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  const photos=["a","a","b","b",null,"solo"].map((group_id,i)=>({
+    ...frames[i%3],id:"burst-"+i,filename:"burst-"+i+".ARW",group_id,
+    pick:i===3?1:i===0?0:-1,rating:i===3?5:0,
+  }))
+  await page.route("**/engine"+path+"/frames?review=true",r=>r.fulfill({json:{frames:photos}}))
+  let writes=0
+  await page.route("**/engine"+path+"/review-decision",r=>{
+    writes++
+    const {frame_id,pick}=r.request().postDataJSON()
+    return r.fulfill({json:{frame:{...photos.find(f=>f.id===frame_id),pick},token:null}})
+  })
+  await page.reload()
+  await page.getByLabel("Refine photos").click()
+  const flag=page.getByLabel("Filter by flag")
+  await flag.selectOption("keepers")
+  await expect(t("cull-tile")).toHaveCount(1)
+  const gaps=page.getByRole("button",{name:"Bursts without a pick · 1"})
+  await gaps.click()
+  await expect(flag).toHaveValue("all")
+  await expect(t("cull-tile")).toHaveCount(2)
+  await flag.selectOption("keepers")
+  await expect(gaps).toHaveAttribute("aria-pressed","false")
+  await page.getByRole("button",{name:"Unrated",exact:true}).click()
+  await page.getByRole("button",{name:"Bursts without a pick · 1"}).click()
+  await expect(t("cull-tile")).toHaveCount(2)
+  const search=page.getByLabel("Find a photo",{exact:true})
+  await search.fill("burst-2")
+  await expect(t("cull-tile")).toHaveCount(0)
+  await search.fill("")
+  await expect(t("cull-tile")).toHaveCount(2)
+  expect(writes).toBe(0)
+  await t("cull-tile").first().focus()
+  await page.keyboard.press("p")
+  await expect(page.getByText("Every burst has a pick.")).toBeVisible()
+  await page.getByRole("button",{name:"Clear all filters"}).click()
+  await expect(t("cull-tile")).toHaveCount(6)
+  expect(writes).toBe(1)
+})

@@ -5,7 +5,7 @@ import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {ReviewFilters} from "../cull/ReviewFilters.tsx"
 import {ReviewDock} from "../cull/PhotoDecision.tsx"
 import {usePhotoDecision, useAutoAdvance} from "../cull/usePhotoDecision.tsx"
-import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex} from "../cull/review.ts"
+import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex,unpickedBursts} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
 import { SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
@@ -97,6 +97,18 @@ export function CullPage() {
   const [refine,setRefine] = useState<Refinement>(review?.refine ?? {})
   const [filtersOpen,setFiltersOpen] = useState(false)
   const summary = filterSummary(refine)
+  function changeRefinement(next:Refinement) {
+    if (next.noBurstPick && !refine.noBurstPick) {
+      if (filter==="keepers") setFilter("all")
+      if (v2Filter==="picked") setV2Filter("all")
+    }
+    setRefine(next)
+  }
+  function changeFlag(next:typeof filter) {
+    if (next==="keepers") setRefine(current=>current.noBurstPick ? {...current,noBurstPick:false} : current)
+    setV2Filter("all")
+    setFilter(next)
+  }
   function clearFilters() {
     setQuery("")
     setFilter("all")
@@ -172,9 +184,10 @@ export function CullPage() {
 
   const groupLookup = useMemo(() => groupIndex(frames ?? []), [frames])
 
+  const missingBursts = useMemo(()=>unpickedBursts(groupLookup),[groupLookup])
   const pool = useMemo(()=>matchingFrames(frames ?? [],groupLookup,{
     refine,query,filter:"all",v2Filter:"all",infantMode
-  }),[frames,groupLookup,refine,query,infantMode])
+  },missingBursts),[frames,groupLookup,refine,query,infantMode,missingBursts])
   const counts = useMemo(() => {
     const keep = frames?.filter(frame=>frame.pick===1).length ?? 0
     const v2: Record<V2CullState, number> = { picked: 0, extra: 0, mine: 0, look: 0, not: 0, rej: 0 }
@@ -321,7 +334,7 @@ export function CullPage() {
       if (name === "undo-ingest") requestUndo()
       if (name.startsWith("filter-")) setV2Filter("all")
       if (name === "filter-all") clearFilters()
-      if (name === "filter-keepers") setFilter("keepers")
+      if (name === "filter-keepers") changeFlag("keepers")
       if (name === "filter-rejects") setFilter("rejects")
       if (name === "loupe-toggle") openLoupe(focused?.id)
     }
@@ -813,7 +826,7 @@ export function CullPage() {
             title="Select photos to edit together" aria-pressed={selecting} data-active={selecting}
             onClick={()=>setSelectionMode(!selectionMode)}><SquareCheck size={15}/><span>Select</span></button>}
           <button className="refine-toggle" aria-label="Refine photos" aria-controls="review-refine"
-            title={summary || "Filter by rating, color or warning"} aria-expanded={filtersOpen} data-active={!!summary}
+            title={summary || "Filter by rating, color, warning or burst"} aria-expanded={filtersOpen} data-active={!!summary}
             onClick={()=>setFiltersOpen(open=>!open)}>
             <ListFilter size={15}/><span>{summary || "Filters"}</span>
             {summary && <b>{filtered.length}</b>}
@@ -823,11 +836,11 @@ export function CullPage() {
           </label>}
         </div>}
         {frames && <select className=" shrink-0 bg-transparent text-xs text-[var(--muted)]" aria-label="Filter by flag" value={filter}
-          onChange={e=>{setV2Filter("all");setFilter(e.target.value as typeof filter)}}>
+          onChange={e=>changeFlag(e.target.value as typeof filter)}>
           {FILTERS.map(item=><option key={item.id} value={item.id}>{item.id === "all" ? "All flags" : item.label}</option>)}
         </select>}
       </div>
-      {frames && filtersOpen && <ReviewFilters value={refine} change={setRefine} clear={clearFilters}
+      {frames && filtersOpen && <ReviewFilters missingBursts={missingBursts.size} value={refine} change={changeRefinement} clear={clearFilters}
         count={filtered.length} total={frames.length}/>}
       {infantMode && (
         <div
@@ -970,7 +983,7 @@ export function CullPage() {
             </p>
           )}
           {visible.length === 0 && <div className="grid-empty">
-            <p>{summary ? "No photos match these filters." : query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
+            <p>{refine.noBurstPick && !missingBursts.size ? (groups.length ? "Every burst has a pick." : "No bursts in this shoot.") : summary ? "No photos match these filters." : query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
             <Button size="sm" onClick={clearFilters}>Show all photos</Button>
           </div>}
           {focus.missing && (

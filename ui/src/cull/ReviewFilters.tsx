@@ -4,8 +4,8 @@ import { LABEL_COLOR, filterSummary, type Refinement } from "./review.ts"
 const colors = [...Object.keys(LABEL_COLOR), "None"]
 const issues = ["Soft focus", "Check eyes", "Uncertain eyes", "Bright", "Dark"]
 
-export function ReviewFilters({value,change,clear,count,total}:{
-  value:Refinement; change:(value:Refinement)=>void; clear:()=>void; count:number; total:number
+export function ReviewFilters({value,change,clear,count,total,missingBursts}:{
+  value:Refinement; change:(value:Refinement)=>void; clear:()=>void; count:number; total:number; missingBursts:number
 }) {
   function toggle(key:"colors"|"issues", item:string) {
     const current = value[key] ?? []
@@ -31,6 +31,13 @@ export function ReviewFilters({value,change,clear,count,total}:{
       {issues.map(issue=><button key={issue} aria-pressed={!!value.issues?.includes(issue)}
         onClick={()=>toggle("issues",issue)}>{issue}</button>)}
     </div>
+    {(missingBursts>0 || value.noBurstPick) && (
+      <button aria-pressed={!!value.noBurstPick}
+        title="Counts bursts across the entire shoot, including photos hidden by other filters."
+        onClick={()=>change({...value,noBurstPick:!value.noBurstPick})}>
+        Bursts without a pick · {missingBursts.toLocaleString()}
+      </button>
+    )}
     <div className="filter-total">
       <output title={filterSummary(value)}>{count.toLocaleString()} of {total.toLocaleString()}</output>
       <button onClick={clear} aria-label="Clear all filters"><X size={13}/>Reset</button>
