@@ -520,6 +520,7 @@ class Engine:
                 "id": patch["id"],
                 "donor_frame_id": patch["donor_frame_id"],
                 "person_key": patch.get("person_key"),
+                "regions": params.get("regions") if isinstance(params, dict) else None,
                 "region": (params or {}).get("region") if isinstance(params, dict) else None,
                 "proof": f"/blink-patches/{patch['id']}/proof",
             }
@@ -1042,7 +1043,46 @@ class Engine:
         faces = conn.execute(f"SELECT * FROM faces WHERE frame_id IN ({marks}) ORDER BY id", ids)
         return list(frames), list(faces)
 
-    def blinkfix(self, shoot_id: str, frame_id: str) -> dict:
+    def blink_choices(self, shoot_id: str, frame_id: str) -> list[dict]:
+        """Return only compatible, unambiguous tracks from this burst."""
+        from aos_engine.faces import eye_warning
+
+        hero = self.get_frame(frame_id)
+        if (not hero or hero["shoot_id"] != shoot_id or not hero.get("group_id")
+                or hero.get("blink_patch") or hero.get("eyes") not in ("closed","partial")):
+            return []
+        people = {}
+        for target in hero["faces"]:
+            if not target["main"] or eye_warning(target["eye_open_score"], target["eyes_unmeasured"]) != hero["eyes"]:
+                continue
+            key = target["person_key"]
+            if not key or not _stored_face(hero, key) or not target["bbox"]:
+                return []
+            people[key] = dict(key=key, box=target["bbox"], choices=[])
+        if not people:
+            return []
+        rows = self.db.query("""SELECT id, filename, captured_at FROM frames
+            WHERE shoot_id=? AND group_id=? AND id!=? AND NOT coalesce(blur,0)
+              AND NOT coalesce(misfire,0) AND coalesce(duplicate_of,'')=''
+              AND (NOT coalesce(locked_manual,0) OR pick=1) ORDER BY sort_index,id""",
+            (shoot_id, hero["group_id"], frame_id))
+        for row in rows:
+            if not _within_seconds(hero.get("captured_at"), row["captured_at"], 1.5):
+                continue
+            donor = self.get_frame(row["id"])
+            if not donor:
+                continue
+            for key, person in people.items():
+                face = _stored_face(donor, key)
+                if (face and face["bbox"] and not face["eyes_unmeasured"]
+                        and .65 <= face["eye_open_score"] <= 1 and _pose_close(hero, donor, key)):
+                    person["choices"].append(dict(id=row["id"], filename=row["filename"],
+                                                   box=face["bbox"], sharp=face["eye_sharpness"] or 0))
+        for person in people.values():
+            person["choices"].sort(key=lambda c: -c["sharp"])
+        return sorted(people.values(), key=lambda p: p["box"][0])
+
+    def blinkfix(self, shoot_id: str, frame_id: str, choices: dict | None = None) -> dict:
         """Graft open eyes from the burst donor. A failed gate keeps the original."""
         from aos_engine.blinkfix import ABORT, fix_blink_arrays, save_patch
         from aos_engine.faces import detect_faces
@@ -1053,7 +1093,14 @@ class Engine:
         if not hero or hero.get("shoot_id") != shoot_id:
             raise KeyError(frame_id)
         blinks = hero.get("blink_faces") or []
-        if (hero.get("eyes") != "closed" or not hero.get("patchable") or hero.get("blink_patch")
+        if choices is not None:
+            people = self.blink_choices(shoot_id, frame_id)
+            if (not people or set(choices) != {p["key"] for p in people}
+                    or any(choices[p["key"]] not in {c["id"] for c in p["choices"]} for p in people)):
+                return {"ok": False, "message": "The group changed. Review the source photos again.", "frame_id": frame_id}
+            blinks = [dict(f, donor_frame_id=choices[f["person_key"]]) for f in hero["faces"]
+                      if f["person_key"] in choices]
+        if ((choices is None and (hero.get("eyes") != "closed" or not hero.get("patchable"))) or hero.get("blink_patch")
                 or not blinks or not all(b.get("donor_frame_id") and b.get("person_key") for b in blinks)
                 or len({b["person_key"] for b in blinks}) != len(blinks)):
             return {"ok": False, "message": ABORT, "frame_id": frame_id}
@@ -1088,7 +1135,9 @@ class Engine:
             donor_linear = self._linear_for_blink(donor)
             hero_face = _detect_for_blink(hero_linear, blink.get("bbox"), detect_faces)
             donor_face = _detect_for_blink(donor_linear, (donor_face_row or {}).get("bbox"), detect_faces)
-            if hero_face is None or _measured_open(donor_face) < .65:
+            if (hero_face is None or _measured_open(donor_face) < .65
+                    or (choices is not None and (hero_face.extra.get("eyes_unmeasured")
+                        or hero_face.eye_open_score >= .55))):
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
             result = fix_blink_arrays(
                 hero_linear,
@@ -1101,10 +1150,14 @@ class Engine:
             if not result.get("ok") or result.get("image") is None:
                 return {"ok": False, "message": ABORT, "frame_id": frame_id, "gate": result.get("gate")}
             image = result["image"]
-            alignments.append({"donor_frame_id": donor["id"], "M": result.get("M"), "kind": result.get("kind"), "rms": result.get("rms")})
+            del hero_linear, donor_linear
+            alignments.append({"person_key": blink["person_key"], "region": result["mask_params"]["region"], "donor_frame_id": donor["id"], "M": result.get("M"), "kind": result.get("kind"), "rms": result.get("rms")})
             donor_ids.append(donor["id"])
             gate = result.get("gate")
             params = result.get("mask_params")
+        if len(blinks) > 1 and any(_recheck_open(detect_faces, image, b["bbox"]) < .65 for b in blinks):
+            return {"ok": False, "message": ABORT, "frame_id": frame_id}
+        params["regions"] = [a["region"] for a in alignments]
         stem = Path(hero.get("filename") or hero["id"]).stem
         patch_id = _id("blk")
         dest_dir = self.root / "blinkfix" / shoot_id / patch_id
@@ -1188,7 +1241,7 @@ class Engine:
         return self.db.query_one("SELECT * FROM blink_patches WHERE id=?", (patch_id,))
 
     def _linear_for_blink(self, frame: dict):
-        """Full-res linear when the RAW decodes. Otherwise the preview, still linear-ish."""
+        """Never substitute a small cached preview for a missing full-resolution original."""
         from PIL import Image
 
         path = Path(frame.get("path") or "")
@@ -1197,6 +1250,8 @@ class Engine:
                 return normalize_raf(render_full(path), frame.get("raf_ev"))
             except Exception as exc:
                 self.log(f"blinkfix decode failed {frame.get('filename')}: {exc}")
+        if not frame.get("preview_only"):
+            raise RuntimeError("Reconnect the originals before repairing eyes.")
         preview = frame.get("preview_path")
         if preview and Path(preview).is_file():
             from aos_engine.raw_decode import load_display_image
@@ -2621,6 +2676,9 @@ class Engine:
                     linear = read_linear_tiff(patch["out_path"])
                 except OSError as exc:
                     self.log(f"blinkfix tiff unreadable {frame['filename']}: {exc}")
+            if patch and linear is None:
+                skipped.append({"frame_id": frame["id"], "error": "Repair unavailable. Restore or undo it in Cull."})
+                continue
             if linear is None and frame.get("preview_only"):
                 skipped.append({"frame_id": frame["id"], "error": "preview only"})
                 continue

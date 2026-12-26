@@ -466,3 +466,26 @@ test("group face inspection jumps across a large group without changing photos",
   await expect(faces.first()).toHaveAttribute("aria-pressed","true")
   await expect(page).toHaveURL(url)
 })
+
+test("save a preset directly from an edited photo",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires the disposable sample")
+  const t=(id:string)=>page.getByTestId(id)
+  await page.goto("/import?sample=1")
+  await expect(t("import-contact").locator("img")).toHaveCount(3)
+  await t("start-import").click()
+  await expect(t("cull-tile")).toHaveCount(3,{timeout:90000})
+  const path=new URL(page.url()).pathname.split("/cull")[0]
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  await page.goto(path+"/edit/"+frames[0].id)
+  await t("run-edit").click()
+  await expect(t("open-export")).toBeEnabled({timeout:90000})
+  await page.getByLabel("More edit actions").click()
+  await page.getByRole("button",{name:"Save as preset…"}).click()
+  const name="Sunset group"
+  await page.getByLabel("Preset name").fill(name)
+  await page.getByRole("button",{name:"Save preset",exact:true}).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.reload()
+  await t("starter-preset").click()
+  await expect(page.getByRole("dialog")).toContainText(name)
+})

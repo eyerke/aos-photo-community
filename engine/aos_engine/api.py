@@ -738,8 +738,14 @@ def create_app(root: Path | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(400, detail={"code": "E-BLK", "message": str(exc)})
 
+    @app.get("/shoots/{shoot_id}/frames/{frame_id}/blinkfix")
+    def blink_choices(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None),
+                      access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return {"people": engine.blink_choices(shoot_id, frame_id)}
+
     @app.post("/shoots/{shoot_id}/frames/{frame_id}/blinkfix")
-    def blinkfix(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+    def blinkfix(shoot_id: str, frame_id: str, choices: dict[str, str] | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         if not engine.blinkfix_enabled():
             raise HTTPException(409, detail={"code": "E-BLK", "message": "Fix Blink is turned off. Enable it in Settings."})
@@ -752,7 +758,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                 engine.update_job(job["id"], progress=0.2, step="blinkfix", message="Checking the burst donor")
                 if engine.is_cancelled(job["id"]):
                     return
-                result = engine.blinkfix(shoot_id, frame_id)
+                result = engine.blinkfix(shoot_id, frame_id, choices)
                 engine.finish_job(job["id"], result)
             except Exception as exc:
                 if engine.is_cancelled(job["id"]):

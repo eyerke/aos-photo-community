@@ -8,6 +8,15 @@
 
 ## December 26 acceptance review
 
+### December 26 · Group blink repair and reusable presets
+
+**Still 2 of 10 accepted.** [Repair eyes](MACOS.md#repair-closed-eyes) now keeps the chosen composition even when another whole frame has open eyes. The review shows each matched person and allows different source frames. Apple Vision supplies four eye corners but lacks the forehead landmarks needed by the old mask. The new Vision path aligns those corners and blends two feathered eye regions. It rechecks the faces before publishing. An unavailable saved repair now blocks that photo’s rendered delivery. [Save as preset](MACOS.md#copy-adjustments-or-save-a-preset) is available in the current photo’s actions alongside copy, paste and sync.
+
+- **Controlled public wedding test.** Used a simulated blink and an open-eye copy of Joxemai’s [Eztei 01](https://commons.wikimedia.org/wiki/File:Eztei_01.jpg), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), with test timestamps one second apart. Apple Vision measured two faces. The affected face scored 0.489 in the culling preview, so partial blinks now support explicit review. In the 1280 × 1740 edited JPEG, the eye score went from 0.296 to 1.000. Seam ΔE was 1.855. Undo reproduced all original export pixels. Both input hashes stayed unchanged. No private photos or external inference.
+- **Tests.** 134 focused engine checks passed. The expanded blink suite passed 16 tests including two simulated people using separate sources in a single undoable operation. Six packaged workflows per browser passed in WebKit and Chromium including live repair, decision preservation, reload, undo and preset persistence. UI lint, 15 unit tests and production build passed. DMG checksum, resources, arm64 and deep signing passed. Gatekeeper rejected the ad hoc build as expected. Both GitHub workflows on 3977850 passed.
+- **Still needed.** Unseen independent multi-exposure bursts with motion, glasses, mixed depths, partial occlusion and several blinking people. Inspect blends at full resolution and compare print results. The controlled pair tests the pipeline only. The other open acceptance dependencies below remain in force.
+- **Requested retouch work.** Evaluate background removal with transparent edges, a brush-based object eraser, and detail-preserving enlargement. Compare hair, veils, patterned backgrounds and enlarged faces against reference outputs. Current spot healing and export resizing cover only part of this work.
+
 ### December 26 · Group portraits and local automation
 
 **2 of 10 accepted.** The eight open checks below retain their original acceptance criteria. [Edit now has a compact face picker](MACOS.md#inspect-a-group-in-edit). It appears only during group comparison, with at most five thumbnails. A seven-face fixture passed direct selection and arrow-key wraparound on both packaged WebKit and Chromium runs.

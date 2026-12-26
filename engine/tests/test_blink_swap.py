@@ -395,3 +395,83 @@ def test_repair_requires_all_donors_and_unique_tracks(data_root, monkeypatch):
     engine.db.execute("UPDATE frames SET blink_faces_json=? WHERE id='hero'", (json.dumps(blinks),))
     engine.db.execute("INSERT INTO faces (frame_id,shoot_id,person_key) VALUES ('donor','sht','B0007:p1')")
     assert not engine.blinkfix("sht","hero")["ok"]
+
+
+def test_vision_eye_contours_repair_is_local_and_rechecked():
+    from aos_engine.faces import LEFT_EYE, RIGHT_EYE
+
+    pts = _landmarks(320, 320)
+    sparse = np.zeros_like(pts)
+    indices = list(LEFT_EYE + RIGHT_EYE)
+    sparse[indices] = pts[indices]
+    base = np.full((320, 320, 3), .42, dtype=np.float32)
+    donor = base.copy()
+    for eye in (LEFT_EYE, RIGHT_EYE):
+        x, y = sparse[list(eye[:2]), :2].mean(axis=0).astype(int)
+        donor[y-2:y+2, x-6:x+6] = .12
+    result = fix_blink_arrays(base, donor, sparse, sparse, recheck=lambda img: .9)
+    assert result["ok"], result["gate"]
+    assert result["image"][y,x,0] < .18
+    np.testing.assert_array_equal(result["image"][:80], base[:80])
+    np.testing.assert_array_equal(result["image"][:, 158:162], base[:, 158:162])
+    assert not fix_blink_arrays(base, donor, sparse, sparse, recheck=lambda img: .3)["ok"]
+    shifted = sparse.copy()
+    shifted[list(RIGHT_EYE), 1] += 55
+    assert not fix_blink_arrays(base, donor, shifted, sparse)["ok"]
+
+
+def test_group_choices_can_keep_base_when_whole_alternate_exists(client, data_root):
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    engine.set_blinkfix_enabled(True)
+    engine.db.execute("UPDATE frames SET patchable=0 WHERE id='hero'")
+    url = "/shoots/sht/frames/hero/blinkfix"
+    choices = client.get(url, headers=AUTH).json()["people"]
+    assert [option["id"] for option in choices[0]["choices"]] == ["donor"]
+    assert not engine.blinkfix("sht", "hero", {"B0007:p1":"hero"})["ok"]
+    assert not engine.blinkfix("sht", "hero", {})["ok"]
+    engine.db.execute("UPDATE frames SET eyes='partial',blink_faces_json=NULL WHERE id='hero'")
+    engine.db.execute("UPDATE faces SET eye_open=.4 WHERE frame_id='hero'")
+    assert engine.blink_choices("sht","hero") == choices
+    engine.db.execute("UPDATE frames SET locked_manual=1,pick=-1 WHERE id='donor'")
+    assert not engine.blink_choices("sht","hero")[0]["choices"]
+    assert not engine.blinkfix("sht","hero",{"B0007:p1":"donor"})["ok"]
+    engine.db.execute("UPDATE frames SET locked_manual=0,captured_at=NULL WHERE id='donor'")
+    assert not engine.blink_choices("sht","hero")[0]["choices"]
+    assert not engine.db.query("SELECT * FROM blink_patches")
+
+
+def test_two_blinks_use_separate_sources_and_one_undo(data_root, monkeypatch):
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    engine.set_blinkfix_enabled(True)
+    engine.db.execute("""INSERT INTO frames
+        (id, shoot_id, filename, path, preview_path, preview_only, sort_index, group_id, eyes, captured_at, width, height)
+        SELECT 'other', shoot_id, 'other.ARW', '/tmp/other.ARW', preview_path, 1, 2, group_id, 'partial',
+               captured_at, width, height FROM frames WHERE id='donor'""")
+    left, right = [.05,.2,.4,.6], [.55,.2,.4,.6]
+    engine.db.execute("UPDATE faces SET bbox_json=?", (json.dumps(left),))
+    for fid, score in (("hero", .15), ("other", .9)):
+        engine.db.execute("""INSERT INTO faces
+            (frame_id, shoot_id, face_idx, person_key, bbox_json, yaw, pitch, roll, eye_open, eye_sharp, main, backend)
+            VALUES (?, 'sht', 1, 'B0007:p2', ?, 0, 0, 0, ?, 1, 1, 'test')""", (fid, json.dumps(right), score))
+    plan = {"B0007:p1":"donor", "B0007:p2":"other"}
+    people = engine.blink_choices("sht", "hero")
+    assert {p["key"]:p["choices"][0]["id"] for p in people} == plan
+    assert not engine.blinkfix("sht","hero",dict.fromkeys(plan,"donor"))["ok"]
+    # Synthetic detector states for this transaction test. The packaged
+    # fixture exercises Vision independently on photographed faces.
+    calls = iter([(.1,.1),(.9,.1),(.9,.1),(.9,.1),(.1,.9),(.9,.9),(.9,.9),(.9,.9)])
+    def detect(img):
+        faces = faces_from_boxes(img, [(8,32,64,96),(88,32,64,96)])
+        for face, score in zip(faces,next(calls)):
+            face.eye_open_score = score
+        return faces
+    monkeypatch.setattr("aos_engine.faces.detect_faces", detect)
+    result = engine.blinkfix("sht","hero",plan)
+    assert result["ok"], result
+    patch = engine.blink_patch(result["patch_id"])
+    assert {a["person_key"]:a["donor_frame_id"] for a in json.loads(patch["M_json"])} == plan
+    assert len(engine.get_frame("hero")["blink_patch"]["regions"]) == 2
+    engine.undo_blink_patch(patch["id"])
+    assert engine.get_frame("hero")["blink_patch"] is None

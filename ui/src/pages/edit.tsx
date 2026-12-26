@@ -164,6 +164,9 @@ function EditWorkspace() {
   const writes = useRef(new Map<string, Promise<Prediction>>())
   const savingGrade = decision.pending > 0 || savingColor || savingLocal || syncing || pendingWrites > 0
   const [localRevisions, setLocalRevisions] = useState<Record<string, number>>({})
+  const [presetName,setPresetName] = useState<string|null>(null)
+  const [presetError,setPresetError] = useState("")
+  const [savingPreset,setSavingPreset] = useState(false)
   const [looksOpen, setLooksOpen] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
@@ -824,6 +827,23 @@ function EditWorkspace() {
     } finally {setSyncing(false)}
   }
 
+  async function savePhotoPreset() {
+    if(!presetName?.trim() || savingPreset || savingGrade || editing || !prediction || prediction.frame_id!==activeId) return
+    setSavingPreset(true)
+    setPresetError("")
+    try {
+      const sliders=Object.fromEntries(prediction.sliders.map(row=>[row.name,row.value]))
+      const saved=await api<PresetInfo>("/presets/custom",{method:"POST",body:JSON.stringify({
+        name:presetName.trim(),sliders,source_id:prediction.preset.split("@")[0],
+      })})
+      setLooks(current=>[saved,...current.filter(item=>item.id!==saved.id)])
+      setPresetName(null)
+      setNotice("Saved "+saved.display_name+" in Presets on this Mac.")
+    } catch(err) {
+      setPresetError(err instanceof Error ? err.message : "Couldn’t save this preset.")
+    } finally {setSavingPreset(false)}
+  }
+
   async function applySettings(origin:Frame,groups:Groups,ids:string[],mode:"paste"|"sync") {
     if(savingGrade || editing || !ids.length) return
     setSyncing(true)
@@ -1357,6 +1377,22 @@ function EditWorkspace() {
             disabled={savingGrade || editing || !frames || !exportIds.length} onClick={event=>{event.currentTarget.focus({preventScroll:true});setDelivery(exportIds);setExportOpen(true)}}><Download size={14}/>Export{selected.length>1 && <span className="export-size">{selected.length}</span>}</Button>}
         </div>
         {reviewFrame && <PhotoCritique key={reviewFrame} id={reviewFrame} close={() => setReviewFrame("")} />}
+        <Modal open={presetName!==null} onOpenChange={open=>{if(!open && !savingPreset) setPresetName(null)}} title="Save as preset">
+          <form onSubmit={event=>{event.preventDefault();void savePhotoPreset()}}>
+            <p>Save this photo’s develop sliders as a reusable starting point. Crops, masks, repairs and healing stay with the photo.</p>
+            <label className="mt-4 block">Preset name
+              <input className="studio-input mt-1 w-full" maxLength={60} disabled={savingPreset}
+                value={presetName??""} onChange={e=>setPresetName(e.target.value)} placeholder="Evening portraits"/>
+            </label>
+            {presetError && <p role="alert">{presetError}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <Button type="button" disabled={savingPreset} onClick={()=>setPresetName(null)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!presetName?.trim() || savingPreset || savingGrade || editing}>
+                {savingPreset?"Saving…":"Save preset"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
         <Modal open={actionsOpen} onOpenChange={setActionsOpen} title="Photo actions" testId="photo-actions" wide>
           <div className="photo-action-groups" onClick={e=>{if ((e.target as Element).closest("button")) setActionsOpen(false)}}>
             <section aria-label="Adjustments">
@@ -1364,6 +1400,8 @@ function EditWorkspace() {
               <button data-testid="open-copy" disabled={!prediction} onClick={()=>openSelective("copy")}>Copy adjustments <kbd>⇧⌘C</kbd></button>
               <button data-testid="paste-edits" disabled={!prediction || syncing || savingGrade || editing || !sourceFrame || !destinations.length} onClick={()=>void pasteEdits()}>
                 {sourceFrame ? `Paste from ${sourceFrame.filename} · ${destinations.length} selected` : "Paste adjustments"} <kbd>⇧⌘V</kbd></button>
+              <button disabled={!prediction?.sliders.length || savingGrade || editing || prediction.frame_id!==activeId}
+                onClick={()=>{setPresetError("");setPresetName("")}}>Save as preset…</button>
               <button data-testid="review-batch" disabled={savingGrade || editing || !frames}
                 onClick={()=>setHistoryOpen(true)}>Paste and sync history…</button>
               <button disabled={!prediction || savingGrade || editing || syncing || selected.length<2} onClick={()=>openSelective("sync")}>

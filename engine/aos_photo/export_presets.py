@@ -541,6 +541,8 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
                 linear = linear @ display_p3.from_srgb().T
         except OSError:
             linear = None
+    if patch and linear is None:
+        raise OSError("Repair unavailable. Restore or undo it in Cull.")
     if linear is None and frame.get("preview_only"):
         return None
     if linear is None:

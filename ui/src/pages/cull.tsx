@@ -1,3 +1,4 @@
+import {GroupRepair} from "../cull/GroupRepair.tsx"
 import {RenameOriginals} from "../cull/RenameOriginals.tsx"
 import {CameraSync} from "../cull/CameraSync.tsx"
 import {ShortlistReview, type Shortlist} from "../cull/ShortlistReview.tsx"
@@ -952,7 +953,7 @@ export function CullPage() {
               frame={focused}
               eyeSwap={eyeSwap}
               shootId={shootId}
-              enabled={blinkfixOn}
+              enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)}
               onPatch={(id,patch)=>setFrames(current=>current && mergePatch(current,id,patch))}
               onNote={setBlinkNote}
             />
@@ -1209,7 +1210,7 @@ function BlinkControls({
   frame,
   eyeSwap,
   shootId,
-  enabled,
+  enabled, onEnabled,
   onPatch,
   onNote,
 }: {
@@ -1217,6 +1218,7 @@ function BlinkControls({
   eyeSwap: ReturnType<typeof useEyeSwap>
   shootId: string
   enabled: boolean
+  onEnabled: ()=>void
   onPatch: (id:string, patch:Frame["blink_patch"])=>void
   onNote: (note: string | null) => void
 }) {
@@ -1224,11 +1226,13 @@ function BlinkControls({
   const running = useRef(false)
   const busy = !!working || eyeSwap.blocked || eyeSwap.busy
   const showSwap = !frame.blink_patch && eyeSwap.alternate
-  const showFix = !frame.blink_patch && !!frame.patchable
-  async function repair() {
+  const [review,setReview] = useState("")
+  const group = (frame.eyes==="closed" && !!frame.blink_faces?.length) || (frame.eyes==="partial" && frame.faces?.some(f=>f.main && !!f.person_key))
+  const showFix = !frame.blink_patch && (group || !!frame.patchable)
+  async function repair(choices?:Record<string,string>) {
     if (running.current || busy) return
     const previous = frame.blink_patch
-    if (!previous && !enabled) return onNote("Turn on Fix Blink in Settings to use a burst donor.")
+    if (!previous && !enabled && !choices) return onNote("Turn on Fix Blink in Settings to use a burst donor.")
     running.current = true
     setWorking(frame.id)
     onNote(null)
@@ -1238,7 +1242,11 @@ function BlinkControls({
         onPatch(frame.id,null)
         return
       }
-      const started = await api<{job_id:string}>(`/shoots/${shootId}/frames/${frame.id}/blinkfix`,{method:"POST"})
+      if (!enabled && choices) {
+        await api("/settings",{method:"PUT",body:JSON.stringify({blinkfix_enabled:true})})
+        onEnabled()
+      }
+      const started = await api<{job_id:string}>(`/shoots/${shootId}/frames/${frame.id}/blinkfix`,{method:"POST",body:JSON.stringify(choices)})
       const job = await waitJob(started.job_id)
       const result = job.result as {ok?:boolean; message?:string; patch_id?:string; proof?:string; donor_frame_id?:string} | undefined
       if (!result?.ok || !result.patch_id || !result.proof) {
@@ -1259,6 +1267,8 @@ function BlinkControls({
   if (!showSwap && !showFix && !frame.blink_patch) return null
   return (
     <div className="blink-actions" aria-busy={!!working}>
+      {review===frame.id && showFix && <GroupRepair key={frame.id} frame={frame} shootId={shootId}
+        enabled={enabled} busy={busy} close={()=>setReview("")} apply={choices=>{setReview("");void repair(choices)}}/>}
       {showSwap && (
         <Button
           data-testid="swap-open-eye"
@@ -1275,10 +1285,10 @@ function BlinkControls({
           data-testid="fix-blink"
           size="sm"
           variant="outline"
-          title={enabled ? "Fix blink from the burst donor" : "Turn on Fix Blink in Settings"}
-          disabled={busy} onClick={()=>void repair()}
+          title={group ? "Keep this photo and choose open eyes from the burst" : enabled ? "Fix blink from the burst donor" : "Turn on Fix Blink in Settings"}
+          disabled={busy} onClick={()=>group ? setReview(frame.id) : void repair()}
         >
-          {working===frame.id ? "Checking eyes…" : "Fix Blink"}
+          {working===frame.id ? "Checking eyes…" : group ? "Repair eyes…" : "Fix Blink"}
         </Button>
       )}
       {frame.blink_patch && <span role="status">Blink repaired</span>}
@@ -1616,7 +1626,8 @@ function ReviewSession() {
     }
   }
   if (showRegion && frame.blink_patch?.region && frame.blink_patch.region.length >= 4) {
-    boxes.push({ id: "patch", bbox: frame.blink_patch.region, color: "#e6c07b" })
+    const regions=frame.blink_patch.regions ?? [frame.blink_patch.region]
+    regions.forEach((bbox,i)=>boxes.push({id:"patch-"+i,bbox,color:"#e6c07b"}))
   }
   const stage = {
     mode: zoomMode,
@@ -1657,7 +1668,7 @@ function ReviewSession() {
         </div>
       </header>
       {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}
-      <BlinkControls frame={frame} eyeSwap={eyeSwap} shootId={shootId} enabled={blinkfixOn} onPatch={(id,patch)=>setFrames(current=>mergePatch(current,id,patch))} onNote={setBlinkNote}/>
+      <BlinkControls frame={frame} eyeSwap={eyeSwap} shootId={shootId} enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)} onPatch={(id,patch)=>setFrames(current=>mergePatch(current,id,patch))} onNote={setBlinkNote}/>
       {compareNote && (
         <p className="px-4 py-1 text-[12px]" data-testid="compare-note">
           {compareNote}

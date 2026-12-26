@@ -197,6 +197,12 @@ In the Mac app, finish an export and review its file list. Choose **Add to Photo
 
 The [Mac verification notes](BENCHMARKS.md#apple-photos-handoff) identify what still needs a disposable system photo library.
 
+### Copy adjustments or save a preset
+
+In Edit open **More edit actions → Copy adjustments** (⇧⌘C), select the groups to transfer, then move to another edited frame and use **Paste adjustments** (⇧⌘V). For multiple destinations use **Sync adjustments**. The copy stays linked to the source photo in this shoot.
+
+For a reusable starting point across shoots, choose **More edit actions → Save as preset…**. Name the look and save it. Find it in Presets and in the look picker when editing. This saves supported develop slider values. It excludes local masks, healing, crop and blink repairs. AI can still adjust the base look for the next photo.
+
 ### Inspect a group in Edit
 
 Press **F** when face comparison is available. Choose a thumbnail to see the same person before and after editing. The strip shows up to five people around the current face and stays hidden on narrow canvases. Use the previous and next buttons or the arrow keys to cycle through everyone. Press **F** again to return to the photo.
@@ -238,7 +244,13 @@ Choose **Refine photos → Uncertain eyes** to include unassessed people, even w
 
 #### Repair closed eyes
 
-Turn on **Fix Blink from burst** in Settings. When **Fix Blink** appears, check that the alternate shows the same person with a compatible pose. A match can still be wrong, especially in a moving group. The repair writes a separate proof and leaves the original intact.
+In Cull or Loupe choose the frame with the pose you want. **Swap with open eyes** switches the whole selection. **Repair eyes…** keeps this photo and opens a side-by-side review. This second choice also works when an all-open alternate exists.
+
+1. Compare **Keep** with **Use eyes** for each person. When a person has several compatible sources, use the filename menu to change the source. Check the identity and expression yourself. Matching follows position within a burst and can be wrong.
+2. Choose **Repair eyes**, or **Enable Fix Blink and repair** on first use. This enables the local setting until you turn it off in Settings. AOS checks the eyes again after blending. If any required repair fails, the group stays unchanged.
+3. Inspect the saved proof in Loupe. Export an edited JPEG or TIFF to deliver the repair. An XMP alone cannot contain these replacement pixels.
+
+The source must be in the same tracked burst, within 1.5 seconds, with a compatible pose and measured open eyes. Missing timestamps, ambiguous tracks, blur or manual rejects can prevent a match. Closed eyes take priority. A frame flagged only for partial blinks can also be reviewed. The tool cannot replace an entire face or borrow from an unrelated photo.
 
 In Loupe, move focus off the buttons and hold **Space** to see the original. Release to see the repair. Press **M** to toggle the repair outline when available. Check both eyelids and surrounding skin before delivery. Undo removes the active repair and leaves any previously written TIFF on disk. Trying again creates a separate file.
 

@@ -301,3 +301,8 @@
  .review-refine .filter-colors button,.review-refine .filter-rating button[data-lit] {width:26px}
  .review-refine .filter-issues button {padding-inline:5px}
 }
+
+.group-repair {margin:14px 0 8px}
+.group-repair .face-pair {height:clamp(135px,31vh,280px);gap:8px}
+.group-repair figure {margin:0}
+.group-repair select {background:var(--raised);cursor:pointer}

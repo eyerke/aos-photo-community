@@ -4,7 +4,7 @@ import { renderUrl } from "../lib/api.ts"
 
 export type FaceBox = [number, number, number, number]
 
-function Detail({ box, label, src }: { box: FaceBox; label: string; src: string }) {
+export function Detail({ box, label, src, loaded }: { loaded?:()=>void; box: FaceBox; label: string; src: string }) {
   const image = useRef<HTMLImageElement>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -33,7 +33,7 @@ function Detail({ box, label, src }: { box: FaceBox; label: string; src: string 
     }
   }, [box])
   return <figure aria-hidden={label ? undefined : true}>
-    <img ref={image} src={src} alt={label+" face detail"} draggable={false} onError={()=>setFailed(true)}/>
+    <img onLoad={loaded} ref={image} src={src} alt={label+" face detail"} draggable={false} onError={()=>setFailed(true)}/>
     {failed && <span>Preview unavailable</span>}
     {label && <figcaption>{label}</figcaption>}
   </figure>

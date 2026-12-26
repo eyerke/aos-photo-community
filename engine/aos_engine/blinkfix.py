@@ -42,11 +42,76 @@ def estimate_alignment(donor_xy, hero_xy) -> dict:
     affine_rms = _affine_rms(src, dst, affine, inliers) if affine is not None else None
     if affine is not None and affine_rms is not None and affine_rms <= 1.5:
         return {"ok": True, "matrix": affine, "kind": "affine", "rms": affine_rms}
+    if count < 4:
+        return {"ok": False, "reason": "alignment", "rms": affine_rms}
     homography, hinliers = cv2.findHomography(src, dst, cv2.RANSAC, 3.0)
     homo_rms = _homography_rms(src, dst, homography, hinliers) if homography is not None else None
     if homography is not None and homo_rms is not None and homo_rms <= 1.5:
         return {"ok": True, "matrix": homography, "kind": "homography", "rms": homo_rms}
     return {"ok": False, "reason": "alignment", "rms": affine_rms if affine_rms is not None else homo_rms}
+
+
+def _vision_pair(hero, donor, target, source, recheck):
+    """Vision reports lid corners, without the forehead points of a full mesh."""
+    import cv2
+
+    # Both eyes must agree on a single similarity transform. A perspective
+    # fit through four almost collinear corners can fold the entire patch.
+    matrix, _ = cv2.estimateAffinePartial2D(source, target, method=cv2.LMEDS)
+    if matrix is None or not np.isfinite(matrix).all():
+        return _abort({"reason": "eye alignment"})
+    predicted = source @ matrix[:, :2].T + matrix[:, 2]
+    errors = np.linalg.norm(predicted - target, axis=1)
+    widths = np.linalg.norm(target[1::2]-target[::2], axis=1)
+    span = float(widths.mean())
+    if (min(widths) < 6 or min(widths) < .55*max(widths)
+            or errors.max() > max(1.5, .15*span)
+            or not .65 < np.linalg.norm(matrix[:, 0]) < 1.55
+            or abs(np.arctan2(matrix[1, 0], matrix[0, 0])) > .35):
+        return _abort({"reason": "eye alignment"})
+    # Work on the orbital area only. Keep the output outside both soft
+    # ellipses identical to the base, including previously repaired people.
+    pad = int(np.ceil(span + 32))
+    x, y = np.maximum(0, np.floor(target.min(axis=0)).astype(int)-pad)
+    right, bottom = np.minimum(hero.shape[1::-1], np.ceil(target.max(axis=0)).astype(int)+pad)
+    base = hero[y:bottom, x:right]
+    if not base.size:
+        return _abort({"reason": "eye bounds"})
+    yy, xx = np.ogrid[y:bottom, x:right]
+    mask = np.zeros(base.shape[:2], dtype=np.float32)
+    for (a, b), width in zip(target.reshape(2,2,2), widths):
+        cx, cy = (a+b)/2
+        u, v = (b-a)/width
+        along = (xx-cx)*u + (yy-cy)*v
+        across = (yy-cy)*u - (xx-cx)*v
+        radius = np.hypot(along/(.83*width), across/(.50*width))
+        fade = np.clip((1-radius)/.37, 0, 1)
+        np.maximum(mask, fade*fade*(3-2*fade), out=mask)
+    local = matrix.copy()
+    local[:, 2] -= [x, y]
+    inv = cv2.invertAffineTransform(local)
+    my, mx = np.nonzero(mask)
+    if len(mx) < 16:
+        return _abort({"reason": "eye mask"})
+    for row, size in zip(inv, donor.shape[1::-1]):
+        coords = row[0]*mx + row[1]*my + row[2]
+        if coords.min() < 4 or coords.max() >= size-4:
+            return _abort({"reason": "source edge"})
+    warped = _warp(donor, local, "affine", base.shape)
+    ring = (mask > .02) & (mask < .4)
+    if ring.sum() >= 12:
+        # Match the surrounding skin, never the iris to the surrounding skin.
+        warped += np.clip(np.median(base[ring]-warped[ring], axis=0), -.06, .06)
+    patch = np.maximum(base + mask[..., None]*(warped-base), 0)
+    result = hero.copy()
+    result[y:bottom, x:right] = patch
+    gate = quality_gate(base, patch, mask, recheck=(lambda _: recheck(result)) if recheck else None)
+    if not gate["ok"]:
+        return _abort(gate)
+    h, w = hero.shape[:2]
+    region = [(x+mx.min())/w, (y+my.min())/h, (np.ptp(mx)+1)/w, (np.ptp(my)+1)/h]
+    return dict(ok=True, image=result, gate=gate, message="", M=matrix.tolist(), kind="affine",
+                rms=float(np.sqrt(np.mean(errors**2))), mask_params={"region": list(map(float,region))})
 
 
 def fix_blink_arrays(
@@ -61,10 +126,15 @@ def fix_blink_arrays(
     """Blend the donor eyes onto the hero. ``ok`` is false when the gate aborts."""
     hero = _as_linear(hero_linear)
     donor = _as_linear(donor_linear)
-    if donor.shape[:2] != hero.shape[:2]:
-        import cv2
-
-        donor = cv2.resize(donor, (hero.shape[1], hero.shape[0]), interpolation=cv2.INTER_LANCZOS4)
+    corners = [33, 133, 362, 263]
+    pairs = [np.asarray(points, dtype=np.float32).reshape(-1, 3) for points in (hero_landmarks, donor_landmarks)]
+    if any(len(rigid_xy(points)) == 4 for points in pairs):
+        if not all(len(points) > 362 and np.isfinite(points[corners, :2]).all()
+                   and (points[corners, :2] > 0).all() for points in pairs):
+            return _abort({"reason": "missing eye corners"})
+        return _vision_pair(hero, donor, pairs[0][corners, :2], pairs[1][corners, :2], recheck)
+    # Coordinates already refer to each image's own pixel grid. The warp
+    # accounts for differences in size as well as pose.
     alignment = estimate_alignment(rigid_xy(donor_landmarks), rigid_xy(hero_landmarks))
     if not alignment.get("ok"):
         return _abort(alignment)
