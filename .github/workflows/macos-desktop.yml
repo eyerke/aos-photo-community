@@ -57,6 +57,10 @@ jobs:
         run: |
           app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
           src-tauri/.packaging-venv/bin/python scripts/verify-mac-delivery.py "$app"
+      - name: Check recovered exports and Shortcuts status after two forced stops
+        run: |
+          app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
+          src-tauri/.packaging-venv/bin/python scripts/verify-export-restart.py "$app/Contents/Resources"
       - uses: actions/upload-artifact@v4
         with:
           name: aos-photo-macos-aarch64-unsigned

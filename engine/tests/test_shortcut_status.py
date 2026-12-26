@@ -43,6 +43,15 @@ def test_shortcut_keeps_filenames_private_and_reports_incomplete_work(client):
     ({"cancelled": True}, "cancelled"),
     ({"remaining": [["private", "print", None]], "low_space": True}, "unfinished"),
     ({"files": ["private.jpg"], "skipped": [], "remaining": []}, "done"),
+    ({"files": ["private.jpg"], "gallery_error": "private path"}, "incomplete"),
+    ({"files": ["private.jpg"], "file_count": 2}, "unknown"),
+    ({"files": ["private.jpg"], "skipped": "private"}, "unknown"),
+    ({"files": ["private.jpg"], "remaining": {}}, "unknown"),
+    ({"files": ["private.jpg"], "cancelled": "false"}, "unknown"),
+    ({"files": ["private.jpg"], "low_space": 0}, "unknown"),
+    ({"files": [None]}, "unknown"),
+    ({"files": []}, "unknown"),
+    ({}, "unknown"),
     (None, "unknown"),
 ])
 def test_shortcut_export_completion(client, result, expected):

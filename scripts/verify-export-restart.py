@@ -1,5 +1,6 @@
 """Kill only disposable child engines mid-export and verify recovered RAW deliveries."""
 import hashlib
+import json
 import secrets
 import subprocess
 import tempfile
@@ -37,6 +38,15 @@ def main():
         originals = {p: stamp(p) for p in working_set(3, samples)}
         env = dict(AOS_DATA_DIR=str(library), AOS_ENGINE_PORT=str(port), AOS_ENGINE_TOKEN=token,
                    HOME=tmp, OMP_NUM_THREADS="1", PATH=f"{resources}/exiftool:/opt/homebrew/bin:/usr/bin:/bin")
+
+        def shortcut(expected):
+            helper = Path(__file__).with_name("shortcut-status.sh")
+            result = json.loads(subprocess.check_output(["/bin/sh", helper], env={"AOS_DATA_DIR": str(library)}))
+            if (set(result) != {"task", "status", "percent", "age_seconds"}
+                    or result["task"] != "export" or result["status"] != expected):
+                raise RuntimeError(f"Shortcuts helper did not report {expected} with only the four public fields")
+            print(f"Shortcuts helper verified {expected}", flush=True)
+
         saved = {}
         for attempt in range(3):
             with (root / "log").open("a") as log:
@@ -53,6 +63,7 @@ def main():
                     state = request(prefix + "/unfinished")
                     if not state.get("interrupted") or state["saved"] != len(saved) or state["remaining"] != 6-len(saved):
                         raise RuntimeError(f"Invalid restart state: {state}")
+                    shortcut("interrupted")
                     plan = {"resume_job": state["job_id"]}
                 job_id = request(prefix + "/delivery", plan)["job_id"]
                 if attempt:
@@ -79,6 +90,7 @@ def main():
                 saved = {p: stamp(p) for p in folder.rglob("*.jpg") if not p.name.startswith(".")}
                 print(f"Pass {attempt+1}: {len(saved)} JPEGs", flush=True)
                 if attempt == 2:
+                    shortcut("done")
                     shared = request(route + "/share-files")
                     expected = {folder / preset / f"Proof-{i:04d}.jpg"
                                 for preset in ("web", "print") for i in range(1, 4)}

@@ -26,10 +26,19 @@ SELECT COALESCE((SELECT json_object(
     WHEN kind='export' AND status='done' THEN CASE
       WHEN coalesce(json_valid(result_json),0)=0 THEN 'unknown'
       WHEN json_type(result_json)!='object' THEN 'unknown'
+      WHEN json_type(result_json,'$.remaining')!='array' OR
+           json_type(result_json,'$.skipped')!='array' OR
+           json_type(result_json,'$.cancelled') NOT IN ('true','false') OR
+           json_type(result_json,'$.low_space') NOT IN ('true','false') THEN 'unknown'
       WHEN json_array_length(result_json,'$.remaining')>0 THEN 'unfinished'
       WHEN json_extract(result_json,'$.cancelled')=1 THEN 'cancelled'
       WHEN json_array_length(result_json,'$.skipped')>0 OR
            json_extract(result_json,'$.low_space')=1 THEN 'incomplete'
+      WHEN json_type(result_json,'$.gallery_error')='text' THEN 'incomplete'
+      WHEN json_type(result_json,'$.files') IS NOT 'array' OR
+           json_array_length(result_json,'$.files')=0 OR
+           EXISTS (SELECT 1 FROM json_each(result_json,'$.files') WHERE type!='text' OR trim(value)='') OR
+           json_extract(result_json,'$.file_count')!=json_array_length(result_json,'$.files') THEN 'unknown'
       ELSE 'done' END
     WHEN status IN ('running','error','cancelled','done') THEN status
     ELSE 'unknown' END,
