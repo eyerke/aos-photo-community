@@ -10,7 +10,7 @@ import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { ChevronLeft, ChevronRight, Undo2, Redo2, ChevronDown, PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
 import { ProofSheet } from "../edit/ProofSheet.tsx"
 import * as Slider from "@radix-ui/react-slider"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 
 import { ColorGradingPanel } from "../components/ColorGradingPanel.tsx"
@@ -225,6 +225,7 @@ function EditWorkspace() {
   const strip = useRef<HTMLDivElement>(null)
   const [warmSrc,setWarmSrc] = useState("")
   const [detailFailed,setDetailFailed] = useState(false)
+  const [previewAttempt, retryPreview] = useState(0)
   const [detailAttempt,retryDetail] = useState(0)
 
   // Reuse only the exact rendered revision already displayed in this strip.
@@ -687,6 +688,12 @@ function EditWorkspace() {
     })
     await trackWrite(id, task)
   }
+
+  // A write changes the toolbar immediately. Keep the other adjustment controls
+  // out of that render without capturing an old prediction or sync selection.
+  const currentSave = useRef(saveSlider)
+  useLayoutEffect(() => { currentSave.current = saveSlider })
+  const commitAdjustment = useCallback((edit: Adjustment) => currentSave.current(edit), [])
 
   async function trackWrite(id: string, task: Promise<Prediction>) {
     setPendingWrites(n => n + 1)
@@ -1354,6 +1361,7 @@ function EditWorkspace() {
         {tool === "touchup" && activeId && <TouchUpStage photoId={activeId} state={touch} />}
         {showStage && activeId && tool !== "touchup" && (
           <DevelopCanvas key={activeId} hidden={inspecting}
+            onRetry={()=>retryPreview(n=>n+1)}
             subject={faceReady && faceBoxes.length===1 ? faceBoxes[0] : undefined} frame={activeId} before={renderUrl(activeId,"before",rev)}
             after={afterSrc} mode={view} scale={scale} onScale={setScale} peek={peekBefore}
             geometry={stageTool==="adjust" ? undefined : <StageImage
@@ -1365,7 +1373,7 @@ function EditWorkspace() {
         </div>
       </section>
       <aside ref={inspector} inert={detailPending} aria-busy={detailPending && !detailFailed} id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
-        {showStage && activeId && <Histogram src={histogramSrc} />}
+        {showStage && activeId && <Histogram key={previewAttempt + ":" + histogramSrc} src={histogramSrc} />}
         <div className="studio-tools" aria-label="Editing tools">
           {([
             ["adjust","Adjust",SlidersHorizontal],["crop","Crop",Crop],["heal","Heal",Bandage],
@@ -1467,7 +1475,7 @@ function EditWorkspace() {
                 </button>
                 <div hidden={closed}>
                   {rows.map(row => (
-                    <SliderField key={activeId + row.name} row={row} onCommit={value => saveSlider({name:row.name, value})} />
+                    <SliderField key={activeId + row.name} {...row} onCommit={commitAdjustment} />
                   ))}
                 </div>
               </section>
@@ -1777,7 +1785,9 @@ function EditWorkspace() {
 
 // Numeric entry can go outside the suggested style band, within the engine's
 // legal limits. Dragging keeps the finer scale of the current style.
-function SliderField({row, onCommit}: {row: SliderRow; onCommit: (value: number | null) => Promise<void>}) {
+const SliderField = memo(function SliderField({onCommit, ...row}: SliderRow & {
+  onCommit: (edit: Adjustment) => Promise<void>
+}) {
   const [preview, setPreview] = useState<number>()
   const [draft, setDraft] = useState<string>()
   const sequence = useRef(0)
@@ -1803,7 +1813,7 @@ function SliderField({row, onCommit}: {row: SliderRow; onCommit: (value: number 
   function save(next: number | null) {
     const token = ++sequence.current
     setPreview(next ?? row.predicted)
-    void onCommit(next).finally(() => {
+    void onCommit({name:row.name, value:next}).finally(() => {
       if (sequence.current === token) setPreview(undefined)
     })
   }
@@ -1872,4 +1882,4 @@ function SliderField({row, onCommit}: {row: SliderRow; onCommit: (value: number 
       </span>
     </div>
   )
-}
+})

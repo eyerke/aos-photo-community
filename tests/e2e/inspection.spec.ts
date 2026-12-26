@@ -121,10 +121,14 @@ test("a failed edited preview retries in place without writing edits",async({pag
   await page.goto("/shoots/"+sample.id+"/edit")
   const retry=page.getByRole("button",{name:"Retry edited preview"})
   await expect(retry).toBeVisible()
+  const retryGraph=page.getByRole("button",{name:"Retry histogram"})
+  await expect(retryGraph).toBeVisible()
   await page.unroute(pattern)
   await retry.click()
   await expect.poll(()=>pixels(page.getByTestId("after-image"))).toBeGreaterThan(0)
   await expect(retry).toHaveCount(0)
+  await expect(retryGraph).toHaveCount(0)
+  await expect(page.getByRole("img",{name:/RGB and luminance histogram/})).toBeVisible()
   expect(writes).toBe(0)
 })
 
@@ -220,4 +224,34 @@ test("filmstrip preview stays on the requested photo while settings load and rec
   await expect(t("edit-panel")).not.toHaveAttribute("inert","")
   await expect(t("after-image")).toHaveAttribute("src",urls[1])
   await expect(retry).toHaveCount(0)
+})
+
+test("histogram draws fractional luminance in the correct bin",async({page})=>{
+  // Solid red gives 54.213, in bin 13 of 64. RGB peaks are at the two edges.
+  const png=await page.evaluate(()=>{
+    const canvas=document.createElement("canvas")
+    canvas.width=canvas.height=32
+    const ctx=canvas.getContext("2d")!
+    ctx.fillStyle="#f00"
+    ctx.fillRect(0,0,32,32)
+    return canvas.toDataURL().split(",")[1]
+  })
+  await page.route("**/frames/*/render?which=after*",route=>route.fulfill({
+    contentType:"image/png",body:Buffer.from(png,"base64")
+  }))
+  await openSample(page)
+  const graph=page.getByTestId("histogram").locator("canvas")
+  await expect.poll(()=>graph.evaluate(node=>{
+    const canvas=node as HTMLCanvasElement
+    const {width,height}=canvas
+    const data=canvas.getContext("2d")!.getImageData(0,0,width,height).data
+    for(let y=0;y<height/4;y++){
+      for(let x=Math.round(width*13/63)-3;x<=Math.round(width*13/63)+3;x++){
+        const i=4*(y*width+x)
+        if(data[i]>200 && data[i+1]>200 && data[i+2]>200 && data[i+3]>60) return true
+      }
+    }
+    return false
+  }),{timeout:3000}).toBe(true)
+  await expect(graph).toHaveAccessibleName(/Below 64, 100%/)
 })

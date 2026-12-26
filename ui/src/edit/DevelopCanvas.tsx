@@ -7,6 +7,7 @@ import "../styles/inspection.css"
 export type ViewMode = "after" | "before" | "split" | "side"
 
 type Props = {
+  onRetry?: () => void
   hidden: boolean
   subject?: [number,number,number,number]
   before: string
@@ -91,11 +92,11 @@ function PreviewMap({box,src,move}:{box:FitPlacement;src:string;move:(center:{x:
 }
 
 // Both panes share a normalized center, never a translation of the toolbar or divider.
-export function DevelopCanvas({hidden,subject,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
+export function DevelopCanvas({onRetry,hidden,subject,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
+  const [attempt,retry]=useState(0)
   const [box,setBox]=useState<FitPlacement|null>(null)
   const [editedBox,setEditedBox]=useState<FitPlacement|null>(null)
   const [failure,setFailure]=useState("")
-  const [attempt,retry]=useState(0)
   const drag=useRef<{id:number;x:number;y:number;cx:number;cy:number;w:number;h:number}|null>(null)
   const [split,setSplit] = useState(50)
   const [anchor,setCenter] = useState<{x:number;y:number}>()
@@ -160,7 +161,7 @@ export function DevelopCanvas({hidden,subject,before,after,frame,mode,scale,onSc
       {peek && <span className="inspection-peek">Before</span>}
     </div>}
     {!!zoom?.scale && mapBox && <PreviewMap box={mapBox} src={mapBefore?before:after} move={setCenter}/>}
-    {(failedBefore || failedAfter) && <button className="retry-preview" onClick={()=>{setFailure("");retry(n=>n+1)}}>
+    {(failedBefore || failedAfter) && <button className="retry-preview" onClick={()=>{setFailure("");retry(n=>n+1);onRetry?.()}}>
       Retry {failedBefore?"original":"edited"} preview
     </button>}
   </div>

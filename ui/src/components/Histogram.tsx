@@ -28,11 +28,12 @@ function sampleBins(image: HTMLImageElement): Bins | null {
     const red = pixels[index] ?? 0
     const green = pixels[index + 1] ?? 0
     const blue = pixels[index + 2] ?? 0
-    const luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    // Integer weights keep exact gray values on their bin boundaries.
+    const luma = (2126 * red + 7152 * green + 722 * blue) / 10000
     next.r[Math.min(BINS - 1, (red * BINS) >> 8)] += 1
     next.g[Math.min(BINS - 1, (green * BINS) >> 8)] += 1
     next.b[Math.min(BINS - 1, (blue * BINS) >> 8)] += 1
-    next.l[Math.min(BINS - 1, (luma * BINS) / 256)] += 1
+    next.l[Math.floor(luma * BINS / 256)] += 1
   }
   return next
 }
@@ -70,18 +71,35 @@ function drawHistogram(canvas: HTMLCanvasElement, bins: Bins) {
   context.globalAlpha = 1
 }
 
+function summary(bins: Bins | null) {
+  if (!bins) return "Loading histogram"
+  const count = (from: number, to: number) => bins.l.slice(from, to).reduce((a, b) => a + b, 0)
+  const total = count(0, BINS)
+  const percent = (n: number) => Math.round(100 * n / total)
+  return "RGB and luminance histogram. Sampled brightness from 0 to 255. " +
+    `Below 64, ${percent(count(0, 16))}%. From 64 to 191, ${percent(count(16, 48))}%. ` +
+    `Above 191, ${percent(count(48, BINS))}%.`
+}
+
 /** RGB and luminance from the preview that is currently on screen. */
 export function Histogram({ src }: { src: string }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [bins, setBins] = useState<Bins | null>(null)
   const [failed, setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
 
   useEffect(() => {
     let live = true
     const image = new Image()
     image.onload = () => {
-      const next = sampleBins(image)
       if (!live) return
+      let next: Bins | null
+      try {
+        next = sampleBins(image)
+      } catch {
+        setFailed(true)
+        return
+      }
       if (!next) {
         setFailed(true)
         return
@@ -95,8 +113,9 @@ export function Histogram({ src }: { src: string }) {
     image.src = src
     return () => {
       live = false
+      image.onload = image.onerror = null
     }
-  }, [src])
+  }, [src, attempt])
 
   useEffect(() => {
     const node = canvas.current
@@ -111,8 +130,9 @@ export function Histogram({ src }: { src: string }) {
   return (
     <div data-testid="histogram" className="mb-3 rounded border border-[var(--line)] bg-black p-2">
       <p className="mb-1 text-[10px] uppercase tracking-[0.14em] text-[var(--faint)]">RGB and luminance</p>
-      {failed && <p className="text-[12px] text-[var(--muted)]">Histogram waits for a preview.</p>}
-      {!failed && <canvas ref={canvas} className="h-[72px] w-full" role="img" aria-label="RGB and luminance histogram" />}
+      {failed && <button type="button" className="h-[72px] w-full text-[12px] text-[var(--muted)]"
+        onClick={() => { setFailed(false); retry(n => n + 1) }}>Retry histogram</button>}
+      {!failed && <canvas ref={canvas} className="h-[72px] w-full" role="img" aria-label={summary(bins)} />}
     </div>
   )
 }
