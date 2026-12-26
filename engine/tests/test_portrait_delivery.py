@@ -1,4 +1,6 @@
 """Wedding and portrait regression cases. No external photos required."""
+import shutil
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -72,7 +74,13 @@ def test_rendered_portrait_round_trip_and_raw_pairing(tmp_path):
     assert engine._frame_files(folder) == [photo]
     raw = folder / "wedding.ARW"
     raw.touch()
+    assert engine._frame_files(folder) == [photo]
+    assert engine.inspect_folder(str(folder))["unavailable"] == 1
+    raw.unlink()
+    sample = Path(__file__).resolve().parents[2] / "tests/fixtures/raws/sample-shoot/a7iii-dsc0009.ARW"
+    shutil.copyfile(sample, raw)
     assert engine._frame_files(folder) == [raw]
+    assert engine.inspect_folder(str(folder))["excluded_jpegs"] == 1
     assert photo.read_bytes() == before
 
 
