@@ -39,7 +39,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     engine = Engine(root)
     relinker = Relinker(engine)
     token = engine_token()
-    app = FastAPI(title="AOS Photo Engine", version=ENGINE_VERSION)
+    app = FastAPI(title="Studio—Y Photo Engine", version=ENGINE_VERSION)
     app.state.engine = engine
     # One RAW pipeline at a time keeps memory bounded while browsing another shoot.
     imports = ThreadPoolExecutor(max_workers=1, thread_name_prefix="photo-import")

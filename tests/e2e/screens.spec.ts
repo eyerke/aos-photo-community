@@ -5,7 +5,7 @@ const shot = (name: string) => `/opt/cursor/artifacts/design/${name}.png`
 test("frame 04 shoots chrome", async ({ page }) => {
   await page.goto("/shoots")
   await expect(page.getByRole("heading", { name: "Shoots" })).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByText("AOS Photo").first()).toBeVisible()
+  await expect(page.getByText("Studio—Y Photo").first()).toBeVisible()
   await expect(page.getByRole("link", { name: "Presets" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Cull" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Edit" })).toBeVisible()

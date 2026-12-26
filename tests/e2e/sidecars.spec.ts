@@ -92,7 +92,7 @@ test("catalog inspection stays separate from local training",async ({page})=>{
   await page.goto("/onboarding")
   for(const width of [390,1100,1440]){
     await page.setViewportSize({width,height:width===1100?720:850})
-    await expect(page.getByTestId("personal-profile-status")).toContainText("AOS default")
+    await expect(page.getByTestId("personal-profile-status")).toContainText("Studio—Y default")
     expect(await page.getByTestId("onboarding").evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true)
     await page.screenshot({path:test.info().outputPath("profile-"+width+".png")})
   }
@@ -347,7 +347,7 @@ test("direct training reserves one folder and lets the photographer activate a p
   await page.reload()
   await expect(t("personal-profile-status")).toContainText("Previous personal")
   await t("use-shipped-profile").click()
-  await expect(t("personal-profile-status")).toContainText("AOS default")
+  await expect(t("personal-profile-status")).toContainText("Studio—Y default")
   const profile=await (await page.request.get("/engine/personal-style")).json()
   await page.goto("/import?sample=1")
   await expect(t("import-contact").locator("img")).toHaveCount(3)

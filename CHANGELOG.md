@@ -4,6 +4,11 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.3.0] - 2026-12-26
+
+- AOS Photo is now Studio—Y Photo. The app, proof gallery and exported files use the new name.
+- The app keeps its original identifier and data folder so your existing shoots, saved edits and personal profiles remain available. Quit the earlier app before opening this version.
+
 ## [1.2.0] - 2026-12-26
 
 - Train a personal profile from RAWs and finished Lightroom JPEGs with matching names and all metadata. Learn global sliders and camera-specific color on your Mac.

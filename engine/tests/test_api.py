@@ -24,7 +24,7 @@ def test_health_open_and_other_routes_require_token(client):
     body = health.json()
     assert body["ok"] is True
     assert body["engine"] == "1.227.0"
-    assert body["app"] == "1.2.0"
+    assert body["app"] == "1.3.0"
     assert body["model"] == "lgbm-personal-catalog-1.227.0"
     settings = client.get("/settings", headers=TOKEN).json()
     versions = {row["id"]: row["version"] for row in settings["models"]}
@@ -32,10 +32,10 @@ def test_health_open_and_other_routes_require_token(client):
     assert versions["cull-lambdarank"] == "1.4.0"
     version = client.get("/version", headers=TOKEN).json()
     assert version["engine"] == "1.227.0"
-    assert version["app"] == "1.2.0"
+    assert version["app"] == "1.3.0"
     assert version["model"] == "lgbm-personal-catalog-1.227.0"
     assert settings["engine"] == "1.227.0"
-    assert settings["app"] == "1.2.0"
+    assert settings["app"] == "1.3.0"
     denied = client.get("/shoots")
     assert denied.status_code == 401
     ok = client.get("/version", headers=TOKEN)

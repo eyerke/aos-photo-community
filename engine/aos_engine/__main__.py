@@ -32,7 +32,7 @@ def main() -> None:
     # The token is local configuration, not a log line, unless the operator asks.
     if os.environ.get("AOS_PRINT_TOKEN") == "1":
         print(f"AOS engine token: {token}")
-    print(f"AOS Photo engine on http://127.0.0.1:{port}")
+    print(f"Studio—Y Photo engine on http://127.0.0.1:{port}")
     uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="info")
 
 

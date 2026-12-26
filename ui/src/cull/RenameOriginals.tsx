@@ -67,7 +67,7 @@ export function RenameOriginals({shoot,ids,close,refresh}:{shoot:string;ids:stri
             <span>{undo||recover?b:a}</span><ArrowRight size={13}/><span className="text-[var(--accent-tint)]">{undo||recover?a:b}</span>
           </div>)}
         </div>
-        <p>Renaming files on disk can break links in Lightroom and other catalogs. Close those apps first. AOS updates its own links.</p>
+        <p>Renaming files on disk can break links in Lightroom and other catalogs. Close those apps first. Studio—Y Photo updates its own links.</p>
         <label className="flex items-center gap-2 text-[var(--ink)]"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
           I reviewed these names and have a backup.</label>
       </>}

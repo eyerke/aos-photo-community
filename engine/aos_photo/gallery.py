@@ -31,7 +31,7 @@ def write_gallery(folder: Path, files: list[str], title: str) -> Path:
 _PAGE = """<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
-<title>@title@ · AOS Photo</title>
+<title>@title@ · Studio—Y Photo</title>
 <style>
 *{box-sizing:border-box}body{background:#111313;color:#f6f3ef;margin:0;font:14px system-ui}
 header,main{max-width:1680px;padding:0 4vw;margin:auto}header{padding-top:5vh}
@@ -49,7 +49,7 @@ dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}dialog div,
 dialog img{width:100%;height:100%;min-height:0;object-fit:contain}b{overflow-wrap:anywhere}body:has(dialog[open]){overflow:hidden}
 @media(max-width:520px){nav input{width:100%}button,a{font-size:12px;padding:10px}}
 </style>
-<header><small>AOS PHOTO &nbsp; / &nbsp; PROOFS</small><h1>@title@</h1>
+<header><small>Studio—Y Photo &nbsp; / &nbsp; PROOFS</small><h1>@title@</h1>
 <nav><output aria-live="polite">@count@ photos</output><input type="search" aria-label="Find a photo" placeholder="Find a photo"></nav></header>
 <main>@cards@</main>
 <dialog aria-labelledby="caption"><div><b id="caption" aria-live="polite"></b><button id="close">Close</button></div>

@@ -627,7 +627,7 @@ export function CullPage() {
         method: "POST", signal: controller.signal,
         body: key,
       }).then(result => {
-        if(!result.revision || !Array.isArray(result.selected_ids) || !Array.isArray(result.available_ids)) throw new Error("Restart AOS Photo to update the culling engine.")
+        if(!result.revision || !Array.isArray(result.selected_ids) || !Array.isArray(result.available_ids)) throw new Error("Restart Studio—Y Photo to update the culling engine.")
         if (!controller.signal.aborted) setPreview({ key, source: frames, plan: result })
       }).catch(err => {
         if (!controller.signal.aborted) setPreview({ key, source: frames, error: err instanceof Error ? err.message : "Preview unavailable" })
@@ -872,7 +872,7 @@ export function CullPage() {
           <div>
             <span className="font-semibold text-[#E8C97A]">Infant shoot · review only</span>
             <span className="ml-2 text-[var(--ink)]">
-              AOS never auto-culls infant shoots. Nothing is picked, ranked or rejected for you. Every frame waits for your call.
+              Studio—Y Photo never auto-culls infant shoots. Nothing is picked, ranked or rejected for you. Every frame waits for your call.
             </span>
           </div>
           <span className="num text-[11px] text-[#E8C97A]">{frames?.length || 0} to review</span>

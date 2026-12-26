@@ -272,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("Culling was not graded. The placeholder ranker was left in place.")
     print()
-    print("Restart AOS Photo with this brain:")
+    print("Restart Studio—Y Photo with this brain:")
     print(f'  AOS_BRAIN_DIR="{dest}" ./start.sh')
     return 0
 

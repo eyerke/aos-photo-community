@@ -57,13 +57,13 @@ jobs:
         timeout-minutes: 40
         run: |
           bash scripts/build-xmp-check.sh xmp-check-sdk "$RUNNER_TEMP/xmp-check"
-          bash scripts/verify-release-dmg.sh dist-release/AOS-Photo-macOS-arm64.dmg \
+          bash scripts/verify-release-dmg.sh dist-release/Studio-Y-Photo-macOS-arm64.dmg \
             --checksums dist-release/SHA256SUMS.txt --exercise "$RUNNER_TEMP/xmp-check"
       - uses: actions/upload-artifact@v6
         with:
           name: aos-photo-macos-aarch64-unsigned
           path: |
-            dist-release/AOS-Photo-macOS-arm64.dmg
+            dist-release/Studio-Y-Photo-macOS-arm64.dmg
             dist-release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

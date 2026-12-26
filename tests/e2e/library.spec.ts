@@ -53,7 +53,7 @@ test("continue restores the selected photo and review filters, then the editor a
   const sample = shoots.find((s: {frame_count:number}) => s.frame_count > 2)
   const path = "/shoots/" + sample.id
   const {frames} = await (await page.request.get("/engine" + path + "/frames")).json()
-  const home = page.getByLabel("AOS Photo library")
+  const home = page.getByLabel("Studio—Y Photo library")
   const resume = page.getByTestId("library-continue")
   await page.goto(path + "/cull")
   await page.getByRole("searchbox",{name:"Find a photo"}).fill(frames[2].filename)

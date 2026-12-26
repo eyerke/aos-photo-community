@@ -124,7 +124,7 @@ main() {
 
   local app dmg
   local target_dir="${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}"
-  app="$(find "$target_dir" -type d -name 'AOS Photo.app' -path '*bundle/macos/*' | head -1)"
+  app="$(find "$target_dir" -type d -name 'Studio—Y Photo.app' -path '*bundle/macos/*' | head -1)"
   dmg="$(find "$target_dir" -type f -name '*.dmg' -path '*bundle/dmg/*' | head -1)"
   if [[ -z "$app" || -z "$dmg" ]]; then
     echo "The build finished without an .app or a .dmg under src-tauri/target." >&2
@@ -144,15 +144,15 @@ main() {
 This .dmg is not notarized. Gatekeeper will block a copy that came from
 another Mac or from GitHub until you open it by hand:
 
-  1. Open the .dmg and drag AOS Photo to Applications.
+  1. Open the .dmg and drag Studio—Y Photo to Applications.
   2. Eject the disk image.
-  3. In Finder, open Applications, then Control-click AOS Photo and choose Open.
+  3. In Finder, open Applications, then Control-click Studio—Y Photo and choose Open.
   4. Click Open in the dialog.
   5. If macOS still blocks it, go to System Settings, Privacy & Security, and click Open Anyway.
 
 For a quarantined download, this clears the flag and then you Open again:
 
-  xattr -dr com.apple.quarantine "/Applications/AOS Photo.app"
+  xattr -dr com.apple.quarantine "/Applications/Studio—Y Photo.app"
 EOF
   fi
 }

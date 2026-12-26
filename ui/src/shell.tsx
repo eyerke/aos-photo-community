@@ -228,10 +228,10 @@ export function Shell() {
       >
         {cinema && <button className="exit-cinema" onClick={() => setCinema(false)}>Exit cinema · Esc</button>}
         <header className="studio-head cinema-hide">
-          <NavLink to={fromFinder?"/shoots?view=photos":"/shoots"} title={fromFinder?"Back to photo results":"Back to shoots"} aria-label="AOS Photo library" className="studio-brand">
+          <NavLink to={fromFinder?"/shoots?view=photos":"/shoots"} title={fromFinder?"Back to photo results":"Back to shoots"} aria-label="Studio—Y Photo library" className="studio-brand">
             {shootId ? <ChevronLeft size={16} /> : null}
             <img src="/mark.svg" alt="" width={24} height={24} />
-            <span className="truncate">{title || "AOS Photo"}</span>
+            <span className="truncate">{title || "Studio—Y Photo"}</span>
           </NavLink>
           <nav aria-label="Workspace">
             {tabs.map((tab) => (

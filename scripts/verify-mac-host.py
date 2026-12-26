@@ -49,7 +49,7 @@ def launch(app, home, port):
         while time.monotonic() - start < 90:
             if host.poll() is not None:
                 raise RuntimeError(f"Desktop exited early with {host.returncode}")
-            window = re.search(r"AOS Photo window (http://127\.0\.0\.1:\d+/)", log.read_text())
+            window = re.search(r"(?:Studio—Y Photo|AOS Photo) window (http://127\.0\.0\.1:\d+/)", log.read_text())
             if window:
                 break
             time.sleep(.1)

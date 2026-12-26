@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>Add the finished JPEGs you confirm to Apple Photos. AOS Photo does not read your Photos library.</string>
+    <string>Add the finished JPEGs you confirm to Apple Photos. Studio—Y Photo does not read your Photos library.</string>
 </dict>
 </plist>

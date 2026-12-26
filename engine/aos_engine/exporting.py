@@ -168,8 +168,8 @@ def _copy_metadata(raw_path: Path, dest: Path, profile: bytes | None = None) -> 
             "-EXIF:Artist",
             "-EXIF:Copyright",
             "-EXIF:Orientation#=1",
-            "-Software=AOS Photo 1.0.0",
-            "-ImageDescription=Approximate render from AOS Photo. Lightroom renders the final result.",
+            "-Software=Studio—Y Photo",
+            "-ImageDescription=Approximate render from Studio—Y Photo. Lightroom renders the final result.",
             f"-icc_profile<={icc.name}", str(dest),
         ]
         result = subprocess.run(tags, capture_output=True, timeout=60)

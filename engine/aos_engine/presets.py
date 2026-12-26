@@ -214,7 +214,7 @@ def builtin_ey() -> dict:
         "display_name": "Starter Profile",
         "version": "1.0.0",
         "parent": None,
-        "author": "AOS Photo",
+        "author": "Studio—Y Photo",
         "grade": "Master",
         "process_version_pin": "15.4",
         "bodies": ["ILCE-7M3", "ILCE-7RM2"],
@@ -277,7 +277,7 @@ def natural_preset() -> dict:
         "display_name": "Natural",
         "version": "1.0.0",
         "parent": None,
-        "author": "AOS Photo",
+        "author": "Studio—Y Photo",
         "grade": "Kickstart",
         "process_version_pin": "15.4",
         "bodies": ["ILCE-7M3", "ILCE-7RM2"],
@@ -305,7 +305,7 @@ def _starter_shell(preset_id: str, name: str, base: dict, *, color_mode: str = "
         "display_name": name,
         "version": "1.0.0",
         "parent": None,
-        "author": "AOS Photo",
+        "author": "Studio—Y Photo",
         "grade": "Kickstart",
         "process_version_pin": "15.4",
         "bodies": ["ILCE-7M3", "ILCE-7RM2"],
@@ -563,7 +563,7 @@ class PresetRegistry:
         (folder / "targets.json").write_text(json.dumps(preset["targets"], indent=2), encoding="utf-8")
         (folder / "habits.json").write_text(json.dumps(preset["habits"], indent=2), encoding="utf-8")
         (folder / "README.md").write_text(
-            "AOS Photo style preset. Contains no images and no client filenames (§6.1).\n",
+            "Studio—Y Photo style preset. Contains no images and no client filenames (§6.1).\n",
             encoding="utf-8",
         )
         return folder

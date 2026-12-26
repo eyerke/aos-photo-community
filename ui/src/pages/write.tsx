@@ -107,7 +107,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
     const request = new AbortController()
     api<Plan>(base+"/write-plan",{method:"POST",signal:request.signal}).then(data=>{
       if(request.signal.aborted) return
-      if(!Array.isArray(data.items)) throw new Error("Restart AOS Photo to load the updated engine.")
+      if(!Array.isArray(data.items)) throw new Error("Restart Studio—Y Photo to load the updated engine.")
       const wanted = initial?.length ? new Set(initial) : null
       setSelected(new Set(data.items.filter(item=>!wanted || wanted.has(item.id)).map(item=>item.id)))
       setPlan(data)

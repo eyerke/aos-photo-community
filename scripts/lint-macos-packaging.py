@@ -23,10 +23,10 @@ def main() -> None:
     config = json.loads(config_path.read_text(encoding="utf-8"))
     if config.get("identifier") != "app.aos.photo":
         fail("identifier must stay app.aos.photo")
-    if config.get("productName") != "AOS Photo":
-        fail("productName must stay AOS Photo")
-    if config.get("version") != "1.2.0":
-        fail("version must stay 1.2.0")
+    if config.get("productName") != "Studio—Y Photo":
+        fail("productName must stay Studio—Y Photo")
+    if config.get("version") != "1.3.0":
+        fail("version must stay 1.3.0")
     targets = config.get("bundle", {}).get("targets")
     if targets != ["app", "dmg"]:
         fail(f"bundle targets must be app and dmg, got {targets}")
@@ -149,7 +149,7 @@ def main() -> None:
         fail("unsigned desktop workflow must not set Apple credentials")
 
     release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    for needle in ("v*", "workflow_dispatch", "SHA256SUMS.txt", "AOS-Photo-macOS-arm64.dmg", "gh release"):
+    for needle in ("v*", "workflow_dispatch", "SHA256SUMS.txt", "Studio-Y-Photo-macOS-arm64.dmg", "gh release"):
         if needle not in release:
             fail(f"release.yml missing {needle}")
     for job, publish in ((mac_job, "actions/upload-artifact"), (release, "gh release create")):

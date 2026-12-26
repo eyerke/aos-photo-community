@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/dist-release}"
-DMG_NAME="AOS-Photo-macOS-arm64.dmg"
+DMG_NAME="Studio-Y-Photo-macOS-arm64.dmg"
 
 mkdir -p "$OUT"
 

@@ -327,10 +327,10 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     <div className="profile-line">
       <p data-testid="personal-profile-status"><span>Active profile</span>
         <strong>{!profile ? "Checking…" : profile.active==="previous" ? "Previous personal" :
-          profile.active==="personal" ? (profile.previous ? "Latest personal" : "Personal") : "AOS default"}</strong>
+          profile.active==="personal" ? (profile.previous ? "Latest personal" : "Personal") : "Studio—Y default"}</strong>
       </p>
       {profile && profile.active!=="shipped" &&
-        <Button data-testid="use-shipped-profile" disabled={!!training || busy} onClick={() => void switchProfile("shipped")}>Use AOS default</Button>}
+        <Button data-testid="use-shipped-profile" disabled={!!training || busy} onClick={() => void switchProfile("shipped")}>Use Studio—Y default</Button>}
     </div>
     {profile?.personal_ready && <div className="profile-versions">
       {(["personal","previous"] as const).map(source=>{
@@ -627,7 +627,7 @@ export function StyleDetailPage() {
             <Input className="mt-1" value={dupName} onChange={(event) => setDupName(event.target.value)} />
           </label>
           <p className="mt-2 text-[12px] text-[var(--muted)]">Parent {preset.name} {preset.version}</p>
-          <p className="text-[12px] text-[var(--muted)]">Version 1.2.0</p>
+          <p className="text-[12px] text-[var(--muted)]">Version 1.3.0</p>
           <Button
             className="mt-3"
             variant="primary"
@@ -738,7 +738,7 @@ export function SettingsPage() {
             <div className="flex justify-between gap-2"><span>Working files</span><span className="num">{formatBytes(info.linear_cache_bytes ?? 0)}</span></div>
             <div className="mt-2 flex justify-between gap-2"><span>Thumbnails and edit previews</span><span className="num">{formatBytes(Math.max(0, info.preview_cache_bytes - (info.linear_cache_bytes ?? 0)))}</span></div>
           </div>
-          <p className="text-[var(--muted)]">{info.working_limit_bytes ? `AOS stops saving new working files at ${formatBytes(info.working_limit_bytes)}. ` : ""}Clear working files to keep previews available. Clearing the entire cache also removes previews. Reconnect originals to rebuild them.</p>
+          <p className="text-[var(--muted)]">{info.working_limit_bytes ? `Studio—Y Photo stops saving new working files at ${formatBytes(info.working_limit_bytes)}. ` : ""}Clear working files to keep previews available. Clearing the entire cache also removes previews. Reconnect originals to rebuild them.</p>
           {!confirm ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" disabled={clearing || !info.linear_cache_bytes} onClick={() => setConfirm("linear")}>Clear working files</Button>
@@ -787,7 +787,7 @@ export function SettingsPage() {
       {tab === "Providers" && <ProvidersTab />}
       {tab === "About" && info && (
         <dl className="mt-4 space-y-2 text-[13px]">
-          <p className="pb-2 text-[var(--ink)]" data-testid="about-open-source">AOS Photo is open source.</p>
+          <p className="pb-2 text-[var(--ink)]" data-testid="about-open-source">Studio—Y Photo is open source.</p>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>Version</dt><dd className="num">{info.app}</dd></div>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>Engine</dt><dd className="num">{info.engine}</dd></div>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>License</dt><dd>MIT</dd></div>
@@ -858,7 +858,7 @@ function CatalogCheck({disabled,replace,train}:{disabled:boolean;replace:boolean
   }
   return <aside>
     <h2><ScanLine size={17}/>Lightroom Classic</h2>
-    <p>Close Lightroom and select a .lrcat file. AOS reads the edits and checks for local originals.</p>
+    <p>Close Lightroom and select a .lrcat file. Studio—Y Photo reads the edits and checks for local originals.</p>
     <form onSubmit={e=>{e.preventDefault();void review()}}>
       <div className="setup-folder">
       <Input aria-label="Lightroom catalog path" data-testid="catalog-path" disabled={busy} value={catalog}

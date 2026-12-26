@@ -1,4 +1,4 @@
-// AOS Photo desktop shell.
+// Studio—Y Photo desktop shell.
 //
 // Release builds serve the Vite UI on 127.0.0.1 and proxy /engine to the
 // Python sidecar, attaching the bearer token the page never sees.
@@ -169,7 +169,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![add_to_photos, photos_progress, stop_photos, share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
         .setup(|app| {
             if let Err(err) = launch(app) {
-                eprintln!("AOS Photo startup failed: {err}");
+                eprintln!("Studio—Y Photo startup failed: {err}");
                 #[cfg(target_os = "macos")]
                 macos::show_launch_error(&err.to_string());
                 app.handle().exit(1);
@@ -177,7 +177,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building AOS Photo")
+        .expect("error while building Studio—Y Photo")
         .run(|app, event| match event {
             RunEvent::Exit | RunEvent::ExitRequested { .. } => shutdown_shell(app),
             RunEvent::WindowEvent {
@@ -227,7 +227,7 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
     if let Some(dir) = bundle.as_deref() {
         for relative in ["engine/aos-engine", "ui/index.html", "exiftool/exiftool"] {
             if !dir.join(relative).is_file() {
-                return Err(Msg::new(format!("The app is missing {relative}. Reinstall AOS Photo.")));
+                return Err(Msg::new(format!("The app is missing {relative}. Reinstall Studio—Y Photo.")));
             }
         }
     }
@@ -316,12 +316,12 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
         (url, Some(started))
     };
     engine::append_log(&shell_log, &format!("window {window_url}"))?;
-    eprintln!("AOS Photo {note}");
-    eprintln!("AOS Photo window {window_url}");
+    eprintln!("Studio—Y Photo {note}");
+    eprintln!("Studio—Y Photo window {window_url}");
 
     let parsed = Url::parse(&window_url).map_err(|err| Msg::new(format!("window url: {err}")))?;
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
-        .title("AOS Photo")
+        .title("Studio—Y Photo")
         .inner_size(1440.0, 900.0)
         .min_inner_size(1100.0, 720.0)
         .resizable(true)

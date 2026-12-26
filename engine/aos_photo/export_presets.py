@@ -651,7 +651,7 @@ def _check_space(root: Path, staging_bytes: int = 0) -> None:
         raise OSError(errno.ENOSPC, "Insufficient space for export")
 
 
-@activity("AOS Photo - Delivering photos")
+@activity("Studio—Y Photo - Delivering photos")
 def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *, journal=None) -> dict:
     """Export one or more presets. Each preset writes to its own folder."""
     previous = {}

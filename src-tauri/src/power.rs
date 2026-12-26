@@ -53,7 +53,7 @@ pub fn parse_power_signal(text: &str) -> PowerSignal {
         let reason = value
             .get("reason")
             .and_then(Value::as_str)
-            .unwrap_or("AOS Photo")
+            .unwrap_or("Studio—Y Photo")
             .to_string();
         return PowerSignal::Active(reason);
     }

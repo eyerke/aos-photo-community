@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Verify a published AOS Photo Apple Silicon disk image.
+# Verify a published Studio—Y Photo Apple Silicon disk image.
 #
-#   bash scripts/verify-release-dmg.sh path/to/AOS-Photo-macOS-arm64.dmg
-#   bash scripts/verify-release-dmg.sh path/to/AOS-Photo-macOS-arm64.dmg --checksums SHA256SUMS.txt
+#   bash scripts/verify-release-dmg.sh path/to/Studio-Y-Photo-macOS-arm64.dmg
+#   bash scripts/verify-release-dmg.sh path/to/Studio-Y-Photo-macOS-arm64.dmg --checksums SHA256SUMS.txt
 #   bash scripts/verify-release-dmg.sh --self-test
 #
 # On macOS the image is mounted read-only, then detached on EXIT. On Linux,
@@ -11,10 +11,10 @@
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-EXPECTED_VERSION="1.2.0"
+EXPECTED_VERSION="1.3.0"
 EXPECTED_BUNDLE_ID="app.aos.photo"
-APP_NAME="AOS Photo.app"
-DMG_NAME="AOS-Photo-macOS-arm64.dmg"
+APP_NAME="Studio—Y Photo.app"
+DMG_NAME="Studio-Y-Photo-macOS-arm64.dmg"
 ENGINE_REL="Contents/Resources/engine/aos-engine"
 DINO_REL="Contents/Resources/engine/_internal/models/backbones/dinov2_vits14.onnx"
 YUNET_REL="Contents/Resources/engine/_internal/models/backbones/face_detection_yunet_2023mar.onnx"
@@ -33,9 +33,9 @@ Usage: bash scripts/verify-release-dmg.sh DMG_PATH [--checksums FILE] [--require
        bash scripts/verify-release-dmg.sh --self-test
        bash scripts/verify-release-dmg.sh --help
 
-Verify an AOS Photo Apple Silicon disk image.
+Verify a Studio—Y Photo Apple Silicon disk image.
 
-  DMG_PATH                 Path to AOS-Photo-macOS-arm64.dmg
+  DMG_PATH                 Path to Studio-Y-Photo-macOS-arm64.dmg
   --checksums FILE         SHA256SUMS.txt from the same GitHub Release
   --require-notarized ID   Require Developer ID signatures from this Apple team,
                            stapled tickets and Gatekeeper approval on macOS
@@ -43,8 +43,8 @@ Verify an AOS Photo Apple Silicon disk image.
   --self-test              bash -n plus a SHA-256 match against a temp file
   --help                   Show this help
 
-On macOS the script mounts the image read-only, checks AOS Photo.app,
-CFBundleShortVersionString 1.2.0, the frozen aos-engine sidecar, DINOv2
+On macOS the script mounts the image read-only, checks Studio—Y Photo.app,
+CFBundleShortVersionString 1.3.0, the frozen aos-engine sidecar, DINOv2
 and YuNet. Requires arm64 binaries and a valid code signature. Reports spctl.
 On Linux, or with --self-test, only the syntax and checksum self-test run.
 EOF

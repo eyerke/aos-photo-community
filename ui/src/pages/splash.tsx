@@ -46,7 +46,7 @@ export function SplashPage() {
     <div className="flex h-full min-h-screen flex-col bg-[var(--base)]" data-testid="splash">
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-16">
         <img src="/mark.svg" width={48} height={48} alt=""/>
-        <h1 data-testid="splash-tagline" className="text-xl font-semibold tracking-tight">AOS Photo</h1>
+        <h1 data-testid="splash-tagline" className="text-xl font-semibold tracking-tight">Studio—Y Photo</h1>
         {!failed ? (
           <p className="text-[13px] text-[var(--muted)]" role="status">
             {ready ? "Engine is running." : copy["L-ENG-01"]}

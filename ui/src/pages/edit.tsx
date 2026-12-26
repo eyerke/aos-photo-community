@@ -391,7 +391,7 @@ function EditWorkspace() {
     void api<{personal_version?:string;shipped_version?:string;previous?:{version:string};active:string}>("/personal-style",{signal:request.signal})
       .then(data=>{
         const choices = [
-          {key:"shipped",label:"AOS default",version:data.shipped_version},
+          {key:"shipped",label:"Studio—Y default",version:data.shipped_version},
           {key:"personal",label:data.previous?"Latest personal":"Personal",version:data.personal_version},
           {key:"previous",label:"Previous personal",version:data.previous?.version},
         ]

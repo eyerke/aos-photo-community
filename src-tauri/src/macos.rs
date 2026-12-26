@@ -33,7 +33,7 @@ static HELD_URLS: Mutex<Vec<Retained<NSURL>>> = Mutex::new(Vec::new());
 pub fn show_launch_error(message: &str) {
     if let Some(mtm) = MainThreadMarker::new() {
         let alert = objc2_app_kit::NSAlert::new(mtm);
-        alert.setMessageText(&NSString::from_str("AOS Photo couldn’t start"));
+        alert.setMessageText(&NSString::from_str("Studio—Y Photo couldn’t start"));
         alert.setInformativeText(&NSString::from_str(message));
         alert.runModal();
     }
@@ -171,7 +171,7 @@ fn pick_directory(data_dir: &Path) -> Result<PickedFolder, String> {
     let (bytes, security_scoped) = match bookmark_bytes(&url) {
         Ok((bytes, scoped)) => (Some(bytes), scoped),
         Err(err) => {
-            eprintln!("AOS Photo bookmark: {err}");
+            eprintln!("Studio—Y Photo bookmark: {err}");
             (None, false)
         }
     };
@@ -180,7 +180,7 @@ fn pick_directory(data_dir: &Path) -> Result<PickedFolder, String> {
         match resolve_blob(&bytes, security_scoped) {
             Ok(resolved) => (resolved.path, resolved.stale, Some(encoded)),
             Err(err) => {
-                eprintln!("AOS Photo bookmark resolve: {err}");
+                eprintln!("Studio—Y Photo bookmark resolve: {err}");
                 (fallback, false, Some(encoded))
             }
         }

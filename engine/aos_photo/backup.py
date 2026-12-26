@@ -274,7 +274,7 @@ def _copy_pair(original, stamp, targets, cancel, progress, *, required_digest=No
         return expected, temporary.keys(), published
 
 
-@activity("AOS Photo - Verifying photo backups")
+@activity("Studio—Y Photo - Verifying photo backups")
 def execute(summary, files, identity, cancel, progress):
     source = Path(summary["source"])
     bases = [Path(p) for p in summary["destinations"]]
@@ -390,7 +390,7 @@ def _audit_plan(db, run, destinations):
     return summary, [(name, *files[name, 0]) for name in names]
 
 
-@activity("AOS Photo - Checking saved photo backups")
+@activity("Studio—Y Photo - Checking saved photo backups")
 def _audit(summary, files, cancel, progress):
     """Read both destinations against the receipt without accessing the card."""
     roots = [Path(d) for d in summary["destinations"]]
@@ -472,7 +472,7 @@ def _rebuild_plan(db, run, destinations):
     return summary, files, (identities, inventory)
 
 
-@activity("AOS Photo - Rebuilding a verified backup")
+@activity("Studio—Y Photo - Rebuilding a verified backup")
 def _rebuild(summary, files, snapshot, cancel, progress):
     roots = [Path(path) for path in summary["destinations"]]
     folder = Path(summary["source"]).name

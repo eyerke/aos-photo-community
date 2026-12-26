@@ -6,14 +6,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for filing a bug. AOS Photo keeps photographs on your machine. Do **not** attach client raws, catalogs, XMP from a real shoot, or screenshots that show private people or locations.
+        Thanks for filing a bug. Studio—Y Photo keeps photographs on your machine. Do **not** attach client raws, catalogs, XMP from a real shoot, or screenshots that show private people or locations.
 
         If a public sample file can reproduce the problem, say so. The CC0 shoot in `tests/fixtures/raws/sample-shoot` is safe to mention. For a private file, describe the camera, format, and symptoms instead of uploading the photograph.
 
   - type: dropdown
     id: install
     attributes:
-      label: How are you running AOS Photo?
+      label: How are you running Studio—Y Photo?
       options:
         - Mac app from a GitHub Release (.dmg)
         - Mac app built locally

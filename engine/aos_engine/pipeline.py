@@ -799,7 +799,7 @@ def save_tiff(encoded: np.ndarray, path, *, profile: bytes | None = None) -> Non
             band = encoded[top:top+256]
             pixels[top:top+256] = np.rint(np.clip(band, 0, 1) * 65535.0)
         tifffile.imwrite(tmp, pixels, photometric="rgb", compression="deflate",
-                         iccprofile=profile or srgb_icc(), metadata=None, software="AOS Photo")
+                         iccprofile=profile or srgb_icc(), metadata=None, software="Studio—Y Photo")
         os.replace(tmp, path)
     finally:
         _drop_temp(tmp)

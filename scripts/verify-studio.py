@@ -50,7 +50,7 @@ def main():
             resources = args.app.resolve(strict=True) / "Contents/Resources"
             executable = resources / "engine/aos-engine"
             if not executable.is_file() or not (resources / "ui/index.html").is_file():
-                parser.error("Expected an AOS Photo app with a packaged engine and UI.")
+                parser.error("Expected a Studio—Y Photo app with a packaged engine and UI.")
             env["AOS_STUDIO_UI"] = str(resources / "ui")
             cmd, cwd = [executable], root
             engine_env = {**env, "HOME": str(root), "PATH": f"{resources}/exiftool:/usr/bin:/bin"}

@@ -6,7 +6,7 @@ import { Button } from "./ui/button.tsx"
 const messages = {
   done: "Photos transfer complete.",
   cancelled: "Stopped. Your exported files are still available.",
-  denied: "Photos access is off. Allow AOS Photo in System Settings → Privacy & Security → Photos to try again.",
+  denied: "Photos access is off. Allow Studio—Y Photo in System Settings → Privacy & Security → Photos to try again.",
   timeout: "Photos permission timed out. No images were added. Respond to the macOS prompt, then try again.",
   unavailable: "Photos needs the packaged Mac app. Your export is still available in Finder.",
   changed: "A JPEG changed, couldn’t be read or exceeds 128 MiB. Check the export in Finder.",

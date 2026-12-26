@@ -126,7 +126,7 @@ pub fn boot(request: BootRequest<'_>) -> Result<EngineSupervisor, Msg> {
         }
         PortChoice::Refuse => {
             let note = format!(
-                "Another process is using local port {}. If another copy of AOS Photo is running, let its jobs finish and quit it before reopening this copy. You can also set AOS_ENGINE_PORT to an unused port.",
+                "Another process is using local port {}. If another copy of Studio—Y Photo is running, let its jobs finish and quit it before reopening this copy. You can also set AOS_ENGINE_PORT to an unused port.",
                 request.port
             );
             append_log(&shell_log, &note)?;

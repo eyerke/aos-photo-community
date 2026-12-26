@@ -533,7 +533,7 @@ class Engine:
     def inspect_folder(self, folder: str, previews: bool = False) -> dict:
         return inspect_folder(Path(folder).expanduser(), previews)
 
-    @activity("AOS Photo - Importing photos")
+    @activity("Studio—Y Photo - Importing photos")
     def prepare_shoot(self, folder, name, job_id, preset_id, workflow, include_pairs=False):
         """Keep all stages on one job so navigation cannot interrupt processing."""
         develop = workflow == "edit"
@@ -765,7 +765,7 @@ class Engine:
             conn.execute("UPDATE shoots SET status=? WHERE id=?", (status, shoot_id))
         return {"shoot_id": shoot_id, "status": status}
 
-    @activity("AOS Photo - Culling photos")
+    @activity("Studio—Y Photo - Culling photos")
     def cull(self, shoot_id: str, sensitivity: float, keepers_per_group: int, job_id: str) -> dict:
         frames = self.list_frames(shoot_id)
         if not frames:
@@ -1448,7 +1448,7 @@ class Engine:
         finally:
             self._preview_lock.release()
 
-    @activity("AOS Photo - Developing photos")
+    @activity("Studio—Y Photo - Developing photos")
     def _edit_brain(self, profile_version: str | None) -> Brain:
         if profile_version is None:
             return self.brain()
@@ -2650,7 +2650,7 @@ class Engine:
         self._put_setting("export_presets", custom)
         return item
 
-    @activity("AOS Photo - Exporting photos")
+    @activity("Studio—Y Photo - Exporting photos")
     def export_frames(
         self,
         shoot_id: str,

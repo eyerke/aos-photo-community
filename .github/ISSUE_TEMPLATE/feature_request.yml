@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        AOS Photo is a local MIT desktop editor. Requests that need a cloud upload, a hosted catalog, or a non-MIT / non-Apache dependency are out of scope.
+        Studio—Y Photo is a local MIT desktop editor. Requests that need a cloud upload, a hosted catalog, or a non-MIT / non-Apache dependency are out of scope.
 
         Do not attach client photographs or catalogs. Describe the workflow instead.
 
