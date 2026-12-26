@@ -8,6 +8,8 @@ Run `engine/.venv/bin/python scripts/verify-mac-rebuild.py "/path/to/AOS Photo.a
 
 Two local runs passed on `b19d769` and a third passed on `8d73082` after the folder display update. With the source path offline and the original exFAT archive detached, the APFS survivor was remounted at a new path. A same-size XMP conflict stopped recovery before any RAW was written. Filling the new exFAT destination after review blocked confirmation. Terminating a running rebuild and reopening the library left the interrupted job paused and out of verified history. A fresh review restored three RAWs, preserved the existing XMP timestamp and left the original receipt unchanged. After another remount, an independent SHA-256 read matched all eight files against the initial inputs.
 
+On build `fbab43a`, append `--disconnect` to the command above with [the extended script](../scripts/verify-mac-rebuild.py). Two runs filled the temporary exFAT volume after 1 MiB of the first RAW had been written. The worker paused without leaving a published file, partial file or verified receipt. After space was released the copy succeeded. The script also suspended its own engine after primary verification started, detached the idle second image without force, then resumed the worker. The audit paused, history stayed unchanged and the interrupted job had no receipt. A new audit after remount matched eight independent hashes. Import handoff checks passed for the original primary, survivor and rechecked primary. The timing probes fail if they miss the operation.
+
 This covers an engine stop during a running job. It does not establish the exact interruption point, sudden power loss, USB disconnect behavior or independent physical disks.
 
 ## Run browser checks against a packaged Mac build

@@ -79,6 +79,8 @@ The editor preview is sRGB. For RAW files the P3 preset applies edits in the sam
 
 Open **Backup**. If you see the folder form, choose **Latest backup**. Use **History** to open a previous receipt. Each entry shows the shoot, time and both destinations. Receipts are local to this library. A timestamp records when a check succeeded. It cannot guarantee the current contents of a disconnected disk.
 
+**Use primary copy** checks the folder before filling in Import. You can leave the card and second drive offline. The app compares supported filenames, file identities, sizes and timestamps with the last successful check. This is a quick check at handoff. It does not read every byte or lock the folder during import. For a full SHA-256 check, follow the steps below. Older receipts and remounted drives may require this even when the bytes match. If a drive is missing, reconnect it. If a copy is lost, use **Rebuild a copy** from the surviving folder.
+
 1. Choose **Check without card** on a verified backup or an earlier receipt. For a previous card-free check, choose **Check again**.
 2. If a location changed, select each parent folder containing the shoot. For example, for `Archive/Wedding`, select `Archive`. Keep the shoot folder name and relative file paths intact.
 3. Choose **Verify both copies**. The engine reads each listed photo and XMP on both destinations and compares its size and SHA-256 digest with the saved receipt. It also checks for extra supported media. It only writes status and receipts to the local library.
