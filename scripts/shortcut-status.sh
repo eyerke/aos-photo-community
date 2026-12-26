@@ -47,6 +47,7 @@ SELECT COALESCE((SELECT json_object(
       WHEN json_extract(result_json,'$.completed')<json_extract(result_json,'$.total') THEN 'unfinished'
       WHEN json_type(result_json,'$.files') IS NOT 'array' OR
            json_array_length(result_json,'$.files')=0 OR
+           json_extract(result_json,'$.total')>json_array_length(result_json,'$.files') OR
            EXISTS (SELECT 1 FROM json_each(result_json,'$.files') WHERE type!='text' OR trim(value)='') OR
            (SELECT count(DISTINCT value) FROM json_each(result_json,'$.files'))!=json_array_length(result_json,'$.files')
            THEN 'unknown'

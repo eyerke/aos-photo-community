@@ -763,14 +763,20 @@ def hungarian(cost: np.ndarray) -> list[tuple[int, int]]:
 
 def assign_open_eye_alternates(group: list[dict]) -> None:
     """Fill blink donors, the open-eye alternate, and ``patchable``."""
+    ranked = sorted(group, key=lambda row: float(row.get("rank_score") or 0), reverse=True)
+    donors: dict[str, str | None] = {}
     for frame in group:
         blinks = []
         for face in frame.get("faces") or []:
             if not face.get("main"):
                 continue
-            if float(face.get("eye_open_score") or 0) >= 0.35:
+            if _stored_warning(face) != "closed":
                 continue
-            donor = _best_donor(group, face.get("person_key"), frame.get("id"))
+            key = face.get("person_key")
+            # Only a unique match can donate, so a blinking subject can never donate to itself.
+            if key and key not in donors:
+                donors[key] = _best_donor(group, key)
+            donor = donors.get(key) if key and _unique_subject(frame, key) else None
             blinks.append(
                 {
                     "face_idx": face.get("face_idx"),
@@ -781,7 +787,7 @@ def assign_open_eye_alternates(group: list[dict]) -> None:
                 }
             )
         frame["blink_faces"] = blinks
-        alternate, all_open = _best_alternate(frame, group)
+        alternate, all_open = _best_alternate(frame, ranked)
         frame["open_eye_alternate_id"] = alternate
         frame["patchable"] = bool(
             frame.get("eyes") == "closed" and not all_open and blinks and all(item.get("donor_frame_id") for item in blinks)
@@ -790,19 +796,25 @@ def assign_open_eye_alternates(group: list[dict]) -> None:
     _mark_all_blink(group)
 
 
-def _best_donor(group: list[dict], person_key: str | None, hero_id: str | None) -> str | None:
-    if not person_key:
-        return None
+def _stored_warning(face: dict) -> str:
+    return eye_warning(face.get("eye_open_score"), face.get("eyes_unmeasured"))
+
+
+def _unique_subject(frame: dict, key: str) -> bool:
+    return sum(f.get("person_key") == key for f in frame.get("faces") or []) == 1
+
+
+def _best_donor(group: list[dict], person_key: str) -> str | None:
     best: tuple[float, str] | None = None
     for frame in group:
-        if frame.get("id") == hero_id or frame.get("misfire") or frame.get("blur") or frame.get("duplicate_of"):
+        if not frame.get("id") or frame.get("misfire") or frame.get("blur") or frame.get("duplicate_of"):
             continue
         if frame.get("locked_manual") and frame.get("pick") != 1:
             continue
         for face in frame.get("faces") or []:
             if face.get("person_key") != person_key:
                 continue
-            if face.get("eyes_unmeasured") or not 0.65 <= float(face.get("eye_open_score") or 0) <= 1:
+            if _stored_warning(face) != "open" or float(face["eye_open_score"]) < .65 or not _unique_subject(frame, person_key):
                 continue
             sharp = float(face.get("eye_sharpness") or 0)
             if best is None or sharp > best[0]:
@@ -810,15 +822,14 @@ def _best_donor(group: list[dict], person_key: str | None, hero_id: str | None) 
     return None if best is None else best[1]
 
 
-def _best_alternate(frame: dict, group: list[dict]) -> tuple[str | None, bool]:
-    ranked = sorted(group, key=lambda row: float(row.get("rank_score") or 0), reverse=True)
+def _best_alternate(frame: dict, ranked: list[dict]) -> tuple[str | None, bool]:
     people = [item.get("person_key") for item in frame.get("blink_faces") or [] if item.get("person_key")]
     if not people:
         return None, False
     # An all-open frame with a missing partner must never replace a couple.
     mains = [f for f in frame.get("faces") or [] if f.get("main")]
     required = {f.get("person_key") for f in mains}
-    if None in required or len(required) != len(mains):
+    if not all(required) or len(required) != len(mains) or not all(_unique_subject(frame, k) for k in required):
         return None, False
     for other in ranked:
         if other.get("id") == frame.get("id"):
@@ -828,7 +839,7 @@ def _best_alternate(frame: dict, group: list[dict]) -> tuple[str | None, bool]:
         if other.get("locked_manual") and other.get("pick") != 1:
             continue
         present = {f.get("person_key") for f in other.get("faces") or [] if f.get("main")}
-        if not required.issubset(present):
+        if not required.issubset(present) or not all(_unique_subject(other, k) for k in required):
             continue
         # A partial match can donate individual eyes, but swapping the entire
         # frame would trade one person's blink for someone else's.
@@ -839,27 +850,23 @@ def _best_alternate(frame: dict, group: list[dict]) -> tuple[str | None, bool]:
 
 def _all_main_open(frame: dict) -> bool:
     mains = [face for face in frame.get("faces") or [] if face.get("main")]
-    return bool(mains) and all(not face.get("eyes_unmeasured") and
-                               0.55 <= float(face.get("eye_open_score") or 0) <= 1 for face in mains)
+    return bool(mains) and all(_stored_warning(face) == "open" for face in mains)
 
 
 def _annotate_features(group: list[dict]) -> None:
-    mins = []
+    minima = []
     for frame in group:
         mains = [face for face in frame.get("faces") or [] if face.get("main")]
+        scores = [float(f["eye_open_score"]) for f in mains if _stored_warning(f) != "unknown"]
         frame["n_main_faces"] = len(mains)
-        closed = sum(1 for face in mains if float(face.get("eye_open_score") or 0) < 0.35)
+        closed = sum(score < .35 for score in scores)
         frame["share_main_closed"] = (closed / len(mains)) if mains else 0.0
         frame["has_open_alt"] = 1 if frame.get("open_eye_alternate_id") else 0
-        if mains:
-            mins.append(min(float(face.get("eye_open_score") or 0) for face in mains))
-    median = float(np.median(mins)) if mins else 0.0
-    for frame in group:
-        mains = [face for face in frame.get("faces") or [] if face.get("main")]
-        if not mains or median <= 1e-8:
-            frame["min_eye_open_rel"] = 0.0
-            continue
-        frame["min_eye_open_rel"] = float(min(float(face.get("eye_open_score") or 0) for face in mains) / median)
+        minima.append(min(scores, default=None))
+    measured = [score for score in minima if score is not None]
+    median = float(np.median(measured)) if measured else 0.0
+    for frame, score in zip(group, minima):
+        frame["min_eye_open_rel"] = score / median if score is not None and median > 1e-8 else 0.0
 
 
 def prime_eye_features(group: list[dict]) -> None:

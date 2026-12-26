@@ -187,3 +187,31 @@ test("partially visible faces stay linked and zoom to the visible region",()=>{
     assert.equal(reviewFaces({faces:[{bbox}]}).length,0)
   }
 })
+
+import { previewQueue } from "./prefetch.ts"
+
+test("scrubbing drops stale previews, retries errors and revisits evicted photos",()=>{
+  const requests:HTMLImageElement[]=[]
+  const warm=previewQueue(()=>{
+    const image={} as HTMLImageElement
+    requests.push(image)
+    return image
+  },2,2)
+  const urls=()=>requests.map(image=>image.src)
+  function finish(i:number,ok=true) {
+    const image=requests[i]
+    if(ok) image.onload!(new Event("load"))
+    else image.onerror!(new Event("error"))
+  }
+  warm(["a","a","b","stale"])
+  for(let i=0;i<1000;i++) warm(["a","b",String(i)])
+  assert.deepEqual(urls(),["a","b"])
+  finish(1,false)
+  assert.deepEqual(urls(),["a","b","999"])
+  finish(0)
+  warm(["a","b","999"])
+  finish(2)
+  finish(3)
+  warm(["a","b","999"])
+  assert.deepEqual(urls(),["a","b","999","b","a"])
+})

@@ -18,3 +18,9 @@ export function allGroups(on: boolean): Record<SyncGroupId, boolean> {
 export function standardGroups():Record<SyncGroupId,boolean> {
   return {...allGroups(true),heal:false,crop_straighten:false,local_masks:false}
 }
+
+// Carry the creative adjustments across lighting changes, keeping the
+// destination's basic tone, white balance and photo-specific corrections.
+export function lookGroups(): Record<SyncGroupId,boolean> {
+  return {...allGroups(false),presence:true,tone_curve:true,hsl:true}
+}

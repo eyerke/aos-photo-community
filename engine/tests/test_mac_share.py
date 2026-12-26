@@ -189,3 +189,27 @@ def test_finder_timeout_then_retry_uses_same_receipt(client, delivery, monkeypat
     assert len(calls) == 1
     assert client.post(endpoint, headers=auth).json() == {"ok": True}
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("fields", [dict(completed=1), dict(total=1), dict(total=2, completed=1),
+                                    dict(total=True, completed=1), dict(total=4, completed=4),
+                                    dict(count=2), dict(count=True)])
+def test_share_rejects_inconsistent_receipts(delivery, fields):
+    engine, job, _ = delivery
+    job["result"].update(fields)
+    with pytest.raises(HTTPException) as exc:
+        share_files(engine, "job")
+    assert exc.value.status_code == 409
+
+
+def test_two_names_for_one_image_cannot_be_delivered_twice(delivery):
+    engine, job, files = delivery
+    job["result"].update(total=2, completed=2, count=3)
+    assert len(share_files(engine, "job")) == 2
+    files[1].unlink()
+    files[1].hardlink_to(files[0])
+    job["result"]["identities"][1] = job["result"]["identities"][0]
+    for photos in (True, False):
+        with pytest.raises(HTTPException) as exc:
+            share_files(engine, "job", photos=photos)
+        assert exc.value.status_code == 409

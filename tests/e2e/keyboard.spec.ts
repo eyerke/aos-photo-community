@@ -255,3 +255,53 @@ test("burst review counts hidden picks and updates only after a decision", async
   await expect(t("cull-tile")).toHaveCount(6)
   expect(writes).toBe(1)
 })
+
+test("look only keeps destination light and limits sync to checked scene matches",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires the disposable sample")
+  await page.setViewportSize({width:1100,height:720})
+  const t=(id:string)=>page.getByTestId(id)
+  await page.goto("/import?sample=1")
+  await expect(t("import-contact").locator("img")).toHaveCount(3)
+  await t("start-import").click()
+  await expect(t("cull-tile")).toHaveCount(3,{timeout:90000})
+  const path=new URL(page.url()).pathname.split("/cull")[0]
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  const [a,b,c]=frames
+  const rows=[{...a,scene_id:"outside"},{...b,scene_id:"outside"},{...c,scene_id:"inside"},
+    ...[1,2,3].map(n=>({...c,id:"extra-"+n,filename:"extra-"+n+".jpg",scene_id:"outside"}))]
+  await page.route("**/engine"+path+"/frames?review=true",r=>r.fulfill({json:{frames:rows}}))
+  await page.route("**/engine/frames/extra-*/**",r=>r.continue({url:r.request().url().replace(/extra-\d+/,c.id)}))
+  await page.goto(path+"/edit/"+a.id)
+  await t("run-edit").click()
+  await expect(t("open-export")).toBeEnabled({timeout:90000})
+  async function light(){
+    const detail=await (await page.request.get("/engine/frames/"+b.id)).json()
+    return detail.prediction.sliders.filter((s:{name:string})=>["Temperature","Tint","Exposure2012"].includes(s.name))
+      .map((s:{name:string,value:number})=>[s.name,s.value]).sort()
+  }
+  const before=await light()
+  expect(before).toHaveLength(3)
+  await page.keyboard.press("Control+a")
+  await page.keyboard.press("Control+Shift+s")
+  const sheet=t("selective-sync-sheet")
+  await sheet.getByText("Look only",{exact:true}).click()
+  for(const group of ["exposure_tone","white_balance","local_masks","crop_straighten","heal"])
+    await expect(t("selective-"+group)).not.toBeChecked()
+  for(const group of ["presence","tone_curve","hsl"]) await expect(t("selective-"+group)).toBeChecked()
+  await sheet.getByText("Limit to source scene").click()
+  await expect(sheet.getByLabel("Include "+c.filename)).not.toBeChecked()
+  await sheet.getByLabel("Find destination").fill(b.filename)
+  await sheet.getByText("Keep only checked matches").click()
+  await expect(t("selective-confirm")).toHaveText("Sync to 1 photo")
+  const url="**/engine"+path+"/selective-sync"
+  await page.route(url,r=>r.fulfill({status:409,json:{detail:"Please retry"}}),{times:1})
+  await t("selective-confirm").click()
+  await expect(sheet.getByRole("alert")).toBeVisible()
+  const response=page.waitForResponse(url)
+  await t("selective-confirm").click()
+  const result=await response
+  expect(result.request().postDataJSON().frame_ids).toEqual([b.id])
+  expect((await result.json()).applied).toEqual([b.id])
+  await expect(sheet).toBeHidden()
+  expect(await light()).toEqual(before)
+})

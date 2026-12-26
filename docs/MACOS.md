@@ -208,6 +208,12 @@ Turn on **Fix Blink from burst** in Settings. When **Fix Blink** appears, check 
 
 In Loupe, move focus off the buttons and hold **Space** to see the original. Release to see the repair. Press **M** to toggle the repair outline when available. Check both eyelids and surrounding skin before delivery. Undo removes the active repair and leaves any previously written TIFF on disk. Trying again creates a separate file.
 
+### Sync across changing light
+
+In Edit, select a source and the other photos, then open **Sync settings**. Choose **Look only** to copy Presence, Tone Curve and HSL. Each destination keeps its basic exposure, tone and white balance settings, along with its crop, masks and healing. A curve can still change the apparent brightness. Check the highlights and skin before delivery.
+
+Use **Limit to source scene** when the selection crosses scene boundaries. This keeps only checked destinations that share the source’s scene ID. With a larger selection, search by filename and choose **Keep only checked matches** to exclude everything outside the results. Searching alone leaves hidden selections intact. Verify the destination count before applying. A failed request preserves the choices for retry.
+
 ### Review a shortlist
 
 In **Cull**, open **Shortlist** after the first cull. **Variety** spreads picks across scenes and can stop below the requested number. **Exact count** ranks eligible photos and requires enough candidates. Both work across the shoot, including photos hidden by grid filters.

@@ -221,3 +221,25 @@ def test_manual_reject_is_never_described_as_a_keeper():
     frame = dict(id="a", filename="a.jpg", locked_manual=True, pick=-1)
     pick_groups([frame])
     assert frame["pick"] == -1 and "rejection" in frame["reasons"][0]
+
+
+@pytest.mark.parametrize("score,unknown", [(None, False), (-1, False), ("bad", False),
+                                          (float("nan"), False), (0, True), (.95, True)])
+def test_missing_measurement_never_creates_a_blink_or_donor(score, unknown):
+    uncertain = dict(id="uncertain", eyes="cant_tell", rank_score=8,
+                     faces=[dict(person("a", score), eyes_unmeasured=unknown)])
+    hero = dict(id="hero", eyes="closed", faces=[person("a", .1)])
+    donor = dict(id="safe", eyes="open", faces=[person("a", .8)])
+    assign_open_eye_alternates([uncertain, hero, donor])
+    assert uncertain["share_main_closed"] == 0
+    assert not uncertain["blink_faces"] and not uncertain["open_eye_alternate_id"]
+    assert hero["open_eye_alternate_id"] == hero["blink_faces"][0]["donor_frame_id"] == "safe"
+
+
+def test_repeated_person_link_cannot_replace_a_group_portrait():
+    heroes = [dict(id=str(i), eyes="closed", faces=[person("a", 0)]) for i in range(2)]
+    ambiguous = dict(id="ambiguous", rank_score=10, faces=[person("a", .95), person("a", .9)])
+    good = dict(id="good", faces=[person("a", .8)])
+    assign_open_eye_alternates([*heroes, ambiguous, good])
+    for hero in heroes:
+        assert hero["open_eye_alternate_id"] == hero["blink_faces"][0]["donor_frame_id"] == "good"

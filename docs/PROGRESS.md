@@ -8,6 +8,16 @@
 
 ## December 26 acceptance review
 
+### December 26 · Everyday workflow pass
+
+**Acceptance remains 2 of 10.** This pass used public sample RAWs and simulated cases. No Imagen order, private shoot, Photos import or notarization was involved. The eight rows below still require their named external checks.
+
+- **Culling.** Missing, invalid and explicitly unmeasured eye scores no longer create blink donors or count as confirmed closures. Repeated person links block ambiguous substitutions. Tests cover a partner missing from a burst, duplicate links and six invalid or unmeasured score cases. This tests the decision rules. Independent wedding selections and face labels are still needed.
+- **Speed.** Burst ranking now sorts once and reuses a donor per subject. The [repeatable benchmark](../scripts/benchmark-burst-alternates.py) checked every alternate and donor on four-person synthetic groups. Median time over 11 runs against the preceding revision was 0.034 → 0.035 ms for 12 frames, 1.163 → 0.300 ms for 120 and 19.850 → 1.212 ms for 500. This excludes face detection, decoding and rendering. A 1,000-step navigation simulation verified that stale speculative downloads are dropped. The queue allows three in flight, remembers 48 completed URLs and retries failed previews on revisit.
+- **Editing and simplicity.** [Look only and batch limits](MACOS.md#sync-across-changing-light) preserve basic tone and white balance and narrow the checked selection by scene or filename. A packaged test at 1100 × 720 used a real three-RAW edit with simulated scene IDs and extra destinations. After a forced sync failure, retry updated only the chosen photo. Exposure, temperature and tint exactly matched their prior values in both browsers. This does not establish a blind preference for rendered color.
+- **Delivery.** The app refuses inconsistent work counts and duplicate image identities before handing images to Share or Photos. The helper rejects a claimed work total larger than the saved file list. Two forced stops in the refreshed Mac bundle recovered all six JPEGs with unchanged originals. A replacement was blocked in saved preview, Finder, Preview, Share and Photos. The helper reported interrupted twice and done once recovery finished. The installed public test Shortcut returned no result in 30 seconds. The direct helper reported export done at 100%. Mac permissions and an installed run remain open.
+- **Verification.** The initial pass had 702 engine passes and three skips for private or unmounted datasets. After the receipt changes 115 focused tests passed. Lint, build, 15 UI unit tests and 18 packaged backup, keyboard and shortlist cases passed. Apple ImageIO and Adobe XMPCore read the embedded and sidecar metadata. Both 4,913-swatch ColorSync runs were within one 8-bit level. The final local app passed deep signature verification and all four keyboard delivery and Look only reruns with a rebuilt engine and UI. The previous release remains unchanged.
+
 ### December 26 · Live Apple checks
 
 **Release decision.** Keep this as a local test build. Two checks have passed on the specified fixtures. Eight remain open. The list below separates Mac release work from the independent evidence needed for claims about other products.

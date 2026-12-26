@@ -257,6 +257,15 @@ def _checked_images(engine, job_id, index=None):
             or not isinstance(result.get("output_folder"), str)
             or any(result.get(k) for k in ("cancelled", "skipped", "remaining", "low_space"))):
         raise HTTPException(409, "Complete this export first.")
+    # Older receipts have neither work counter. A partial modern pair cannot
+    # establish completion, even if the job itself reached the done state.
+    if "completed" in result or "total" in result:
+        total, completed = result.get("total"), result.get("completed")
+        if (type(total) is not int or type(completed) is not int
+                or completed != total or not 0 < total <= len(files)):
+            raise HTTPException(409, "Complete this export first.")
+    if "count" in result and (type(result["count"]) is not int or result["count"] != len(files)):
+        raise HTTPException(409, "Invalid export receipt.")
     if index is not None and not 0 <= index < len(files):
         raise HTTPException(404, "Choose a saved JPEG or TIFF.")
     base = Path(engine.root).absolute()
@@ -264,6 +273,7 @@ def _checked_images(engine, job_id, index=None):
     folder = Path(result["output_folder"])
     selected = []
     seen = set()
+    seen_files = set()
     try:
         resolved = folder.resolve()
         if (root.parent != base / "exports" or root.name != job["shoot_id"] or ".." in root.parts
@@ -287,6 +297,10 @@ def _checked_images(engine, job_id, index=None):
                     or [stat.st_dev, stat.st_ino, stat.st_mtime_ns] != identity
                     or not path.is_file() or type(size) is not int or size <= 0 or stat.st_size != size):
                 raise HTTPException(409, "Export files changed. Export again before sharing.")
+            file_id = (stat.st_dev, stat.st_ino)
+            if file_id in seen_files:
+                raise HTTPException(409, "Duplicate image in export receipt.")
+            seen_files.add(file_id)
             seen.add(path)
             selected.append(dict(path=str(path), size=size, identity=identity))
     except (OSError, RuntimeError, ValueError):

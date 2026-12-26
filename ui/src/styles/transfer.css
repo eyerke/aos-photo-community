@@ -70,3 +70,7 @@
 .restore-photos {margin-top:12px}
 .restore-photos .transfer-row {cursor:default}
 .restore-photos .transfer-row small {margin-left:auto;color:var(--accent-tint)}
+
+.sync-choices {flex-wrap:wrap}
+.transfer-hidden:disabled {opacity:.55}
+.transfer-hidden:enabled:hover {text-decoration:underline}

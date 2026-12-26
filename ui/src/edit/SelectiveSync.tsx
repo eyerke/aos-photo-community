@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { ChevronLeft, ChevronRight, ClipboardCopy, X } from "lucide-react"
-import { standardGroups, allGroups, SYNC_GROUPS, type SyncGroupId } from "./groups.ts"
+import { lookGroups, standardGroups, allGroups, SYNC_GROUPS, type SyncGroupId } from "./groups.ts"
 import { Button } from "../components/ui/button.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
@@ -36,8 +36,17 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
     return term ? targets.filter(f=>f.filename.toLowerCase().includes(term)) : targets
   },[targets,query])
   const copying=mode==="copy" || mode==="update"
+  const look=lookGroups()
   const count=SYNC_GROUPS.filter(g=>groups[g.id]).length
   const chosen=targets.length-excluded.size
+  const inScene=useMemo(()=>source.scene_id
+    ? targets.filter(f=>f.scene_id===source.scene_id) : [],[targets,source.scene_id])
+  function narrowTo(items:Frame[]) {
+    const keep=new Set(items.map(f=>f.id))
+    setExcluded(previous=>new Set(targets.filter(f=>previous.has(f.id) || !keep.has(f.id)).map(f=>f.id)))
+    setQuery("")
+    setPage(0)
+  }
   const start=page*pageSize
   const checked=results.length>0 && results.every(f=>!excluded.has(f.id))
   const hidden=chosen-results.filter(f=>!excluded.has(f.id)).length
@@ -74,6 +83,8 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
         <div className="sync-choices">
           <span>{count} of {SYNC_GROUPS.length} groups</span>
           <button disabled={busy} onClick={()=>setGroups(standardGroups())}>Default</button>
+          <button disabled={busy} onClick={()=>setGroups(lookGroups())}
+            title="Copy presence, tone curve and HSL. Keep each photo’s exposure and white balance.">Look only</button>
           <button disabled={busy} data-testid="selective-check-all" onClick={()=>setGroups(allGroups(true))}>All</button>
           <button disabled={busy} data-testid="selective-check-none" onClick={()=>setGroups(allGroups(false))}>None</button>
         </div>
@@ -84,6 +95,8 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
             {group.label}
           </label>)}
         </div>
+        {SYNC_GROUPS.every(g=>groups[g.id]===look[g.id]) &&
+          <p className="transfer-note" role="status">Each photo keeps its exposure, basic tone and white balance.</p>}
         {(groups.heal || groups.crop_straighten || groups.local_masks) &&
           <p className="transfer-caution">Check framing before applying crops, masks or healing to other photos.</p>}
         {!copying && <p className="transfer-note">This replaces slider history on affected photos. Undo the latest paste or sync from Photo actions, even after reopening.</p>}
@@ -95,9 +108,14 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
             {checked?"Clear":"Select"} {query.trim()?"matches":"all"}
           </button>
         </div>
+        {inScene.length>0 && inScene.length<targets.length && !query.trim() &&
+          <button className="transfer-hidden" disabled={busy || !inScene.some(f=>!excluded.has(f.id)) || inScene.filter(f=>!excluded.has(f.id)).length===chosen}
+            onClick={()=>narrowTo(inScene)}>Limit to source scene</button>}
         {targets.length>pageSize && <input className="transfer-search" type="search" aria-label="Find destination" placeholder="Find a destination" value={query}
           onChange={e=>{setQuery(e.target.value);setPage(0)}}/>}
         {hidden>0 && <button className="transfer-hidden" onClick={()=>{setQuery("");setPage(0)}}>{hidden} selected outside search · Show all</button>}
+        {hidden>0 && chosen>hidden && <button disabled={busy} className="transfer-hidden"
+          onClick={()=>narrowTo(results)}>Keep only checked matches</button>}
         {!results.length && <p role="status">No matching filenames.</p>}
         {results.slice(start,start+pageSize).map(frame=><label className="transfer-row" key={frame.id}>
           <input type="checkbox" checked={!excluded.has(frame.id)} disabled={busy}

@@ -67,6 +67,7 @@ def test_shortcut_export_completion(client, result, expected):
     ({}, "done"),
     ({"count": 2}, "unknown"),
     ({"completed": 1, "total": 2}, "unfinished"),
+    ({"completed": 2, "total": 2}, "unknown"),
     ({"completed": 2, "total": 1}, "unknown"),
     ({"completed": True, "total": 1}, "unknown"),
     ({"completed": 1}, "unknown"),
