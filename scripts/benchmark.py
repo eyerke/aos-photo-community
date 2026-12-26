@@ -6,7 +6,7 @@ culling pipeline, AI edit inference plus a developed sRGB preview, full-res
 JPEG export plus XMP write, and peak RSS. Prints JSON or Markdown.
 
 The sample shoot is three CC0 ARW files. ``--synthetic-batch N`` repeats those
-files (hard-linked) so decode and pipeline timings can be scaled without
+files (hard-linked within the temporary folder) so decode and pipeline timings can be scaled without
 inventing private photographs.
 """
 
@@ -54,7 +54,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=0,
         metavar="N",
-        help="Hard-link the sample RAWs until the working set has N frames.",
+        help="Repeat isolated copies of the sample RAWs until the working set has N frames.",
     )
     parser.add_argument("--timeout", type=float, default=300.0, help="Seconds to wait for health or a job.")
     parser.add_argument("--out", type=Path, help="Also write the JSON document to this path.")
@@ -80,10 +80,17 @@ def working_set(batch: int, dest: Path) -> list[Path]:
     for index in range(batch):
         src = sources[index % len(sources)]
         target = dest / f"{index:04d}-{src.name}"
-        try:
-            os.link(src, target)
-        except OSError:
-            shutil.copy2(src, target)
+        # Linking a source changes ctime even with no byte changes. Other
+        # readers correctly reject that change during import. Only reuse
+        # inodes inside the disposable batch, never the shared fixtures.
+        if index < len(sources):
+            shutil.copyfile(src, target)
+        else:
+            first = linked[index % len(sources)]
+            try:
+                os.link(first, target)
+            except OSError:
+                shutil.copyfile(first, target)
         linked.append(target)
     return linked
 
@@ -415,7 +422,7 @@ def run(args: argparse.Namespace) -> dict:
         ]
         if args.synthetic_batch:
             notes.append(
-                f"Synthetic batch of {args.synthetic_batch} frames, hard-linked from the three CC0 sample RAWs."
+                f"Synthetic batch of {args.synthetic_batch} frames, using isolated copies of the three CC0 sample RAWs."
             )
         if caps["platform"]["system"] == "Linux":
             notes.append("This host is a CPU Linux VM. Apple Silicon numbers need a Mac run of the same command.")

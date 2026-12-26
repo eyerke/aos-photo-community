@@ -168,7 +168,18 @@ During a separate 3,000-JPEG import, a WebKit test entered 20 distinct precise f
 | New 65 ms delay for longer terms | 231 ms | 309 ms |
 | Repeat with the shorter delay | 199 ms | 223 ms |
 
-These are small samples under changing background load. The 300 ms p95 target remains open. Test realistic previews, broad keywords, short queries and repeated runs on the same hardware.
+**December 25 follow-up, f270025.** On this Apple Silicon Mac, 100,000 synthetic catalog entries referenced three public JPEGs reused in rotation. WebKit entered 20 queries per run after one warm-up. Timing ended on the animation frame after the expected first caption and a ready thumbnail appeared. A separate import of 3,000 generated 320 × 216 JPEGs was running at the end of each measured run below. Each query was entered in one input event. This measures a local preview server, including debounce and image fetching. It excludes keyboard typing time and full grid completion.
+
+| Query during import | Median per run | p95 per run |
+| --- | --- | --- |
+| Complete filename, e.g. DSC_07919.ARW | 82, 82, 82 ms | 83, 84, 98 ms |
+| Private keywords plus filename prefix, e.g. Family formals DSC_98 | 257, 250 ms | 281, 272 ms |
+| Three characters, e.g. _98, before shortening the delay | 336 ms | 349 ms |
+| Three characters after shortening the delay | 242 ms | 266 ms |
+
+A second three-character run finished after import completed and measured 257 ms p95. Earlier tests used a different preview set and system load. These samples clear the 300 ms threshold for the revised cases. Repeat with distinct camera previews, very short text, continuous typing and cold storage before treating the threshold as a general guarantee.
+
+The [authenticated API benchmark](../scripts/benchmark-finder.py) measured 44.1 ms p95 for a precise filename and 103.0 ms for a keyword plus lens at offset 96,000. SQLite now prefilters long digit sequences before invoking Unicode matching. Escaped JSON keywords still receive the full match check.
 
 The packaged engine also reopened the generated 3,000-frame catalog. WebKit at 1440 × 900 took 291 ms from navigation to the first animation frame after 24 thumbnails were ready, including changing from three to six columns. The default three-column grid did not mount 24 thumbnails at once. This was a warm test with precomputed previews, including offscreen rows. At 2560 × 1600, after one warm-up, 20 alternating arrow-key exposure steps on one developed frame gave p95 of 14 ms to observe a changed slider value and 48 ms to the first animation frame after a replacement image loaded. These small JPEG timings do not establish RAW responsiveness.
 

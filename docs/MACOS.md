@@ -56,6 +56,14 @@ Use **Reconnect originals** on the library card or list row. Choose the new root
 
 New imports record full checksums, which adds a sequential read of each original. For an older catalog, connect the original drive first. Check its current folder and choose **Save verification** before moving the files. An older partial fingerprint cannot establish the identity of an offline file. Preserve the folder structure and filenames. A changed file, unavailable original, symbolic link or incomplete match stops the move. Check again if a photo or sidecar changes after review.
 
+### Write IPTC metadata
+
+In **Write to Lightroom**, review the selected photos and open **IPTC metadata**. Fill in any combination of creator, copyright, title, city, caption and comma-separated keywords. Choose **Staging folder** to inspect the result first. Each write includes the selected AOS edits and culling decisions. Ratings and labels can change. Save pending Lightroom changes to XMP before review.
+
+AOS uses an adjacent XMP first, then an existing staged copy if no adjacent file exists. It fills absent text properties and appends new flat keywords. Existing text, including translated captions, takes precedence. Keywords from this form are separate from private library tags. The receipt totals additions across successful files. Retrying failures reuses the same fields. A new write plan clears them.
+
+The merge reads sidecars, so embedded IPTC and unsaved Lightroom catalog changes are outside this check. Keep an independent backup. If a packet cannot be merged, inspect it in the originating app and retry after repairing the file.
+
 ### Check progress from Shortcuts
 
 [shortcut-status.sh](../scripts/shortcut-status.sh) is an optional helper for the **Run Shell Script** action. Paste its contents into the action using /bin/sh. No input is needed. Connect **Get Dictionary from Input** to the result and read the status, task, percent or age_seconds fields. The helper can also run from Terminal.
