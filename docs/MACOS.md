@@ -69,6 +69,8 @@ For deliveries over 12 files, search by filename or preset folder. The receipt d
 
 Select **Preview** beside a JPEG or TIFF. The local engine checks that file against the receipt and reads the saved image, including crop, sharpening and watermark. Use the left and right arrows or **Previous** and **Next** to move through matching images across pages. These controls skip sidecars. **Escape** returns to the current file and keeps the search. If another file went missing, you can still inspect intact images. Share and Photos require the complete image set.
 
+On Mac, choose **Open in Preview** to inspect the full saved JPEG or TIFF in Apple Preview, or **Reveal in Finder** to select that specific file. Both actions recheck the selected file, even after filtering or paging. The separate **Open in Finder** action opens the entire delivery folder. Editing and saving in another app may invalidate the receipt.
+
 If a saved file changes during export, check the destination before starting a new export. AOS keeps existing files and uses available names for new copies. File verification compares the device, inode, modification time and size. A change made in place that preserves every one of those values can go undetected.
 
 The scaled 8-bit PNG keeps the file's color profile and excludes EXIF. Previewing a receipt never rewrites the file. The preview cannot show full 16-bit detail or simulate paper, ink and printer behavior. Inspect the full TIFF in a color-managed viewer before committing a print order.

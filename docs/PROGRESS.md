@@ -31,6 +31,12 @@ The [hosted browser run](https://github.com/eyerke/aos-photo-community/actions/r
 
 The [isolated WebKit run](https://github.com/eyerke/aos-photo-community/actions/runs/51951537926) passed the wedding check and exposed a different failure on F2 in a grid of 854 photos. A regression test now sends F2 at the first DOM update with a focusable photo. Both engines failed before the fix. Registering the handler during layout lets the first keystroke reach the rating controls. Three repeats per browser passed, including Escape, arrow keys, paging, burst controls and the check for unintended writes. UI typecheck, lint, 14 unit tests and production build passed. Native spoken feedback is still unverified.
 
+### Mac handoff follow-up
+
+[Selected-file actions](MACOS.md) now recheck the original receipt index after filtering and paging. In a disposable library, Preview reported the second exported JPEG open. Finder accepted the reveal request. The separate Finder selection query did not finish. A 3,000-entry receipt test caught a focus loss on failed handoff. The corrected version retained arrow navigation in Chromium and WebKit. The engine passed 691 tests with one optional fixture store offline.
+
+The Shortcuts helper took a median 24 ms over five runs on a synthetic 10,000-file receipt. An exclusive database lock returned unavailable and a retry reported done. In a separate native relaunch after terminating the test engine during a running audit, the app kept the previous receipt, paused the interrupted job, and verified all six copies against three public originals. These exercises leave live Photos, installed Shortcuts, VoiceOver and separate hardware checks open.
+
 ## What works today
 
 Each row describes implemented behavior. The last column keeps its remaining limits visible.
@@ -182,6 +188,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 
 | Date | Community revision | Change |
 | --- | --- | --- |
+| Dec 26, 2026 | [254b87f](https://github.com/eyerke/aos-photo-community/commit/254b87f) · [ca0dcaf](https://github.com/eyerke/aos-photo-community/commit/ca0dcaf) | Open the selected export in Apple Preview or reveal it in Finder. Keep keyboard navigation after a failed handoff. |
 | Dec 26, 2026 | [f446e49](https://github.com/eyerke/aos-photo-community/commit/f446e49) · [123aabc](https://github.com/eyerke/aos-photo-community/commit/123aabc) | Separate browser test catalogs, preserve failure context and handle F2 from the first visible cull tile. |
 | Dec 26, 2026 | [3ab550e](https://github.com/eyerke/aos-photo-community/commit/3ab550e) · [b5098b6](https://github.com/eyerke/aos-photo-community/commit/b5098b6) | Report per-shoot thresholds, withhold incomplete confidence intervals, migrate checkout, setup and artifact upload actions to Node 24, and check work counters and repeated identities in Shortcuts. 65 focused tests passed. |
 | Dec 26, 2026 | [0271773](https://github.com/eyerke/aos-photo-community/commit/0271773) · [fbab43a](https://github.com/eyerke/aos-photo-community/commit/fbab43a) · [19c4249](https://github.com/eyerke/aos-photo-community/commit/19c4249) | Check the primary inventory before opening Import, reuse the preview index across saved images and test drive removal and storage exhaustion during active jobs. |

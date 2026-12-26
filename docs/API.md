@@ -123,13 +123,14 @@ Jobs are asynchronous. Poll `GET /jobs/{id}` until `status` is `done` or `error`
 
 ### Optional Mac tools
 
-All three routes require engine authentication. The POST routes resolve a catalog frame ID and accept no client-supplied target path.
+These routes require engine authentication. POST actions resolve catalog IDs or an export receipt. The client cannot choose an arbitrary target path.
 
 | Method | Endpoint | Behavior |
 | --- | --- | --- |
 | GET | `/native/features` | Availability flags for `vision` and `finder`. |
 | POST | `/frames/{frame_id}/apple-vision` | Runs a user-requested local preview analysis. Returns up to eight subject labels and 24 text suggestions. No catalog writes. A concurrent scan returns 409. |
 | POST | `/frames/{frame_id}/reveal` | Asks Finder to select the original. Returns 404 when the file is missing and 502 if the command fails. Success confirms command acceptance. |
+| POST | `/export/delivery/jobs/{job_id}/image/{index}/{action}` | Use a bearer header, the original zero-based receipt index and either `finder` or `preview`. Opens one verified JPEG or TIFF. Missing indices and sidecars return 404. Changed images return 409. Success means macOS accepted the request. |
 
 ### Personal keywords
 
