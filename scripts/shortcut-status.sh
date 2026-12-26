@@ -35,6 +35,16 @@ SELECT COALESCE((SELECT json_object(
       WHEN json_array_length(result_json,'$.skipped')>0 OR
            json_extract(result_json,'$.low_space')=1 THEN 'incomplete'
       WHEN json_type(result_json,'$.gallery_error')='text' THEN 'incomplete'
+      WHEN json_type(result_json,'$.gallery_error') IS NOT NULL AND
+           json_type(result_json,'$.gallery_error')!='null' THEN 'unknown'
+      -- Work units count frame/preset pairs. An extra XMP may raise the file count.
+      WHEN (json_type(result_json,'$.completed') IS NOT NULL OR json_type(result_json,'$.total') IS NOT NULL)
+           AND (json_type(result_json,'$.completed') IS NOT 'integer' OR
+                json_type(result_json,'$.total') IS NOT 'integer' OR
+                json_extract(result_json,'$.total')<=0 OR
+                json_extract(result_json,'$.completed')>json_extract(result_json,'$.total') OR
+                json_extract(result_json,'$.completed')<0) THEN 'unknown'
+      WHEN json_extract(result_json,'$.completed')<json_extract(result_json,'$.total') THEN 'unfinished'
       WHEN json_type(result_json,'$.files') IS NOT 'array' OR
            json_array_length(result_json,'$.files')=0 OR
            EXISTS (SELECT 1 FROM json_each(result_json,'$.files') WHERE type!='text' OR trim(value)='') OR
@@ -54,6 +64,9 @@ SELECT COALESCE((SELECT json_object(
                         WHERE CASE WHEN type!='array' THEN 1 ELSE json_array_length(value)!=3 OR
                             json_type(value,'$[0]') IS NOT 'integer' OR json_type(value,'$[1]') IS NOT 'integer' OR
                             json_type(value,'$[2]') IS NOT 'integer' END)) THEN 'unknown'
+      WHEN EXISTS (SELECT 1 FROM json_each(result_json,'$.identities')
+                   GROUP BY json_extract(value,'$[0]'),json_extract(value,'$[1]') HAVING count(*)>1)
+           THEN 'unknown'
       ELSE 'done' END
     WHEN status IN ('running','error','cancelled','done') THEN status
     ELSE 'unknown' END,
