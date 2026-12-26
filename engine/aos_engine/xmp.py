@@ -192,7 +192,9 @@ def _properties(text: str) -> dict[tuple[str, str], str]:
 
 def _serialize(root: ET.Element) -> str:
     body = ET.tostring(root, encoding="unicode")
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + body + "\n"
+    # Supply explicit packet boundaries for readers that scan for XMP.
+    return ('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
+            + body + '\n<?xpacket end="w"?>\n')
 
 
 def _blank() -> ET.Element:

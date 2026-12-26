@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 
 enum VerificationError: Error {
-    case unreadable
+    case unreadable(String)
     case mismatch(String)
 }
 
@@ -17,7 +17,7 @@ func verify(_ metadata: CGImageMetadata, _ expected: [String: String]) throws {
 func packet(_ path: String) throws -> CGImageMetadata {
     let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
     guard let metadata = CGImageMetadataCreateFromXMPData(bytes as CFData) else {
-        throw VerificationError.unreadable
+        throw VerificationError.unreadable(URL(fileURLWithPath: path).lastPathComponent)
     }
     return metadata
 }
@@ -27,10 +27,12 @@ do {
     guard args.count == 4,
           let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil),
           let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else {
-        throw VerificationError.unreadable
+        throw VerificationError.unreadable("embedded JPEG")
     }
     try verify(original, ["dc:title": "Les mariés", "dc:description": "Familia", "dc:rights": "Urheber"])
+    print("Apple ImageIO read the embedded JPEG translations.")
     try verify(packet(args[2]), ["photoshop:City": "Lyon"])
+    print("Apple ImageIO read the city sidecar.")
     try verify(packet(args[3]), ["dc:title": "Prior", "dc:description": "Café & Niños", "xmp:Rating": "5"])
     print("Apple ImageIO verified the original JPEG and both XMP packets.")
 } catch {

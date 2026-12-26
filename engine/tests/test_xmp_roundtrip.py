@@ -210,3 +210,11 @@ def test_exiftool_reads_the_written_crs_fields(tmp_path):
     assert float(tags["XMP-crs:ProcessVersion"]) == 15.4
     assert tags["XMP-xmp:Rating"] == 2
     assert tags["XMP-xmpDM:Pick"] == -1
+
+
+def test_xmp_has_writable_packet_boundaries_and_stable_rewrites():
+    data = render_xmp({"Exposure2012": 0.25}, {"rating": 5}, "public", "test")
+    assert data.startswith('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>')
+    assert data.endswith('<?xpacket end="w"?>\n')
+    assert rewrite_xmp(data) == data
+    assert apply_develop(data, {"Exposure2012": 0.4}).count("<?xpacket ") == 2
