@@ -7,6 +7,8 @@ import tempfile
 from argparse import ArgumentParser
 from pathlib import Path
 
+from PIL import Image
+
 from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job, working_set
 
 
@@ -70,6 +72,36 @@ def verify(resources, root):
             if row != expected or digest(photo) != original:
                 raise RuntimeError(f"Unexpected metadata or changed original: {row}")
         print("Verified three RAW hashes, an external rating change and two unchanged files on retry.")
+
+        raw_sidecar = side
+        localized = root / "multilingual"
+        localized.mkdir()
+        photo = localized / "Wedding.jpg"
+        Image.new("RGB", (640, 480), "gray").save(photo)
+        exif("-overwrite_original", "-XMP-dc:Title-fr=Les mariés", "-XMP-dc:Description-es-MX=Familia",
+             "-XMP-dc:Rights-de=Urheber", photo)
+        baseline = digest(photo)
+        job = request("/shoots", dict(name="Languages", path=str(localized)))
+        sid = wait_job(port, token, job["job_id"], 120)["result"]["shoot_id"]
+        base = "/shoots/" + sid
+        frame, = request(base + "/frames")["frames"]
+        fid = frame["id"]
+        body = dict(frame_ids=[fid], beside=True, action="preview",
+                    metadata=dict(caption="Replace", title="Replace", rights="Replace", city="Lyon"))
+        item, = request(base + "/write-iptc", body)["items"]
+        if set(item["kept"]) != {"title", "caption", "rights"} or item["fields"] != 1:
+            raise RuntimeError("The packaged reader missed embedded language alternatives")
+        body.update(action="apply", tokens={fid:item["token"]})
+        result = request(base + "/write-iptc", body)
+        side = photo.with_suffix(".xmp")
+        row, = json.loads(exif("-j", "-XMP-photoshop:City", "-XMP-dc:Title*", "-XMP-dc:Description*",
+                               "-XMP-dc:Rights*", side))
+        del row["SourceFile"]
+        if result["failures"] or row != {"City":"Lyon"} or digest(photo) != baseline:
+            raise RuntimeError("Unexpected descriptive fields or changed original")
+        subprocess.run(["xcrun", "swift", Path(__file__).with_name("verify-mac-metadata.swift"),
+                        photo, side, raw_sidecar], check=True)
+        print("Verified three embedded translations and one new city without changing the JPEG.")
     finally:
         if process.poll() is None:
             stop_engine(process)
