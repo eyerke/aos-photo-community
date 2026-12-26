@@ -883,3 +883,13 @@ The replacement tests in `engine/tests/test_wave14_export.py` swap a JPEG for an
 **Packaged public run.** Build `5eb3bee` imported 54 hash-checked Commons JPEGs from the existing 80-photo set. During a web and print export, a test process replaced the first saved JPEG with a different inode of the same size and modification time. The job failed. Preview, Share and Photos receipt requests each returned HTTP 409. A new export wrote 108 new files and kept the replacement untouched. Both handoff lists contained 108 paths. All 54 source hashes matched. No files were sent to Photos.
 
 WebKit reopened that job using a staged session recovery key and filtered the receipt to the print folder. All 54 previews decoded in the expected order. Escape returned focus to the final file on page two. Time from navigation to browser decode was 67 ms median and 84 ms at the 95th percentile on this run, including automation overhead. No new Imagen comparisons or independent quality scores were collected.
+
+## Color grading and effects in closed catalogs
+
+December 26, 2026 · Apple Silicon build `95a07e1` and a disposable Lightroom-shaped SQLite database. The original 25 regression cases all failed on the earlier reader. The expanded 81-test catalog suite passed, including malformed settings, duplicated keys, nested profile parameters, removal of existing color mixer adjustments, an actual AOS grade packet and changed grain patterns.
+
+Run `engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/to/AOS Photo.app"` on a Mac with the Swift toolchain. The verifier edits copies of three public Sony RAWs, writes an adjacent XMP and uses the bundled ExifTool to set 28 color and effect fields. The packaged reader found all 28 differences. After updating the synthetic catalog to match, the warnings cleared. Both checks left the input files unchanged. A separate guarded write to a conflicting photo returned HTTP 409 with unchanged catalog and XMP bytes.
+
+Apple ImageIO rejected the raw ExifTool XML in this session. Changing single quotes to double quotes on a test copy made that packet readable. The durable check instead stages an IPTC city update through AOS and asks ImageIO to read all 28 values from the resulting XMP. They matched. The original adjacent packet was preserved.
+
+WebKit used the packaged UI and actual comparison response at widths 320, 390, 740, 784, 1100 and 1440. The table and list stayed within their containers. Clicking a hue value kept all three photos selected. The write button remained disabled. This does not verify application-level behavior in Bridge or Lightroom, or compatibility with different real catalog versions.
