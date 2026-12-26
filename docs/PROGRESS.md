@@ -2,7 +2,7 @@
 
 **Updated December 26, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — Public MIT source and a locally tested Apple Silicon build. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The latest build is ad hoc signed for local use. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [AOS Photo 1.1.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.1.1) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The latest build is ad hoc signed for local use. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
@@ -10,11 +10,13 @@
 
 ### December 26 · Live adjustments and safer upgrades
 
-**Still 2 of 10 accepted.** The 1.1.1 candidate adds [live previews](MACOS.md#preview-adjustments-while-dragging) on the edited image. The engine applies Texture to fine detail in the finished render. The drag approximation is temporary. Color, highlight recovery and masks can settle differently when the full render arrives.
+**Still 2 of 10 accepted.** Version 1.1.1 adds [live previews](MACOS.md#preview-adjustments-while-dragging) on the edited image. The engine applies Texture to fine detail in the finished render. The drag approximation is temporary. Color, highlight recovery and masks can settle differently when the full render arrives.
 
 - WebKit and Chromium changed visible pixels before release for all 12 tone, white balance and presence sliders on the public RAW sample. Exposure and Contrast each saved once. The original stayed unchanged. Ten simulated save failures cleared the temporary filter. Style intensity and three local overlays also responded during the drag.
 - Restoring paused backups now waits for the initial status response. The upgrade test supports separate import and edit jobs on early desktop builds and the flag interface in the published 1.0.0 build.
-- The [site](https://eyerke.github.io/aos-photo-community/) is live. GitHub reported a hosted Mac capacity timeout for the first 1.1.0 release attempt. Confirm the published installer and checksum separately from the source and local test results.
+- **Published on December 26.** The [live site](https://eyerke.github.io/aos-photo-community/) matched all 11 repository files and its Download link resolved to [v1.1.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.1.1). GitHub reported a Mac runner capacity timeout for 1.1.0. We stopped the superseded 1.1.0 release retry and built the public installer on Apple Silicon from a fresh checkout of [the public tag](https://github.com/eyerke/aos-photo-community/commit/afe59ea128e8586b3ac6b126bb5d092fbf14faf6). The downloaded disk image matched the tested file byte for byte, its published checksum and GitHub’s asset digest. The cask resolved to the same checksum, arm64 and macOS 14 minimum in an isolated test tap.
+- **Local results.** The community engine suite reported 756 passes and one skip. UI tests passed 15 of 15. The local package passed 53 workflows per browser. The separate distribution package passed four focused journeys per browser, including blink repair, finishing, backup and live adjustment. Both installers passed the mounted image checks for metadata, delivery, interrupted exports and backup recovery. The previous public build and an early desktop build each preserved three test RAWs and edits across upgrade and restart. Gatekeeper rejects the ad hoc signature. Notarization remains deferred.
+- **Hosted checks.** The release Linux packaging job passed. Follow [CI](https://github.com/eyerke/aos-photo-community/actions/runs/52004058523), [desktop](https://github.com/eyerke/aos-photo-community/actions/runs/52004058471) and the [release workflow](https://github.com/eyerke/aos-photo-community/actions/runs/52004089788) separately. The local and published results above do not establish a hosted Mac pass.
 
 ### December 26 · Native cutouts, brush cleanup and 2× PNGs
 
