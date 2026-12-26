@@ -1,6 +1,7 @@
 """Kill only disposable child engines mid-export and verify recovered RAW deliveries."""
 import hashlib
 import json
+import os
 import secrets
 import subprocess
 import tempfile
@@ -111,6 +112,24 @@ def main():
                     if any(stamp(p) != value for p, value in originals.items()):
                         raise RuntimeError("An original changed")
                     print("Verified two forced stops, duplicate rejection, exact share list and unchanged originals.")
+
+                    # Use an existing JPEG in this disposable delivery. Even identical
+                    # bytes and mtime must not let another inode inherit the receipt.
+                    changed = Path(shared[0])
+                    old = changed.stat()
+                    replacement = changed.with_suffix(".replacement")
+                    replacement.write_bytes(changed.read_bytes())
+                    os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+                    replacement.replace(changed)
+                    new = changed.stat()
+                    if (new.st_ino == old.st_ino or new.st_mtime_ns != old.st_mtime_ns
+                            or new.st_size != old.st_size):
+                        raise RuntimeError("Could not stage an equivalent replacement")
+                    for suffix in ("/preview/0", "/share-files", "/photos-receipt"):
+                        request(route + suffix, expected=409)
+                    request(route + "/preview/1")
+                    shortcut("done")  # Only reads the recorded result, never the files.
+                    print("Replacement blocked for preview, Share and Photos. Intact preview available.")
             finally:
                 if proc.poll() is None:
                     stop_engine(proc)
