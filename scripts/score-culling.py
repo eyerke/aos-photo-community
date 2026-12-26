@@ -87,6 +87,17 @@ def score(labels, candidate, reference):
                 "false_keeps": len(group & picks & reject),
                 "missed_moments": [m for s, m in missed if s == name],
             }
+    # Distinguish untested moment coverage from an actual zero-miss result.
+    moment_counts = Counter(shoot for shoot, _ in moments)
+    for name, report in results.get("by_shoot", {}).items():
+        report["required_moments"] = moment_counts[name]
+    for report in [results, *results.get("by_shoot", {}).values()]:
+        report["false_keep_delta"] = report["candidate"]["false_keeps"] - report["reference"]["false_keeps"]
+        for system in selections:
+            row = report[system]
+            recall = row["must_recall"]
+            row["recall_at_least_99_percent"] = recall >= .99 if recall is not None else None
+            row["zero_missed_moments"] = not row["missed_moments"] if report["required_moments"] else None
     return results
 
 

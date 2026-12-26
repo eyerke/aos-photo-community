@@ -114,10 +114,21 @@ def score(key, ballot):
     def coverage(rows, failed):
         return {**summarize(rows), "expected": len(rows) + len(failed), "render_failures": len(failed)}
 
-    report = summarize(scenes, interval="shoots" not in key and not failures
-                       and all(row["choice"] != "missing" for row in scenes))
+    complete = not failures and all(row["choice"] != "missing" for row in scenes + faces)
+    report = summarize(scenes, interval="shoots" not in key and complete)
+    report["complete"] = complete
     if "shoots" in key:
-        report["by_shoot"] = score_shoots(key["shoots"], scenes, failures)
+        by_shoot = score_shoots(key["shoots"], scenes, failures)
+        if not complete:
+            by_shoot.pop("wilson_95", None)
+        report["by_shoot"] = by_shoot
+        # Numeric benchmarks only. A key cannot establish reviewer independence.
+        report["shoot_thresholds"] = {
+            "share_at_least_60_percent": by_shoot["candidate_share"] >= .6
+                if complete and by_shoot["decisive"] else None,
+            "lower_95_above_half": by_shoot["wilson_95"][0] > .5
+                if "wilson_95" in by_shoot else None,
+        }
     strata = {field: {value: {"scenes": coverage(s, lost_s), "faces": coverage(f, lost_f)}
                       for value, (s, f, lost_s, lost_f) in rows.items()} for field, rows in groups.items()}
     return {**report, "expected": expected, "render_failures": failures, "results": scenes,
@@ -178,9 +189,7 @@ def score_panel(key, ballots):
             else:
                 aggregate["votes"][number] = encoded
     result = score(base, aggregate)
-    complete = result["by_shoot"]["complete"] and not result["faces"]["totals"]["missing"]
-    if not complete:
-        result["by_shoot"].pop("wilson_95", None)
+    complete = result["complete"]
     result["panel"] = dict(reviewers=reviewers, complete=complete, disagreements=disputes,
                            splits=sum(row["outcome"] == "split" for row in disputes))
     return result

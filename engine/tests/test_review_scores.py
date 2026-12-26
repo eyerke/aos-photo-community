@@ -442,3 +442,41 @@ def test_panel_does_not_hide_failed_renders(tmp_path):
     report = panel(key, ballots)
     assert report["expected"] == 2 and len(report["render_failures"]) == 1
     assert not report["panel"]["complete"] and "wilson_95" not in report["by_shoot"]
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_pending_face_vote_withholds_interval(grouped):
+    key = dict(session="s", pairs=[dict(pair=1, file="p", candidate="A", face_count=1)])
+    if grouped:
+        key["shoots"] = {"p": "event"}
+    report = edit(key, dict(session="s", total=1, votes={"1": "A"}))
+    assert not report["complete"] and "wilson_95" not in report.get("by_shoot", report)
+    if grouped:
+        assert set(report["shoot_thresholds"].values()) == {None}
+
+
+@pytest.mark.parametrize("wins,share,lower", [(59, False, False), (60, True, True), (100, True, True)])
+def test_shoot_thresholds_are_separate_from_ballot_completion(wins, share, lower):
+    key = dict(session="s", pairs=[dict(pair=n, file=str(n), candidate="A") for n in range(1, 101)],
+               shoots={str(n): str(n) for n in range(1, 101)})
+    ballot = dict(session="s", total=100, votes={str(n): "A" if n <= wins else "B" for n in range(1, 101)})
+    result = edit(key, ballot)
+    assert result["complete"]
+    assert result["shoot_thresholds"] == dict(share_at_least_60_percent=share, lower_95_above_half=lower)
+    ballot["votes"] = dict.fromkeys(ballot["votes"], "Tie")
+    assert set(edit(key, ballot)["shoot_thresholds"].values()) == {None}
+
+
+def test_per_event_thresholds_expose_hidden_misses_and_unmeasured_moments():
+    labels = [dict(id=str(n), label="must", shoot="large") for n in range(99)]
+    labels += [dict(id="x", label="must", shoot="small", moment="rings"),
+               dict(id="y", label="reject", shoot="small")]
+    common = [str(n) for n in range(99)]
+    result = cull(labels, common + ["y"], common + ["x"])
+    assert result["candidate"]["recall_at_least_99_percent"]
+    assert result["false_keep_delta"] == 1
+    assert result["by_shoot"]["large"]["candidate"]["zero_missed_moments"] is None
+    small = result["by_shoot"]["small"]
+    assert not small["candidate"]["recall_at_least_99_percent"]
+    assert not small["candidate"]["zero_missed_moments"]
+    assert small["reference"]["zero_missed_moments"]

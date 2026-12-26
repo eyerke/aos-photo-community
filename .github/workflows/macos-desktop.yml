@@ -20,21 +20,21 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: ImageIO native packet readback
         timeout-minutes: 5
         run: bash scripts/check-imageio.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: |
             package-lock.json
             ui/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Build ad-hoc signed dmg
@@ -42,7 +42,7 @@ jobs:
       - name: Package checksums
         run: bash scripts/package-release-assets.sh
       - name: Get public Adobe XMP Toolkit for metadata verification
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: adobe/XMP-Toolkit-SDK
           ref: 7093513bd3caaad29da01db0f275d88a39d6bcc2
@@ -54,7 +54,7 @@ jobs:
           bash scripts/build-xmp-check.sh xmp-check-sdk "$RUNNER_TEMP/xmp-check"
           bash scripts/verify-release-dmg.sh dist-release/AOS-Photo-macOS-arm64.dmg \
             --checksums dist-release/SHA256SUMS.txt --exercise "$RUNNER_TEMP/xmp-check"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: aos-photo-macos-aarch64-unsigned
           path: |
@@ -68,7 +68,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: System packages
         run: |
           sudo apt-get update
@@ -86,10 +86,10 @@ jobs:
             build-essential \
             python3.12-venv
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Check packaging
