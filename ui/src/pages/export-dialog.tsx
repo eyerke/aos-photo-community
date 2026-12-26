@@ -606,6 +606,7 @@ export function ExportDialog({
       title={recovered || job?.result?.interrupted && remaining ? "Interrupted export" : disconnected ? "Check export status" : paused ? "Export paused" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
       xl={!finished && !recovered}
       wide={finished}
+      focusTitle
       testId="export-dialog"
       onEscapeKeyDown={event=>{if(receiptEscape.current){event.preventDefault();receiptEscape.current()}}}
       footer={

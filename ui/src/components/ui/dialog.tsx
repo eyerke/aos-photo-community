@@ -10,6 +10,7 @@ export function Modal({
   wide,
   xl,
   testId,
+  focusTitle,
   onEscapeKeyDown,
 }: {
   open: boolean
@@ -20,10 +21,12 @@ export function Modal({
   wide?: boolean
   xl?: boolean
   testId?: string
+  focusTitle?: boolean
   onEscapeKeyDown?: (event:KeyboardEvent)=>void
 }) {
   // These controlled dialogs have no Radix Trigger. Remember the actual
   // launcher, including keyboard focus inside another dialog.
+  const heading = useRef<HTMLHeadingElement | null>(null)
   const launcher = useRef<HTMLElement | null>(null)
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -32,9 +35,13 @@ export function Modal({
         <Dialog.Content
           onEscapeKeyDown={onEscapeKeyDown}
           aria-describedby={undefined}
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={event => {
             const active = document.activeElement
             launcher.current = active instanceof HTMLElement && active !== document.body ? active : null
+            if (focusTitle && heading.current) {
+              event.preventDefault()
+              heading.current.focus({preventScroll:true})
+            }
           }}
           onCloseAutoFocus={event => {
             const target = launcher.current
@@ -47,7 +54,7 @@ export function Modal({
           data-testid={testId}
           className={`fixed left-1/2 top-1/2 z-50 flex max-h-[min(86vh,820px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--raised)] p-5 shadow-2xl ${xl ? "w-[min(980px,calc(100vw-2rem))]" : wide ? "w-[min(720px,calc(100vw-2rem))]" : "w-[min(520px,calc(100vw-2rem))]"}`}
         >
-          <Dialog.Title className="shrink-0 text-[15px] font-medium tracking-tight">{title}</Dialog.Title>
+          <Dialog.Title ref={heading} tabIndex={focusTitle ? -1 : undefined} className="shrink-0 text-[15px] font-medium tracking-tight">{title}</Dialog.Title>
           <div className="mt-3 min-h-0 flex-1 overflow-auto text-[13px] leading-relaxed text-[var(--muted)]">{children}</div>
           {footer ? <div className="mt-4 shrink-0">{footer}</div> : null}
         </Dialog.Content>

@@ -18,8 +18,20 @@ All eight checks below remain open. Measurements use public fixtures or syntheti
 | Editing | Replayed 540 simulated decisions on 80 scenes and 100 faces. All 100 disagreements remained visible. Partial face votes now suppress confidence intervals. | Unseen matched renders and blind human ballots. The replay measures scoring only. |
 | Regressions | Reserved HT21 head boxes reproduced 28,596 correct links, 170 wrong and 508 missed opportunities out of 29,104 possible links. The packaged app reproduced 2,952 correct links, 12 apparent wrong links, nine missed opportunities and 159 unscored links across 286 public frames. | Independent wedding bursts, skin, dress detail, cast and blink labels. |
 | Metadata | Mounted build detected 28 catalog differences and then a match. Apple ImageIO read all 28 values independently. | Bridge and Lightroom application checks on real versioned catalogs. No live user catalog was modified. |
-| Native handoff | Two forced stops reported interrupted, then six verified JPEGs reported done. A substituted file was blocked from Photos and Share. Updated helper rejects duplicate file identities and incomplete counters. | Installed Shortcut, isolated Photos permissions and actual import counts. |
+| Native handoff | Two forced stops reported interrupted, then six verified JPEGs reported done. A substituted file was blocked from Photos and Share. Updated helper rejects duplicate file identities and incomplete counters. | Installed Shortcut and macOS Photos approval, revocation and import counts. |
 | Print and accessibility | Two 4,913-swatch ColorSync comparisons stayed within one 8-bit level. Eleven of twelve reserved RAWs received camera-tone suggestions. All eleven improved the camera reference metric and passed pixel-exact undo. | Separate RAF scenes, new portrait samples, calibrated paper proofs and native VoiceOver checks. |
+
+### Apple integrations · December 26 follow-up
+The local build combines the previous ad hoc signed host and frozen engine with a rebuilt interface. The read-only disk image passed SHA-256, architecture and deep signature checks. Gatekeeper rejected this unnotarized local build. Notarization is deferred.
+
+- In the native Mac window, opening Export focused the heading. Escape returned to Export. Return reopened it. Finder selected the exact newly rendered public JPEG. The Photos dialog counted one JPEG. Cancel reported zero added and retained the file.
+- The production save function ran on a disposable iOS simulator with a separate PhotoKit reader. The test asset counts were 0, 1, 1 and 2. Both JPEGs kept identical decoded pixels and ICC profiles. The Mac Photos library was untouched.
+- Apple’s CLI signed the adjacent shortcut. Its shell action reported the test export done at 100%. The shortcut has not been installed or executed by the Shortcuts app.
+- All 28 keyboard and delivery cases passed across WebKit and Chromium. All 67 focused engine and helper tests passed. VoiceOver speech still needs a live session.
+
+The native Mac accessibility tree exposed a focus jump to Save as a preset and a lost return target. Both passed after the fix. A transient unreadable editor response also occurred once. The cause was unconfirmed. A simulated desktop proxy disconnect now recovers with one retry on frame-list reads only. The Finder timeout came from a separate AppleScript query. Quick Look confirmed the selected second JPEG in a three-file delivery. A second test used Reveal in Finder directly from the rebuilt app and verified the selected path. A forced timeout test checks that the app waits for a manual retry.
+
+[Reproduce the Apple checks](MACOS.md#verify-apple-integrations). Live macOS Photos testing, an installed shortcut and spoken VoiceOver feedback remain open. Both hosted workflows passed at `951f7ca`. Check [Actions](https://github.com/eyerke/aos-photo-community/actions) for later revisions.
 
 ### Native upgrade and CI follow-up
 
@@ -33,7 +45,7 @@ The [isolated WebKit run](https://github.com/eyerke/aos-photo-community/actions/
 
 ### Mac handoff follow-up
 
-[Selected-file actions](MACOS.md) now recheck the original receipt index after filtering and paging. In a disposable library, Preview reported the second exported JPEG open. Finder accepted the reveal request. The separate Finder selection query did not finish. A 3,000-entry receipt test caught a focus loss on failed handoff. The corrected version retained arrow navigation in Chromium and WebKit. The engine passed 691 tests with one optional fixture store offline.
+[Selected-file actions](MACOS.md) now recheck the original receipt index after filtering and paging. In a disposable library, Preview reported the second exported JPEG open. The earlier Finder selection query timed out. Direct selection verification passed in the follow-up above. A 3,000-entry receipt test caught a focus loss on failed handoff. The corrected version retained arrow navigation in Chromium and WebKit. The engine passed 691 tests with one optional fixture store offline.
 
 The Shortcuts helper took a median 24 ms over five runs on a synthetic 10,000-file receipt. An exclusive database lock returned unavailable and a retry reported done. In a separate native relaunch after terminating the test engine during a running audit, the app kept the previous receipt, paused the interrupted job, and verified all six copies against three public originals. These exercises leave live Photos, installed Shortcuts, VoiceOver and separate hardware checks open.
 

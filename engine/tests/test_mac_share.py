@@ -163,3 +163,29 @@ def test_single_image_mac_handoff(client, delivery, monkeypatch, action, args):
     other.replace(files[1])
     assert client.post(path + "1/" + action, headers=auth).status_code == 409
     assert len(calls) == 1
+
+
+def test_finder_timeout_then_retry_uses_same_receipt(client, delivery, monkeypatch):
+    import subprocess
+    from aos_photo import routes_export as routes
+
+    engine, _, files = delivery
+    calls = []
+
+    def reveal(command, *, timeout, check, **kwargs):
+        assert command == ["/usr/bin/open", "-R", str(files[1])]
+        assert check and 0 < timeout <= 8
+        calls.append(command)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(routes, "_engine", lambda request: engine)
+    monkeypatch.setattr(routes, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(routes, "subprocess", SimpleNamespace(
+        run=reveal, DEVNULL=subprocess.DEVNULL, SubprocessError=subprocess.SubprocessError))
+    endpoint = "/export/delivery/jobs/job/image/1/finder"
+    auth = {"Authorization": "Bearer test-token"}
+    assert client.post(endpoint, headers=auth).status_code == 503
+    assert len(calls) == 1
+    assert client.post(endpoint, headers=auth).json() == {"ok": True}
+    assert len(calls) == 2

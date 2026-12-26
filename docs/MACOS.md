@@ -228,3 +228,25 @@ In **Cull**, open **Shortlist** after the first cull. **Variety** spreads picks 
 Wait for the shoot's current task to finish. Undo cull clears automatic scores, groups, reasons and suggested decisions. It also clears the undo history for review, bursts and shortlists on that shoot. Locked manual decisions, Develop settings, crops and previous exports stay in place. A shoot that has only been culled returns to ingested. Edited, written and delivered shoots retain their stage.
 
 If the app reports a failure, check the shoot before retrying. The updated interface uses a dedicated action so it cannot accidentally trigger the older engine's destructive reset.
+
+## Verify Apple integrations
+
+Use a disposable catalog with public photos. Keep the Mac Photos library separate from simulator tests.
+
+1. Export three web JPEGs. In the receipt, preview the second file and choose **Reveal in Finder**. Confirm that exactly one item is selected. Press Space and compare the Quick Look filename with the receipt. A successful launch alone does not establish selection. This check avoids a separate Finder AppleScript request that can time out.
+2. With VoiceOver enabled in a test session, activate **Export**. Check that the heading is announced before the presets. Verify checkbox states, file count and completion. Preview a saved image. Escape should return to its row, then to Export. Confirm the spoken count and sync warning in **Add to Photos…** and cancel. Verify the zero-added result. Keyboard and accessibility-tree checks cannot verify speech.
+3. To test PhotoKit on Apple Silicon with Xcode, an installed iOS simulator runtime and the engine Python environment, run the following with two public JPEGs containing ICC profiles. Override the device type and runtime identifiers using `--device` and `--runtime` as needed.
+
+```sh
+engine/.venv/bin/python scripts/verify-photos-simulator.py first.jpg second.jpg
+```
+
+The script creates a new simulator and deletes that device on exit. It compiles the production save function into a writer with add-only permission. A separate reader verifies names, counts, pixels and ICC profiles after denial, grant, revocation and restoration. Photos can rewrite metadata. The test permits those byte changes. Check the Mac permission dialog, duplicate suppression and partial retries separately in an isolated Mac account.
+
+To build a local status shortcut, review the [shell action](../scripts/shortcut-status.sh) first. The command invokes Apple’s shortcut signing service. It does not install the shortcut.
+
+```sh
+engine/.venv/bin/python scripts/build-status-shortcut.py "AOS Photo Status.shortcut"
+```
+
+In an authorized test account, import the file, inspect its single Run Shell Script action and run `shortcuts run "AOS Photo Status" -o status.json`. Compare the returned task, status and percent with the latest export. Check interrupted and completed exports and confirm no filenames appear. Import can sync through iCloud. The helper requires permission to run shell scripts.

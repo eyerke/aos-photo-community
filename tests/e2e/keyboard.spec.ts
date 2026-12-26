@@ -35,7 +35,13 @@ test("keyboard-only delivery at the minimum Mac window size", async ({page,brows
   await expect(t("tile-pick").first()).toBeEnabled()
   await key("5")
   await expect(t("cull-tile").first().getByLabel("5 stars",{exact:true})).toBeVisible()
+  let interrupted = false
+  await page.route("**/engine/shoots/*/frames?review=true", route=>{
+    interrupted = true
+    return route.fulfill({status:502, body:"Engine is not accepting connections."})
+  },{times:1})
   await activate(page.getByRole("link",{name:"Edit",exact:true}))
+  await expect.poll(()=>interrupted).toBe(true)
   await activate(t("run-edit"))
   await expect(t("open-export")).toBeEnabled({timeout:90000})
   const intensity=t("style-intensity")
@@ -60,6 +66,7 @@ test("keyboard-only delivery at the minimum Mac window size", async ({page,brows
   await key("ArrowRight")
   await expect(slider).not.toHaveAttribute("aria-valuenow",before!)
   await activate(t("open-export"))
+  await expect(t("export-dialog").getByRole("heading",{name:"Export",exact:true})).toBeFocused()
   await activate(t("export-confirm"))
   await expect(t("export-summary")).toBeVisible({timeout:90000})
   await key("Escape")

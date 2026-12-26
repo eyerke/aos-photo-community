@@ -95,3 +95,19 @@ def test_shortcut_checks_delivery_receipt_shape(client, changes, expected):
     receipt = dict(files=["private.jpg"], sizes=[5], identities=[[1, 2, 1798284602000000000]], file_count=1)
     engine.finish_job(jid, {**receipt, **changes})
     assert status(engine.root)["status"] == expected
+
+
+def test_shortcut_package_returns_only_helper_output(client):
+    import plistlib
+    import runpy
+
+    workflow = runpy.run_path(str(SCRIPT.with_name("build-status-shortcut.py")))["workflow"]()
+    encoded = plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY)
+    action, = plistlib.loads(encoded)["WFWorkflowActions"]
+    assert action["WFWorkflowActionIdentifier"] == "is.workflow.actions.runshellscript"
+    params = action["WFWorkflowActionParameters"]
+    assert params == {"WFShell": "/bin/sh", "WFShellScript": SCRIPT.read_text(), "WFInput": ""}
+    root = client.app.state.engine.root
+    output = subprocess.check_output([params["WFShell"], "-c", params["WFShellScript"]],
+                                     env={**os.environ, "AOS_DATA_DIR": str(root)})
+    assert json.loads(output) == {"status": "no_jobs"}

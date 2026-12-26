@@ -181,19 +181,30 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/engine${path}`, {
+  const send = () => fetch(`/engine${path}`, {
     ...init,
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(init?.headers || {}),
     },
   })
-  const text = await response.text()
+  let response = await send()
+  let text = await response.text()
+  // Only replay a catalog read on the desktop proxy's connection failure.
+  // An export or edit may already have been accepted before a disconnect.
+  if (response.status === 502 && text.startsWith("Engine is not accepting connections.") &&
+      (init?.method ?? "GET") === "GET" && /^\/shoots\/[^/?]+\/frames(?:\?|$)/.test(path)) {
+    response = await send()
+    text = await response.text()
+  }
   let data: { detail?: string | { message?: string; code?: string } } | null = null
   if (text) {
     try {
       data = JSON.parse(text) as { detail?: string | { message?: string; code?: string } }
     } catch {
+      if (response.status === 502 && text.startsWith("Engine is not accepting connections.")) {
+        throw new ApiError("Lost connection to the local engine. Reopen the shoot to reconnect.", 502)
+      }
       if (!response.ok) {
         throw new ApiError("The engine returned an unreadable response.", response.status)
       }

@@ -1286,7 +1286,7 @@ function EditWorkspace() {
             <button aria-label="Proof sheet" title="Proof sheet" data-testid="open-proof" disabled={!frames?.length || savingGrade || editing} onClick={()=>setProofOpen(true)}><LayoutGrid size={15}/><span>Proof sheet</span></button>
           </div>
           {prediction && <Button size="sm" variant="primary" data-testid="open-export" title={exportTarget ? "Export "+exportTarget : "Export "+exportIds.length+" photos"}
-            disabled={savingGrade || editing || !frames || !exportIds.length} onClick={()=>{setDelivery(exportIds);setExportOpen(true)}}><Download size={14}/>Export{selected.length>1 && <span className="export-size">{selected.length}</span>}</Button>}
+            disabled={savingGrade || editing || !frames || !exportIds.length} onClick={event=>{event.currentTarget.focus({preventScroll:true});setDelivery(exportIds);setExportOpen(true)}}><Download size={14}/>Export{selected.length>1 && <span className="export-size">{selected.length}</span>}</Button>}
         </div>
         {reviewFrame && <PhotoCritique key={reviewFrame} id={reviewFrame} close={() => setReviewFrame("")} />}
         <Modal open={actionsOpen} onOpenChange={setActionsOpen} title="Photo actions">

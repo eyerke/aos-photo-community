@@ -27,6 +27,10 @@ test("preview multiple formats and reconnect to the same export after reload", a
   await page.route("**/export/delivery/jobs/*", route =>
     ++attempts <= 4 ? route.fulfill({status: 503, json: {detail: "Offline"}}) : route.continue())
   await t("open-export").click()
+  await expect(t("export-dialog").getByRole("heading",{name:"Export",exact:true})).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(t("open-export")).toBeFocused()
+  await t("open-export").click()
   await t("export-preset-archive").click()
   await expect(t("delivery-count")).toHaveText("1 photo · 2 files")
   await t("export-template").fill("{seq:999999999d}")
