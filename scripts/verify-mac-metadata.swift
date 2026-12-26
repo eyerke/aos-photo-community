@@ -24,6 +24,19 @@ func packet(_ path: String) throws -> CGImageMetadata {
 
 do {
     let args = CommandLine.arguments
+    if args.count == 4 && args[1] == "--effects" {
+        let expected = try JSONDecoder().decode([String: Int].self, from: Data(args[3].utf8))
+        guard expected.count == 28 else { throw VerificationError.mismatch("effect count") }
+        let raw = try packet(args[2])
+        for (key, value) in expected {
+            let actual = CGImageMetadataCopyStringValueWithPath(raw, nil, ("crs:" + key) as CFString)
+            guard let text = actual as String?, Int(text) == value else {
+                throw VerificationError.mismatch(key)
+            }
+        }
+        print("Apple ImageIO independently read all 28 color and effect values.")
+        exit(0)
+    }
     guard args.count == 4 || (args.count == 5 && args[4] == "--adobe"),
           let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil),
           let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else {

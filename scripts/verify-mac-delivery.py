@@ -22,7 +22,7 @@ from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job,
 
 
 
-def verify_catalog(root, request, sid, item):
+def verify_catalog(root, request, sid, item, exiftool):
     """Compare a real engine sidecar against a disposable Lightroom-shaped DB."""
     import sqlite3
     from contextlib import closing
@@ -75,6 +75,58 @@ def verify_catalog(root, request, sid, item):
             or cat.read_bytes() != before or path.read_bytes() != sidecar):
         raise RuntimeError("Crop or mask difference was missed or modified")
     print("Verified camera and creative profiles, parametric and blue curves, texture, crop and local edits on the packaged reader.", flush=True)
+
+    # Exercise expanded RDF written independently by the bundled ExifTool.
+    edits = dict(SplitToningShadowHue=214, SplitToningShadowSaturation=17, ColorGradeShadowLum=-9,
+                 ColorGradeMidtoneHue=32, ColorGradeMidtoneSat=8, ColorGradeMidtoneLum=3,
+                 SplitToningHighlightHue=40, SplitToningHighlightSaturation=11, ColorGradeHighlightLum=6,
+                 ColorGradeGlobalHue=220, ColorGradeGlobalSat=13, ColorGradeGlobalLum=4,
+                 ColorGradeBlending=70, SplitToningBalance=-15, PostCropVignetteAmount=-12,
+                 PostCropVignetteMidpoint=37, PostCropVignetteFeather=60, PostCropVignetteRoundness=10,
+                 GrainAmount=9, GrainSize=22, GrainFrequency=45, ShadowTint=-4,
+                 RedHue=-8, RedSaturation=4, GreenHue=-3, GreenSaturation=7, BlueHue=12, BlueSaturation=9)
+    with closing(sqlite3.connect(cat)) as db:
+        db.execute("UPDATE Adobe_imageDevelopSettings SET text=?", (f"s = {{ Exposure2012 = {exposure} }}",))
+        db.commit()
+    original = path.read_bytes()
+    try:
+        subprocess.run([exiftool, "-overwrite_original", *[f"-XMP-crs:{k}={v}" for k,v in edits.items()],
+                        path], check=True, stdout=subprocess.DEVNULL)
+        edited = path.read_bytes()
+        # Read the third-party packet in place. Test Apple compatibility on
+        # the actual AOS metadata-only output, without rewriting the input.
+        metadata = dict(frame_ids=[fid], beside=False, action="preview", metadata=dict(city="Lyon"))
+        entry, = request(base+"/write-iptc", metadata)["items"]
+        metadata.update(action="apply", tokens={fid:entry["token"]})
+        saved = request(base+"/write-iptc", metadata)
+        if saved["failures"] or len(saved["items"]) != 1 or path.read_bytes() != edited:
+            raise RuntimeError("Could not stage the external XMP independently")
+        staged = Path(saved["items"][0]["path"])
+        if staged == path or not staged.resolve().is_relative_to(root.resolve()):
+            raise RuntimeError("Unexpected metadata staging path")
+        subprocess.run(["xcrun", "swift", Path(__file__).with_name("verify-mac-metadata.swift"),
+                        "--effects", staged, json.dumps(edits)], check=True)
+        row = next(i for i in request(base+"/write-plan", {})["items"] if i["id"] == fid)
+        body["revisions"][fid] = row["revision"]
+        before = cat.read_bytes()
+        report = request(base+"/check-catalog", body)
+        if (len(report["issues"][fid]) != len(edits) or len(report["comparisons"][fid]) != len(edits)
+                or report["comparisons"][fid].get("Shadow hue") != [0,214]
+                or report["comparisons"][fid].get("Grading blending") != [50,70]
+                or cat.read_bytes() != before or path.read_bytes() != edited):
+            raise RuntimeError(f"External grading check failed: {report['issues'][fid]}")
+        with closing(sqlite3.connect(cat)) as db:
+            text = "s = { Exposure2012 = " + str(exposure) + ", "
+            text += ", ".join(f"{k}={v}" for k,v in edits.items()) + " }"
+            db.execute("UPDATE Adobe_imageDevelopSettings SET text=?", (text,))
+            db.commit()
+        before = cat.read_bytes()
+        if (request(base+"/check-catalog", body)["issues"] != {fid: []}
+                or cat.read_bytes() != before or path.read_bytes() != edited):
+            raise RuntimeError("Matching color and effects did not clear the catalog warning")
+        print("Verified 28 external color and effect differences and a subsequent match.", flush=True)
+    finally:
+        path.write_bytes(original)
 
 
 def verify_eye_review(request, sid, originals):
@@ -258,7 +310,7 @@ def main():
                         raise RuntimeError("An unreviewed staged modification was overwritten")
                     print("Verified changed staged XMP was preserved", flush=True)
             print("Verified selected XMP in staging and beside the original", flush=True)
-            verify_catalog(root, request, sid, target)
+            verify_catalog(root, request, sid, target, resources / "exiftool/exiftool")
             checked = set()
             for fmt, selected in (("jpeg", frames), ("tiff", frames[:1])):
                 for i in range(0, len(selected), 6):
