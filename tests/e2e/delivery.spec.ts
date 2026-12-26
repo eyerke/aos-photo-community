@@ -299,3 +299,50 @@ test("inspect group faces by warning and follow a unique burst match",async({pag
   await page.getByRole("button",{name:"Uncertain eyes",exact:true}).click()
   await expect(page.locator(".filter-total output")).toHaveText("1 of 3")
 })
+
+test("blink repair locks while pending and supports retry after an undo failure",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires disposable previews")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{frame_count:number;status:string})=>s.frame_count===3 && s.status==="edited")
+  const path="/shoots/"+sample.id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames?review=true")).json()
+  const f=frames[0]
+  Object.assign(f,{eyes:"closed",patchable:true,blink_patch:null,open_eye_alternate_id:null})
+  let reads=0, posts=0, deletes=0
+  let finish!:()=>void
+  const pending=new Promise<void>(resolve=>{finish=resolve})
+  await page.route("**/engine/settings",route=>route.fulfill({json:{blinkfix_enabled:true}}))
+  await page.route("**/engine"+path+"/frames?review=true",route=>{
+    reads++
+    return route.fulfill({json:{frames}})
+  })
+  await page.route("**/engine"+path+"/frames/"+f.id+"/blinkfix",route=>{
+    posts++
+    return route.fulfill({json:{job_id:"test-repair"}})
+  })
+  await page.route("**/engine/jobs/test-repair",async route=>{
+    await pending
+    await route.fulfill({json:{status:"done",result:{ok:true,patch_id:"repair",proof:"/frames/"+f.id+"/preview"}}})
+  })
+  await page.route("**/engine/frames/"+f.id,route=>route.fulfill({status:503,json:{detail:"Unavailable"}}))
+  await page.route("**/engine/blink-patches/repair",route=>++deletes===1
+    ? route.fulfill({status:409,json:{detail:"Cannot undo yet"}})
+    : route.fulfill({json:{undone_at:"done"}}))
+  await page.goto(path+"/loupe/"+f.id)
+  const fix=page.getByTestId("fix-blink"), undo=page.getByTestId("undo-blink")
+  await expect(fix).toHaveAttribute("title","Fix blink from the burst donor")
+  const initial=reads
+  await fix.click()
+  await expect(fix).toBeDisabled()
+  await expect(fix).toHaveText("Checking eyes…")
+  finish()
+  await expect(undo).toBeVisible()
+  await expect(fix).toHaveCount(0)
+  await undo.click()
+  await expect(page.getByTestId("blink-note")).toHaveText("Cannot undo yet")
+  await expect(undo).toBeEnabled()
+  await undo.click()
+  await expect(fix).toBeEnabled()
+  await expect(undo).toHaveCount(0)
+  expect([posts,deletes,reads]).toEqual([1,2,initial])
+})
