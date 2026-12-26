@@ -852,3 +852,20 @@ In a separate WebKit run the production UI connected to both public catalogs thr
 A file-based recovery drill also loaded a partial mock ballot with all scenes and 99 of 100 faces. Both browsers resumed at the third face in a four-person photo. Importing the remaining vote and saving again produced data identical to the original complete ballot. The separate automated test covers conflicting votes, incorrect sessions, unknown face IDs and resuming a skipped scene.
 
 Local verification for `8921fe4` included 66 Playwright checks in 3.5 minutes, 33 per browser. The app reused the byte-identical engine from `15fb6f3`. The new disk image passed checksum, mount and strict signature checks. The packaged three-RAW test recorded 1.71 seconds to boot, 4.66 seconds from import to proof and 13.05 seconds for export and verification. The data-store integration test remained skipped. The local signature remains unsuitable for public Gatekeeper distribution.
+
+## Shortlist group inspection
+
+December 26, 2026 · Reimported two disjoint, hash-checked public Commons sets with the frozen Apple Silicon engine. The source hashes still matched afterward. These are existing development sets. The engine and detector were identical across both runs.
+
+| Input photos | Photos with faces | Groups | Detected faces | Photos with warnings | Exact target | Warnings in picks | With skip enabled |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 230 | 207 | 76 | 418 | 16 | 120 | 7 | 0 |
+| 80 | 78 | 19 | 103 | 4 | 40 | 0 | 0 |
+
+Each preview reached its target. All 20 warnings also appeared at frame level. No incremental detections were measured on this set. The secondary-only case uses controlled face scores in `engine/tests/test_shortlist.py` and `tests/e2e/shortlist.spec.ts`. Neither the scores nor the preview counts measure blink precision or photographer preference.
+
+A WebKit pass on `9829ab6` stopped on a three-face wedding photo with only two faces accessible. Four boxes across the two sets extended outside the original image. Build `0179513` uses the visible portion for zoom while retaining the stored box for tracking. To repeat the check, open **Shortlist → All**, find each photo with detections by filename, decode its full preview, press **F** once per saved face, compare every displayed index and total with the stored list, then press **Escape** twice. WebKit reached all 521 positions on 285 photos, including 95 groups and a 17-face photo. This verifies navigation through recorded detections. It cannot count undetected people.
+
+Build `59174c7` added corner marks. On another WebKit pass all 521 displayed statuses agreed with the expected score bands, and the visible center of each saved face fell inside the active marker. The four edge cases were included. This checks rendering and ordering against detector output, without assigning human labels.
+
+Run `engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/AOS Photo.app" shortlist.spec.ts` for the isolated browser regression. It includes a face crossing the right edge, checks the visible center after zoom and verifies reverse cycling, focus restoration and a 320-pixel viewport.

@@ -32,6 +32,8 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | GET | `/imports` | Active and waiting imports plus unresolved errors and skipped-file notices in this engine session. Check `/jobs/{job_id}` for the full result. Keep the engine running while the queue drains. |
 | DELETE | `/imports/{job_id}` | Dismiss a finished notice. Active jobs return 409. Original files and saved jobs remain intact. |
 | POST | `/shoots/{id}/cull` | `{sensitivity, keepers_per_group}`. Job. |
+| POST | `/shoots/{id}/select-top` | Send `{n, preview: true, exact?, avoid_blinks?, pinned?, excluded?}` to preview. Pins and exclusions are arrays of frame IDs. Resend the same options with `preview: false` and the returned `revision` to apply. HTTP 400 on a stale preview. |
+| POST | `/shoots/{id}/shortlist/undo` | Send `{token}` using the last application’s `undo` value. HTTP 409 if undo is no longer safe. |
 | POST | `/shoots/{id}/edit` | `{preset, version, intensity?, frame_ids?}`. Omit `frame_ids` for the whole shoot. A nonempty list limits edits to those photos and preserves the shoot default. An invalid ID fails the job before writes. `intensity` is 0–1.5. |
 | POST | `/shoots/{id}/write-xmp` | `{beside: bool}`. Default `beside: false` writes sidecars into the app staging folder. Out-of-range values are clamped. |
 | GET | `/shoots/{id}/consistency` | Six §9.4 metrics plus the D-01 score. |
@@ -175,3 +177,7 @@ POST `/shoots` accepts a boolean `include_pairs` (default false). Pairing requir
 ### Transfer persistence
 
 The local SQLite catalog stores new tone curves and the latest reversible selective transfer per shoot. Existing curve files remain readable as a fallback. An older build cannot see the newer database curves. The settings and history record commit together. Preview rendering and XMP staging run afterward. A refresh failure leaves the committed settings recoverable. Compare current settings before reversing a transfer. Later slider, crop, healing, local mask or curve changes protect the whole photo. Separate color grading and ratings are left alone. The legacy slider-only sync endpoint does not create transfer history.
+
+### Shortlist eye warnings
+
+`warning_ids` contains selected IDs only. A closed or partial frame assessment or any measured face score in [0, 0.55) qualifies. A missing or invalid score by itself never excludes a photo. With `avoid_blinks: true`, pins and locked picks still count toward the target and can appear in `warning_ids`. A change to a saved eye measurement invalidates the preview revision even if the proposed picks stay the same. Refresh the photos and show a new preview before applying.
