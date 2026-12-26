@@ -4,6 +4,10 @@
 
 **Free, open-source photo culling and editing for Apple Silicon.** Sort a shoot, learn a style from Lightroom edits and deliver JPEGs, TIFFs or XMP sidecars. The local workflow runs offline without an account, subscription, API key or per-photo charge.
 
+[Progress and release plan](docs/PROGRESS.md) · [Benchmarks](docs/BENCHMARKS.md) · [Mac integrations](docs/MACOS.md)
+
+On Mac, open **Import photos** and drop one folder from Finder to preview it. Confirm the workflow before starting. You can also browse or paste a folder path.
+
 Select **Social 4:5** in Export to review framing before delivery. Smart leaves room around detected main faces and fits wide groups or existing crops on white when needed. With no faces detected it centers the crop. Check each preview, especially for partially hidden faces. Choose **Center** or **Fit on white** for one photo or the whole selection. Other presets keep their own dimensions.
 
 ## Optional photo critique · bring your own key
