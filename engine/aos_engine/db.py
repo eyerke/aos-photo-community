@@ -202,6 +202,10 @@ CREATE TABLE IF NOT EXISTS audit (
   detail TEXT
 );
 
+CREATE TABLE IF NOT EXISTS clock_edits (
+  id INTEGER PRIMARY KEY, shoot_id TEXT NOT NULL REFERENCES shoots(id) ON DELETE CASCADE,
+  revision TEXT NOT NULL, prior TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -236,6 +240,8 @@ class DB:
         with self._connect() as conn:
             conn.executescript(SCHEMA)
             columns = {row[1] for row in conn.execute("PRAGMA table_info(frames)")}
+            if "body_key" not in columns:
+                conn.execute("ALTER TABLE frames ADD COLUMN body_key TEXT")
             if "duplicate_of" not in columns:
                 conn.execute("ALTER TABLE frames ADD COLUMN duplicate_of TEXT")
                 # Older catalogs recorded the winning filename only in reasons.

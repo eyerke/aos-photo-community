@@ -676,6 +676,12 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     for preset in presets:
         _profile(preset["format"], preset.get("icc"))
     frames = engine.list_frames(shoot_id)
+    start = body.get("sequence_start", 1)
+    limit = body.get("jpeg_max_bytes")
+    if type(start) is not int or not 1 <= start <= 999999999:
+        raise ValueError("Invalid start number.")
+    if limit is not None and (type(limit) is not int or not 100000 <= limit <= 100000000):
+        raise ValueError("JPEG limit must be between 0.1 and 100 MB.")
     frame_ids = body.get("frame_ids")
     if frame_ids is not None:
         wanted = set(frame_ids)
@@ -793,7 +799,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                 template,
                 original=filename,
                 shoot=str(shoot.get("name") or "shoot"),
-                seq=index,
+                seq=index+start-1,
                 date=date,
                 rating=frame.get("rating") or 0,
                 preset=preset["id"],
@@ -866,6 +872,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                         fingerprint = hashlib.sha256(text.encode()).hexdigest() if text else None
                         profile = display_p3.profile_bytes() if space == "display-p3" else None
                         path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality,
+                                            **({"max_bytes": limit} if limit and fmt == "jpeg" else {}),
                                             tiff_profile=profile, preserve_existing=True,
                                             before_link=_image_link(receipt, key, fingerprint))
                         receipt.append(path)

@@ -763,16 +763,17 @@ def save_jpeg(encoded: np.ndarray, path, quality: int = 90) -> None:
     path = Path(path)
     tmp = _atomic_image_path(path)
     try:
-        Image.fromarray(linear_to_uint8(encoded), mode="RGB").save(
-            tmp,
-            format="JPEG",
-            quality=quality,
-            # Keep full chroma detail at print quality. Subsampling can push
-            # individual channels into clipping near high-contrast edges.
-            subsampling=0 if quality >= 95 else 2,
-            optimize=True,
-            icc_profile=srgb_icc(),
-        )
+        image = Image.fromarray(linear_to_uint8(encoded), mode="RGB")
+        options = dict(format="JPEG", quality=quality, icc_profile=srgb_icc(),
+                       subsampling=0 if quality >= 95 else 2)
+        try:
+            image.save(tmp, optimize=True, **options)
+        except OSError as exc:
+            # High-entropy 4:4:4 images can exceed Pillow's optimized output
+            # buffer. Retry with standard Huffman tables at the same quality.
+            if exc.errno is not None or "broken data stream" not in str(exc):
+                raise
+            image.save(tmp, optimize=False, **options)
         os.replace(tmp, path)
     except Exception:
         _drop_temp(tmp)

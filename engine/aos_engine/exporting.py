@@ -95,6 +95,7 @@ def export_image(
     fmt: str,
     *,
     quality: int = 92,
+    max_bytes: int | None = None,
     tiff_profile: bytes | None = None,
     preserve_existing: bool = False,
     before_link=None,
@@ -118,6 +119,26 @@ def export_image(
     try:
         writer(tmp)
         _copy_metadata(Path(raw_path), tmp, tiff_profile)
+        if max_bytes and fmt in {"jpg", "jpeg"} and tmp.stat().st_size > max_bytes:
+            # Re-encode from the developed pixels. Every candidate includes final EXIF and ICC.
+            lo, hi = 70, quality - 1
+            best = None
+            while lo <= hi:
+                q = (lo + hi) // 2
+                save_jpeg(linear, tmp, quality=q)
+                _copy_metadata(Path(raw_path), tmp, tiff_profile)
+                if tmp.stat().st_size <= max_bytes:
+                    best = q
+                    lo = q + 1
+                else:
+                    hi = q - 1
+            if best is None:
+                raise ValueError("JPEG exceeds the limit. Reduce dimensions or raise the file size limit.")
+            if best != q:
+                save_jpeg(linear, tmp, quality=best)
+                _copy_metadata(Path(raw_path), tmp, tiff_profile)
+            if tmp.stat().st_size > max_bytes:
+                raise ValueError("JPEG exceeds the file size limit.")
         if preserve_existing:
             return publish_unique(tmp, dest, before_link)
         os.replace(tmp, dest)

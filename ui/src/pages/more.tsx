@@ -248,13 +248,12 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
 
       <section className="mt-3" data-testid="personal-ai-profile">
         <h2 className="text-[15px] font-medium">Train a personal profile</h2>
-        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">Choose a folder with at least {profile?.min_frames ?? 8} RAW photos. Each needs a matching Lightroom XMP file with an exposure or temperature edit.</p>
+        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">Choose at least {profile?.min_frames ?? 8} RAW photos in one folder. Each needs a matching Lightroom XMP with exposure or temperature edits.</p>
         <p className="mt-2 text-[12px] text-[var(--muted)]" data-testid="personal-profile-status">
-          Active profile · {!profile ? "Checking…" : profile.active === "personal" ? "Personal" : "Shipped"}
-          {profile && (profile.personal_ready ? " · Personal profile ready" : " · No personal profile yet")}
+          <span>Active profile</span> <strong>{!profile ? "Checking…" : profile.active === "personal" ? "Personal" : "AOS default"}</strong>
         </p>
         <div className="setup-folder">
-        <Input aria-label="Training folder" disabled={busy || !!training} data-testid="personal-style-path" value={folder} placeholder="Folder path" onChange={(event) => setFolder(event.target.value)} />
+        <Input aria-label="Training folder" disabled={busy || !!training} data-testid="personal-style-path" value={folder} placeholder="Folder with RAW + XMP pairs" onChange={(event) => setFolder(event.target.value)} />
         <Button disabled={busy || !!training} onClick={()=>void chooseFolder()}><FolderOpen size={15}/>Choose folder</Button>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -272,12 +271,17 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
   if(setup) return <div className="setup-page" data-testid="onboarding">
     <Link to="/styles" className="xmp-back"><ArrowLeft size={14}/>Presets</Link>
     <h1>Set up your style</h1>
-    <p>Learn from your Lightroom edits on this Mac. You can switch back to the shipped profile at any time.</p>
+    <p>Learn from your Lightroom edits on this Mac. Switch back to the default profile anytime.</p>
     <div className="setup-columns">
       <div>
         {error && <p role="alert">{error}</p>}
         {message && <p role="status" data-testid="preset-page-message">{message}</p>}
         {profilePanel}
+        <details className="training-help">
+          <summary>My edits are only in Lightroom Classic</summary>
+          <p>In Lightroom Classic, select your edited RAWs and choose Metadata → Save Metadata to File. Check for matching files such as IMG_001.ARW and IMG_001.xmp in the same folder.</p>
+          <p className="mt-2">This can update existing sidecars. Back up any sidecar edits you want to keep first.</p>
+        </details>
       </div>
       <CatalogCheck/>
     </div>
@@ -692,7 +696,7 @@ function CatalogCheck() {
   }
   return <aside>
     <h2><ScanLine size={17}/>Check a catalog</h2>
-    <p>Optional · Inspect a Lightroom catalog for edited photos and offline originals. This check leaves your profile unchanged.</p>
+    <p>See which Lightroom edits have accessible originals. Checking a .lrcat file leaves your profile unchanged.</p>
     <form onSubmit={e=>{e.preventDefault();void scan()}}>
       <Input aria-label="Lightroom catalog path" data-testid="catalog-path" disabled={busy} value={catalog}
         onChange={e=>{setCatalog(e.target.value);setReport(undefined);setError("");setGrade("")}} placeholder="Path to a .lrcat file"/>

@@ -1,3 +1,4 @@
+import {CameraSync} from "../cull/CameraSync.tsx"
 import {ShortlistReview, type Shortlist} from "../cull/ShortlistReview.tsx"
 import { RevealOriginal } from "../components/AppleTools.tsx"
 import { Keywords } from "../components/Keywords.tsx"
@@ -135,6 +136,7 @@ export function CullPage() {
   const [compareNote, setCompareNote] = useState<string | null>(null)
   const [blinkNote, setBlinkNote] = useState<string | null>(null)
   const [blinkfixOn, setBlinkfixOn] = useState(false)
+  const [clockOpen,setClockOpen]=useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
 
   useEffect(() => {
@@ -708,6 +710,7 @@ export function CullPage() {
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>}
       </div>
+      {clockOpen && frames && <CameraSync shoot={shootId} frames={frames} close={()=>setClockOpen(false)} refresh={load}/>}
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
         footer={<div className="flex items-center gap-2">
           <Button size="sm" data-testid="undo-cull" disabled={!allowUndo} onClick={requestUndo}>Undo cull</Button>
@@ -715,6 +718,7 @@ export function CullPage() {
           <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
         </div>}>
           <div className="space-y-4">
+            <Button size="sm" disabled={!!job||decisionBusy} onClick={()=>{setMoreOpen(false);setClockOpen(true)}}>Sync camera clocks</Button>
             {lastDecision && <Button disabled={decisionBusy || !!job} size="sm" onClick={undoDecision}>Undo last decision</Button>}
             {!culled && <p data-testid="undo-tooltip" className="text-xs">Nothing to undo since your last import.</p>}
             <p className="text-xs" data-testid="cull-statusbar">{shootName} · {frames?.length} photos · {cameras.join(" + ")} {importedAt && new Date(importedAt).toLocaleDateString()}</p>

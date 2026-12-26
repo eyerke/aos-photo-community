@@ -373,3 +373,35 @@ test("review workspace across laptop and desktop",async({page})=>{
   await page.keyboard.press("Escape")
   await expect(t("photo-actions")).toBeHidden()
 })
+
+test("camera clock review applies and restores the sample timeline",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated samples")
+  const t=(id:string)=>page.getByTestId(id)
+  await page.goto("/import?sample=1")
+  await expect(t("import-contact").locator("img")).toHaveCount(3)
+  await t("start-import").click()
+  await expect(t("cull-tile")).toHaveCount(3,{timeout:90000})
+  await t("select-top-n").waitFor()
+  const path="/engine"+new URL(page.url()).pathname.split("/cull")[0]
+  async function timeline(){
+    const {frames}=await (await page.request.get(path+"/frames")).json()
+    return frames.map((f:{id:string;captured_at:string})=>[f.id,f.captured_at])
+  }
+  const before=await timeline()
+  async function open(){
+    await t("cull-more").click()
+    await page.getByRole("button",{name:"Sync camera clocks"}).click()
+    await expect(t("camera-sync")).toBeVisible()
+  }
+  await open()
+  await page.getByLabel("Correction in seconds").fill("37")
+  await page.getByRole("checkbox",{name:/verified/}).check()
+  await page.screenshot({path:test.info().outputPath("clocks.png")})
+  await page.getByRole("button",{name:/Sync \d+ photos?/}).click()
+  await expect(t("camera-sync")).toBeHidden()
+  expect(await timeline()).not.toEqual(before)
+  await open()
+  await page.getByRole("button",{name:"Undo last sync"}).click()
+  await expect(t("camera-sync")).toBeHidden()
+  expect(await timeline()).toEqual(before)
+})

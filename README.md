@@ -104,15 +104,27 @@ You can close the dialog while copying. Leave the app running and reopen **Backu
 
 Choose a folder with RAW files, JPEGs or both. A JPEG from another folder stays in the shoot even if it has the same name as a RAW. For one RAW and one JPEG with a matching name in the same folder, select **Include paired JPEGs** to bring in both. Search the import receipt by filename or reason to check skipped items. Keep a separate backup of the originals.
 
+### Sync cameras before culling
+
+1. Import the cameras into one shoot. Open **Cull → Cull options → Sync camera clocks**. Leave the most reliable clock as **Reference** and choose the body to **Adjust**. If serial metadata is unavailable, verify that each model represents one camera. Two identical bodies without distinct identifiers cannot be separated here.
+2. Review the suggested pairs. AOS compares local image features and needs at least three distinct moments for an automatic suggestion. Similar scenes alone can be minutes apart. If there is no suggestion, use two photos of the same instant and choose **Use pair**, or enter a known correction in seconds. A positive number moves the adjusted camera later.
+3. Check the corrected time, confirm the camera and apply. Repeat for each additional body against the same reference. **Undo last sync** restores the previous catalog times and order. The app checks the timeline before applying or undoing. Sync changes catalog order and sequential delivery names. Original files and embedded EXIF times stay intact.
+
+This applies a constant offset within one day. Check both ends of a long event for clock drift. When the cameras diverge over time, one offset cannot align the entire shoot.
+
 ### Recover a paste or sync
 
-In Edit, choose **More edit actions → Undo or redo last paste or sync**. Check which photos will change and confirm the count. A photo with newer settings or missing data is marked **Protected** and skipped. Redo affects only the photos you restored.
+In Edit, choose **More edit actions → Paste and sync history**. Check which photos will change and confirm the count. A photo with newer settings or missing data is marked **Protected** and skipped. Redo affects only the photos you restored.
 
 Each shoot remembers one selective paste or sync across restarts. The next transfer that changes settings replaces that record. Individual slider undo steps reset for changed photos. Ratings and selections stay intact. The app refreshes previews and staged XMP. Previously delivered files and sidecars beside originals stay unchanged.
 
 ## Review and deliver from the current source
 
 Open **Edit → Proof sheet** to check the selection. Use **Check eyes** to see only selected photos with an eye warning. **Review large** supports left and right arrows. Inclusion changes affect the export selection and leave your cull decisions intact.
+
+In **Export**, choose **Patterns → Custom name + number**, enter a name and set the starting number. Expand **Preview names** to compare source and proposed delivery names. A preset suffix or subfolder separates output formats. If an output already exists, AOS adds a number to avoid replacing it. This renames export copies only.
+
+For a smaller delivery, **Smaller JPEGs** limits the long edge to 1600 pixels. For a specific upload limit, set **Max MB per JPEG**. One MB is 1,000,000 bytes. AOS checks the encoded file including metadata and tries lower quality settings down to 70. If it cannot fit, check skipped items and reduce dimensions or raise the limit. Leave this field blank to use the preset quality.
 
 For a portable contact sheet choose one JPEG preset without sidecars, enable **Offline gallery**, and export. Each run creates a separate folder. Open `Gallery.html` in a browser to search filenames and browse the JPEGs offline. Keep the folder together. Before sharing, check the shoot title, filenames and embedded photo metadata. The HTML includes the shoot name and links to exported JPEGs. It does not contain your ratings, notes or catalog paths.
 
@@ -121,6 +133,10 @@ In **Settings → Storage**, use **Clear working files** to recover space while 
 ## Train Your Own AI Editing Style
 
 The app can fit slider models from **your** Lightroom edits. Nothing is uploaded.
+
+In the Mac app, go to **Presets → Create a style → Choose folder**. Choose a folder with at least eight RAWs and matching Lightroom XMP files containing exposure or temperature edits. Choose **Train on this Mac**, then compare results on a different shoot. You can switch back to the shipped profile. **Check a catalog** inspects a Lightroom Classic .lrcat for available originals and edited images. Training uses the RAW and XMP pairs.
+
+To train from the command line instead, follow these steps.
 
 1. Export or write Lightroom `.xmp` sidecars next to the raws you already edited.
 2. From a checkout, with `./setup.sh` already done:

@@ -665,6 +665,17 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(409, detail=str(exc) if isinstance(exc, ValueError)
                                 else "Folder unavailable. Check the originals again.") from None
 
+    @app.post("/shoots/{shoot_id}/clocks")
+    def clocks(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from .clock_sync import inspect_clocks, change_clock
+        try:
+            if body.get("action") == "apply":
+                return change_clock(engine.db, shoot_id, body)
+            return inspect_clocks(engine.db, shoot_id, body.get("reference"), body.get("other"))
+        except (ValueError, OverflowError, TypeError) as exc:
+            raise HTTPException(409, detail=str(exc)) from None
+
     @app.get("/shoots/{shoot_id}/frames")
     def frames(shoot_id: str, review: bool = False, include_embeddings: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)

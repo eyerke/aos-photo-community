@@ -8,6 +8,15 @@
 
 ## December 26 acceptance review
 
+### December 26 · Camera sync, delivery limits and profile setup
+
+- **Camera sync is in the Mac build.** Open Cull → Cull options → Sync camera clocks. Review a DINOv2 suggestion, select a matching instant or enter a known correction. Named camera models remain the fallback when serial metadata is unavailable. The user must confirm the grouping. Corrections update catalog timestamps and order together. Undo checks the timeline revision. The pair search samples up to 1,500 frames per body.
+- **Offline field test.** Six original RAWs from a single two-camera session produced one visually similar pair and insufficient evidence for an automatic offset. The packaged WebKit workflow correctly withheld a suggestion. A deliberate 60-second test correction survived reload, ordered six exports from 0051 through 0056, retained original EXIF times and reversed exactly. All six input hashes matched afterward. No private photos or identifiers are included here.
+- **Controlled test.** In a separate disposable catalog, three paired previews and their real image features were duplicated across groups with a known 91-second shift. AOS proposed −91 seconds, applied it and undid it. This checks the automatic path on a known shift. Independent simultaneous views from different bodies, drift across a full wedding, same-model cameras without serials and large-event timing still need field validation.
+- **Delivery.** Custom name + number avoids typing template syntax. The start number and per-JPEG byte budget carry into delivery. Six exports fit a 380,000-byte ceiling with no skips. One dropped from 397,022 to 373,388 bytes at the same dimensions. An encoder failure on a high-entropy test image now retries with standard Huffman tables. A separate test checks ICC, dimensions, collision safety and a limit too small to meet. Batch rename affects delivery copies only. In-place RAW and XMP rename with relinking and rollback remains open.
+- **Personal style.** Setup separates the local RAW and XMP training workflow from optional catalog inspection and explains how to prepare sidecars. Direct .lrcat training and independent validation on a second shoot remain open.
+- **Verification.** The updated Mac bundle passed deep signature verification. Seven Chromium and seven WebKit public workflow cases passed alongside both offline WebKit checks. Lint, build, 15 UI tests and 143 targeted engine tests passed. The field test used disposable catalogs. Temporary private copies were removed after byte comparison with the originals. No notarization. Release acceptance remains 2 of 10.
+
 ### December 26 · Five-star review, compact delivery and camera clocks
 
 - **Cull and Edit.** Five stars includes all catalog ratings, including AI ratings. A direct focus change could send a rating to the previous tile. The regression moves focus, changes the second photo, checks the filtered count through AI Edit, and verifies filter dismissal and focus return. All six Tone controls and the grouped Photo actions fit at 1100 × 720. Also checked at 1560 × 990.

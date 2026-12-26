@@ -98,6 +98,7 @@ class RawInfo:
     raw_shape: list[int] = field(default_factory=list)
     sensor_width: int | None = None
     sensor_height: int | None = None
+    body_key: str | None = None
     aspect_ratio: float | None = None
     raf_ev: int = 0
 
@@ -574,7 +575,9 @@ def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
     white = white_sr2 or white_sub or 15360
     clip_point = (white - 64) if white >= 1000 else white
     wb = _numbers(_pick(tags, "WB_RGGBLevels", prefer="SR2"))
+    serial = str(_pick(tags, "BodySerialNumber") or _pick(tags, "SerialNumber") or "").strip()
     info = RawInfo(
+        body_key=hashlib.sha256(serial.encode()).hexdigest()[:16] if serial.strip("0") else None,
         raf_ev=raf_exposure_offset(path, tags),
         path=str(path),
         filename=path.name,

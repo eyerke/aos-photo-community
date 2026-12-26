@@ -139,3 +139,16 @@
  .setup-columns {grid-template-columns:minmax(0,1fr)}
  .setup-columns aside {padding:16px}
 }
+
+.clock-panel [role=status] {padding:10px 12px;background:var(--accent-soft);color:var(--accent-tint);border-radius:8px;line-height:1.5}
+.clock-panel .clock-camera label {display:block;font-size:12px;font-weight:500;color:var(--ink)}
+.clock-camera select {max-width:100%;text-overflow:ellipsis}
+.clock-camera .num {text-align:center;font-variant-numeric:tabular-nums;color:var(--ink)}
+.clock-panel button[aria-pressed=true] {border-color:var(--accent);color:var(--accent-tint)}
+.clock-panel input[type=checkbox] {accent-color:var(--accent)}
+.clock-panel label:has(input[type=number]) {padding-block:10px;border-block:1px solid var(--line);font-variant-numeric:tabular-nums}
+.setup-columns [data-testid=personal-profile-status] {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.setup-columns [data-testid=personal-profile-status] strong {font-weight:550}
+.training-help {border-top:1px solid var(--line);margin-top:22px;padding-top:6px}
+.training-help summary {font-weight:500}
+.training-help p {font-size:12px;line-height:1.65}

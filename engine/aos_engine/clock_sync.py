@@ -86,3 +86,112 @@ def suggest_offset(reference, other):
         "pairs": [{"reference": a[i][0], "other": b[j][0], "seconds": d}
                   for d, i, j in anchors],
     }
+
+
+def _key(row):
+    return (row["camera"] or "Unknown") + "/" + (row["body_key"] or "")
+
+
+def _revision(rows):
+    import hashlib
+    return hashlib.sha256(json.dumps([list(row) for row in rows]).encode()).hexdigest()
+
+
+def _timeline(conn, sid):
+    return conn.execute("SELECT id,camera,body_key,captured_at,sort_index FROM frames "
+                        "WHERE shoot_id=? ORDER BY id", (sid,)).fetchall()
+
+
+def _stamp(text):
+    try:
+        return datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        raise ValueError("Missing or invalid capture time. Check the camera metadata.") from None
+
+
+def inspect_clocks(db, sid, reference=None, other=None):
+    with db.transaction() as conn:
+        rows = _timeline(conn, sid)
+        history = conn.execute("SELECT 1 FROM clock_edits WHERE shoot_id=?", (sid,)).fetchone()
+        groups = {}
+        for row in rows:
+            if row["camera"]:
+                groups.setdefault(_key(row), []).append(row)
+        cameras = [{"id": key, "model": group[0]["camera"], "identified": bool(group[0]["body_key"]),
+                    "count": len(group), "ids": [r["id"] for r in sorted(group, key=lambda r: r["captured_at"] or "")]}
+                   for key, group in sorted(groups.items())]
+        result = dict(cameras=cameras, revision=_revision(rows), undo=bool(history), proposal=None, pairs=[])
+        if len(cameras) < 2:
+            return result
+        reference = reference or cameras[0]["id"]
+        other = other or next(c["id"] for c in cameras if c["id"] != reference)
+        if reference not in groups or other not in groups or reference == other:
+            raise ValueError("Choose two different camera bodies.")
+        # Sample before loading embedding JSON. Keep the full timeline for manual pairing.
+        def sample(key):
+            ids = next(cam["ids"] for cam in cameras if cam["id"] == key)
+            if len(ids) > 1500:
+                ids = [ids[i] for i in np.linspace(0, len(ids) - 1, 1500, dtype=int)]
+            observations = []
+            for offset in range(0, len(ids), 400):
+                batch = ids[offset:offset+400]
+                marks = ",".join("?" for _ in batch)
+                observations.extend(dict(r) for r in conn.execute(
+                    f"SELECT id,captured_at,embedding_json FROM frames WHERE shoot_id=? AND id IN ({marks})",
+                    (sid, *batch)))
+            return observations
+        a, b = sample(reference), sample(other)
+    result.update(reference=reference, other=other)
+    proposal = suggest_offset(a, b)
+    if proposal:
+        result.update(proposal=proposal["offset_seconds"], pairs=proposal["pairs"][:8])
+    else:
+        left, right = _observations(a), _observations(b)
+        if left and right:
+            matrix = np.stack([x[2] for x in left]) @ np.stack([x[2] for x in right]).T
+            reverse = matrix.argmax(axis=0)
+            for i, j in enumerate(matrix.argmax(axis=1)):
+                if reverse[j] == i and matrix[i, j] >= .65:
+                    result["pairs"].append(dict(reference=left[i][0], other=right[j][0],
+                                                similarity=round(float(matrix[i, j]), 3)))
+            result["pairs"] = sorted(result["pairs"], key=lambda p: -p["similarity"])[:8]
+    return result
+
+
+def change_clock(db, sid, body):
+    from datetime import timedelta
+    with db.transaction() as conn:
+        rows = _timeline(conn, sid)
+        if not rows or body.get("revision") != _revision(rows):
+            raise ValueError("The timeline changed. Reopen camera sync.")
+        if conn.execute("SELECT 1 FROM jobs WHERE shoot_id=? AND status IN ('queued','running')", (sid,)).fetchone():
+            raise ValueError("Wait for processing to finish.")
+        if body.get("undo") is True:
+            saved = conn.execute("SELECT * FROM clock_edits WHERE shoot_id=? ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+            if not saved or saved["revision"] != _revision(rows):
+                raise ValueError("The timeline has changed since this sync.")
+            changes = json.loads(saved["prior"])
+            conn.execute("DELETE FROM clock_edits WHERE id=?", (saved["id"],))
+        else:
+            target, reference, seconds = body.get("other"), body.get("reference"), body.get("seconds")
+            groups = {_key(r) for r in rows if r["camera"]}
+            if target not in groups or reference not in groups or target == reference:
+                raise ValueError("Select two different cameras.")
+            if type(seconds) is not int or abs(seconds) > 86400:
+                raise ValueError("Enter whole seconds within one day.")
+            prior = [[r["captured_at"], r["sort_index"], r["id"]] for r in rows]
+            times = []
+            for r in rows:
+                stamp = _stamp(r["captured_at"])
+                if _key(r) == target:
+                    stamp += timedelta(seconds=seconds)
+                times.append((stamp, r["sort_index"] or 0, r["id"],
+                              stamp.isoformat() if _key(r) == target else r["captured_at"]))
+            if len({stamp.tzinfo is None for stamp, *_ in times}) > 1:
+                raise ValueError("Check inconsistent time zones before syncing.")
+            changes = [(text, i, fid) for i, (_, _, fid, text) in enumerate(sorted(times))]
+        conn.executemany("UPDATE frames SET captured_at=?, sort_index=? WHERE id=?", changes)
+        if body.get("undo") is not True:
+            conn.execute("INSERT INTO clock_edits(shoot_id,revision,prior) VALUES(?,?,?)",
+                         (sid, _revision(_timeline(conn, sid)), json.dumps(prior)))
+    return {"updated": len(changes)}

@@ -661,6 +661,9 @@ class Engine:
                 )
                 updates: list[str] = []
                 update_args: list = []
+                if getattr(info, "body_key", None):
+                    updates.append("body_key=?")
+                    update_args.append(info.body_key)
                 if info.raf_ev:
                     updates.append("raf_ev=?")
                     update_args.append(info.raf_ev)

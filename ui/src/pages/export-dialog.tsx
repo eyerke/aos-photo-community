@@ -396,6 +396,15 @@ export function ExportDialog({
   const social = chosen.some(item => item.aspect === "4:5")
   const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
   const includeGallery = canGallery && gallery
+  const [simpleName,setSimpleName]=useState(false)
+  const [prefix,setPrefix]=useState("")
+  const [start,setStart]=useState("1")
+  const [limit,setLimit]=useState("")
+  const numbered=/\{seq(?::0?\d+d|[34])?\}/.test(template)
+  const startAt=numbered ? Number(start) : 1
+  const badStart=!Number.isInteger(startAt)||startAt<1||startAt>999999999
+  const capped=chosen.some(p=>p.format==="jpeg") && limit!==""
+  const badLimit=capped && !(Number(limit)>=0.1 && Number(limit)<=100)
   const invalidWidth = Array.from(template.matchAll(/\{seq:(\d+)d\}/g)).some(m => Number(m[1]) > 12)
   const [quickSize,setQuickSize] = useState(false)
   const compact = quickSize && source?.id==="web" && resizeMode==="long_edge" && resizeValue==="1600" && !allowUpscale
@@ -415,7 +424,7 @@ export function ExportDialog({
     const folder = chosen.length > 1 ? safeToken(preset) + "/" : ""
     const suffix = !includeGallery && chosen.length === 1 && !template.includes("{preset}") ? "_" + safeToken(preset) : ""
     const photo = photos[index]
-    const name = previewFilename(template, {...sample, original:photo?.filename ?? "", rating:photo?.rating ?? 0, seq:index+1, preset}) + suffix
+    const name = previewFilename(template, {...sample, original:photo?.filename ?? "", rating:photo?.rating ?? 0, seq:index+(badStart?1:startAt), preset}) + suffix
     return folder + name + ext + (item.xmp && ext !== ".xmp" ? " + XMP" : "")
   }
   const examples = chosen.map(item=>exampleName(item,0))
@@ -584,6 +593,8 @@ export function ExportDialog({
           gallery: includeGallery,
           ...(social ? { framing, framing_overrides: overrides } : {}),
           template,
+          ...(numbered && startAt!==1 ? {sequence_start:startAt} : {}),
+          ...(capped ? {jpeg_max_bytes:Math.round(Number(limit)*1e6)} : {}),
           output_mode: selected.length > 1 ? "subfolder" : "suffix",
           resize,
           sharpen: sharpen === "Preset" ? undefined : sharpen.toLowerCase(),
@@ -686,7 +697,7 @@ export function ExportDialog({
                 void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })
                   .catch(() => setLoadError("Finder couldn't open this folder. Check the folder location below."))
               }}><FolderOpen size={16} aria-hidden />Open in Finder</Button>}
-            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || savingPreset || checking || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
+            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || savingPreset || checking || badLimit || badStart || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
               {busy ? "Exporting…" : chosen.length > 1 ? `Export ${fileCount} files` : `Export ${frameIds.length}`}
             </Button>}
           </div>
@@ -831,9 +842,14 @@ export function ExportDialog({
           <div className="delivery-naming">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="delivery-name">{photos.length>1 ? "Batch rename" : "File name"}</label>
-              <select aria-label="Naming pattern" value="" onChange={e => setTemplate(e.target.value)}>
+              <select aria-label="Naming pattern" value="" onChange={e => {
+                const custom=e.target.value==="custom-numbered"
+                setSimpleName(custom)
+                setTemplate(custom ? (prefix.trim() ? prefix.trim()+"-" : "")+"{seq:04d}" : e.target.value)
+              }}>
                 <option value="" disabled>Patterns</option>
                 <option value="{original}">Original name</option>
+                <option value="custom-numbered">Custom name + number</option>
                 <option value="{shoot}_{seq:04d}">Shoot + number</option>
                 <option value="{date}_{seq:04d}">Date + number</option>
                 <option value="{seq:04d}">Number only</option>
@@ -842,7 +858,16 @@ export function ExportDialog({
                 <option value="{shoot}_{seq:04d}_{preset}">Shoot + number + preset</option>
               </select>
             </div>
-            <Input id="delivery-name" aria-invalid={invalidWidth} maxLength={180} data-testid="export-template" className="mt-1 h-8" value={template} onChange={event => setTemplate(event.target.value)} />
+            {simpleName ? <Input id="delivery-name" placeholder="Name before the number" className="mt-1 h-8" maxLength={140}
+              value={prefix} onChange={e=>{
+                const name=e.target.value.replace(/[{}]/g,"")
+                setPrefix(name)
+                setTemplate((name.trim()?name.trim()+"-":"")+"{seq:04d}")
+              }}/> : <Input id="delivery-name" aria-invalid={invalidWidth} maxLength={180} data-testid="export-template" className="mt-1 h-8" value={template} onChange={event => setTemplate(event.target.value)} />}
+            {numbered && <label className="mt-2 flex items-center justify-between gap-2">Start number
+              <Input className="h-8 w-28" type="number" min={1} max={999999999} aria-invalid={badStart} value={start} onChange={e=>setStart(e.target.value)}/>
+            </label>}
+            {badStart && <p role="alert">Choose a whole number from 1 to 999999999.</p>}
             {invalidWidth ? <p role="alert">Use up to 12 digits for the sequence number.</p> :
               <div data-testid="export-filename-preview">
                 {!shoot ? "Loading…" : !examples.length ? "Choose a preset" : examples.map((example, i) =>
@@ -859,6 +884,13 @@ export function ExportDialog({
                 </details>}
               </div>}
           </div>
+          {chosen.some(p=>p.format==="jpeg") && <div className="text-xs">
+            <label className="flex items-center justify-between gap-2">Max MB per JPEG
+              <Input type="number" className="h-8 w-28" min={0.1} max={100} step="any" placeholder="No limit" aria-invalid={badLimit}
+                value={limit} onChange={e=>setLimit(e.target.value)}/>
+            </label>
+            {badLimit ? <p role="alert">Choose 0.1 to 100 MB.</p> : capped && <p className="mt-1 text-[var(--muted)]">Keeps dimensions. Skips files that cannot fit at quality 70 or higher.</p>}
+          </div>}
           <details className="studio-disclosure"><summary>Size & sharpening{resizeMode !== "none" || sharpen !== "Preset" ? " · Custom" : ""}</summary>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-[12px] text-[var(--faint)]">

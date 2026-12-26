@@ -697,3 +697,35 @@ def test_delivery_cannot_adopt_a_replacement(data_root, tmp_path, monkeypatch, t
     assert len(changed) == 1 and changed[0].read_bytes().startswith(b"xxx")
     if timing == "after_image":
         assert not (changed[0].parent / "Gallery.html").exists()
+
+
+def test_maximum_jpeg_bytes_and_start_number(data_root, tmp_path):
+    engine, sid, frames = _ready_shoot(data_root, tmp_path)
+    plan = {"frame_ids": [frames[0]["id"]], "preset_ids": ["print"], "template": "Job-{seq:04d}",
+            "sequence_start": 37, "jpeg_max_bytes": 10000000}
+    result = run_delivery(engine, sid, plan)
+    assert Path(result["files"][0]).name == "Job-0037.jpg"
+    assert result["sizes"][0] <= plan["jpeg_max_bytes"]
+    for invalid in ({"sequence_start": 0}, {"jpeg_max_bytes": -1}):
+        with pytest.raises(ValueError):
+            run_delivery(engine, sid, dict(plan, **invalid))
+
+
+def test_size_limit_never_publishes_oversize_or_replaces_an_existing_copy(tmp_path):
+    from aos_engine.exporting import export_image
+    raw = tmp_path / "source.jpg"
+    Image.new("RGB", (20, 20)).save(raw)
+    pixels = np.random.default_rng(42).random((720, 960, 3), dtype=np.float32)
+    dest = tmp_path / "copy.jpg"
+    export_image(pixels, raw, dest, "jpeg", quality=95)
+    original = dest.read_bytes()
+    with pytest.raises(ValueError, match="limit"):
+        export_image(pixels, raw, dest, "jpeg", quality=95, max_bytes=100000)
+    assert dest.read_bytes() == original
+    assert set(tmp_path.iterdir()) == {raw, dest}
+    smaller = export_image(pixels, raw, dest, "jpeg", quality=95,
+                           max_bytes=len(original)//2, preserve_existing=True)
+    assert smaller != dest and smaller.stat().st_size <= len(original)//2
+    with Image.open(smaller) as image:
+        assert image.size == (960, 720)
+        assert image.info["icc_profile"]

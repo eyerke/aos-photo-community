@@ -41,3 +41,29 @@ def test_uncertain_clocks_abstain(issue):
     if issue == "missing":
         b[1]["embedding_json"] = None
     assert suggest_offset(a, b) is None
+
+
+def test_camera_sync_catalog_roundtrip(tmp_path):
+    from aos_engine.db import DB
+    from aos_engine.clock_sync import inspect_clocks, change_clock
+    db = DB(tmp_path / "test.db")
+    db.execute("INSERT INTO shoots(id,name,path,status,created_at) VALUES('s','Test','/tmp','edited','now')")
+    for body, drift in [('A', 0), ('B', 73)]:
+        for i, frame in enumerate(group(body, [drift]*3)):
+            db.execute("INSERT INTO frames(id,shoot_id,filename,path,camera,body_key,captured_at,sort_index,embedding_json) "
+                       "VALUES(?,'s',?,'/tmp','Same model',?,?,?,?)",
+                       (frame['id'], frame['id'], body, frame['captured_at'], i+10, frame['embedding_json']))
+    report = inspect_clocks(db, "s")
+    assert report["proposal"] == -73
+    assert len(report["cameras"]) == 2
+    action = dict(report, seconds=report["proposal"])
+    change_clock(db, "s", action)
+    with pytest.raises(ValueError, match="timeline changed"):
+        change_clock(db, "s", action)
+    assert [r['id'] for r in db.query("SELECT id FROM frames ORDER BY sort_index")] == ["A0","B0","A1","B1","A2","B2"]
+    again = inspect_clocks(db, "s")
+    assert again["proposal"] == 0 and again["undo"]
+    change_clock(db, "s", dict(again, undo=True))
+    assert inspect_clocks(db, "s") == report
+    with pytest.raises(ValueError):
+        change_clock(db, "s", dict(action, seconds=86401))
