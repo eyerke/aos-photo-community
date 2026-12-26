@@ -35,6 +35,8 @@ jobs:
           python -m pip install -e "./engine/[dev]"
       - name: Pytest
         run: cd engine && python -m pytest -q
+      - name: Recover paired exports across three forced exits
+        run: python scripts/event-drill.py --frames 24 --picks 12 --paired-names --interrupt
 
   ui:
     name: UI typecheck, lint, test, build
