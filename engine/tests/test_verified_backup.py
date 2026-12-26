@@ -240,3 +240,33 @@ def test_backup_io_fault_preserves_verified_files_and_retry(client, card, monkey
         copies = [p for p in base.rglob("*") if p.is_file()]
         assert len(copies) == 4
         assert all(p.read_bytes() == originals[p.relative_to(base / source.name)] for p in copies)
+
+
+def test_exclusive_copy_on_volumes_without_rename(card, monkeypatch):
+    import errno
+
+    def unsupported(*_):
+        raise OSError(errno.ENOTSUP, "Exclusive rename unavailable")
+
+    monkeypatch.setattr(backup, "_publish", unsupported)
+    assert sum(row["copied"] for row in run(card)) == 8
+    assert not any(row["copied"] for row in run(card))
+    assert not list(card[1].rglob("*.partial"))
+
+
+def test_exclusive_copy_cancellation_and_conflict(tmp_path):
+    src, dest = tmp_path / "temp", tmp_path / "photo.jpg"
+    src.write_bytes(b"sample")
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(backup.Paused):
+        backup._publish_exclusive(src, dest, "", cancel)
+    assert not dest.exists()
+    cancel.clear()
+    with pytest.raises(backup.BackupError, match="Verification failed"):
+        backup._publish_exclusive(src, dest, "bad digest", cancel)
+    assert not dest.exists()
+    dest.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        backup._publish_exclusive(src, dest, "", cancel)
+    assert dest.read_bytes() == b"existing"

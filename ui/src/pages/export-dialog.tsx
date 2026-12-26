@@ -1,9 +1,10 @@
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { useEffect, useMemo, useState } from "react"
 
 import { Button } from "../components/ui/button.tsx"
 import { Input } from "../components/ui/input.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
-import { CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd } from "lucide-react"
+import { CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd, Share } from "lucide-react"
 import { SocialFraming, type Framing } from "./social-framing.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { api, ApiError, previewUrl, type Frame } from "../lib/api.ts"
@@ -46,6 +47,7 @@ type DeliveryJob = {
     low_space?: boolean
     files?: string[]
     sizes?: (number | null)[]
+    identities?: unknown[]
     skipped?: { filename?: string; frame_id: string; preset: string; error: string }[]
     remaining?: [string, string, string | null][]
     cancelled?: boolean
@@ -187,6 +189,7 @@ export function ExportDialog({
   const [busy, setBusy] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const [job, setJob] = useState<DeliveryJob | null>(null)
+  const [sharing, setSharing] = useState(false)
   const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [shoot, setShoot] = useState<{name: string; shot_at?: string | null}>()
@@ -430,12 +433,15 @@ export function ExportDialog({
   const remaining = job?.result?.remaining?.length ?? 0
   const paused = !busy && job?.result?.low_space
   const finished = !busy && !remaining && job?.status === "done" && job.file_count > 0 && !job.result?.skipped?.length
+  const shareCount = finished && job.finder && isTauri() && !paused && !job.result?.cancelled
+    && job.result?.identities?.length === job.file_count
+    ? job.result.files?.filter(file => /\.(jpe?g|tiff?)$/i.test(file)).length ?? 0 : 0
   const progressPct = job?.total ? Math.round((job.completed / job.total) * 100) : Math.round((job?.progress || 0) * 100)
 
   return (
     <Modal
       open={open}
-      onOpenChange={value => { if (!busy) onOpenChange(value) }}
+      onOpenChange={value => { if (!busy && !sharing) onOpenChange(value) }}
       title={disconnected ? "Check export status" : paused ? "Export paused" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
       xl={!finished}
       wide={finished}
@@ -443,7 +449,7 @@ export function ExportDialog({
       footer={
         <div className={`flex flex-wrap items-center justify-between gap-2 ${finished ? "delivery-receipt-actions" : ""}`}>
           <div className="min-w-0 flex-1" data-testid="export-progress">
-            {finished && <Button variant="ghost" size="sm" onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
+            {finished && <Button variant="ghost" size="sm" disabled={sharing} onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
             {!finished && (busy || job) && (
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
@@ -454,7 +460,7 @@ export function ExportDialog({
                   </span>
                   <span className="num shrink-0">{progressPct}%</span>
                 </div>
-                <div className="h-1 overflow-hidden rounded-full bg-[var(--hover)]" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+                <div className="h-1 overflow-hidden rounded-full bg-[var(--hover)]" role="progressbar" aria-label="Export progress" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
                   <div className="h-full rounded-full bg-[var(--accent-tint)]" style={{ width: `${progressPct}%` }} />
                 </div>
               </div>
@@ -466,7 +472,7 @@ export function ExportDialog({
                 {stopping ? "Stopping…" : "Cancel"}
               </Button>
             ) : (
-              <Button onClick={() => onOpenChange(false)}>{job ? "Close" : "Cancel"}</Button>
+              <Button disabled={sharing} onClick={() => onOpenChange(false)}>{job ? "Close" : "Cancel"}</Button>
             )}
             {disconnected ? <Button variant="primary" onClick={() => void track(disconnected)}>Check status</Button>
             : !busy && job && remaining > 0 ? (
@@ -477,6 +483,15 @@ export function ExportDialog({
               <Button variant={job.finder ? "outline" : "primary"} onClick={() => {
               void navigator.clipboard.writeText(job.output_folder).then(()=>setCopied(true)).catch(()=>setLoadError("Select the folder path to copy it."))
               }}><Copy size={14} aria-hidden />{copied ? "Copied" : "Copy folder path"}</Button>
+              {shareCount > 0 && <Button disabled={sharing} data-testid="export-share"
+                title="Open the macOS share menu for JPEG and TIFF files only"
+                onClick={() => {
+                  setSharing(true)
+                  setLoadError(null)
+                  void invoke("share_delivery", { job: job.job_id, count: shareCount })
+                    .catch(() => setLoadError("Couldn’t open Share. Check the exported files in Finder and try again."))
+                    .finally(() => setSharing(false))
+                }}><Share size={15} aria-hidden />{sharing ? "Opening…" : "Share " + shareCount + "…"}</Button>}
               {job.finder && <Button variant="primary" data-testid="export-reveal" onClick={() => {
                 setLoadError(null)
                 void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })

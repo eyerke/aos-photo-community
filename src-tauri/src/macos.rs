@@ -287,3 +287,35 @@ fn end_user_activity(token: &ProtocolObject<dyn NSObjectProtocol>) {
         NSProcessInfo::processInfo().endActivity(token);
     }
 }
+
+pub fn share_delivery(window: tauri::WebviewWindow, paths: Vec<String>) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let owner = window.clone();
+    window.run_on_main_thread(move || {
+        let _ = tx.send(present_share_picker(&owner, paths));
+    }).map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+fn present_share_picker(window: &tauri::WebviewWindow, paths: Vec<String>) -> Result<(), String> {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSSharingServicePicker, NSWindow};
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSSize};
+    let ptr = window.ns_window().map_err(|e| e.to_string())?;
+    // The owning webview is retained throughout the main-thread callback.
+    let native = unsafe { ptr.cast::<NSWindow>().as_ref() }.ok_or("Window closed.")?;
+    let view = native.contentView().ok_or("View closed.")?;
+    let urls: Vec<_> = paths.iter().map(|path| {
+        NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), false)
+    }).collect();
+    let items = NSArray::from_retained_slice(&urls);
+    // NSURL implements NSPasteboardWriting. Erase the collection's generic type only.
+    let picker = unsafe {
+        let items: Retained<NSArray> = Retained::cast_unchecked(items);
+        NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items)
+    };
+    let size = view.bounds().size;
+    let anchor = NSRect::new(NSPoint::new(size.width / 2.0, size.height / 2.0), NSSize::new(1.0, 1.0));
+    picker.showRelativeToRect_ofView_preferredEdge(anchor, &view, NSRectEdge::MinY);
+    Ok(())
+}

@@ -12,3 +12,8 @@ commands.allow = ["refresh_bookmarks"]
 identifier = "allow-choose-photo-folder"
 description = "Return the single folder selected in a user-facing panel."
 commands.allow = ["choose_photo_folder"]
+
+[[permission]]
+identifier = "allow-share-delivery"
+description = "Present the Mac share picker for a completed export receipt."
+commands.allow = ["share_delivery"]

@@ -44,6 +44,40 @@ struct ShellState {
 
 struct DataDir(PathBuf);
 
+#[cfg(target_os = "macos")]
+struct DeliveryEngine(u16, String);
+
+#[tauri::command]
+async fn share_delivery(window: tauri::WebviewWindow, job: String, count: usize) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let engine = window.state::<DeliveryEngine>();
+        let (port, token) = (engine.0, engine.1.clone());
+        if !job.starts_with("job_") || job.len() > 64
+            || !job.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err("Invalid export.".into());
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            let url = format!("http://127.0.0.1:{port}/export/delivery/jobs/{job}/share-files");
+            let response = ureq::AgentBuilder::new().redirects(0).build().get(&url)
+                .timeout(Duration::from_secs(8))
+                .set("Authorization", &format!("Bearer {token}"))
+                .call().map_err(|_| "Export unavailable.")?;
+            let paths: Vec<String> = serde_json::from_reader(response.into_reader())
+                .map_err(|_| "Invalid export receipt.")?;
+            if paths.is_empty() || paths.len() != count {
+                return Err("Export count changed.".into());
+            }
+            macos::share_delivery(window, paths)
+        }).await.map_err(|err| err.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, job, count);
+        Err("Sharing requires macOS.".into())
+    }
+}
+
 #[tauri::command]
 async fn choose_photo_folder(app: tauri::AppHandle, purpose: String) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
@@ -116,7 +150,7 @@ fn main() {
     engine::install_panic_hook();
     tauri::Builder::default()
         .menu(menu::native_menu)
-        .invoke_handler(tauri::generate_handler![choose_photo_folder, pick_folder, refresh_bookmarks])
+        .invoke_handler(tauri::generate_handler![share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
         .setup(|app| {
             if let Err(err) = launch(app) {
                 eprintln!("AOS Photo startup failed: {err}");
@@ -246,6 +280,9 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
     // Support older engines that publish power-activity.json.
     #[cfg(target_os = "macos")]
     macos::spawn_power_watcher(data_dir.clone());
+
+    #[cfg(target_os = "macos")]
+    app.manage(DeliveryEngine(engine_port, token.clone()));
 
     let (window_url, proxy) = if debug_build {
         let url =

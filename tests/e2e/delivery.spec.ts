@@ -79,3 +79,41 @@ test("a storage pause never shows success and resumes the original job", async (
   expect(requests).toHaveLength(2)
   expect(requests[1]).toEqual({resume_job:"storage-1"})
 })
+
+test("Mac Share sends the completed job and image count only, and recovers on failure", async ({page}) => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const sample = shoots.find((s: {frame_count:number; status:string}) => s.status==="edited" && s.frame_count > 2)
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: { async invoke(command: string, args: unknown) {
+        if (command === "share_delivery") {
+          document.body.dataset.share = JSON.stringify(args)
+          throw new Error("Unavailable")
+        }
+      }},
+    })
+  })
+  await page.route("**/export/delivery", route => route.fulfill({json:{job_id:"job_share"}}))
+  await page.route("**/export/delivery/jobs/job_share", route => route.fulfill({json:{
+    job_id:"job_share", finder:true, status:"done", file_count:3, output_folder:"/output",
+    total:2, completed:2, result:{files:["A.jpg","B.tif","B.xmp"],identities:[[1],[2],[3]]},
+  }}))
+  await page.goto("/shoots/"+sample.id+"/edit")
+  const t = (id: string) => page.getByTestId(id)
+  await t("open-export").click()
+  await t("export-confirm").click()
+  await expect(t("export-share")).toHaveText("Share 2…")
+  for (const width of [320, 1100, 1440]) {
+    await page.setViewportSize({width, height: 720})
+    await expect(t("export-share")).toBeInViewport({ratio:1})
+    await expect(t("export-reveal")).toBeInViewport({ratio:1})
+  }
+  await t("export-share").focus()
+  await page.keyboard.press("Enter")
+  await expect(t("export-dialog").getByRole("alert")).toContainText("Couldn’t open Share")
+  expect(await page.locator("body").getAttribute("data-share")).toBe(JSON.stringify({job:"job_share", count:2}))
+  await expect(t("export-share")).toBeEnabled()
+  await expect(t("export-reveal")).toBeEnabled()
+})

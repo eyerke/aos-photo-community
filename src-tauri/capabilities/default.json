@@ -5,5 +5,5 @@
   "remote": {
     "urls": ["http://127.0.0.1:*", "http://localhost:*"]
   },
-  "permissions": ["core:default", "allow-choose-photo-folder", "allow-pick-folder", "allow-refresh-bookmarks"]
+  "permissions": ["core:default", "allow-share-delivery", "allow-choose-photo-folder", "allow-pick-folder", "allow-refresh-bookmarks"]
 }

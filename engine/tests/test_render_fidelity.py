@@ -394,3 +394,32 @@ def test_save_jpeg_is_atomic_and_tagged(tmp_path):
     with Image.open(dest) as image:
         assert image.size == (20, 12)
         assert image.info.get("icc_profile")
+
+
+def test_mac_display_p3_input_to_tagged_srgb_tiff(tmp_path):
+    """Compare a real wide-gamut input profile with an independent matrix reference."""
+    import tifffile
+    from PIL import ImageCms
+    from aos_engine.pipeline import save_tiff
+
+    profile = Path("/System/Library/ColorSync/Profiles/Display P3.icc")
+    if not profile.is_file():
+        pytest.skip("Requires the system Display P3 profile")
+    source = tmp_path / "p3.png"
+    rgb = np.array([[[160, 95, 70], [80, 180, 130], [96, 96, 96], [230, 205, 190]]], dtype=np.uint8)
+    Image.fromarray(rgb).save(source, icc_profile=profile.read_bytes())
+    image = np.asarray(load_display_image(source), dtype=np.float64) / 255
+    # Linear Display P3 to linear sRGB, both with D65 white.
+    matrix = np.array([[1.22494, -.22494, 0], [-.042057, 1.042057, 0], [-.019638, -.078636, 1.098274]])
+    linear = ((rgb / 255 + .055) / 1.055) ** 2.4
+    srgb = np.clip(linear @ matrix.T, 0, 1)
+    expected = np.where(srgb <= .0031308, srgb * 12.92, 1.055 * srgb ** (1 / 2.4) - .055)
+    np.testing.assert_allclose(image, expected, atol=2 / 255)
+    output = tmp_path / "print.tif"
+    save_tiff(image, output)
+    with tifffile.TiffFile(output) as tif:
+        pixels = tif.asarray()
+        embedded = tif.pages[0].tags[34675].value
+        assert pixels.dtype == np.uint16
+        assert "srgb" in ImageCms.getProfileName(ImageCms.ImageCmsProfile(io.BytesIO(embedded))).lower()
+        np.testing.assert_allclose(pixels / 65535, expected, atol=2 / 255)

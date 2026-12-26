@@ -117,6 +117,39 @@ def file_hash(path: Path) -> str:
     return digest.hexdigest()[:32]
 
 
+def file_identity(path: Path) -> tuple[int, ...]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def batch_exif(paths: list[Path]) -> dict:
+    """Only use exact source matches. A missing or changed file falls back to a fresh read."""
+    identities = {}
+    for path in paths:
+        try:
+            identities[str(path.absolute())] = file_identity(path)
+        except OSError:
+            continue
+    if len(identities) < 2:
+        return {}
+    try:
+        proc = subprocess.run(["exiftool", "-j", "-G1", "-n", "-fast2", *identities],
+                              capture_output=True, timeout=60, check=False)
+        rows = json.loads(proc.stdout)
+        if not isinstance(rows, list):
+            return {}
+        result = {}
+        for tags in rows:
+            if not isinstance(tags, dict):
+                continue
+            source = tags.get("SourceFile")
+            if isinstance(source, str) and source in identities and _pick(tags, "FileType") and not _pick(tags, "Error"):
+                result[source] = (identities[source], tags)
+        return result
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+
+
 def read_exif(path: Path) -> dict:
     proc = subprocess.run(
         ["exiftool", "-j", "-G1", "-n", "-fast2", str(path)],
@@ -490,7 +523,7 @@ def _edge_risk(raw_image: np.ndarray) -> float:
     return risky / total
 
 
-def decode_metadata(path: Path) -> RawInfo:
+def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
     """ExifTool metadata plus a LibRaw unpack for levels, bit depth, and clip stats.
 
     Does not demosaic. Does not write to the raw. This Bayer read stays on
@@ -500,7 +533,8 @@ def decode_metadata(path: Path) -> RawInfo:
     size = path.stat().st_size
     if size <= 0:
         raise RuntimeError("empty file")
-    tags = read_exif(path)
+    if tags is None:
+        tags = read_exif(path)
     camera = _pick(tags, "Model")
     white_sr2 = _first_int(_pick(tags, "WhiteLevel", prefer="SR2"))
     white_sub = _first_int(_pick(tags, "WhiteLevel", prefer="SubIFD"))

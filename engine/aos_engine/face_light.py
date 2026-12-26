@@ -11,18 +11,23 @@ def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.nda
         return image
     height, width = image.shape[:2]
     output = weight_map = None
-    group = len({tuple(f.get("bbox") or []) for f in faces if f.get("main")}) > 1
+    boxes = set()
     for face in faces:
-        box = face.get("bbox")
-        if not face.get("main") or not box or len(box) != 4:
+        if not face.get("main"):
             continue
-        x, y, w, h = box
-        if not np.isfinite(box).all() or min(w, h) <= 0 or max(w, h) > 1:
+        try:
+            x, y, w, h = map(float, face.get("bbox") or ())
+        except (TypeError, ValueError):
             continue
+        if not np.isfinite([x, y, w, h]).all() or min(w, h) <= 0 or max(w, h) > 1:
+            continue
+        if x >= 1 or y >= 1 or x + w <= 0 or y + h <= 0 or min(w*width, h*height) < 10:
+            continue
+        boxes.add((x, y, w, h))
+    group = len(boxes) > 1
+    for x, y, w, h in sorted(boxes):
         cx, cy = (x + .5*w)*width, (y + .5*h)*height
         rx, ry = w*width, h*height
-        if min(rx, ry) < 10:
-            continue
         x0, x1 = max(0, int(cx-rx)), min(width, int(cx+rx)+1)
         y0, y1 = max(0, int(cy-ry)), min(height, int(cy+ry)+1)
         if x1 <= x0 or y1 <= y0:

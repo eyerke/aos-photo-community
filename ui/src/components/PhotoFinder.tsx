@@ -79,7 +79,7 @@ export function PhotoFinder(){
       api<Results>("/library/photos",{method:"POST",signal:controller.signal,body:JSON.stringify({...filters,offset})})
         .then(rows=>{if(!controller.signal.aborted)setResult(rows)})
         .catch(()=>{if(!controller.signal.aborted)setFailed(true)})
-    },filters.text?150:0)
+    },filters.text.length > 3 ? 65 : filters.text ? 150 : 0)
     return ()=>{controller.abort();window.clearTimeout(timer)}
   },[filters,offset,retry])
   useEffect(()=>{

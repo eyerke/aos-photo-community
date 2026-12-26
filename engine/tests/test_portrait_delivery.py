@@ -206,3 +206,18 @@ def test_backlit_portrait_fill_balances_highlights():
     assert even["Exposure2012"] < backlit["Exposure2012"] <= 1.26
     assert backlit["Highlights2012"] < even["Highlights2012"]
     assert portrait_light(img, [], {}) == {}
+
+
+@pytest.mark.parametrize("sharp_faces", [[person(None, .9)], [person(None, .9), person(None, .1)]])
+def test_preserve_open_group_when_sharp_frame_loses_a_partner(sharp_faces):
+    sharp = dict(id="a", filename="a.jpg", group_id="G", eyes="open", faces=sharp_faces)
+    soft = dict(id="b", filename="b.jpg", group_id="G", blur=True, eyes="open",
+                faces=[person(None, .9), person(None, .9)])
+    pick_groups([sharp, soft], 2)
+    assert soft["pick"] == 1 and soft["label"] == "Yellow"
+
+
+def test_manual_reject_is_never_described_as_a_keeper():
+    frame = dict(id="a", filename="a.jpg", locked_manual=True, pick=-1)
+    pick_groups([frame])
+    assert frame["pick"] == -1 and "rejection" in frame["reasons"][0]

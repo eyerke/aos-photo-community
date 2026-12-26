@@ -106,3 +106,10 @@ def test_group_cast_detail_is_bounded_and_order_independent():
     assert np.all(np.isfinite(result)) and 0 <= result.min() <= result.max() <= 1
     for row in (128, 256, 384):
         np.testing.assert_allclose(result[row, 240], result[row+4, 240], atol=.004)
+
+
+def test_invalid_or_tiny_detections_do_not_change_single_portrait_color():
+    image = np.full((160, 320, 3), [.87, .58, .37], dtype=np.float32)
+    noisy = [LEFT] + [dict(main=True, bbox=box) for box in (
+        [.1, .2, .02, .02], [1.3, .4, .2, .3], [None]*4, [0, 1, 2], [np.nan]*4)]
+    np.testing.assert_array_equal(balance_faces(image, noisy, 1), balance_faces(image, [LEFT], 1))

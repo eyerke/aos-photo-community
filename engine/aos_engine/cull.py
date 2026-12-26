@@ -11,6 +11,7 @@ frame is closed. Exposure brackets stay separate from near-duplicate rejects.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from datetime import datetime
 
 from aos_engine.features import sharpness_score
@@ -609,9 +610,9 @@ def mark_duplicates(frames: list[dict]) -> None:
                 # A tiny thumbnail can hide a partner entering the frame,
                 # or two people blinking on different frames of a group shot.
                 def subjects(row):
-                    return {(f.get("person_key") or f.get("face_idx"),
+                    return Counter((f.get("person_key") or f.get("face_idx"),
                              float(f.get("eye_open_score") or 0) < .35)
-                            for f in row.get("faces") or [] if f.get("main")}
+                            for f in row.get("faces") or [] if f.get("main"))
                 if subjects(frame) != subjects(winner):
                     continue
                 # A thumbnail can hide a change of expression.
@@ -780,11 +781,22 @@ def _soft_alternates(members: list[dict], bracket: bool | None = None) -> set[in
         return set()
 
     def subjects(frame):
-        return {face.get("person_key") for face in frame.get("faces") or [] if face.get("main")}
+        # Count unrecognized people separately. A sharp blink is not a
+        # substitute for the only soft frame where both partners look up.
+        return Counter((face.get("person_key"), state)
+                       for face in frame.get("faces") or [] if face.get("main")
+                       for state in (("present", "open") if float(face.get("eye_open_score") or 0) >= .35
+                                     else ("present",)))
 
     # Keep a different combination of people available for review.
     covered = [subjects(f) for f in sharp]
-    return {id(f) for f in members if id(f) in soft and any(subjects(f) <= group for group in covered)}
+    suppressed = set()
+    for frame in members:
+        if id(frame) in soft:
+            required = subjects(frame)
+            if any(required <= group for group in covered):
+                suppressed.add(id(frame))
+    return suppressed
 
 
 def pick_groups(frames: list[dict], keepers_per_group: int = 2) -> list[dict]:
@@ -807,7 +819,8 @@ def pick_groups(frames: list[dict], keepers_per_group: int = 2) -> list[dict]:
         kept = len(locked)
         for frame in ranked:
             if frame.get("locked_manual"):
-                frame["reasons"] = list(frame.get("reasons") or []) or ["Your pick. AI left it alone."]
+                decision = {1: "Your pick", -1: "Your rejection"}.get(frame.get("pick"), "Your manual decision")
+                frame["reasons"] = list(frame.get("reasons") or []) or [f"{decision}. AI left it alone."]
                 continue
             reasons: list[str] = []
             score = scores[id(frame)]

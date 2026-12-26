@@ -50,6 +50,8 @@ from aos_engine.pipeline import (
 from aos_engine.presets import PresetRegistry
 from aos_engine.raw_decode import (
     aspect_ratio,
+    batch_exif,
+    file_identity,
     decode_metadata,
     extract_preview,
     finalize_preview,
@@ -564,6 +566,7 @@ class Engine:
         feature_rows = []
         imported = 0
         preview_only = 0
+        exif_batch = {}
         for index, path in enumerate(files):
             if self.is_cancelled(job_id):
                 break
@@ -575,9 +578,12 @@ class Engine:
                     reasons[relative] = "Empty file"
                     skipped.append(relative)
                     continue
-                before = path.stat().st_mtime_ns
-                info = decode_metadata(path)
-                if path.stat().st_mtime_ns != before or path.stat().st_size != info.file_size:
+                if index % 24 == 0:
+                    exif_batch = batch_exif(files[index:index + 24])
+                before = file_identity(path)
+                identity, tags = exif_batch.get(str(path.absolute()), (None, None))
+                info = decode_metadata(path, tags=tags if identity == before else None)
+                if file_identity(path) != before or before[2] != info.file_size:
                     reasons[relative] = "Changed during import"
                     skipped.append(relative)
                     continue

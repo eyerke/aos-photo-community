@@ -777,14 +777,18 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
         if cancelled or low_space:
             break
 
-    sizes = []
+    sizes, identities = [], []
     for file in written:
         try:
-            sizes.append(Path(file).stat().st_size)
+            stat = Path(file).stat()
+            sizes.append(stat.st_size)
+            identities.append([stat.st_dev, stat.st_ino, stat.st_mtime_ns])
         except OSError:
             sizes.append(None)
+            identities.append(None)
     result = {
         "sizes": sizes,
+        "identities": identities,
         "low_space": low_space,
         "cancelled": cancelled,
         "files": written,

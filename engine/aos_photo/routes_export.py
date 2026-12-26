@@ -217,6 +217,51 @@ def cancel_delivery(
     }
 
 
+def share_files(engine, job_id):
+    """Resolve only intact image outputs from a completed job. Exclude XMP and galleries."""
+    job = engine.get_job(job_id) or {}
+    result = job.get("result") or {}
+    files = result.get("files") or []
+    sizes = result.get("sizes") or []
+    identities = result.get("identities") or []
+    if (job.get("kind") != "export" or job.get("status") != "done" or not job.get("shoot_id")
+            or not files or len(files) != len(identities) or len(files) != len(sizes) or len(files) != result.get("file_count")
+            or any(result.get(k) for k in ("cancelled", "skipped", "remaining", "low_space"))):
+        raise HTTPException(409, "Complete this export first.")
+    base = Path(engine.root).absolute()
+    root = base / "exports" / job["shoot_id"]
+    folder = Path(result.get("output_folder") or "")
+    if (root.parent != base / "exports" or root.name != job["shoot_id"] or ".." in root.parts
+            or not folder.is_relative_to(root) or ".." in folder.parts
+            or folder.resolve() != base.resolve() / folder.relative_to(base)):
+        raise HTTPException(409, "Export location changed.")
+    selected = []
+    for file, size, identity in zip(files, sizes, identities):
+        path = Path(file)
+        if path.suffix.lower() == ".xmp":
+            continue
+        try:
+            stat = path.stat()
+            if (path.suffix.lower() not in {".jpg", ".jpeg", ".tif", ".tiff"}
+                    or not path.is_relative_to(folder) or ".." in path.parts
+                    or path.resolve() != folder.resolve() / path.relative_to(folder)
+                    or [stat.st_dev, stat.st_ino, stat.st_mtime_ns] != identity
+                    or not path.is_file() or not size or stat.st_size != size):
+                raise HTTPException(409, "Export files changed. Export again before sharing.")
+        except (OSError, RuntimeError):
+            raise HTTPException(409, "Export unavailable.") from None
+        selected.append(str(path))
+    if not selected or len(set(selected)) != len(selected):
+        raise HTTPException(409, "No unique images available.")
+    return selected
+
+
+@router.get("/export/delivery/jobs/{job_id}/share-files")
+def share_delivery(job_id: str, request: Request, authorization: str | None = Header(default=None)):
+    _authorized(request, authorization, None)
+    return share_files(_engine(request), job_id)
+
+
 @router.post("/export/delivery/jobs/{job_id}/reveal")
 def reveal_delivery(
     job_id: str,

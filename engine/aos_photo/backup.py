@@ -1,6 +1,7 @@
 """Local, resumable two-destination photo backup. Originals are read only."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -166,7 +167,7 @@ def _digest(path, cancel, writers=()):
 
 
 def _publish(temp, target):
-    # renamex_np with RENAME_EXCL also works on Mac volumes without hard links.
+    # Prefer atomic publication. Some Mac filesystems reject RENAME_EXCL.
     if sys.platform == "darwin":
         import ctypes
         rename = ctypes.CDLL(None, use_errno=True).renamex_np
@@ -181,6 +182,39 @@ def _publish(temp, target):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def _publish_exclusive(temp, target, expected, cancel):
+    """exFAT fallback. Create exclusively and re-read before issuing a receipt."""
+    with temp.open("rb") as src, target.open("xb", buffering=0) as dest:
+        try:
+            while chunk := src.read(BLOCK):
+                if cancel.is_set():
+                    raise Paused
+                if dest.write(chunk) != len(chunk):
+                    raise OSError(errno.EIO, "Incomplete backup write")
+            timestamp = temp.stat().st_mtime_ns
+            os.utime(dest.fileno(), ns=(timestamp, timestamp))
+            os.fsync(dest.fileno())
+            # exFAT assigns a new inode after the first data block is allocated.
+            info = os.fstat(dest.fileno())
+            check = _stamp(target)
+            if (check[:2] != (info.st_dev, info.st_ino)
+                    or _digest(target, cancel) != expected or _stamp(target) != check):
+                raise BackupError(f"Verification failed · {target}")
+            fd = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            return check
+        except Exception:
+            try:
+                if os.path.samestat(target.lstat(), os.fstat(dest.fileno())):
+                    target.unlink()
+            except OSError:
+                pass
+            raise
 
 
 def _copy_pair(original, stamp, targets, cancel, progress):
@@ -221,7 +255,12 @@ def _copy_pair(original, stamp, targets, cancel, progress):
                 temp = temporary[dest]
                 if _stamp(temp) != checks[i]:
                     raise BackupError(f"Destination changed · {dest}")
-                _publish(temp, dest)
+                try:
+                    _publish(temp, dest)
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP) or not temp.exists():
+                        raise
+                    checks[i] = _publish_exclusive(temp, dest, expected, cancel)
                 temp.unlink(missing_ok=True)
             if _stamp(dest)[:4] != checks[i][:4]:
                 raise BackupError(f"Destination changed · {dest}")
