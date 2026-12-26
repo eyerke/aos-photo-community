@@ -1,4 +1,4 @@
-import { useFolderDrop } from "../lib/useFolderDrop.ts"
+import { pastedFolder, singleFolder, useFolderDrop } from "../lib/useFolderDrop.ts"
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
@@ -112,13 +112,14 @@ export function ImportPage() {
   const [error, setError] = useState<string | null>(null)
   const [skipped, setSkipped] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
-  const [dropPath, setDropPath] = useState("")
+  const [dropPath, setDropPath] = useState(() => typeof location.state?.finderPath === "string"
+    ? singleFolder([location.state.finderPath]) ?? "" : "")
   const [dropError, setDropError] = useState("")
   const drop = useFolderDrop(!choose && !busy && !imported, paths => {
     if (pending.current) return
-    const candidate = paths[0]
+    const candidate = singleFolder(paths)
     setDropPath("")
-    if (paths.length !== 1 || !candidate?.startsWith("/") || candidate.trim() !== candidate) {
+    if (!candidate) {
       setDropError("Drop one photo folder at a time.")
       return
     }
@@ -155,7 +156,7 @@ export function ImportPage() {
               setDropPath("")
               if (document.querySelector('[role="dialog"],[role="alertdialog"]')) return
               if (!row.count) {
-                setDropError("No usable RAW files or JPEGs in the dropped folder.")
+                setDropError("No usable RAW files or JPEGs in this folder.")
                 return
               }
               setIncludePairs(false)
@@ -169,7 +170,7 @@ export function ImportPage() {
             if (controller.signal.aborted) return
             if (dropPath) {
               setDropPath("")
-              setDropError("Drop a readable photo folder from Finder.")
+              setDropError("Drop a readable photo folder from Finder or paste its path.")
             } else setInspection({path: folderPath, row: null})
           }),
       300,
@@ -338,6 +339,15 @@ export function ImportPage() {
               placeholder={drop.ready ? "Drop a folder from Finder or paste its path" : "Paste a folder path"}
               className="studio-input min-w-0 flex-1" data-drop={drop.hover || undefined}
               value={path}
+              onPaste={event => {
+                const text = event.clipboardData.getData("text/plain")
+                if (!/^file:/i.test(text) && !/[\r\n]/.test(text)) return
+                event.preventDefault()
+                cancelSample()
+                const candidate = pastedFolder(text)
+                if (candidate) setDropPath(candidate)
+                else setDropError("Paste one local folder path at a time.")
+              }}
               onChange={(e) => {
                 cancelSample()
                 if (e.target.value.trim() !== folderPath) setInspection(null)

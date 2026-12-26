@@ -317,3 +317,16 @@
 .delivery-recovery summary {cursor:pointer;padding:4px}
 .delivery-recovery details p {margin-top:6px;text-align:left}
 [data-testid="export-dialog"]:has(.delivery-recovery) {width:min(520px,94vw)}
+
+.library-drop {
+  position:fixed; inset:12px; z-index:40; pointer-events:none;
+  display:grid; place-items:center; border-radius:16px;
+  background:rgb(12 13 16 / 76%); border:2px dashed var(--accent-tint);
+}
+.library-drop span,.library-drop-error {
+  display:flex; align-items:center; justify-content:center; gap:12px;
+  padding:12px 18px; background:var(--raised); border-radius:12px;
+}
+.library-drop span {color:var(--accent-tint); font-weight:600; margin:16px}
+.library-drop-error {color:var(--warn); margin-bottom:16px; font-size:13px}
+.library-drop-error button {padding:6px; margin-left:auto}

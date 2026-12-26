@@ -1,7 +1,8 @@
+import { pastedFolder, singleFolder, useFolderDrop } from "../lib/useFolderDrop.ts"
 import { Reconnect } from "../components/Reconnect.tsx"
 import { PhotoFinder } from "../components/PhotoFinder.tsx"
 import { Backup } from "../components/Backup.tsx"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { readPins, readPlace, readPreference, storePreference } from "../lib/library.ts"
 import { FolderSync, ArrowRight, Pin, LayoutGrid, List, ArrowUpRight, Images, Plus, Search, X, CircleAlert, LoaderCircle } from "lucide-react"
@@ -32,6 +33,25 @@ export function ShootsPage() {
   const [params,setParams] = useSearchParams()
   const photos = params.get("view")==="photos"
   const [shoots, setShoots] = useState<Shoot[] | null>(null)
+  const [folderError, setFolderError] = useState(false)
+  const previewFolder = useCallback((path: string | null) => {
+    setFolderError(!path)
+    if (path) navigate("/import", {state: {finderPath: path}})
+  }, [navigate])
+  const drop = useFolderDrop(!photos, paths => previewFolder(singleFolder(paths)))
+  useEffect(() => {
+    if (photos) return
+    function paste(event: ClipboardEvent) {
+      if (event.defaultPrevented || document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]') ||
+          (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable],[role="textbox"]'))) return
+      const text = event.clipboardData?.getData("text/plain") ?? ""
+      if (!/^(\/|file:)/i.test(text)) return
+      event.preventDefault()
+      previewFolder(pastedFolder(text))
+    }
+    document.addEventListener("paste", paste)
+    return () => document.removeEventListener("paste", paste)
+  }, [photos, previewFolder])
   const [query, setQuery] = useState("")
   const [view, setView] = useState<LibraryView>("All")
   const [pins, setPins] = useState(readPins)
@@ -118,6 +138,13 @@ export function ShootsPage() {
   const empty = shoots?.length === 0 && !activity.length && !error
   return (
     <div className="studio-library">
+      {drop.hover && <div className="library-drop" role="status">
+        <span><Images size={21}/>Release to preview this folder</span>
+      </div>}
+      {!photos && folderError && <div className="library-drop-error" role="alert">
+        Use one local folder path at a time.
+        <button aria-label="Dismiss folder warning" onClick={()=>setFolderError(false)}><X size={16}/></button>
+      </div>}
       {!empty && <div className="library-toolbar">
         <div className="library-title">
           <div className="library-modes">
@@ -212,7 +239,7 @@ export function ShootsPage() {
         <div className="studio-empty welcome" data-testid="shoots-empty">
           <div className="welcome-stack" aria-hidden="true"><img src="/mark.svg" alt="" width={46}/></div>
           <h1><span className="sr-only">Shoots · </span>Start your first shoot</h1>
-          <p>Choose a folder to sort, edit and export your photos.<br/>Your originals stay where they are.</p>
+          <p>{drop.ready ? "Drop a folder from Finder or paste its path to preview." : "Choose a folder to sort, edit and export your photos."}<br/>Your originals stay where they are.</p>
           <div className="flex flex-wrap justify-center gap-3">
             <Button variant="primary" data-testid="import-button" onClick={() => navigate("/import")}>
               <Plus size={16}/> Import photos

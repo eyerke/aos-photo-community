@@ -114,5 +114,47 @@ test("Finder drops preview one folder, ignore modals and never start an import",
   await emit("drop", "/latest")
   await expect(input).toHaveValue("/latest")
   await expect.poll(() => scans).toBe(5)
+  await page.goto("/shoots")
+  await expect(page.getByTestId("import-button")).toBeVisible()
+  await emit("enter", "/Library")
+  await expect(page.getByText("Release to preview this folder")).toBeVisible()
+  await emit("drop", "/Library", "/Other")
+  await expect(page.getByText("Use one local folder path at a time.")).toBeVisible()
+  await emit("drop", "/Library")
+  await expect(input).toHaveValue("/Library")
+  await expect(page).toHaveURL(/\/import$/)
+  expect(scans).toBe(6)
   expect(imports).toBe(0)
+})
+
+test("folder paste preserves local names and rejects remote, malformed and multiple paths",async ({page})=>{
+  const requests:string[]=[]
+  await page.route("**/import/inspect?**", route=>{
+    requests.push(new URL(route.request().url()).searchParams.get("path")!)
+    return route.fulfill({json:{count:3,suffix:"ARW",cameras:[]}})
+  })
+  await page.goto("/shoots")
+  await expect(page.getByTestId("import-button")).toBeVisible()
+  const paste=(text:string, field=false)=>page.evaluate(({text,field})=>{
+    const el=field?document.querySelector('[data-testid="import-path"]')!:document.body
+    const event=new Event("paste",{bubbles:true,cancelable:true})
+    Object.defineProperty(event,"clipboardData",{value:{getData:()=>text}})
+    return el.dispatchEvent(event)
+  },{text,field})
+  expect(await paste("normal notes")).toBe(true)
+  for(const text of ["/", "file://example.org/path","file:///bad%GG","/one\n/two","file:///folder/%2E%2E/", "file:///one%0Atwo"]){
+    expect(await paste(text)).toBe(false)
+    await expect(page).toHaveURL(/\/shoots$/)
+  }
+  expect(requests).toEqual([])
+  await paste("file://localhost/Session%20%26%20Caf%C3%A9%20%231")
+  const input=page.getByTestId("import-path")
+  await expect(input).toHaveValue("/Session & Café #1")
+  await paste("/first\n/second",true)
+  await expect(input).toHaveValue("/Session & Café #1")
+  await expect(page.getByText("Paste one local folder path at a time.")).toBeVisible()
+  await paste("file:///Second%20Session",true)
+  await expect(input).toHaveValue("/Second Session")
+  expect(requests).toEqual(["/Session & Café #1","/Second Session"])
+  await expect(page.getByTestId("start-import")).toBeEnabled()
 })

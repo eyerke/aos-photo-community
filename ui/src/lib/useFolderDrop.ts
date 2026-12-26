@@ -33,3 +33,23 @@ export function useFolderDrop(enabled: boolean, receive: (paths: string[]) => vo
 
   return { ready, hover: enabled && hover }
 }
+
+export function singleFolder(paths: string[]) {
+  const path = paths[0]
+  return paths.length === 1 && path?.startsWith("/") && path !== "/" && !path.startsWith("//")
+    && !path.split("/").some(segment => segment === "." || segment === "..")
+    && path.trim() === path && !/[\r\n\0]/.test(path) ? path : null
+}
+
+// Read only explicit paste events. Ignore ordinary text and never fetch a remote URL.
+export function pastedFolder(text: string): string | null {
+  if (/^file:/i.test(text)) {
+    if (!/^file:\/\/(localhost)?\//i.test(text) || /[\r\n\0?#\\]|%2f/i.test(text)) return null
+    try {
+      return singleFolder([decodeURIComponent(text.replace(/^file:\/\/(localhost)?/i, ""))])
+    } catch {
+      return null
+    }
+  }
+  return singleFolder([text])
+}
