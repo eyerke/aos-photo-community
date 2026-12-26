@@ -124,3 +124,48 @@ test("IPTC only reviews the current selection before staging metadata",async ({p
   await expect(page.getByTestId("write-result")).toContainText("IPTC only")
   expect(calls).toEqual(["preview","preview","preview","apply"])
 })
+
+test("IPTC conflict rechecks only failed photos and requires a fresh approval",async ({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated edited samples")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited"&&s.frame_count>=3)
+  const t=(id:string)=>page.getByTestId(id)
+  const calls:string[]=[]
+  let failed=""
+  await page.route("**/shoots/*/write-iptc",async route=>{
+    const body=route.request().postDataJSON()
+    calls.push(body.action)
+    if(calls.length===2){
+      failed=body.frame_ids[0]
+      body.tokens[failed]="outdated"
+      return route.continue({postData:JSON.stringify(body)})
+    }
+    if(calls.length>2){
+      expect(body.frame_ids).toEqual([failed])
+      expect(body.metadata).toEqual({city:"Lyon"})
+      if(body.action==="preview") expect(body.tokens).toBeUndefined()
+      else expect(Object.keys(body.tokens)).toEqual([failed])
+    }
+    await route.continue()
+  })
+  await page.goto("/shoots/"+sample.id+"/write")
+  await page.getByRole("button",{name:"IPTC only"}).click()
+  await page.getByLabel("City",{exact:true}).fill("Lyon")
+  await t("write-xmp").click()
+  await expect(t("write-xmp")).toHaveText(/Apply to/)
+  const confirm=page.getByText("Rebuild from the originals",{exact:false})
+  if(await confirm.isVisible()) await confirm.click()
+  await t("write-xmp").click()
+  await expect(t("write-result")).toContainText("1 failed")
+  await t("recheck-iptc").click()
+  await expect(t("write-xmp")).toHaveText("Apply to 1 photo")
+  await expect(page.getByLabel("City",{exact:true})).toHaveValue("Lyon")
+  expect(calls).toEqual(["preview","apply","preview"])
+  if(await confirm.isVisible()){
+    await expect(t("write-xmp")).toBeDisabled()
+    await confirm.click()
+  }
+  await t("write-xmp").click()
+  await expect(t("write-result")).toContainText("1 of 1 written")
+  expect(calls).toEqual(["preview","apply","preview","apply"])
+})

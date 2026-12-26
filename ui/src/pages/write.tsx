@@ -89,16 +89,17 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
     setAttempt(n=>n+1)
   }
 
-  async function write(ids:string[]) {
+  async function write(ids:string[], recheck=false) {
     if(!ids.length || lock.current) return
     lock.current=true
     setBusy(true)
     setError("")
     try {
       if(only) {
-        const tokens = review && Object.fromEntries(review.items.map(item=>[item.id,item.token]))
+        const applying = !recheck && review
+        const tokens = applying ? Object.fromEntries(applying.items.map(item=>[item.id,item.token])) : undefined
         const response = await api<Review>(base+"/write-iptc",{
-          method:"POST",body:JSON.stringify({action:review?"apply":"preview",frame_ids:ids,metadata,beside,tokens}),
+          method:"POST",body:JSON.stringify({action:applying?"apply":"preview",frame_ids:ids,metadata,beside,tokens}),
         })
         const remaining = new Set(ids)
         const reported = [...response.items.map(i=>i.id),...response.failures.map(i=>i.frame_id)]
@@ -108,7 +109,12 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         setLimit(60)
         setReview(response)
         setFailedOnly(!!response.failures.length)
-        if(review) setResult({
+        if(recheck) {
+          setSelected(new Set(ids))
+          setResult(undefined)
+          confirm(false)
+        }
+        if(applying) setResult({
           files:response.items.filter(i=>i.changed).map(i=>i.path),
           fields_added:response.items.reduce((sum,i)=>sum+i.fields,0),
           keywords_added:response.items.reduce((sum,i)=>sum+i.keywords,0),
@@ -268,7 +274,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
           </details>
           {review && <div className="xmp-summary" role="status">
             <strong>{changed.length} to update · {unchanged} unchanged</strong>
-            {!!failures.size && <p>Couldn’t check {failures.size}. Deselect those photos or refresh the plan.</p>}
+            {!!failures.size && <p>Couldn’t check {failures.size}. Recheck the selection or deselect the marked photos.</p>}
           </div>}
           {blocked && <em role="alert">Deselect the marked photos{!only && " or use the staging folder"}.</em>}
           {warning && <label className="xmp-warning" data-testid="catalog-newer">
@@ -284,9 +290,13 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         {!only && <p className="xmp-version">Camera Raw process version {plan.process_version}</p>}
         {!only && !!plan.pv_warnings && <em>{copy["W-WRT-02"]}</em>}
         {error && <em data-testid="write-error" role="alert">{error}</em>}
-        {!result && <Button variant="primary" data-testid="write-xmp"
+        {!result && !(only && failures.size) && <Button variant="primary" data-testid="write-xmp"
           disabled={!chosen.length||busy||blocked||(warning&&!confirmed)||(only&&(!count||!!failures.size||!!review&&!changed.length))} onClick={()=>void write(chosen.map(item=>item.id))}>
           {only&&!review?(busy?"Checking metadata…":"Preview changes"):busy?"Writing sidecars…":only?"Apply to "+changed.length+(changed.length===1?" photo":" photos"):"Write "+chosen.length+" XMP "+(chosen.length===1?"file":"files")}
+        </Button>}
+        {only && failures.size>0 && <Button variant="primary" data-testid="recheck-iptc" disabled={busy}
+          onClick={()=>void write(result?[...failures.keys()]:chosen.map(item=>item.id),true)}>
+          {busy?"Checking metadata…":result?"Preview failed photos ("+failures.size+")":"Recheck selection"}
         </Button>}
         {!only && failures.size>0 && <Button data-testid="retry-failed" variant="primary" disabled={busy}
           onClick={()=>void write([...failures.keys()])}>{busy?"Retrying…":"Retry failed ("+failures.size+")"}</Button>}
