@@ -40,6 +40,7 @@ export const SHORTCUTS: ShortcutRow[] = [
   { group: "Cull", keys: "⌘+ / ⌘−", action: "Bigger or smaller thumbnails", bound: "Cull" },
   { group: "Cull", keys: "⌘1 / ⌘2 / ⌘3", action: "All / Keeper / Reject", bound: "Cull" },
   { group: "Edit", keys: "Shift+R", action: "Pin or hide review bar", bound: "Edit" },
+  { group: "Edit", keys: "H", action: "Toggle favorite for style training", bound: "Edit" },
   { group: "Edit", keys: "R", action: "Crop and straighten", bound: "Edit" },
   { group: "Edit", keys: "X", action: "Portrait or landscape crop", bound: "Edit, crop tool" },
   { group: "Edit", keys: "Q", action: "Spot heal", bound: "Edit" },

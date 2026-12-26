@@ -1,7 +1,7 @@
 import { CatalogPicker } from "../components/CatalogPicker.tsx"
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { JobProgress } from "../components/JobProgress.tsx"
-import { FolderOpen, ScanLine, ArrowLeft, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
+import { Heart, FolderOpen, ScanLine, ArrowLeft, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import { ProvidersTab } from "../components/PhotoCritique.tsx"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
@@ -52,6 +52,7 @@ function ProfileMetrics({validation}: {validation?:ProfileValidation}) {
 }
 
 type PersonalStyle = {
+  favorites?:number
   trained_rows?:number
   validation?:ProfileValidation
   previous?:{rows:number;validation?:ProfileValidation}
@@ -94,6 +95,42 @@ function CompareLooks({photo, options}: {photo:string; options:Preset[]}) {
 
 const trainingKey = "aos-personal-training"
 
+type FavoriteList = {items:{id:string;shoot_id:string;filename:string;shoot:string;token:string}[];more:boolean}
+
+function SavedEdits() {
+  const [offset,setOffset]=useState(0)
+  const [list,setList]=useState<FavoriteList>()
+  const [error,setError]=useState(false)
+  useEffect(()=>{
+    const request=new AbortController()
+    void api<FavoriteList>("/personal-style/favorites?offset="+offset,{signal:request.signal})
+      .then(data=>{if(!request.signal.aborted) setList(data)})
+      .catch(()=>{if(!request.signal.aborted) setError(true)})
+    return ()=>request.abort()
+  },[offset])
+  if(error) return <p role="alert">Couldn’t load the favorites. Close and reopen this list to retry.</p>
+  if(!list) return <p role="status">Loading photos…</p>
+  function move(to:number) {
+    setList(undefined)
+    setOffset(to)
+  }
+  return <>
+    <p>Open a photo to remove its heart. Saving it again updates the training sliders. Repeat imports count once.</p>
+    <div className="favorite-grid">
+      {list.items.map(item=><Link key={item.token} to={`/shoots/${item.shoot_id}/edit/${item.id}`}
+        title={item.shoot+" · "+item.filename} aria-label={item.shoot+" · "+item.filename}>
+        <PhotoThumb src={previewUrl(item.id)}/>
+        <span>{item.filename}</span>
+      </Link>)}
+    </div>
+    {(offset>0 || list.more) && <div className="flex items-center gap-3">
+      <Button disabled={offset===0} onClick={()=>move(offset-24)}>Newer</Button>
+      <span>{offset+1}–{offset+list.items.length}</span>
+      <Button disabled={!list.more} onClick={()=>move(offset+24)}>Older</Button>
+    </div>}
+  </>
+}
+
 export function StylesPage({setup=false}:{setup?:boolean}) {
   const navigate = useNavigate()
   const [cover, setCover] = useState("")
@@ -107,6 +144,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
   const [busy, setBusy] = useState(false)
 
   const [compare,setCompare] = useState(false)
+  const [reviewFavorites,setReviewFavorites]=useState(false)
   const [profileRevision,setProfileRevision]=useState(0)
   const [replaceFolder,setReplaceFolder]=useState(false)
   const [training,setTraining] = useState(()=>sessionStorage.getItem(trainingKey))
@@ -235,7 +273,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     return ()=>controller.abort()
   },[training,paused])
 
-  async function trainProfile(source?:TrainingSource) {
+  async function trainProfile(source?:TrainingSource | {source:"favorites"}) {
     setBusy(true)
     setError(null)
     setMessage(null)
@@ -319,11 +357,28 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     <Link to="/styles" className="xmp-back"><ArrowLeft size={14}/>Presets</Link>
     <header className="style-heading">
       <h1>Set up your style</h1>
-      <p>Learn from at least {profile?.min_frames??8} edited RAWs. Training stays on this Mac.</p>
+      <p>Learn from {profile?.min_frames??8} or more edits. Training stays on this Mac.</p>
     </header>
     {profileSummary}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status" data-testid="preset-page-message">{message}</p>}
+    <section className="style-favorites" aria-label="Favorite edits">
+      <Heart size={17} aria-hidden="true" fill={profile?.favorites?"currentColor":"none"}/>
+      <div>
+        <h2>Favorite edits <span data-testid="favorite-count">{profile?.favorites??0}</span></h2>
+        <p>{profile?.favorites ?
+          "Train on saved tone and color sliders across shoots." :
+          "Press H or click the heart in Edit to save examples of your style. Stars and picks stay separate."}</p>
+      </div>
+      {profile && ((profile.favorites??0)>=profile.min_frames ?
+        <Button disabled={busy||!!training} onClick={()=>void trainProfile({source:"favorites"})}>
+          {profile.personal_ready?"Train new version":"Train from favorites"}
+        </Button> : <span>{profile.min_frames-(profile.favorites??0)} more to train</span>)}
+    </section>
+    {!!profile?.favorites && <details className="saved-edits" onToggle={e=>setReviewFavorites(e.currentTarget.open)}>
+      <summary>Review saved photos</summary>
+      {reviewFavorites && <SavedEdits/>}
+    </details>}
     <div className="setup-columns">
       <CatalogCheck key={profileRevision} disabled={busy||!!training||!profile} replace={!!profile?.personal_ready} train={trainProfile}/>
       <div>{profilePanel}</div>

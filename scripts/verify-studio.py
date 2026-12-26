@@ -29,12 +29,22 @@ def main():
         env.pop("AOS_STUDIO_UI", None)
         env.pop("AOS_RENAME_TEST_DIR", None)
         env.pop("AOS_TRAINING_TEST_CATALOG", None)
+        env.pop("AOS_FAVORITE_TEST_DIR", None)
         if args.profile_fixtures:
             sys.path[:0] = [str(ENGINE_DIR), str(ENGINE_DIR / "tests")]
             from test_catalog_style import make_catalog
             env["AOS_TRAINING_TEST_CATALOG"] = str(make_catalog(root, sorted(samples.glob("*.ARW"))[0]))
             shutil.copytree(samples, root/"rename")
             env["AOS_RENAME_TEST_DIR"] = str(root/"rename")
+            favorites = root/"favorites"
+            favorites.mkdir()
+            paths = sorted(samples.glob("*.ARW"))
+            for index in range(8):
+                copy = favorites/f"training-{index}.ARW"
+                shutil.copyfile(paths[index % len(paths)], copy)
+                with copy.open("ab") as handle:
+                    handle.write(bytes(index+1))
+            env["AOS_FAVORITE_TEST_DIR"] = str(favorites)
         cmd, cwd, engine_env = [sys.executable, "-m", "aos_engine"], ENGINE_DIR, env
         if args.app:
             resources = args.app.resolve(strict=True) / "Contents/Resources"

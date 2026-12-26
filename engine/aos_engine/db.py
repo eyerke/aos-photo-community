@@ -149,6 +149,18 @@ CREATE TABLE IF NOT EXISTS transfer_history (
   changes_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS style_favorites (
+  frame_id TEXT PRIMARY KEY,
+  token TEXT NOT NULL,
+  identity TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS style_identity ON style_favorites(identity);
+CREATE TRIGGER IF NOT EXISTS remove_style_example AFTER DELETE ON frames
+BEGIN
+  DELETE FROM style_favorites WHERE frame_id=OLD.id;
+END;
+
 CREATE TABLE IF NOT EXISTS predictions (
   frame_id TEXT PRIMARY KEY,
   shoot_id TEXT,

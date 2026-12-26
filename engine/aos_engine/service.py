@@ -426,7 +426,7 @@ class Engine:
         if not include_embeddings:
             schema = self.db.query("PRAGMA table_info(frames)")
             columns = ", ".join('"' + col["name"].replace('"', '""') + '"' for col in schema if col["name"] != "embedding_json")
-            columns += ", EXISTS(SELECT 1 FROM predictions p WHERE p.frame_id=frames.id) AS has_edit"
+        columns += ", EXISTS(SELECT 1 FROM predictions p WHERE p.frame_id=frames.id) AS has_edit"
         rows = self.db.query(f"SELECT {columns} FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename", (shoot_id,))
         for row in rows:
             self._decode_frame(row)
@@ -1892,6 +1892,7 @@ class Engine:
         from aos_engine import profile_store
         from aos_engine.brains import _manifest_of, shipped_brain_dir
         from aos_engine.personal_style import MIN_FRAMES
+        from aos_engine.favorites import count
 
         with self._profile_lock:
             state = profile_store.read(self.root)
@@ -1911,6 +1912,7 @@ class Engine:
                          "validation": previous.get("validation"),
                          "version": previous.get("version")} if previous else None,
             "min_frames": MIN_FRAMES,
+            "favorites": count(self.db),
             "xmp_required": True,  # folder training
             "catalog_training": True,
             "validation": latest.get("validation"),
@@ -1919,18 +1921,18 @@ class Engine:
             "note": "Train on local RAWs using a closed Lightroom catalog or matching XMP files. Nothing is uploaded.",
         }
 
-    def train_personal_style(self, folder: str, job_id: str | None = None, *, revision=None, holdout=None) -> dict:
+    def train_personal_style(self, folder: str, job_id: str | None = None, *, revision=None, holdout=None, favorites=False) -> dict:
         from aos_engine.personal_style import train_personal
 
         path = Path(folder or "")
-        if not revision and not path.is_dir():
+        if not favorites and not revision and not path.is_dir():
             raise RuntimeError("Choose a folder of raw files with Lightroom .xmp sidecars.")
         def progress(value, message):
             if job_id:
                 if self.is_cancelled(job_id):
                     raise RuntimeError("Training cancelled.")
                 self.update_job(job_id, progress=value, step="train", message=message)
-        progress(.05, "Checking catalog edits" if revision else "Checking RAW and XMP pairs")
+        progress(.05, "Reading favorite edits" if favorites else "Checking catalog edits" if revision else "Checking RAW and XMP pairs")
         if not self._training_lock.acquire(blocking=False):
             raise RuntimeError("Profile training is already in progress.")
         try:
@@ -1940,7 +1942,8 @@ class Engine:
             state = profile_store.read(self.root)
             slot = next(s for s in profile_store.SLOTS if s not in (state["personal"], state["previous"]))
             target = self.root / "models" / slot
-            manifest = train_personal(path, target, revision=revision, holdout=holdout,
+            from aos_engine.favorites import training_rows
+            manifest = train_personal(path, target, favorite_rows=training_rows(self.db) if favorites else None, revision=revision, holdout=holdout,
                                       progress=progress, version="personal-" + uuid4().hex[:12])
             Brain(self.root, verified_dir=target)
             progress(.95, "Saving verified profile")

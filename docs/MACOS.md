@@ -14,6 +14,16 @@ Check the preview, camera models and photo count before choosing an import workf
 
 In the culling grid, press **Command–Z** repeatedly to step back through up to 50 flag, star and color decisions in the current review session. Each step restores the earlier manual lock as well as the rating, flag and color. Another review session starts a separate history. If a photo has changed since the decision, AOS keeps the newer settings. Automatic culling and shortlist changes have their own undo controls.
 
+## Train from favorite edits
+
+In **Edit**, finish the sliders on a photograph, then press **H** or click the heart. A filled heart means this photo has a saved example. It does not change a pick, a rating, a color label or the delivery list. You can still reject a frame whose edit you like.
+
+The heart saves the current exposure, white balance, contrast, highlights, shadows, whites, blacks, vibrance and saturation with local image features in the catalog. It does not copy the source photo. Crops, retouching, local masks and culling preferences are outside this model. Later edits do not change the saved example. Remove the heart and add it again to update those sliders.
+
+Open **Presets → Create a style → Review saved photos** to revisit examples across shoots. The thumbnails identify each photo using its original preview. Open one to see the current edit or remove its heart. Repeated imports with the same file hash contribute one example, using the most recently saved version.
+
+At eight distinct examples, choose **Train from favorites** or **Train new version**. Include different lighting and skin tones. Eight is the technical minimum. Try the new profile on other photos before making it active. Removing a heart affects future training. It does not erase a previously trained model.
+
 ## Try a personal profile on one photo
 
 1. In **Presets**, open style setup. Train from a closed Lightroom Classic catalog with accessible originals, or a local folder of RAWs with matching XMP files.

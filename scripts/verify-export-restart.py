@@ -23,7 +23,10 @@ def stamp(path):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("resources", type=Path, help="Mac app Contents/Resources folder")
-    resources = parser.parse_args().resources.resolve()
+    parser.add_argument("--photos-simulator", action="store_true",
+                        help="Verify two recovered print JPEGs in a disposable PhotoKit simulator")
+    args = parser.parse_args()
+    resources = args.resources.resolve()
     token = secrets.token_urlsafe(32)
     port = free_port()
 
@@ -114,6 +117,11 @@ def main():
                     if any(stamp(p) != value for p, value in originals.items()):
                         raise RuntimeError("An original changed")
                     print("Verified two forced stops, duplicate rejection, exact share list and unchanged originals.")
+
+                    if args.photos_simulator:
+                        probe = Path(__file__).with_name("verify-photos-simulator.py")
+                        subprocess.run([sys.executable, probe, folder / "print/Proof-0001.jpg",
+                                        folder / "print/Proof-0002.jpg"], check=True)
 
                     # Use an existing JPEG in this disposable delivery. Even identical
                     # bytes and mtime must not let another inode inherit the receipt.

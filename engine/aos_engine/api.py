@@ -448,10 +448,32 @@ def create_app(root: Path | None = None) -> FastAPI:
         except (ValueError, OSError, sqlite3.Error):
             raise HTTPException(400, detail="Check this catalog and the availability of its RAW originals.") from None
 
+    @app.get("/personal-style/favorites")
+    def favorite_list(offset: int = Query(default=0, ge=0), authorization: str | None = Header(default=None),
+                      access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        rows = engine.db.query("""SELECT f.id, f.shoot_id, f.filename, s.name AS shoot, e.token
+                                  FROM style_favorites e JOIN frames f ON f.id=e.frame_id
+                                  JOIN shoots s ON s.id=f.shoot_id
+                                  ORDER BY e.rowid DESC LIMIT 25 OFFSET ?""", (offset,))
+        return {"items": rows[:24], "more": len(rows)>24}
+
+    @app.post("/frames/{frame_id}/favorite")
+    def favorite(frame_id: str, body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.favorites import count, save
+        try:
+            token = save(engine.db, frame_id, body)
+        except ValueError as exc:
+            raise HTTPException(409, detail={"code":"E-FAV", "message":str(exc)}) from exc
+        return {"token": token, "count": count(engine.db)}
+
     @app.post("/personal-style/train")
     def personal_style_train(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         body = body or {}
+        if body.get("source") == "favorites":
+            return _spawn("personal-style", None, lambda job_id: engine.train_personal_style("", job_id, favorites=True))
         folder = str(body.get("path") or "")
         if not folder:
             raise HTTPException(400, detail={"code": "E-TRN-01", "message": "Choose a folder of raw files with Lightroom .xmp sidecars."})
@@ -1135,6 +1157,8 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."})
         pred = engine.prediction(frame_id)
         row["prediction"] = pred
+        favorite = engine.db.query_one("SELECT token FROM style_favorites WHERE frame_id=?", (frame_id,))
+        row["favorite_token"] = favorite["token"] if favorite else None
         return row
 
     @app.get("/frames/{frame_id}/preview")

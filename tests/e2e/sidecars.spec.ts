@@ -412,3 +412,54 @@ test("rename review updates an isolated folder and restores the names",async({pa
   await expect(dialog).toBeHidden()
   expect(await frames()).toEqual(before)
 })
+
+test("favorite edits save local examples without changing delivery choices",async({page})=>{
+  const path=process.env.AOS_FAVORITE_TEST_DIR
+  test.skip(!path || process.env.AOS_STUDIO_TEST!=="1","Disposable public samples required")
+  const t=(id:string)=>page.getByTestId(id)
+  const job=await (await page.request.post("/engine/shoots",{data:{path,workflow:"edit"}})).json()
+  let sid=""
+  await expect.poll(async()=>{
+    const info=await (await page.request.get("/engine/jobs/"+job.job_id)).json()
+    sid=info.shoot_id
+    return info.status
+  },{timeout:70000}).toBe("done")
+  const {frames}=await (await page.request.get("/engine/shoots/"+sid+"/frames")).json()
+  expect(frames.length).toBe(8)
+  const first=frames[0]
+  await page.setViewportSize({width:1100,height:720})
+  await page.goto("/shoots/"+sid+"/edit/"+first.id)
+  const heart=t("favorite-edit")
+  await heart.click()
+  await expect(heart).toHaveAttribute("aria-pressed","true")
+  await page.reload()
+  await expect(heart).toHaveAttribute("aria-pressed","true")
+  await page.keyboard.press("h")
+  await expect(heart).toHaveAttribute("aria-pressed","false")
+  await heart.click()
+  await expect(heart).toHaveAttribute("aria-pressed","true")
+  await page.screenshot({path:test.info().outputPath("heart.png")})
+  const detail=async(id:string)=>(await (await page.request.get("/engine/frames/"+id)).json())
+  expect(await detail(first.id)).toMatchObject({pick:first.pick,rating:first.rating})
+  for(const frame of frames.slice(1)){
+    const {prediction}=await detail(frame.id)
+    const values=Object.fromEntries(prediction.sliders.map(row=>[row.name,row.value]))
+    const saved=await page.request.post("/engine/frames/"+frame.id+"/favorite",{data:{
+      favorite:true,prediction_id:prediction.prediction_id,values
+    }})
+    expect(saved.ok()).toBeTruthy()
+  }
+  const profile=async()=>await (await page.request.get("/engine/personal-style")).json()
+  const before=await profile()
+  await page.goto("/onboarding")
+  await expect(t("favorite-count")).toHaveText("8")
+  await page.getByText("Review saved photos").click()
+  await expect(page.locator(".favorite-grid a")).toHaveCount(8)
+  await expect(page.locator(".favorite-grid [data-thumb-status=ready]")).toHaveCount(8)
+  await expect(page.locator(".favorite-grid a").last()).toHaveAttribute("href","/shoots/"+sid+"/edit/"+first.id)
+  await page.screenshot({path:test.info().outputPath("favorites.png")})
+  await page.getByRole("region",{name:"Favorite edits"}).getByRole("button").click()
+  await expect.poll(async()=>(await profile()).personal_version).not.toBe(before.personal_version)
+  expect((await profile()).trained_rows).toBe(8)
+  expect((await profile()).active).toBe("shipped")
+})

@@ -8,7 +8,7 @@ import { useLibraryPlace } from "../lib/library.ts"
 import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
 import { PhotoCritique } from "../components/PhotoCritique.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
-import { ChevronLeft, ChevronRight, Undo2, Redo2, ChevronDown, PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
+import { Heart, ChevronLeft, ChevronRight, Undo2, Redo2, ChevronDown, PanelRight, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, Columns2, SquareSplitHorizontal } from "lucide-react"
 import { ProofSheet } from "../edit/ProofSheet.tsx"
 import * as Slider from "@radix-ui/react-slider"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -113,6 +113,8 @@ function EditWorkspace() {
   const [frames, setFrames] = useState<Frame[] | null>(null)
   const decision = usePhotoDecision(shootId, updated =>
     setFrames(current=>current && current.map(item=>item.id===updated.id ? {...item,...updated} : item)))
+  const [favorite,setFavorite]=useState<{id:string;token:string|null}>()
+  const [savingFavorite,setSavingFavorite]=useState(false)
   const [loadedDetail, setLoadedDetail] = useState<{id:string; edited:boolean}>()
   const [prediction, setPrediction] = useState<Prediction | null>(null)
   const [job, setJob] = useState<Job | null>(null)
@@ -324,7 +326,7 @@ function EditWorkspace() {
     // Returning to a frame must read its last completed adjustment.
     await writes.current.get(id)
     if (gen !== predGen.current) return
-    const detail = await api<Frame & { prediction: Prediction | null }>(`/frames/${id}`)
+    const detail = await api<Frame & { prediction: Prediction | null; favorite_token?:string }>(`/frames/${id}`)
     if (gen !== predGen.current || liveId.current !== id) return
     setFaceBoxes((detail.faces ?? []).flatMap(f => f.main && f.bbox?.length === 4 &&
       f.bbox.every(Number.isFinite) && f.bbox[2] > 0 && f.bbox[3] > 0 ? [f.bbox] : [])
@@ -337,6 +339,7 @@ function EditWorkspace() {
       next.delete(id)
       return next
     })
+    setFavorite({id,token:detail.favorite_token??null})
     setLoadedDetail({id, edited:!!detail.prediction})
     setPrediction(detail.prediction)
     setStyleIntensity(Math.round((detail.prediction?.intensity ?? 1) * 100))
@@ -560,6 +563,28 @@ function EditWorkspace() {
   const editIds = scope === "unedited" ? unedited : scope === "review" ? queue.map(f=>f.id) : scope === "picks" ? picks : scope === "selection" ? selected :
     scope === "photo" ? (activeId ? [activeId] : []) : undefined
   const editCount = editIds?.length ?? frames?.length ?? 0
+
+  const liked = !!favorite?.token && favorite.id===activeId
+  async function toggleFavorite() {
+    if(!activeId || favorite?.id!==activeId || savingFavorite || editing || savingGrade || (!liked && !prediction)) return
+    const id=activeId
+    setSavingFavorite(true)
+    try {
+      const result=await api<{token:string|null;count:number}>(`/frames/${id}/favorite`,{
+        method:"POST",body:JSON.stringify({
+          favorite:!liked,token:favorite.token,prediction_id:prediction?.prediction_id,
+          values:Object.fromEntries((prediction?.sliders??[]).map(row=>[row.name,row.value]))
+        })
+      })
+      if(liveId.current===id){
+        setFavorite({id,token:result.token})
+        setNotice(result.token ? `Saved for style training · ${result.count} ${result.count===1?"favorite":"favorites"}` :
+          "Removed from future training.")
+      }
+    } catch(err) {
+      if(liveId.current===id) setError(err instanceof Error ? err.message : "Couldn’t update this favorite.")
+    } finally {setSavingFavorite(false)}
+  }
 
   async function runEdit() {
     if (runningEdit.current || !editCount || savingGrade) return
@@ -1269,6 +1294,11 @@ function EditWorkspace() {
       }
       if (typingTarget(event.target)) return
       const current = frames?.[activeIndex]
+      if(!event.shiftKey && event.key.toLowerCase()==="h") {
+        event.preventDefault()
+        if(!event.repeat) void toggleFavorite()
+        return
+      }
       if(event.shiftKey && event.key.toLowerCase()==="r" && activeId && !event.isComposing) {
         event.preventDefault()
         if(!event.repeat) togglePin()
@@ -1310,6 +1340,12 @@ function EditWorkspace() {
           {frames?.[activeIndex] && <EditReview pinned={reviewPinned} togglePin={togglePin} frame={frames[activeIndex]} count={selected.length}
             decision={decision} disabled={editing}/>}
           <div className="studio-actions">
+            <button data-testid="favorite-edit" aria-label="Favorite edit for style training" aria-keyshortcuts="h" aria-pressed={liked}
+              title={liked?"Remove from future style training (H)":prediction?"Save these sliders for local style training (H)":"Edit this photo to save a favorite"}
+              disabled={savingFavorite || editing || savingGrade || favorite?.id!==activeId || (!liked && !prediction)}
+              onClick={()=>void toggleFavorite()}>
+              <Heart size={16} fill={liked?"currentColor":"none"}/>
+            </button>
             <button aria-label="Editing panel" aria-expanded={panelOpen} aria-controls="develop-inspector"
               title={panelOpen ? "Hide editing panel" : "Show editing panel"} onClick={() => setPanelOpen(!panelOpen)}>
               <PanelRight size={16}/>
