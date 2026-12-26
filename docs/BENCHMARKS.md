@@ -252,3 +252,36 @@ python scripts/score-culling.py labels.json candidate.json reference.json --warn
 Open Review/index.html locally. Choose eye status with O, B or U for clear, distracting blink or unsure. Press 1, 2 or 3 for must keep, usable or reject. Z toggles actual pixels. Enter the same moment name for interchangeable frames. Save the ballot before closing. Decoding requires a matching session and both decisions for every photo. The optional warning list contains unique photo IDs. The scorer reports unjudged warnings separately and leaves precision or recall undefined when a denominator is zero.
 
 A WebKit dry run decoded all 230 photos and exported synthetic labels. A separate masked review loaded 48 existing render pairs with 59 main faces. Each of the 96 PNGs carried only the common ICC profile. Mock votes verified navigation, recovery of unrated faces and separate tallies. Neither dry run supplies independent labels or a new Imagen result.
+
+### Print JPEG color detail
+
+December 25, 2026 · 038ee6b. Inspection of the five previously flagged public photos found hard light, high-contrast edges and several small faces. One sampled region had just 36 pixels, so even one near-white pixel could trigger a warning. Encoding the same developed pixels with different JPEG sampling showed that reducing color resolution could introduce near-clipping during compression. Print JPEGs at quality 95 or higher now use 4:4:4 sampling. Ordinary previews, Web and Social keep their compact sampling. Proofs with an active color grade use print quality to maintain preview consistency.
+
+A frozen engine reran the full 230-photo public set at quality 95. Import, culling, editing and paired export took 180.94 seconds under concurrent local test load. All 460 files verified, including sidecar IDs, ratings, flags and JPEG profiles. Source hashes matched. The global slider settings matched the prior run for all 230 photos. The graded proof adjustment followed this run and does not change delivery encoding.
+
+| Across the same 400 main faces | Prior print JPEG | Updated print JPEG |
+| --- | ---: | ---: |
+| Mean sampled area with a channel at least 254 | 0.462% | 0.069% |
+| Increases over source above two percentage points | 8 | 0 |
+| Mean sampled luma on the 0–255 scale | 139.172 | 139.168 |
+| Total JPEG bytes for all 230 photos | 126,322,089 | 152,062,002 |
+
+After matching by photograph and source region, 76 samples had fewer near-clipped pixels and 324 were unchanged. The largest increase relative to source was 0.61 percentage points. Storage increased 20.4% for this set. These are tuning data. No independent preference votes or skin color accuracy measurements were collected.
+
+To reproduce the diagnostic, save the shoot frames response locally. Export full-size JPEGs with original stems and unchanged geometry. The script checks original hashes and dimensions. It cannot detect rotations or crops that preserve dimensions. Keep the frames file private because it includes local paths. The report uses one-based frame and face positions.
+
+```sh
+engine/.venv/bin/python scripts/check-face-highlights.py frames.json originals print-jpegs
+```
+
+### Continuous typing during import
+
+December 25, 2026 · 038ee6b. A local WebKit session entered 20 filenames one character at a time with 90 ms between input events. A 100,000-row synthetic catalog referenced 230 public JPEGs in rotation. A separate import of the 230 JPEGs was still active at the end of each test. The clock started on the final input event and stopped on the animation frame after the correct first caption and ready thumbnail appeared. Counts include the opening request and aborted requests observed in the browser.
+
+| Run | Browser requests | p50 | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Previous search | 221 | 112 ms | 4,259 ms | 4,979 ms |
+| Adaptive delay, same filenames | 21 | 83 ms | 99 ms | 119 ms |
+| Adaptive delay, 20 distinct previews outside opening grid | 21 | 93 ms | 159 ms | 175 ms |
+
+The table uses nearest-rank percentiles. The last run used a fresh browser and catalog with no reuse of result thumbnails from the first page. The OS disk cache was uncontrolled. Concurrent tests varied. This measures one local typing pattern and first matching thumbnail, excluding time spent entering characters and physical display latency. Previously displayed photos remain visible and inert while waiting. Chromium and WebKit tests explicitly checked focus and Enter during a pending search.
