@@ -281,9 +281,20 @@ test("look only keeps destination light and limits sync to checked scene matches
   }
   const before=await light()
   expect(before).toHaveLength(3)
-  await page.keyboard.press("Control+a")
-  await page.keyboard.press("Control+Shift+s")
+  // A command pair delivered before the next render must use the new selection.
   const sheet=t("selective-sync-sheet")
+  await page.evaluate(()=>{
+    for(const detail of ["select-all","sync-edits"])
+      window.dispatchEvent(new CustomEvent("aos-shortcut",{detail}))
+  })
+  await expect(sheet).toBeVisible({timeout:5000})
+  await expect(t("selective-confirm")).toHaveText("Sync to 5 photos")
+  await sheet.getByText("Cancel",{exact:true}).click()
+  await page.keyboard.press("Control+d")
+  await page.keyboard.press("Control+a")
+  await expect(t("selection-count")).toHaveText("6 selected")
+  await page.keyboard.press("Control+Shift+s")
+  await expect(sheet).toBeVisible()
   await sheet.getByText("Look only",{exact:true}).click()
   for(const group of ["exposure_tone","white_balance","local_masks","crop_straighten","heal"])
     await expect(t("selective-"+group)).not.toBeChecked()

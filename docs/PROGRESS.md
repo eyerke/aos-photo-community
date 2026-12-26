@@ -8,6 +8,10 @@
 
 ## December 26 acceptance review
 
+### December 26 · Rapid batch commands
+
+The [Chromium failure](https://github.com/eyerke/aos-photo-community/actions/runs/51975884982) showed six selected photos without a Sync dialog. Sending Select All and Sync together reproduced the missing dialog on the prior local build. Edit now commits selection changes before the next command can act on the earlier set. The regression verifies five destinations from a six-photo selection, then repeats with keyboard shortcuts and checks that retry preserves the chosen destination. All four repeated runs passed across Chromium and WebKit. The updated local bundle passed deep signature verification and ten keyboard cases. Lint, build and 15 UI tests passed. The test uses public fixtures with simulated scene IDs. Hosted results remain separate from local results. Acceptance remains 2 of 10.
+
 ### December 26 · Shortcuts and Finder follow-up
 
 **Still 2 of 10 accepted.** Two Mac release steps passed on this machine. All tests used disposable catalogs, synthetic records or public fixtures. No private photographs, paid comparison, system permission changes or notarization.

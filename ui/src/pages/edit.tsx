@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {EditReview, ReviewDock} from "../cull/PhotoDecision.tsx"
 import {reviewKey, usePhotoDecision, useAutoAdvance, type Decision} from "../cull/usePhotoDecision.tsx"
@@ -471,8 +472,15 @@ function EditWorkspace() {
       if (name === "write") void exportXmp()
       if (name === "apply-scene") void applyScene()
       if (name === "apply-selection") setApplyOpen(true)
-      if (name === "select-all") { setScope("selection"); setSelected(queue.map(frame=>frame.id)) }
-      if (name === "select-none") setSelected([])
+      // The next shortcut may arrive in this same turn. Sync and paste must
+      // see the new working set, especially after clearing a large selection.
+      if (name === "select-all" || name === "select-none") {
+        flushSync(()=>{
+          if (name === "select-all") setScope("selection")
+          setSelected(name === "select-all" ? queue.map(frame=>frame.id) : [])
+        })
+        return
+      }
       if (name === "toggle-before") setView((current) => (current === "before" ? "after" : "before"))
       if (name === "hold-before" || name === "peek-before") {
         if (!holdView.current) holdView.current = view
