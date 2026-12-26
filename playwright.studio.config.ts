@@ -12,7 +12,9 @@ export default defineConfig({
   workers: 1,
   timeout: 150_000,
   expect: { timeout: 20_000 },
-  webServer: { command: "npm run dev --prefix ui", url: baseURL, reuseExistingServer: false },
+  webServer: { command: process.env.AOS_STUDIO_UI
+    ? 'cd ui && node_modules/.bin/vite preview --outDir "$AOS_STUDIO_UI"'
+    : "npm run dev --prefix ui", url: baseURL, reuseExistingServer: false },
   use: { baseURL, screenshot: "only-on-failure" },
   projects: [
     { name: "chromium", use: { browserName: "chromium", viewport: { width: 1440, height: 900 } } },

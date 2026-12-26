@@ -1,4 +1,5 @@
 """Run the folder and culling workflows against disposable public RAWs only."""
+import argparse
 import os
 import secrets
 import shutil
@@ -11,6 +12,10 @@ from benchmark import ENGINE_DIR, REPO, SAMPLE_SHOOT, free_port, stop_engine, wa
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, help="Test the compiled UI and sidecar from a local Mac app bundle")
+    parser.add_argument("specs", nargs="*", help="Optional Playwright spec filters")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-studio-") as tmp:
         root = Path(tmp)
         samples = root / "samples"
@@ -20,13 +25,24 @@ def main():
                "AOS_ENGINE_TOKEN": secrets.token_urlsafe(32), "AOS_ENGINE_PORT": str(port),
                "AOS_FIXTURE_DIR": str(samples), "AOS_ENGINE_ORIGIN": f"http://127.0.0.1:{port}",
                "AOS_STUDIO_TEST": "1", "OMP_NUM_THREADS": "1", "AOS_PRINT_TOKEN": "0"}
-        engine = subprocess.Popen([sys.executable, "-m", "aos_engine"], cwd=ENGINE_DIR,
-                                  env=env, start_new_session=True, stdout=subprocess.DEVNULL)
+        env.pop("AOS_STUDIO_UI", None)
+        cmd, cwd, engine_env = [sys.executable, "-m", "aos_engine"], ENGINE_DIR, env
+        if args.app:
+            resources = args.app.resolve(strict=True) / "Contents/Resources"
+            executable = resources / "engine/aos-engine"
+            if not executable.is_file() or not (resources / "ui/index.html").is_file():
+                parser.error("Expected an AOS Photo app with a packaged engine and UI.")
+            env["AOS_STUDIO_UI"] = str(resources / "ui")
+            cmd, cwd = [executable], root
+            engine_env = {**env, "HOME": str(root), "PATH": f"{resources}/exiftool:/usr/bin:/bin"}
+            engine_env.pop("PYTHONPATH", None)
+        engine = subprocess.Popen(cmd, cwd=cwd, env=engine_env, start_new_session=True,
+                                  stdout=subprocess.DEVNULL)
         try:
             wait_healthy(port, engine, 90)
             env["AOS_UI_PORT"] = str(free_port())
             subprocess.run([REPO / "node_modules/.bin/playwright", "test",
-                            "--config=playwright.studio.config.ts"], cwd=REPO, env=env, check=True)
+                            "--config=playwright.studio.config.ts", *args.specs], cwd=REPO, env=env, check=True)
         finally:
             stop_engine(engine)
 
