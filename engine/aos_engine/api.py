@@ -802,12 +802,15 @@ def create_app(root: Path | None = None) -> FastAPI:
         return {"job_id": job["id"]}
 
     @app.post("/shoots/{shoot_id}/undo")
+    @app.post("/shoots/{shoot_id}/undo-cull")
     def undo(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         try:
             return engine.undo_to_ingest(shoot_id)
         except KeyError:
             raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
+        except RuntimeError as exc:
+            raise HTTPException(409, detail={"code": "E-CUL-BUSY", "message": str(exc)}) from exc
 
     @app.get("/shoots/{shoot_id}/consistency")
     def consistency(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

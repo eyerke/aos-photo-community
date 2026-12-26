@@ -87,3 +87,39 @@ def test_one_time_overrides_count_toward_target_without_locking(client, catalog,
     for changes in [dict(pinned=["e"]),dict(excluded=["a"]),dict(pinned=["f"]),dict(n=1),
                     dict(excluded=["other"]),dict(pinned="b"),dict(pinned=[{}])]:
         assert client.post(URL,headers=AUTH,json=dict(opts,**changes)).status_code == 400
+
+
+@pytest.mark.parametrize("status", ["edited", "written", "delivered"])
+def test_undo_cull_preserves_develop_and_manual_work(client, catalog, status):
+    db = catalog.db
+    db.execute("UPDATE shoots SET status=?, consistency_score=.91 WHERE id='s'", (status,))
+    db.execute("UPDATE frames SET group_id='g',scene_id='light',open_eye_alternate_id='a',patchable=1")
+    db.execute("UPDATE frames SET rating=4,label='Red' WHERE id='b'")
+    catalog.set_flag("a", rating=5, label="Blue")
+    db.execute("""INSERT INTO predictions(frame_id,shoot_id,sliders_json,crop_json,after_path)
+                  VALUES ('b','s','{"Exposure2012":0.7}','{"left":0.1}','proof.jpg')""")
+    db.execute("INSERT INTO overrides(frame_id,shoot_id,slider,value) VALUES ('b','s','Exposure2012',0.7)")
+    db.execute("INSERT INTO edit_curves VALUES ('b','[0,128,255]')")
+    for name in ("review_history", "shortlist_history", "burst_history"):
+        db.execute(f"INSERT INTO {name} VALUES ('s','old','[]')")
+    tables = ["predictions", "overrides", "edit_curves", "shoots"]
+    before = [db.query(f"SELECT * FROM {table}") for table in tables]
+    response = client.post(BASE+"/undo-cull", headers=AUTH)
+    assert response.status_code == 200 and response.json()["status"] == status
+    assert before == [db.query(f"SELECT * FROM {table}") for table in tables]
+    for name in ("review_history", "shortlist_history", "burst_history"):
+        assert not db.query(f"SELECT * FROM {name}")
+    assert db.query_one("SELECT pick,rating,label FROM frames WHERE id='a'") == dict(pick=1,rating=5,label="Blue")
+    assert db.query_one("SELECT pick,rating,label FROM frames WHERE id='b'") == dict(pick=None,rating=None,label=None)
+    assert not db.query("""SELECT id FROM frames WHERE cull_score IS NOT NULL OR group_id IS NOT NULL
+                           OR open_eye_alternate_id IS NOT NULL OR patchable OR scene_id!='light'""")
+
+
+def test_busy_shoot_cannot_be_reset(client, catalog):
+    db = catalog.db
+    db.execute("INSERT INTO jobs(id,shoot_id,kind,status) VALUES ('j','s','edit','running')")
+    before = db.query("SELECT * FROM frames")
+    assert client.post(BASE+"/undo", headers=AUTH).status_code == 409
+    assert before == db.query("SELECT * FROM frames")
+    db.execute("UPDATE jobs SET status='done' WHERE id='j'")
+    assert client.post(BASE+"/undo", headers=AUTH).json()["status"] == "ingested"

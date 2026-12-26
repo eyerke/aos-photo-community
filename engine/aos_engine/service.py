@@ -717,21 +717,29 @@ class Engine:
         return result
 
     def undo_to_ingest(self, shoot_id: str) -> dict:
-        shoot = self.get_shoot(shoot_id)
-        if not shoot:
-            raise KeyError(shoot_id)
+        """Clear automated cull output without touching Develop or manual decisions."""
         with self.db.transaction() as conn:
-            conn.execute("DELETE FROM shortlist_history WHERE shoot_id=?", (shoot_id,))
+            shoot = conn.execute("SELECT status FROM shoots WHERE id=?", (shoot_id,)).fetchone()
+            if not shoot:
+                raise KeyError(shoot_id)
+            if conn.execute("SELECT 1 FROM jobs WHERE shoot_id=? AND status IN ('running','queued') LIMIT 1",
+                            (shoot_id,)).fetchone():
+                raise RuntimeError("Wait for the current shoot task to finish before undoing the cull.")
+            for table in ("shortlist_history", "review_history", "burst_history"):
+                conn.execute(f"DELETE FROM {table} WHERE shoot_id=?", (shoot_id,))
             conn.execute(
-                """UPDATE frames SET group_id=NULL, scene_id=NULL, focus=NULL, blur=NULL, exposure_badge=NULL,
-                   misfire=NULL, duplicate_of=NULL, cull_score=NULL, rating=NULL, pick=NULL, label=NULL, reasons=NULL, keywords=NULL
-                   WHERE shoot_id=? AND locked_manual=0""",
-                (shoot_id,),
+                """UPDATE frames SET group_id=NULL, focus=NULL, blur=NULL, exposure_badge=NULL,
+                   misfire=NULL, duplicate_of=NULL, cull_score=NULL, reasons=NULL, keywords=NULL,
+                   open_eye_alternate_id=NULL, blink_faces_json=NULL, patchable=0,
+                   rating=CASE WHEN locked_manual THEN rating ELSE user_rating END,
+                   pick=CASE WHEN locked_manual THEN pick ELSE user_pick END,
+                   label=CASE WHEN locked_manual THEN label ELSE NULL END
+                   WHERE shoot_id=?""", (shoot_id,),
             )
-            conn.execute("DELETE FROM predictions WHERE shoot_id=?", (shoot_id,))
-            conn.execute("DELETE FROM overrides WHERE shoot_id=?", (shoot_id,))
-            conn.execute("UPDATE shoots SET status='ingested', consistency_score=NULL WHERE id=?", (shoot_id,))
-        return {"shoot_id": shoot_id, "status": "ingested"}
+            # Later stages retain their status, recipes, scene groups and consistency checks.
+            status = "ingested" if shoot["status"] == "culled" else shoot["status"]
+            conn.execute("UPDATE shoots SET status=? WHERE id=?", (status, shoot_id))
+        return {"shoot_id": shoot_id, "status": status}
 
     @activity("AOS Photo - Culling photos")
     def cull(self, shoot_id: str, sensitivity: float, keepers_per_group: int, job_id: str) -> dict:
