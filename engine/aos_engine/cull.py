@@ -559,6 +559,13 @@ def _burst_is_bracket(members: list[dict]) -> bool:
     return False
 
 
+def _review_eye_state(face: dict) -> str:
+    score = face.get("eye_open_score")
+    if face.get("eyes_unmeasured") or score is None or not 0 <= float(score) <= 1:
+        return "unknown"
+    return "open" if float(score) >= .55 else "partial" if float(score) >= .35 else "closed"
+
+
 def mark_duplicates(frames: list[dict]) -> None:
     """Flag near-copies inside a burst. The softer frame points at the other filename."""
     import numpy as np
@@ -624,7 +631,7 @@ def mark_duplicates(frames: list[dict]) -> None:
                 # or two people blinking on different frames of a group shot.
                 def subjects(row):
                     return Counter((f.get("person_key") or f.get("face_idx"),
-                             float(f.get("eye_open_score") or 0) < .35)
+                             _review_eye_state(f))
                             for f in row.get("faces") or [] if f.get("main"))
                 if subjects(frame) != subjects(winner):
                     continue
@@ -796,10 +803,18 @@ def _soft_alternates(members: list[dict], bracket: bool | None = None) -> set[in
     def subjects(frame):
         # Count unrecognized people separately. A sharp blink is not a
         # substitute for the only soft frame where both partners look up.
-        return Counter((face.get("person_key"), state)
-                       for face in frame.get("faces") or [] if face.get("main")
-                       for state in (("present", "open") if float(face.get("eye_open_score") or 0) >= .35
-                                     else ("present",)))
+        coverage = Counter()
+        for face in frame.get("faces") or []:
+            if not face.get("main"):
+                continue
+            person = face.get("person_key")
+            state = _review_eye_state(face)
+            coverage[person, "present"] += 1
+            if state in {"partial", "open"}:
+                coverage[person, "partial_or_better"] += 1
+            if state == "open":
+                coverage[person, "open"] += 1
+        return coverage
 
     # Keep a different combination of people available for review.
     covered = [subjects(f) for f in sharp]

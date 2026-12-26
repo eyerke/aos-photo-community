@@ -219,3 +219,26 @@ def test_wide_ceremony_requires_agreement_from_distant_faces():
     assert "Exposure2012" not in fill
     image[40:60, 80:100] = .45
     assert portrait_light(image, [left, right], {}) == {}
+
+
+@pytest.mark.parametrize("score,unmeasured", [(.54, False), (.85, True), (1.2, False), (float("nan"), False)])
+def test_soft_open_portrait_survives_uncertain_sharp_frame(score, unmeasured):
+    face = dict(main=True, person_key="a", eye_open_score=.8)
+    sharp = dict(id="a", group_id="g", faces=[dict(face, eye_open_score=score, eyes_unmeasured=unmeasured)])
+    soft = dict(id="b", group_id="g", faces=[face], blur=True)
+    pick_groups([sharp, soft], 2)
+    assert soft["pick"] == 1
+    assert "b" in select_top_n([sharp, soft], [[], []], n=2)
+    sharp["faces"] = [dict(face, eye_open_score=.55)]
+    pick_groups([sharp, soft], 2)
+    assert soft["pick"] != 1
+
+
+def test_traded_partial_eyes_are_distinct_even_on_identical_thumbnails(tmp_path):
+    path = tmp_path / "couple.jpg"
+    Image.new("RGB", (64, 64), "white").save(path)
+    frames = [dict(group_id="g", filename=name, preview_path=str(path), eyes="partial",
+                   faces=[dict(main=True, person_key=key, eye_open_score=.45 if key == name else .85)
+                          for key in ("a", "b")]) for name in ("a", "b")]
+    mark_duplicates(frames)
+    assert all(not f["duplicate_of"] for f in frames)
