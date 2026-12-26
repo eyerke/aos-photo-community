@@ -247,7 +247,7 @@ function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
           <Button size="sm" disabled={position===images.length-1} onClick={()=>setActive(images[position+1].index)}>Next</Button>
         </div>}
       </div>
-      {job.finder && <MacImageActions key={active} job={job.job_id} index={active}/>}
+      {job.finder && <MacImageActions key={"mac-"+active} job={job.job_id} index={active}/>}
       <p className="mt-2 text-xs text-[var(--muted)]">Scaled from the saved file with its embedded color profile.</p>
     </section> : <>
       {files.length>12 && <div className="flex flex-wrap items-center gap-2 text-xs">
