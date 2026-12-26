@@ -514,3 +514,26 @@ engine/.venv/bin/python scripts/verify-studio.py
 ```
 
 The script copies the public sample shoot into a temporary directory, starts a fresh engine with a random local token and launches its own Vite instance. It runs both browsers serially, then stops the engine and removes the temporary library. Failure screenshots go to `test-results/studio`. Keep the sample directory limited to the three bundled public RAWs.
+
+### Keep tuning photos out of a review
+
+Run the [label kit builder](../scripts/label-culling.py) on each prior source set first. For the new set, pass one `--exclude-key prior-kit/key.json` per previous set. Use the same private shoot IDs across sets. Older keys without decoded image hashes must be regenerated from their original manifest and source files.
+
+```sh
+python scripts/label-culling.py build prior-jpegs prior.json prior-kit
+python scripts/label-culling.py build new-jpegs new.json new-kit --exclude-key prior-kit/key.json
+```
+
+The builder rejects duplicates by original file hash, identical displayed RGB pixels and dimensions, or a shared source URL when supplied. A prior shoot ID excludes that event even when the frames differ. Store URLs and shoot IDs only in private manifests and keys. Share only the Review folder with the reviewer. Manually check event overlap when IDs are missing. Recompression, crops or renamed source pages can hide a match.
+
+On December 26, 2026, the builder processed 230 previously used public JPEGs, then checked another 80 earlier public renders' source photos against the first set. All 310 had distinct decoded images and original hashes. A deliberate repeat stopped before publishing a review. Neither set is eligible for a new independent test. Use their keys to exclude those sources in future.
+
+### Report mixed groups and failed renders
+
+For masked edits, a scene can have lighting, group_size and skin_tone labels. Optionally provide a separate skin_tone label on each main face in the source annotations. A group label describes the scene. It is never copied onto the people in the photo. Unlabeled faces stay in the unknown group. These are supplied labels, with no automatic skin-tone inference.
+
+The score report lists individual face results under `by_face_tone` and scene breakdowns under `strata`. Each breakdown includes the expected number of photos or annotated faces, render failures and votes. The vote totals include missing votes on displayed pairs. A failed render has no ballot entry. Failed photos remain in matching breakdowns even if the entire subgroup failed. Old keys may lack these annotations. Rebuild from frozen source annotations before using subgroup counts. Face counts are descriptive and cannot establish independent wins.
+
+The [builder](../scripts/blind-review.py) checks both input folders when no cohort is supplied. It stores render hashes in the private key and checks them again before masking. A changed input aborts publication of the entire review. With a frozen cohort, missing or invalid inputs appear in the failure list.
+
+A local dry run used 80 pairs of existing AOS and Imagen renders from credited public sources. SHA-256 checks matched all 80 original files. All 160 review PNGs contained only the common ICC profile as image metadata. Chromium and WebKit each exported mock votes for all 80 scenes and 100 faces across 60 single-face, 16 two-face, two four-face and two unmarked photos. The test supplied no individual skin-tone labels. All 100 face results stayed in the unknown group. No human preferences or competitive result can be inferred from these votes.
