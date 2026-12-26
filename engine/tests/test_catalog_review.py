@@ -220,3 +220,40 @@ def test_conflicting_crop_in_sidecar_rejected(client, catalog):
     ET.SubElement(desc, "{%s}CropAngle" % NAMESPACES["crs"]).text = "5"
     doc.write(path)
     assert check_first(client, cat, "") == (["Unreadable XMP"], {})
+
+
+def test_detail_and_color_mixer_are_scoped_to_catalog_comparison(client, catalog):
+    from aos_engine.xmp import read_lightroom_sidecar
+
+    cat, _ = catalog
+    side = cat.parent / "1/same.xmp"
+    side.write_text(render_xmp(dict(Exposure2012=.5, Texture=18, Clarity2012=-4,
+                                    HueAdjustmentBlue=-12, SaturationAdjustmentOrange=5),
+                               {"rating": 4}, "qa", "p"))
+    assert read_lightroom_sidecar(side)["sliders"] == {"Exposure2012": .5}
+    text = ("Texture=18, Clarity2012=-4, HueAdjustmentBlue=-12, SaturationAdjustmentOrange=5, "
+            "Dehaze=0, LuminanceAdjustmentGreen=0")
+    assert check_first(client, cat, text) == ([], {})
+    changes, details = check_first(client, cat, text.replace("-12", "-15").replace("18", "7").replace("Dehaze=0", "Dehaze=8"))
+    assert changes == ["Texture", "Dehaze", "Blue hue"]
+    assert details == {"Texture": [7, 18], "Dehaze": [8, None], "Blue hue": [-15, -12]}
+
+
+@pytest.mark.parametrize("channel", ["", "Red", "Green", "Blue"])
+def test_point_curves_are_ordered_and_ignore_look_defaults(client, catalog, channel):
+    cat, _ = catalog
+    key = "ToneCurvePV2012" + channel
+    side = cat.parent / "1/same.xmp"
+    side.write_text(render_xmp({"Exposure2012": .5, key: [(0, 6), (100, 90), (255, 252)]},
+                               {"rating": 4}, "qa", "p"))
+    text = "Look = { "+key+"={0,0,255,255} }, "+key+" = {0, 6, 100, 90.0, 255, 252, }"
+    assert check_first(client, cat, text) == ([], {})
+    assert check_first(client, cat, text.replace("90.0", "94")) == ([(channel or "Composite")+" curve"], {})
+    assert check_first(client, cat, "") == ([(channel or "Composite")+" curve"], {})
+
+
+def test_curve_defaults_and_unsupported_encodings(client, catalog):
+    cat, _ = catalog
+    assert check_first(client, cat, "ToneCurvePV2012={0,0,255,255}") == ([], {})
+    for points in ("0,1,2", "0,1,0,3", "0,0,255,256", "0,0,255,nan", "{0,0},{255,255}"):
+        assert check_first(client, cat, "ToneCurvePV2012={"+points+"}") == (["Unverified composite curve"], {})

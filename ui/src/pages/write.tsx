@@ -369,7 +369,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
           </label>)}</div>
           {beside && !only && <details className="xmp-iptc">
             <summary>Lightroom catalog <span>{!guarding?"Optional":!chosen.length?"Select photos":unchecked?"Check needed":flagged.length?flagged.length+" flagged":"Checked"}</span></summary>
-            <p>Close Lightroom first. Compare ratings, picks, basic adjustments, crop edges and rotation with adjacent XMP. Detected masks and retouching need manual review.</p>
+            <p>Close Lightroom first. Compare ratings, picks, crop, tone curves and available color and detail settings with adjacent XMP. Review masks and retouching manually.</p>
             <fieldset disabled={busy}>
               <label>Catalog path<input autoComplete="off" placeholder="Path to a .lrcat file" value={catalog}
                 onChange={e=>{setCatalog(e.target.value);setCatalogReview(undefined);invalidate()}}/></label>

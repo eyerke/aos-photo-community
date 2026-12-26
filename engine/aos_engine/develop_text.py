@@ -11,6 +11,7 @@ from aos_engine.train import KEY_SLIDERS
 
 
 def parse_develop_text(text: str | None, *, populated_tables: set[str] | None = None,
+                       capture_tables: frozenset[str] = frozenset(),
                        check_fields: frozenset[str] = frozenset()) -> dict:
     if not text:
         return {}
@@ -48,12 +49,18 @@ def parse_develop_text(text: str | None, *, populated_tables: set[str] | None = 
             i += 1
         if i >= n:
             break
+        if key in capture_tables and (key in out or text[i] != "{"):
+            raise ValueError("Ambiguous develop table")
         if key in check_fields and (key in out or text[i] == "{"):
             raise ValueError("Ambiguous develop field")
         if text[i] == "{":
             start = i
             i = _skip_table(text, i)
-            # Collect names only. Never expose local adjustment payloads or
+            if key in capture_tables:
+                if i-start > 8192 or text[i-1] != "}":
+                    raise ValueError("Unsupported develop table")
+                out[key] = text[start+1:i-1]
+            # For everything else collect names only. Never expose local adjustment payloads or
             # treat their slider values as global develop settings.
             if populated_tables is not None and (text[i-1] != "}" or text[start+1:i-1].strip()):
                 populated_tables.add(key)

@@ -67,18 +67,22 @@ def verify_catalog(root, request, sid, item):
     print("Verified a catalog match and an external rating difference without modifying either input.", flush=True)
     with closing(sqlite3.connect(cat)) as db:
         db.execute("UPDATE Adobe_images SET rating=?", (rating,))
-        settings = ("s = { Exposure2012 = " + str(exposure) +
+        texture = attrs.get("{http://ns.adobe.com/camera-raw-settings/1.0/}Texture")
+        old_texture = None if texture is None else float(texture)
+        new_texture = 5 if old_texture != 5 else 6
+        settings = ("s = { Exposure2012 = " + str(exposure) + ", Texture = " + str(new_texture) +
+                    ", ToneCurvePV2012Blue = {0,0,128,134,255,255}" +
                     ", CropTop = 0, CropBottom = 1, CropLeft = 0.125, CropRight = 1, "
                     "MaskGroupBasedCorrections = { { Exposure2012 = 4 } } }")
         db.execute("UPDATE Adobe_imageDevelopSettings SET text=?", (settings,))
         db.commit()
     before = cat.read_bytes()
     changed = request(base+"/check-catalog", body)
-    if (changed["issues"] != {fid:["Crop Left", "Local edits need review"]}
-            or changed["comparisons"] != {fid: {"Crop Left": [.125, 0]}}
+    if (changed["issues"] != {fid:["Texture", "Crop Left", "Blue curve", "Local edits need review"]}
+            or changed["comparisons"] != {fid: {"Texture": [new_texture, old_texture], "Crop Left": [.125, 0]}}
             or cat.read_bytes() != before or path.read_bytes() != sidecar):
         raise RuntimeError("Crop or mask difference was missed or modified")
-    print("Verified a changed crop and local adjustment on the packaged reader.", flush=True)
+    print("Verified texture, blue curve, crop and local adjustment differences on the packaged reader.", flush=True)
 
 
 def main():

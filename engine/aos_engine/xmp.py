@@ -195,7 +195,7 @@ def _properties(text: str, *, structures: set[str] | None = None) -> dict[tuple[
             if uri in names:
                 field = (names[uri], local)
                 if (structures is not None and field in values and values[field] != value.strip()
-                        and names[uri] == "crs" and (local in _DEVELOP or local == "HasCrop")):
+                        and names[uri] == "crs" and (local in _DEVELOP or local in SIGNED_INT or local == "HasCrop")):
                     raise ValueError("Conflicting XMP adjustments")
                 values.setdefault(field, value.strip())
     return values
@@ -547,14 +547,18 @@ def parse_xmp_sliders(text: str) -> dict[str, str]:
     return {name: value for (prefix, name), value in _properties(text).items() if prefix == "crs"}
 
 
-def parse_tone_curves(text: str) -> dict[str, list[str]]:
-    _register(text)
+def parse_tone_curves(text: str, *, strict: bool = False) -> dict[str, list[str]]:
+    if not strict:
+        _register(text)
     root = ET.fromstring(text)
     found = {}
     for name in TONE_CURVES:
         nodes = [n for desc in _descriptions(root) for n in desc.findall(_q("crs", name))]
         if not nodes:
             continue
+        if strict and (len(nodes) != 1 or len(nodes[0]) != 1 or nodes[0][0].tag != _q("rdf", "Seq")
+                       or any(item.tag != _q("rdf", "li") or len(item) for item in nodes[0][0])):
+            raise ValueError("Unsupported XMP curve")
         found[name] = [(item.text or "").strip() for item in nodes[0].iter(_q("rdf", "li"))]
     return found
 
@@ -605,11 +609,12 @@ def read_lightroom_sidecar(path: Path, *, review_fields: set[str] | None = None)
     attrs = _properties(text, structures=review_fields)
     if review_fields is not None:
         review_fields.update(name for (prefix, name), value in attrs.items()
-                             if prefix == "crs" and (value or name in CROP_EDGES or name in ("CropAngle", "StraightenAngle")))
+                             if prefix == "crs" and (value or name in _DEVELOP or name in SIGNED_INT))
     if not attrs:
         return None
     sliders: dict[str, float] = {}
-    for name in _DEVELOP:
+    controls = _DEVELOP if review_fields is None else set(_DEVELOP) | SIGNED_INT
+    for name in controls:
         raw = attrs.get(("crs", name))
         if raw in (None, ""):
             continue
@@ -629,8 +634,14 @@ def read_lightroom_sidecar(path: Path, *, review_fields: set[str] | None = None)
     orientation = _optional_int(attrs.get(("tiff", "Orientation")))
     from aos_engine.geometry import recipe_from_lightroom
 
+    review = {}
+    if review_fields is not None:
+        review["has_crop"] = attrs.get(("crs", "HasCrop"))
+        if any(("crs", name) in attrs for name in TONE_CURVES):
+            raise ValueError("Expected point sequences for tone curves")
+        review["curves"] = parse_tone_curves(text, strict=True) if review_fields.intersection(TONE_CURVES) else {}
     return {
-        **({"has_crop": attrs.get(("crs", "HasCrop"))} if review_fields is not None else {}),
+        **review,
         "sliders": {name: value for name, value in sliders.items() if name not in {"CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle"}},
         "crop_sliders": {name: sliders[name] for name in ("CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle") if name in sliders},
         "recipe": recipe_from_lightroom(sliders, orientation),

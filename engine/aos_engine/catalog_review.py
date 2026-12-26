@@ -10,10 +10,16 @@ import unicodedata
 
 from aos_engine.catalog import CatalogError, closed_catalog_stamp
 from aos_engine.develop_text import parse_develop_text
-from aos_engine.xmp import CROP_EDGES, destination_revision, find_sidecar, read_lightroom_sidecar
+from aos_engine.xmp import (CROP_EDGES, HSL_BANDS, TONE_CURVES, destination_revision,
+                            find_sidecar, read_lightroom_sidecar)
 
 CONTROLS = ("Exposure2012", "Temperature", "Tint", "Contrast2012", "Highlights2012",
-            "Shadows2012", "Whites2012", "Blacks2012", "Vibrance", "Saturation")
+            "Shadows2012", "Whites2012", "Blacks2012", "Vibrance", "Saturation",
+            "Texture", "Clarity2012", "Dehaze")
+COLOR_LABELS = {f"{control}Adjustment{band}": f"{band} {control.lower()}"
+                for band in HSL_BANDS for control in ("Hue", "Saturation", "Luminance")}
+CONTROLS += tuple(COLOR_LABELS)
+OPTIONAL_ZERO = frozenset((*COLOR_LABELS, "Texture", "Dehaze", "Clarity2012"))
 
 
 def _path_key(path):
@@ -76,6 +82,37 @@ def _compare_geometry(values, disk, fields, details):
     return changes
 
 
+def _curve_points(tokens):
+    # A missing channel is linear. A present, unsupported encoding needs review.
+    if tokens is None:
+        return (0, 0, 255, 255)
+    if not 4 <= len(tokens) <= 512 or len(tokens) % 2:
+        raise ValueError("Invalid curve length")
+    points = tuple(float(t) for t in tokens)
+    if any(not 0 <= p <= 255 for p in points) or any(x >= y for x, y in zip(points[::2], points[2::2])):
+        raise ValueError("Invalid tone curve")
+    return points
+
+
+def _curve_changes(values, disk):
+    issues = []
+    for key in TONE_CURVES:
+        label = key.removeprefix("ToneCurvePV2012") or "Composite"
+        try:
+            catalog = values[key].strip().removesuffix(",").split(",") if key in values else None
+            xmp = None
+            if key in disk:
+                pairs = [item.split(",") for item in disk[key]]
+                if any(len(pair) != 2 for pair in pairs):
+                    raise ValueError("Invalid XMP point")
+                xmp = [item for pair in pairs for item in pair]
+            if _curve_points(catalog) != _curve_points(xmp):
+                issues.append(label + " curve")
+        except ValueError:
+            issues.append("Unverified " + label.lower() + " curve")
+    return issues
+
+
 def _differences(raw, record, details):
     side = find_sidecar(raw)
     if not side:
@@ -99,10 +136,11 @@ def _differences(raw, record, details):
     if text:
         try:
             if isinstance(text, str):
-                values = parse_develop_text(text, populated_tables=tables, check_fields=CHECK_FIELDS)
+                values = parse_develop_text(text, populated_tables=tables, check_fields=CHECK_FIELDS,
+                                            capture_tables=frozenset(TONE_CURVES))
         except ValueError:
             return [*changes, "Unrecognized settings"]
-        if not CHECK_FIELDS.intersection(values):
+        if not CHECK_FIELDS.intersection(values) and not tables.intersection(TONE_CURVES):
             changes.append("Unrecognized settings")
         for name in CONTROLS:
             key = name if name in values else "Custom" + name if name in ("Temperature", "Tint") else None
@@ -110,12 +148,16 @@ def _differences(raw, record, details):
                 continue
             value = values[key]
             actual = disk["sliders"].get(name)
+            # Lightroom can omit neutral color and detail controls from XMP.
+            if actual is None and name not in fields and name in OPTIONAL_ZERO and _number(value) == 0:
+                continue
             if (type(value) not in (int, float) or actual is None or not -1e9 < value < 1e9
                     or not math.isclose(value, actual, rel_tol=0, abs_tol=0.00001)):
-                label = name.removesuffix("2012")
+                label = COLOR_LABELS.get(name, name.removesuffix("2012"))
                 changes.append(label)
                 details[label] = [_number(value), _number(actual)]
     changes.extend(_compare_geometry(values, disk, fields, details))
+    changes.extend(_curve_changes(values, disk["curves"]))
     if LOCAL_EDITS.intersection(tables | fields | {key for key, value in values.items() if value}):
         changes.append("Local edits need review")
     return changes
