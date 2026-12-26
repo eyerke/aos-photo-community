@@ -74,7 +74,9 @@ On an Apple Silicon Mac, after downloading the release assets:
 bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64.dmg --checksums SHA256SUMS.txt
 ```
 
-That checks the SHA-256, mounts the image read-only, confirms `AOS Photo.app` version `1.0.0`, the frozen engine sidecar, DINOv2, YuNet, and reports `codesign` and `spctl`. On Linux:
+The verifier requires exactly one matching filename in the supplied checksum file. It mounts the image read-only, checks the app version and bundle identifier, requires an arm64 host and engine, and checks for the desktop UI, ExifTool, DINOv2 and YuNet. A failed deep code signature check stops verification. Gatekeeper assessment is reported separately. An ad hoc signature can pass integrity checks while Gatekeeper rejects the app. Review the assessment before distributing a build.
+
+On Linux, run the syntax and checksum self-test only.
 
 ```bash
 bash scripts/verify-release-dmg.sh --self-test

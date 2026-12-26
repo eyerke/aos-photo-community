@@ -321,3 +321,27 @@ December 25, 2026 · 14cbce0. Run `engine/.venv/bin/python scripts/verify-mac-ip
 3. A new preview and apply updated one file and skipped two. ExifTool read back the existing title, five stars, +0.73 exposure, accented caption and two separate keywords. The two new XMP files contained no rating or exposure. All three RAW hashes matched.
 
 The engine tests separately cover embedded JPEG credits, copyright, multilingual text, a keyword with a comma, malformed sidecars and a changed staging file. Chromium and WebKit verified that editing the template or selection requires another preview. The tests exercised widths of 320, 390 and 1100 CSS pixels. This verifies the on-disk and browser behavior. Catalog-only changes and Adobe application imports still require independent checks.
+
+### Sequential Develop navigation and screenshot timing
+
+December 25, 2026 · 0d6e4e3 · Apple M5 Pro, internal SSD, WebKit at 1440 × 900, production UI and packaged engine on loopback. The test imported 64 distinct, hash-checked public JPEGs from the existing Commons evaluation set. This measures interaction on an edited shoot with local previews.
+
+The earlier editor removed the canvas while reading settings. After four warm-ups, 48 consecutive forward steps showed 56 animation frames with no ready edited image across 48 transitions. Median time to the animation frame after the requested image loaded was 60 ms, p95 73 ms. The updated editor reused matching filmstrip renders and deferred the controls. The same test measured zero empty samples, median 34 ms and p95 48 ms. For eight different photos, WebKit screenshots with the settings request held open matched the settled image byte for byte. Chromium and WebKit tests separately exercised a delayed failure, immediate reversal and retry.
+
+The second test timed through screenshot return, including input dispatch, browser capture and PNG encoding. The grid changed to a denser layout and required 24 loaded thumbnails at least 80 CSS pixels wide with visible centers. Navigation compared a 128 × 128 central patch against the settled photo after each step. Exposure changes used the focused slider and checked a 260 × 32 control region, then the changed render URL and stable central pixels. Each run measured 24 forward steps after four warm-ups and 20 exposure adjustments after one warm-up.
+
+| Run | Grid through screenshot | Next photo p95 | Exposure control p95 | Updated photo p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 831 ms | 77 ms | 57 ms | 250 ms |
+| 2 | 657 ms | 59 ms | 53 ms | 233 ms |
+| 3 | 615 ms | 73 ms | 52 ms | 242 ms |
+
+The third run also measured 32 ms p95 to capture the unchanged control. All times above include capture cost. The control missed the 50 ms target in all three runs. These results measure browser screenshots, with other local work in progress during some runs. Physical display latency, sustained RAW navigation and the default grid density remain unverified.
+
+Use [benchmark-develop.cjs](../scripts/benchmark-develop.cjs) against an isolated library with at least 53 distinct edited JPEGs. The second command **changes saved exposure** on the 29th frame. Use disposable copies only.
+
+```sh
+export AOS_STUDIO_TEST=1 AOS_PW_BASE=http://127.0.0.1:43123
+node scripts/benchmark-develop.cjs "$SHOOT_ID"
+node scripts/benchmark-develop.cjs "$SHOOT_ID" --paint-and-edit
+```
