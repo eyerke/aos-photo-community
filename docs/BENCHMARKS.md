@@ -125,14 +125,15 @@ The grid still requests an entire projected list. A separate local WebKit smoke 
 
 ## Cross-shoot photo search
 
-Run `python scripts/benchmark-finder.py` with the engine environment. The script creates an isolated temporary SQLite catalog with 100 shoots of 1,000 synthetic rows each. Each scenario has one warm-up and 20 timed requests through FastAPI TestClient. Timing includes authentication, the catalog query, response serialization and JSON parsing. The p95 uses the nearest rank. Results below are a local Apple Silicon run.
+Run `python scripts/benchmark-finder.py` with the engine environment. The script creates an isolated temporary SQLite catalog with 100 shoots of 1,000 synthetic rows each. Half have two personal keywords. Each scenario has one warm-up and 20 timed requests through FastAPI TestClient. Timing includes authentication, the catalog query, response serialization and JSON parsing. The p95 uses the nearest rank. Results below are a local Apple Silicon run.
 
 | Query | Matches | Median | p95 |
 | --- | ---: | ---: | ---: |
-| Opening page | 100,000 | 4.3 ms | 4.7 ms |
-| Single filename | 1 | 89.3 ms | 90.4 ms |
-| Keyword and lens, offset 96,000 | 100,000 | 110.2 ms | 115.0 ms |
-| Absent term | 0 | 47.3 ms | 52.5 ms |
-| Five-star picks | 16,666 | 6.3 ms | 13.8 ms |
+| Opening page | 100,000 | 6.7 ms | 7.9 ms |
+| Single filename | 1 | 78.3 ms | 93.5 ms |
+| Keyword and lens, offset 96,000 | 100,000 | 100.2 ms | 110.7 ms |
+| Personal keyword phrase | 50,000 | 94.7 ms | 115.0 ms |
+| Absent term | 0 | 75.3 ms | 82.3 ms |
+| Five-star picks | 16,666 | 7.6 ms | 9.2 ms |
 
 This measures warm local API latency. The synthetic rows use short repeated fields. Real catalogs vary in keyword length and disk performance. Free-text substring matching scans indexed metadata. Index creation, typing delay, preview decoding, network transport, browser paint and concurrent imports are outside this measurement.

@@ -115,6 +115,12 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 Jobs are asynchronous. Poll `GET /jobs/{id}` until `status` is `done` or `error`. `result` is present when done.
 
 
+### Personal keywords
+
+POST `/shoots/{shoot}/keywords/review` with `{frame_ids}` to read the keyword counts, shoot suggestions, revision and available history action. Use 1–50,000 distinct frame IDs from one shoot. POST `/shoots/{shoot}/keywords` with the same selection, `revision`, and `add` or `remove` arrays. A word may contain up to 80 characters, with no commas. Normalization uses NFC, whitespace folding and case-insensitive matching. Each photo supports 64 personal keywords. A stale revision or unavailable photo returns 409. All changes commit together.
+
+Use `reverse: true` without additions or removals to apply the available undo or redo action for the same selection. Each shoot retains its last keyword change, including the previous values. Frame deletion clears the history for that shoot. The response includes the new review state and the number of changed photos. These authenticated operations update only the catalog. Photo search returns a `personal_keywords` array for each result.
+
 ### Library photo search
 
 Authenticated POST `/library/photos` accepts an empty object or any combination of the following fields.

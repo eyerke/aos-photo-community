@@ -24,10 +24,12 @@ def main():
                        '["portrait","outdoor"]','2026-12-01T10:00:00')""",
                        ((str(i), str(i // 1000), f"DSC_{i:05}.ARW", i, i % 6, i % 3 - 1)
                         for i in range(100000)))
+        db.executemany("INSERT INTO catalog_keywords(frame_id,words) VALUES (?,?)",
+                       ((str(i), '["Family formals","Reception"]') for i in range(0,100000,2)))
         with TestClient(app) as client:
             for filters, count in [({}, 100000), ({"text":"DSC_00010"}, 1),
                                    ({"text":"portrait 85mm","offset":96000}, 100000),
-                                   ({"text":"absent"}, 0), ({"flag":"picked","stars":5}, 16666)]:
+                                   ({"text":"family formals"}, 50000), ({"text":"absent"}, 0), ({"flag":"picked","stars":5}, 16666)]:
                 timings = []
                 for _ in range(21):
                     start = perf_counter()

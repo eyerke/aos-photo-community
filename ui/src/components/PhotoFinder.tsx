@@ -11,7 +11,7 @@ import "../styles/finder.css"
 type Filters = {text:string; stars:number; flag:string; label:string}
 type Photo = {
   id:string; shoot_id:string; filename:string; shoot:string; camera:string|null; lens:string|null
-  rating:number|null; pick:number|null; label:string|null; captured_at:string|null
+  personal_keywords?:string[]; rating:number|null; pick:number|null; label:string|null; captured_at:string|null
 }
 type Results = {total:number;offset:number;items:Photo[]}
 const blank:Filters = {text:"",stars:0,flag:"all",label:""}
@@ -155,11 +155,12 @@ export function PhotoFinder(){
     <div className="finder-grid" aria-busy={!result&&!failed}>
       {result?.items.map((photo,i)=><Link key={photo.id} to={pathFor(photo)} state={{fromFinder:true}} aria-current={state.photo===photo.id || undefined}
         onClick={()=>{last={filters,offset:result.offset,photo:photo.id}}}
-        title={[photo.shoot,photo.filename,photo.camera,photo.lens,photo.captured_at].filter(Boolean).join(" · ")}>
+        title={[photo.shoot,photo.filename,photo.camera,photo.lens,photo.captured_at,...(photo.personal_keywords||[])].filter(Boolean).join(" · ")}>
         <PhotoThumb src={previewUrl(photo.id)} eager={i<8}/>
         <div className="finder-caption">
           <strong>{photo.filename}</strong>
           <span>{photo.shoot}</span>
+          {!!photo.personal_keywords?.length && <span className="finder-keywords">{photo.personal_keywords.join(" · ")}</span>}
           <div>
             {!!photo.pick && <Flag size={12} fill="currentColor" aria-label={photo.pick===1?"Picked":"Rejected"} className={photo.pick===1?"picked":"rejected"}/>}
             {!!photo.rating && <span aria-label={photo.rating+" stars"}>{"★".repeat(Math.max(0,Math.min(5,photo.rating)))}</span>}

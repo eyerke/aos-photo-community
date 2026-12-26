@@ -66,6 +66,12 @@ cd aos-photo-community
 4. **Portrait Touch-Up.** On Edit, open **Touch Up**. The five controls are Acne Removal, Smooth Skin, Whiten Teeth, Eye Pop, and Hair Flyaways. Hold `\` or Space to compare. **Save Retouched Copy** writes a new file next to the original. The original is not overwritten. With no API key the touch-up runs locally.
 5. **Export finals.** On Edit, write XMP sidecars for Lightroom, or export JPEG or TIFF.
 
+### Organize with personal keywords
+
+In **Cull**, choose **Select**, mark photos and click the tag icon. Hidden selections are excluded. In **Loupe**, the tag icon edits only the displayed photo. Enter comma-separated keywords like `Family formals, Reception`, then press Enter or **Apply**. A count such as **2 of 5** means that two selected photos have that keyword. Use **+** to add it to the others or **×** to mark it for removal. Other keywords stay intact.
+
+Reopen **Keywords** with the same photos selected to undo or redo the latest keyword change in that shoot. A new change replaces that history. Personal keywords survive AI culling and appear in library search. They stay in the local catalog and are excluded from XMP and delivered photo metadata. Backing up the originals alone does not back up the catalog.
+
 ### Find a photo across shoots
 
 Choose **Photos** beside **Shoots**. Press **/** to search by shoot name, filename, camera, lens, capture date or catalog keyword. Search terms can match different fields on the same photo. Try `portrait 85mm` or `2026-05`. Combine a flag, minimum star rating and color label. **Save search** keeps the filters on this device. Reopening a search checks the current library. Choose **Unsave** to remove it.

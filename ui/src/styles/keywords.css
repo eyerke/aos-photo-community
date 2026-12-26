@@ -1,0 +1,43 @@
+.tag-launch,.tag-scope,.tag-scope>div:first-child,.tag-existing>div,.tag-existing button,.tag-footer,.tag-suggestions,.tag-suggestions button {display:flex;align-items:center;gap:6px}
+.review-links .tag-launch span {display:none}
+.finder-caption .finder-keywords {color:var(--accent-tint)}
+.tag-body {overflow-wrap:anywhere}
+.tag-scope {padding:10px;border:1px solid var(--line);background:var(--panel);border-radius:9px;gap:12px;margin-bottom:16px}
+.tag-scope>div:first-child {flex:none;gap:3px}
+.tag-scope .photo-thumb {width:48px;border-radius:4px}
+.tag-scope strong,.tag-body label,.tag-existing>div>span {font-weight:500;color:var(--ink)}
+.tag-body input {display:block;margin:6px 0;width:100%;padding:9px 10px;background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);border-radius:7px}
+.tag-body input:focus-visible {outline:1px solid var(--accent-tint);outline-offset:-1px}
+.tag-body [role=status]:not(:empty) {color:var(--accent-tint);margin-top:9px}
+.tag-body [role=alert] {color:var(--warn);margin-top:9px}
+.tag-hint,.tag-scope p,.tag-existing small,.tag-suggestions {font-size:12px}
+.tag-body fieldset {min-inline-size:0}
+.tag-existing,.tag-suggestions {margin-top:16px}
+.tag-existing>div {border-top:1px solid var(--line);padding:4px 0;min-height:39px}
+.tag-existing>div>span {flex:1;min-width:0}
+.tag-existing .removing>span {text-decoration:line-through;color:var(--warn)}
+.tag-existing small {flex:none;font-variant-numeric:tabular-nums}
+.tag-body button {padding:7px;border-radius:6px;justify-content:center}
+.tag-body button svg {width:15px;height:15px;flex:none}
+.tag-body button:hover:enabled {background:var(--hover);color:var(--ink)}
+.tag-body button:disabled {opacity:.5}
+.tag-suggestions {flex-wrap:wrap}
+.tag-suggestions p {width:100%}
+.tag-suggestions button {max-width:100%;border:1px solid var(--line);padding:5px 9px;overflow-wrap:anywhere}
+.tag-footer {justify-content:flex-end;flex-wrap:wrap}
+.tag-footer button:nth-last-child(3) {margin-right:auto}
+@media(max-width:1120px) {
+  .selection-actions .tag-launch span {display:none}
+  .review-head .review-links {gap:3px}
+}
+@media(max-width:820px) {
+  .studio-cullbar:has(.selection-actions) {flex-wrap:wrap}
+  .selection-actions {flex-wrap:wrap}
+}
+@media(max-width:480px) {
+  [data-testid=keyword-dialog] {padding:13px;width:96vw;max-height:96dvh}
+  .tag-scope .photo-thumb {width:32px}
+  .tag-footer button {padding-inline:8px}
+  .selection-actions>button:not([data-testid]) {padding-inline:5px}
+  .review-head .review-links button {padding-inline:5px}
+}

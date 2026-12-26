@@ -1,3 +1,4 @@
+import { Keywords } from "../components/Keywords.tsx"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {ReviewFilters} from "../cull/ReviewFilters.tsx"
 import {ReviewDock} from "../cull/PhotoDecision.tsx"
@@ -580,6 +581,7 @@ export function CullPage() {
             onClick={()=>selectVisible(true)}>All</button>
           <button title="Deselect visible photos (⌘D)" aria-label="Deselect visible photos" disabled={!chosenIds.length}
             onClick={()=>selectVisible(false)}>Clear</button>
+          <Keywords shoot={shootId} ids={chosenIds} hidden={hiddenCount} disabled={!!job||decisionBusy}/>
           <button title="Leave selection mode (Esc)" onClick={()=>setSelectionMode(false)}>Done</button>
           <Button size="sm" variant="primary" data-testid="edit-selection" disabled={!chosenIds.length || !!job || decisionBusy}
             onClick={editSelection}>Edit {chosenIds.length}<ArrowRight size={14}/></Button>
@@ -1268,7 +1270,7 @@ function ReviewSession() {
     }
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented) return
-      if (!frame || typingTarget(event.target)) return
+      if (!frame || typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
       if ((event.key === "Enter" || event.code === "Space") && event.target instanceof Element && event.target.closest("button")) return
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="z") {
         event.preventDefault()
@@ -1469,6 +1471,7 @@ function ReviewSession() {
             </button>)}
         </div>}
         <div className="review-links">
+          {view==="loupe" && <Keywords key={frame.id} shoot={shootId} ids={[frame.id]} filename={frame.filename}/>}
           {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(v=>!v)}><PanelRight/></button>}
           <button className="review-edit" title="Edit photo (D)" onClick={()=>developPhoto(frame.id)}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight/></button>
         </div>

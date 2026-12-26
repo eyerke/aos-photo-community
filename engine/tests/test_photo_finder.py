@@ -57,3 +57,80 @@ def test_search_validation(client):
     assert client.post("/library/photos", json={}).status_code == 401
     for bad in [{"text":"x"*161}, {"stars":6}, {"offset":-1}, {"label":"unknown"}, {"flag":"keep"}]:
         assert client.post("/library/photos", headers=AUTH, json=bad).status_code == 422
+
+
+def review(client, ids):
+    res = client.post("/shoots/a/keywords/review", headers=AUTH, json={"frame_ids": ids})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def edit(client, ids, **changes):
+    payload = {"frame_ids": ids, "revision": review(client, ids)["revision"], **changes}
+    res = client.post("/shoots/a/keywords", headers=AUTH, json=payload)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_personal_keywords_survive_recull_and_never_replace_machine_keywords(library):
+    client, db = library
+    ids = ["f001", "f002"]
+    applied = edit(client, ids, add=["Family  formals", "O’Neil", "family formals"])
+    assert applied["changed"] == 2 and applied["action"] == "Undo"
+    assert query(client, text="O’Neil sony FIANCÉ")["total"] == 2
+    db.execute("UPDATE frames SET keywords=NULL, rating=0")
+    result = query(client, text="family FORMALS")
+    assert result["total"] == 2
+    assert result["items"][0]["personal_keywords"] == ["Family formals", "O’Neil"]
+    assert "Family formals" in review(client, ["f003"])["suggestions"]
+    assert db.query_one("SELECT keywords FROM frames WHERE id='f001'")["keywords"] is None
+    db.execute("DELETE FROM frames WHERE id='f001'")
+    assert not db.query("SELECT * FROM catalog_keywords WHERE frame_id='f001'")
+
+
+def test_mixed_tags_restore_individual_values_and_stale_revisions_fail(library):
+    client, _ = library
+    ids = ["f001", "f002"]
+    edit(client, [ids[0]], add=["Café", "bride"])
+    edit(client, [ids[1]], add=["groom"])
+    before = review(client, ids)
+    assert all(k["count"] == 1 for k in before["keywords"])
+    edit(client, ids, add=["CAFE\u0301"], remove=["BRIDE"])
+    assert query(client, text="café")["total"] == 2
+    assert query(client, text="groom")["total"] == 1
+    assert not review(client, ["f001"])["action"]
+    stale = client.post("/shoots/a/keywords", headers=AUTH, json={
+        "frame_ids":ids, "revision":before["revision"], "remove":["groom"]})
+    assert stale.status_code == 409
+    assert edit(client, ids[::-1], reverse=True)["action"] == "Redo"
+    assert review(client, ids)["keywords"] == before["keywords"]
+    assert edit(client, ids, reverse=True)["action"] == "Undo"
+    assert query(client, text="bride")["total"] == 0
+
+
+def test_keywords_reject_foreign_or_duplicate_targets_and_invalid_words(library):
+    client, db = library
+    for path in ["/shoots/a/keywords", "/shoots/a/keywords/review"]:
+        assert client.post(path, json={}).status_code == 401
+    for ids in [["f001","f000"], ["f001","f001"], ["f001","missing"], []]:
+        assert client.post("/shoots/a/keywords/review", headers=AUTH, json={"frame_ids":ids}).status_code in (409,422)
+    ids = ["f001"]
+    payload = {"frame_ids":ids, "revision":review(client, ids)["revision"]}
+    for invalid in [{"add":["word"],"remove":["WORD"]}, {"add":["x"*81]}, {"add":[" "]}, {"add":["a,b"]}]:
+        assert client.post("/shoots/a/keywords", headers=AUTH,json={**payload,**invalid}).status_code == 422
+    assert not db.query("SELECT * FROM catalog_keywords")
+
+
+def test_keyword_pages_keep_shoot_order_and_recompute_after_changes(library):
+    client, db = library
+    ids = [f"f{i:03}" for i in range(1, 100)]
+    edit(client, ids, add=['First look', 'Bride "A"'])
+    first = query(client, text='first look "A"')
+    pages = [query(client, text="first look", offset=i) for i in (0,48,96)]
+    assert first["total"] == 99 and first["items"] == pages[0]["items"]
+    assert [r["id"] for page in pages for r in page["items"]] == ids
+    edit(client, ids[:60], remove=["first look"])
+    clipped = query(client, text="first look", offset=96)
+    assert clipped["offset"] == 0 and clipped["total"] == 39
+    assert [r["id"] for r in clipped["items"]] == ids[60:]
+    assert not db.query("SELECT name FROM sqlite_master WHERE name='matches'")
