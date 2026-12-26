@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: macos-desktop-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep the current main build alive while a newer revision waits.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unsigned-dmg:
