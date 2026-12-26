@@ -756,14 +756,17 @@ def render_full(path: Path) -> np.ndarray:
     return render_scene_linear(path, full_resolution=True, long_side=None)
 
 
-def _render_rawpy(path: Path, *, half_size: bool) -> np.ndarray:
-    """LibRaw linear sRGB with an explicit camera matrix and as-shot white balance.
+def _render_rawpy(path: Path, *, half_size: bool, output_matrix: np.ndarray | None = None) -> np.ndarray:
+    """LibRaw with as-shot white balance and an optional linear output transform.
+
+    Compose with the camera matrix before clipping negative sRGB components.
+    Converting a clipped sRGB render cannot recover wide-gamut camera colors.
 
     White point is ``user_sat=15360`` and black is 512, the levels the fitted
     base curve was built on. ``user_flip=0`` keeps the sensor raster, then
     the flip LibRaw reported before ``postprocess`` is applied. That call
     clears ``sizes.flip``. A missing camera matrix falls back to LibRaw's
-    own sRGB and ``use_camera_wb``.
+    own sRGB and ``use_camera_wb`` for standard exports only.
     """
     import rawpy
 
@@ -785,6 +788,10 @@ def _render_rawpy(path: Path, *, half_size: bool) -> np.ndarray:
             common["user_sat"] = sat
         if black is not None:
             common["user_black"] = black
+        if output_matrix is not None:
+            if matrix is None:
+                raise ValueError("Wide-gamut export requires a usable camera color matrix.")
+            matrix = output_matrix @ matrix
         if matrix is None:
             rgb = raw.postprocess(use_camera_wb=True, output_color=rawpy.ColorSpace.sRGB, **common)
             linear = np.ascontiguousarray(rgb.astype(np.float32) / 65535.0)

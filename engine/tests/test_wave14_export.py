@@ -603,3 +603,63 @@ def test_preset_name_collision_never_replaces_existing_format(tmp_path):
     size = _preset_resize(saved, None)
     assert size["allow_upscale"] and size["percent"] == 125.5
     assert not _preset_resize(saved, {"allow_upscale": False})["allow_upscale"]
+
+
+def test_reject_unsupported_print_profiles(tmp_path, monkeypatch):
+    from aos_engine import display_p3
+
+    store = PresetStore(tmp_path)
+    for fmt, profile in [("jpeg", "display-p3"), ("xmp", "display-p3"), ("tiff", "unknown")]:
+        with pytest.raises(ValueError, match="Display P3"):
+            store.upsert(dict(name="Print", format=fmt, icc=profile))
+    monkeypatch.setattr(display_p3, "PROFILE", tmp_path / "missing.icc")
+    with pytest.raises(ValueError, match="macOS"):
+        store.upsert(dict(name="Print", format="tiff", icc="display-p3"))
+    assert not store.load_custom()
+
+
+@pytest.mark.skipif(not Path("/System/Library/ColorSync/Profiles/Display P3.icc").is_file(),
+                    reason="Requires Mac Display P3 profile")
+def test_display_p3_mixed_delivery_preserves_saturated_colors(data_root, tmp_path):
+    from aos_engine import display_p3
+    from aos_engine.raw_decode import jpeg_display_pixels
+    import tifffile
+
+    source = tmp_path / "color"
+    source.mkdir()
+    image = source / "chart.jpg"
+    pixels = np.zeros((96, 192, 3), dtype=np.uint8)
+    pixels[:, :96] = [246, 30, 12]
+    pixels[:, 96:] = [22, 231, 54]
+    profile = display_p3.profile_bytes()
+    Image.fromarray(pixels).save(image, icc_profile=profile, quality=100, subsampling=0)
+    original = image.read_bytes()
+    with Image.open(image) as decoded:
+        expected = np.asarray(decoded).astype(float)
+    srgb = jpeg_display_pixels(image).astype(float)
+    assert np.abs(srgb - expected).max() > 10
+    engine = Engine(data_root)
+    job = engine.create_job("import", None)
+    imported = engine.import_folder(str(source), "P3", job["id"])
+    engine.finish_job(job["id"], imported)
+    sid = imported["shoot_id"]
+    frame = engine.list_frames(sid)[0]
+    engine.db.execute(
+        """INSERT INTO predictions (frame_id,shoot_id,prediction_id,model_version,sliders_json,created_at)
+           VALUES (?,?,'color-chart','test','[]','2026-12-25T00:00:00')""", (frame["id"], sid))
+    store = PresetStore(data_root)
+    saved = store.upsert(dict(name="P3 Pair", format="tiff", icc="display-p3", xmp=True))
+    assert store.load_custom()[0]["icc"] == "display-p3"
+    result = run_delivery(engine, sid, {"preset_ids": ["display-p3", "archive", saved["id"]]})
+    assert not result["skipped"] and len(result["files"]) == 4, result["skipped"]
+    for path in map(Path, result["files"]):
+        if path.suffix == ".xmp":
+            assert path.with_suffix(".tif").exists()
+            continue
+        wide = path.parent.name != "archive"
+        with tifffile.TiffFile(path) as tif:
+            data = tif.asarray()
+            assert data.dtype == np.uint16
+            assert tif.pages[0].tags[34675].value == (profile if wide else srgb_icc())
+            np.testing.assert_allclose(data / 257, expected if wide else srgb, atol=.01)
+    assert original == image.read_bytes()

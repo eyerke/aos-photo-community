@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from aos_photo.delivery_recovery import validate_saved
 from aos_photo.gallery import write_gallery
+from aos_engine import display_p3
 from aos_engine.activity import activity
 from aos_engine.exporting import export_image, publish_unique
 from aos_engine.export_presets import composite_stamp
@@ -103,6 +104,20 @@ BUILTIN = [
         "builtin": True,
     },
 ]
+
+if display_p3.PROFILE.is_file():
+    archive = next(item for item in BUILTIN if item["id"] == "archive")
+    BUILTIN.append({**archive, "id": "display-p3", "name": "Wide-gamut print", "icc": "display-p3"})
+
+
+def _profile(fmt, value):
+    if value in (None, "srgb"):
+        return None if fmt == "xmp" else "srgb"
+    if value != "display-p3" or fmt != "tiff":
+        raise ValueError("Display P3 requires a 16-bit TIFF preset.")
+    display_p3.profile_bytes()
+    return value
+
 
 TEMPLATES = [
     "{original}",
@@ -451,7 +466,7 @@ class PresetStore:
             "allow_upscale": body.get("allow_upscale") is True,
             "sharpen": str(body.get("sharpen") or "off"),
             "aspect": str(body["aspect"]) if body.get("aspect") else None,
-            "icc": "srgb" if fmt != "xmp" else None,
+            "icc": _profile(fmt, body.get("icc")),
             "xmp": bool(body.get("xmp") or fmt == "xmp"),
             "builtin": False,
         }
@@ -504,7 +519,7 @@ def _open_raw_readonly(path: Path) -> None:
         handle.read(16)
 
 
-def _render_developed(engine, frame: dict) -> np.ndarray | None:
+def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
     pred = engine.prediction(frame["id"])
     if not pred:
         return None
@@ -520,12 +535,14 @@ def _render_developed(engine, frame: dict) -> np.ndarray | None:
             from aos_engine.blinkfix import read_linear_tiff
 
             linear = read_linear_tiff(patch["out_path"])
+            if wide:
+                linear = linear @ display_p3.from_srgb().T
         except OSError:
             linear = None
     if linear is None and frame.get("preview_only"):
         return None
     if linear is None:
-        linear = render_full(raw_path)
+        linear = display_p3.render_full(raw_path) if wide else render_full(raw_path)
     values = engine._develop_values(frame["id"], pred)
     rendered = apply_develop(
         linear,
@@ -642,6 +659,8 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     if not preset_ids:
         preset_ids = ["print"]
     presets = previous.get("settings") or [preset_by_id(str(item), custom) for item in dict.fromkeys(preset_ids)]
+    for preset in presets:
+        _profile(preset["format"], preset.get("icc"))
     frames = engine.list_frames(shoot_id)
     frame_ids = body.get("frame_ids")
     if frame_ids is not None:
@@ -744,6 +763,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
         frame = by_id.get(fid)
         # Develop once per photo and keep only this frame across delivery variants.
         master = None
+        master_space = None
         for preset in presets:
             key = (fid, preset["id"])
             if key not in pending:
@@ -786,8 +806,14 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                         written.append(str(path))
                         del pending[key]
                 else:
-                    if master is None:
-                        master = _render_developed(engine, frame)
+                    space = preset.get("icc") or "srgb"
+                    if master is None or space != master_space:
+                        # Keep one full-resolution render at a time. A failed
+                        # decode must never reuse pixels from the other space.
+                        master = None
+                        master = (_render_developed(engine, frame, wide=True)
+                                  if space == "display-p3" else _render_developed(engine, frame))
+                        master_space = space
                     rendered = master
                     if rendered is None:
                         skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
@@ -823,7 +849,9 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                         if preset.get("xmp") and not text:
                             raise ValueError("Could not prepare the matching XMP sidecar.")
                         fingerprint = hashlib.sha256(text.encode()).hexdigest() if text else None
-                        path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality, preserve_existing=True,
+                        profile = display_p3.profile_bytes() if space == "display-p3" else None
+                        path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality,
+                                            tiff_profile=profile, preserve_existing=True,
                                             before_link=_image_link(journal, key, fingerprint))
                         written.append(str(path))
                         if preset.get("xmp"):

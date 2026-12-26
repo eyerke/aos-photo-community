@@ -60,3 +60,35 @@ def test_share_rejects_entire_changed_set(delivery, problem):
 
 def test_share_requires_auth(client):
     assert client.get("/export/delivery/jobs/job_1/share-files").status_code == 401
+
+
+def test_saved_preview_is_authenticated(client):
+    assert client.get("/export/delivery/jobs/job_1/preview/0").status_code == 401
+
+
+def test_saved_preview_uses_color_profile_and_discards_metadata(delivery):
+    import io
+    from PIL import Image
+    from aos_engine.pipeline import srgb_icc
+    from aos_photo.routes_export import _saved_preview
+
+    engine, job, files = delivery
+    exif = Image.Exif()
+    exif[315] = "Private photographer"
+    Image.new("RGB", (3200, 1200), (134, 61, 23)).save(files[1], icc_profile=srgb_icc(), exif=exif)
+    info = files[1].stat()
+    job["result"]["sizes"][1] = info.st_size
+    job["result"]["identities"][1] = [info.st_dev, info.st_ino, info.st_mtime_ns]
+    with Image.open(io.BytesIO(_saved_preview(engine, "job", 1))) as preview:
+        assert preview.format == "PNG" and preview.size == (1600, 600)
+        assert preview.getpixel((0, 0)) == (134, 61, 23)
+        assert preview.info["icc_profile"] == srgb_icc()
+        assert not preview.getexif()
+    for index in (-1, 2, 3):
+        with pytest.raises(HTTPException) as exc:
+            _saved_preview(engine, "job", index)
+        assert exc.value.status_code == 404
+    files[1].write_bytes(b"changed")
+    with pytest.raises(HTTPException) as exc:
+        _saved_preview(engine, "job", 1)
+    assert exc.value.status_code == 409

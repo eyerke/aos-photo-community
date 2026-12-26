@@ -6,11 +6,12 @@ Auth matches the rest of the local engine: bearer token or access_token query.
 from __future__ import annotations
 
 import subprocess
+import threading
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import Response, APIRouter, Header, HTTPException, Query, Request
 
 from aos_photo.delivery_recovery import Journal, validate_saved
 from aos_photo.export_presets import PresetStore, clear_progress, delivery_storage, get_progress, preview_name, run_delivery, set_progress
@@ -277,6 +278,56 @@ def share_files(engine, job_id):
     if not selected or len(set(selected)) != len(selected):
         raise HTTPException(409, "No unique images available.")
     return selected
+
+
+# One full-resolution TIFF decode at a time, including concurrent windows.
+_PREVIEW_SLOT = threading.Lock()
+
+
+def _saved_preview(engine, job_id: str, index: int) -> bytes:
+    import io
+    import os
+    from PIL import Image
+
+    images = share_files(engine, job_id)
+    result = engine.get_job(job_id)["result"]
+    if index < 0 or index >= len(result["files"]) or result["files"][index] not in images:
+        raise HTTPException(404, "Choose a saved JPEG or TIFF.")
+    path = Path(result["files"][index])
+    expected = result["identities"][index]
+
+    def check(handle):
+        info = os.fstat(handle.fileno())
+        if ([info.st_dev, info.st_ino, info.st_mtime_ns] != expected
+                or info.st_size != result["sizes"][index] or not os.path.samestat(info, path.lstat())):
+            raise HTTPException(409, "Export changed. Check the saved file.")
+
+    with _PREVIEW_SLOT:
+        try:
+            with path.open("rb") as handle:
+                check(handle)
+                with Image.open(handle, formats=("JPEG", "TIFF")) as original:
+                    profile = original.info.get("icc_profile")
+                    if not profile:
+                        raise HTTPException(409, "The saved file has no color profile.")
+                    original.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                    preview = original.convert("RGB")
+                    preview.info.clear()
+                    buffer = io.BytesIO()
+                    preview.save(buffer, "PNG", icc_profile=profile, compress_level=1)
+                check(handle)
+                return buffer.getvalue()
+        except (OSError, ValueError, Image.DecompressionBombError):
+            raise HTTPException(409, "Could not preview the saved image.") from None
+
+
+@router.get("/export/delivery/jobs/{job_id}/preview/{index}")
+def preview_delivery(job_id: str, index: int, request: Request,
+                     authorization: str | None = Header(default=None),
+                     access_token: str | None = Query(default=None)):
+    _authorized(request, authorization, access_token)
+    return Response(content=_saved_preview(_engine(request), job_id, index),
+                    media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/export/delivery/jobs/{job_id}/share-files")

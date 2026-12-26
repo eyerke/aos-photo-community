@@ -767,8 +767,8 @@ def save_jpeg(encoded: np.ndarray, path, quality: int = 90) -> None:
         raise
 
 
-def save_tiff(encoded: np.ndarray, path) -> None:
-    """Store all 16 bits per channel in the same sRGB transfer as the ICC."""
+def save_tiff(encoded: np.ndarray, path, *, profile: bytes | None = None) -> None:
+    """Store 16-bit channels already encoded for the specified profile (default sRGB)."""
     import tifffile
 
     path = Path(path)
@@ -779,7 +779,7 @@ def save_tiff(encoded: np.ndarray, path) -> None:
             band = encoded[top:top+256]
             pixels[top:top+256] = np.rint(np.clip(band, 0, 1) * 65535.0)
         tifffile.imwrite(tmp, pixels, photometric="rgb", compression="deflate",
-                         iccprofile=srgb_icc(), metadata=None, software="AOS Photo")
+                         iccprofile=profile or srgb_icc(), metadata=None, software="AOS Photo")
         os.replace(tmp, path)
     finally:
         _drop_temp(tmp)

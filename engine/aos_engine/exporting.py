@@ -95,12 +95,15 @@ def export_image(
     fmt: str,
     *,
     quality: int = 92,
+    tiff_profile: bytes | None = None,
     preserve_existing: bool = False,
     before_link=None,
 ) -> Path:
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     fmt = fmt.lower()
+    if tiff_profile and fmt not in {"tiff", "tif"}:
+        raise ValueError("Custom color profiles require TIFF output.")
     if fmt in {"jpg", "jpeg"}:
         if dest.suffix.lower() not in {".jpg", ".jpeg"}:
             dest = dest.with_suffix(".jpg")
@@ -108,13 +111,13 @@ def export_image(
     elif fmt in {"tif", "tiff"}:
         if dest.suffix.lower() not in {".tif", ".tiff"}:
             dest = dest.with_suffix(".tif")
-        writer = lambda path: save_tiff(linear, path)
+        writer = lambda path: save_tiff(linear, path, profile=tiff_profile)
     else:
         raise ValueError(f"unsupported export format: {fmt}")
     tmp = _atomic_image_path(dest)
     try:
         writer(tmp)
-        _copy_metadata(Path(raw_path), tmp)
+        _copy_metadata(Path(raw_path), tmp, tiff_profile)
         if preserve_existing:
             return publish_unique(tmp, dest, before_link)
         os.replace(tmp, dest)
@@ -123,11 +126,11 @@ def export_image(
     return dest
 
 
-def _copy_metadata(raw_path: Path, dest: Path) -> None:
+def _copy_metadata(raw_path: Path, dest: Path, profile: bytes | None = None) -> None:
     # Copy only camera and attribution fields. Keep the rendered orientation
-    # and sRGB profile. One metadata pass avoids rewriting large files four times.
+    # and selected output profile. One metadata pass avoids rewriting large files four times.
     with tempfile.NamedTemporaryFile(suffix=".icc") as icc:
-        icc.write(srgb_icc())
+        icc.write(profile or srgb_icc())
         icc.flush()
         tags = [
             "exiftool", "-overwrite_original", "-TagsFromFile", str(raw_path),

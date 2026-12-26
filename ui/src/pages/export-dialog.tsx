@@ -13,6 +13,7 @@ export type ExportPreset = {
   id: string
   name: string
   format: string
+  icc?: "srgb" | "display-p3" | null
   quality: number | null
   long_edge: number | null
   short_edge?: number | null
@@ -116,7 +117,8 @@ function describePreset(item: ExportPreset) {
   const extra = [item.sharpen && item.sharpen !== "off" && item.sharpen !== 0 ? "screen sharpen" : "", item.aspect ? item.aspect : "", item.xmp ? "with XMP" : ""]
     .filter(Boolean)
     .join(", ")
-  return `${quality}, sRGB, ${edge}${extra ? `, ${extra}` : ""}`
+  const profile = item.icc === "display-p3" ? "Display P3" : "sRGB"
+  return `${quality}, ${profile}, ${edge}${extra ? `, ${extra}` : ""}`
 }
 
 function formatSize(bytes: number) {
@@ -125,11 +127,26 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 ** unit).toFixed(1)} ${["B", "KB", "MB", "GB"][unit]}`
 }
 
+function SavedImage({ jobId, index, name }: {jobId:string; index:number; name:string}) {
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
+  return <div className="relative grid h-[min(42vh,420px)] min-h-0 place-items-center overflow-hidden rounded-md bg-black/40">
+    {state === "loading" && <p className="absolute text-xs" role="status">Reading saved image…</p>}
+    {state === "failed" ? <p role="alert" className="p-4 text-xs text-[var(--warn)]">Preview unavailable. Check the exported files in the destination folder.</p> :
+      <img data-testid="saved-image" alt={name} src={`/engine/export/delivery/jobs/${jobId}/preview/${index}`}
+        className="absolute size-full object-contain" onLoad={()=>setState("ready")} onError={()=>setState("failed")}/>}
+  </div>
+}
+
 function DeliveryReceipt({ job, frames, shoot }: { job: DeliveryJob; frames: string[]; shoot: string }) {
   const files = job.result?.files ?? []
   const sizes = job.result?.sizes ?? []
   const bytes = sizes.reduce<number>((total, size) => total + (size ?? 0), 0)
   const [expanded, setExpanded] = useState(false)
+  const [active, setActive] = useState<number | null>(null)
+  const images = job.result?.identities?.length === files.length
+    ? files.flatMap((file,index)=>/\.(jpe?g|tiff?)$/i.test(file) ? [index] : []) : []
+  const position = active === null ? -1 : images.indexOf(active)
+  const name = active === null ? "" : files[active]?.slice(job.output_folder.length + 1)
   return <>
     <div className="flex items-center gap-4 py-3">
       <div className="flex shrink-0 gap-1">
@@ -149,15 +166,29 @@ function DeliveryReceipt({ job, frames, shoot }: { job: DeliveryJob; frames: str
       <div><strong>Gallery.html is ready</strong><p>Keep the JPEGs and gallery together. Open Gallery.html in a browser to review the photos offline.</p></div>
     </div>}
     {job.result?.gallery_error && <p role="alert" className="text-[var(--warn)]">JPEGs saved. Gallery unavailable. {job.result.gallery_error}</p>}
-    <ul className="my-3 max-h-56 divide-y divide-[var(--line)] overflow-auto border-y border-[var(--line)] text-xs">
+    {active !== null && position >= 0 ? <section aria-label="Saved image preview" className="mb-3">
+      <SavedImage key={active} jobId={job.job_id} index={active} name={name}/>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+        <Button size="sm" onClick={()=>setActive(null)}>Back to files</Button>
+        <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
+        {images.length > 1 && <>
+          <Button size="sm" disabled={position===0} onClick={()=>setActive(images[position-1])}>Previous</Button>
+          <span className="num">{position+1} / {images.length}</span>
+          <Button size="sm" disabled={position===images.length-1} onClick={()=>setActive(images[position+1])}>Next</Button>
+        </>}
+      </div>
+      <p className="mt-2 text-xs text-[var(--muted)]">Scaled from the saved file with its embedded color profile.</p>
+    </section> : <ul className="my-3 max-h-56 divide-y divide-[var(--line)] overflow-auto border-y border-[var(--line)] text-xs">
       {files.slice(0, expanded ? files.length : 50).map((file, i) =>
         <li className="flex items-center gap-3 py-2.5" key={file}>
           <span className="w-12 shrink-0 rounded bg-white/5 py-1 text-center text-[10px] font-semibold tracking-wide">{file.split(".").pop()?.toUpperCase()}</span>
           <span className="min-w-0 flex-1 truncate text-[var(--ink)]" title={file}>{file.slice(job.output_folder.length + 1)}</span>
+          {images.length > 0 && /\.(jpe?g|tiff?)$/i.test(file) &&
+            <Button size="sm" variant="ghost" aria-label={`Preview ${file.slice(job.output_folder.length+1)}`} onClick={()=>setActive(i)}>Preview</Button>}
           <span className="num shrink-0">{sizes[i] != null ? formatSize(sizes[i]) : ""}</span>
         </li>)}
       {!expanded && files.length > 50 && <li><Button size="sm" variant="ghost" onClick={() => setExpanded(true)}>Show all {files.length} files</Button></li>}
-    </ul>
+    </ul>}
     <details className="text-xs">
       <summary className="cursor-pointer">Folder location</summary>
       <p className="mt-2 select-all break-all">{job.output_folder}</p>
@@ -307,6 +338,7 @@ export function ExportDialog({
         body: JSON.stringify({
           name: customName.trim(),
           format: source.format,
+          icc: source.icc,
           quality: source.quality,
           aspect: source.aspect,
           xmp: pairSidecar ?? source.xmp,
@@ -577,7 +609,7 @@ export function ExportDialog({
         <p>Continue with the same settings and numbering. Completed files stay in place.</p>
         <p className="mt-2 select-all break-all text-xs">{job.output_folder}</p>
         <Button className="mt-4" size="sm" onClick={() => { setDismissed(job.job_id); setJob(null); setLoadError(null) }}>Start a new export</Button>
-      </div> : finished ? <DeliveryReceipt job={job} frames={frameIds} shoot={sample.shoot} /> : busy ? (
+      </div> : finished ? <DeliveryReceipt key={job.job_id} job={job} frames={frameIds} shoot={sample.shoot} /> : busy ? (
         <div className="delivery-running" role="status">
           <div className="delivery-strip">{frameIds.slice(0, 5).map(id =>
             <PhotoThumb key={id} src={previewUrl(id)} className="h-full min-w-0 flex-1" />
@@ -640,6 +672,11 @@ export function ExportDialog({
               </div>
             ))}
           </div>
+          {chosen.some(item => item.icc === "display-p3") && (
+            <p role="note" className="mt-2 text-xs text-[var(--muted)]">
+              Display P3 can retain richer colors than the sRGB preview. Confirm your lab accepts P3 and proof the TIFF before printing.
+            </p>
+          )}
           <details className="studio-disclosure mt-3"><summary>Save as a preset</summary>
             {!source || source.format === "xmp" ? <p className="mt-2 text-xs text-[var(--muted)]">Select one JPEG or TIFF preset to customize.</p> :
               <div className="mt-2 grid gap-3 text-xs">
@@ -786,6 +823,7 @@ export function ExportPresetsSection() {
   const [name, setName] = useState("")
   const [format, setFormat] = useState("jpeg")
   const [quality, setQuality] = useState(90)
+  const [profile, setProfile] = useState("srgb")
   const [longEdge, setLongEdge] = useState("")
   const [sharpen, setSharpen] = useState("off")
   const [xmp, setXmp] = useState(false)
@@ -812,6 +850,7 @@ export function ExportPresetsSection() {
         body: JSON.stringify({
           name,
           format,
+          icc: format === "tiff" ? profile : undefined,
           quality,
           long_edge: longEdge ? Number(longEdge) : null,
           resize_mode: longEdge ? "long_edge" : "none",
@@ -869,15 +908,22 @@ export function ExportPresetsSection() {
           data-testid="custom-preset-format"
           className="h-9 rounded-md border border-[var(--line)] bg-black/30 px-2 text-[13px]"
           value={format}
-          onChange={(event) => setFormat(event.target.value)}
+          aria-label="File format"
+          onChange={(event) => {setFormat(event.target.value); setProfile("srgb")}}
         >
           <option value="jpeg">JPEG</option>
           <option value="tiff">TIFF</option>
           <option value="xmp">XMP</option>
         </select>
-        <Input data-testid="custom-preset-quality" type="number" min={1} max={100} value={quality} onChange={(event) => setQuality(Number(event.target.value))} />
-        <Input data-testid="custom-preset-edge" value={longEdge} placeholder="Long edge px, blank for full" onChange={(event) => setLongEdge(event.target.value)} />
+        {format === "jpeg" && <Input aria-label="JPEG quality" data-testid="custom-preset-quality" type="number" min={1} max={100} value={quality} onChange={(event) => setQuality(Number(event.target.value))} />}
+        {format === "tiff" && <select aria-label="TIFF color profile" value={profile} onChange={event=>setProfile(event.target.value)}
+          className="h-9 rounded-md border border-[var(--line)] bg-black/30 px-2 text-[13px]">
+          <option value="srgb">sRGB · 16-bit</option>
+          {builtin?.some(item=>item.icc==="display-p3") && <option value="display-p3">Display P3 · 16-bit</option>}
+        </select>}
+        {format !== "xmp" && <Input aria-label="Long edge in pixels" data-testid="custom-preset-edge" value={longEdge} placeholder="Long edge px, blank for full" onChange={(event) => setLongEdge(event.target.value)} />}
       </div>
+      {format !== "xmp" && <>
       <label className="mt-2 flex items-center gap-2 text-[12px] text-[var(--muted)]">
         <input data-testid="custom-preset-xmp" type="checkbox" checked={xmp} onChange={(event) => setXmp(event.target.checked)} />
         Write an XMP sidecar with the file
@@ -896,6 +942,7 @@ export function ExportPresetsSection() {
           <option value="high">High</option>
         </select>
       </label>
+      </>}
       {message && <p className="mt-2 text-[13px] text-[var(--good)]">{message}</p>}
       <Button className="mt-3" data-testid="custom-preset-save" disabled={!name.trim()} onClick={() => void save()}>
         Save preset
