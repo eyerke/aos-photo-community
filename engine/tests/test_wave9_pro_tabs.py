@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -50,11 +51,17 @@ def test_custom_preset_json_round_trip_and_builtin_delete_is_refused(tmp_path: P
 
 def test_personal_style_status_is_honest_and_local(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("AOS_ENGINE_TOKEN", "aos-dev-token")
+    def unexpected_connection(*args, **kwargs):
+        raise AssertionError("Personal profile status must work offline")
+
+    monkeypatch.setattr(socket.socket, "connect", unexpected_connection)
     client = TestClient(create_app(tmp_path / "data"))
     payload = client.get("/personal-style", headers=TOKEN).json()
     assert payload["local_only"] is True
     assert payload["xmp_required"] is True
     assert payload["min_frames"] == 8
-    assert "uploaded" in payload["note"].lower() or "Nothing is uploaded" in payload["note"]
+    assert "train locally" in payload["note"].lower()
+    assert "Lightroom JPEGs" in payload["note"]
+    assert payload["learning"] == {"enabled": False, "examples": 0, "minimum": 3}
     blocked = client.post("/personal-style/activate", headers=TOKEN, json={"source": "personal"})
     assert blocked.status_code == 400
