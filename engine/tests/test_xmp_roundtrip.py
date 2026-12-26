@@ -212,9 +212,14 @@ def test_exiftool_reads_the_written_crs_fields(tmp_path):
     assert tags["XMP-xmpDM:Pick"] == -1
 
 
-def test_xmp_has_writable_packet_boundaries_and_stable_rewrites():
+def test_bare_xmp_for_apple_readers_and_legacy_wrapped_inputs():
     data = render_xmp({"Exposure2012": 0.25}, {"rating": 5}, "public", "test")
-    assert data.startswith('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>')
-    assert data.endswith('<?xpacket end="w"?>\n')
+    assert data.startswith('<x:xmpmeta xmlns:x="adobe:ns:meta/"')
+    assert data.endswith("</x:xmpmeta>\n")
     assert rewrite_xmp(data) == data
-    assert apply_develop(data, {"Exposure2012": 0.4}).count("<?xpacket ") == 2
+    for previous in ('<?xml version="1.0"?>' + data,
+                     '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>' + data + '<?xpacket end="w"?>'):
+        assert rewrite_xmp(previous) == data
+        changed = apply_develop(previous, {"Exposure2012": 0.4})
+        assert changed.startswith("<x:xmpmeta ") and "<?xpacket" not in changed
+        assert parse_xmp_sliders(changed)["Exposure2012"] == "+0.40"

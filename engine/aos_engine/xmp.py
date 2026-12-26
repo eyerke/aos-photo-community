@@ -192,9 +192,14 @@ def _properties(text: str) -> dict[tuple[str, str], str]:
 
 def _serialize(root: ET.Element) -> str:
     body = ET.tostring(root, encoding="unicode")
-    # Supply explicit packet boundaries for readers that scan for XMP.
-    return ('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
-            + body + '\n<?xpacket end="w"?>\n')
+    # macOS 15 ImageIO accepts the bare XMP document, but rejects both
+    # an XML declaration and xpacket processing instructions at its start.
+    # Match ImageIO's own opening tag without touching nested attributes.
+    prefix = "<x:xmpmeta"
+    xmlns = ' xmlns:x="adobe:ns:meta/"'
+    if body.startswith(prefix + " ") and xmlns in body.partition(">")[0]:
+        body = prefix + xmlns + body[len(prefix):].replace(xmlns, "", 1)
+    return body + "\n"
 
 
 def _blank() -> ET.Element:
