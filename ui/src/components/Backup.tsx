@@ -9,7 +9,7 @@ import {Modal} from "./ui/dialog.tsx"
 import "../styles/backup.css"
 
 type Plan = {
-  audit_of?:string; source:string; destinations:string[]; count:number; size:number; ignored:number
+  rebuild_of?:string; audit_of?:string; source:string; destinations:string[]; count:number; size:number; ignored:number
   outputs:{path:string;bytes:number;existing:number;free:number}[]
   same_volume:boolean; token:string
 }
@@ -21,7 +21,7 @@ type Receipt = {total:number;items:{name:string;destination:number;sha256:string
 const labels=["Source folder","Primary destination","Second destination"]
 const latest=()=>api<{run:Run|null}>("/backups/latest")
 
-type SavedReceipt = Pick<Plan,"source"|"destinations"|"count"> & {id:string;finished:string;checked:boolean}
+type SavedReceipt = Pick<Plan,"source"|"destinations"|"count"> & {id:string;finished:string;checked:boolean;rebuilt:boolean}
 type HistoryPage = {items:SavedReceipt[];next:number|null}
 
 function BackupHistory({select}:{select:(row:SavedReceipt)=>void}) {
@@ -43,7 +43,7 @@ function BackupHistory({select}:{select:(row:SavedReceipt)=>void}) {
   return <div className="backup-receipt">
     {page.items.map(row=><button key={row.id} className="backup-history-row" onClick={()=>select(row)}>
       <strong>{row.source.split("/").pop()} · {formatInt(row.count)} {row.count===1?"file":"files"}</strong>
-      <small>{row.checked?"Checked":"Backed up"} · {new Date(row.finished).toLocaleString()}</small>
+      <small>{row.rebuilt?"Rebuilt":row.checked?"Checked":"Backed up"} · {new Date(row.finished).toLocaleString()}</small>
       <small title={row.destinations.join("\n")}>{row.destinations.map(path=>path.split("/").pop()).join(" · ")}</small>
       <ChevronRight size={16} aria-hidden="true"/>
     </button>)}
@@ -92,7 +92,8 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
   const [open,setOpen]=useState(false)
   const [run,setRun]=useState<Run|null>(null)
   const [saved,setSaved]=useState<SavedReceipt>()
-  const [mode,setMode]=useState<"history"|"audit"|"form"|"review"|"status"|"receipt">("form")
+  const [mode,setMode]=useState<"rebuild"|"history"|"audit"|"form"|"review"|"status"|"receipt">("form")
+  const [receiptId,setReceiptId]=useState("")
   const [fields,setFields]=useState(["","",""])
   const [plan,setPlan]=useState<Plan>()
   const [busy,setBusy]=useState(false)
@@ -136,14 +137,26 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
     try{await task()}catch(e){setError(e instanceof Error?e.message:"Backup unavailable. Check the folders.")}
     finally{setBusy(false)}
   }
+  function setupRebuild(){
+    if(!run)return
+    const chosen=saved || run.summary
+    const resume=!saved && run.state==="paused" && run.summary.rebuild_of
+    setReceiptId(saved?.id || resume || run.summary.audit_of || run.id)
+    setFields([chosen.source,chosen.destinations[0],resume?chosen.destinations[1]:""])
+    setMode("rebuild")
+    setError("")
+  }
   async function review(){
     const [source,...destinations]=fields.map(value=>value.trim())
-    const next=await api<Plan>("/backups/plan",{method:"POST",body:JSON.stringify({source,destinations})})
+    const path=mode==="rebuild"?`/backups/${receiptId}/rebuild/plan`:"/backups/plan"
+    const next=await api<Plan>(path,{method:"POST",body:JSON.stringify(mode==="rebuild"?{destinations}:{source,destinations})})
     setPlan(next);setMode("review")
   }
   async function start(){
     if(!plan)return
-    const {id}=await api<{id:string}>("/backups",{method:"POST",body:JSON.stringify(plan)})
+    const path=plan.rebuild_of?`/backups/${plan.rebuild_of}/rebuild`:"/backups"
+    const {id}=await api<{id:string}>(path,{method:"POST",body:JSON.stringify(plan)})
+    setSaved(undefined)
     setRun({id,summary:plan,state:"running",completed:0,message:"Preparing copies…",finished:null})
     setMode("status")
   }
@@ -169,7 +182,11 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
   const info=mode==="review"?plan:run?.summary
   const verified=mode==="status" && run?.state==="verified"
   const percent=run?Math.floor(run.completed*100/(2*run.summary.count)):0
-  const title=mode==="history"?"Backup history":mode==="audit"?"Check saved copies":mode==="form"?"Back up photos":mode==="review"?"Review backup":mode==="receipt"?"Verification receipt":
+  const rebuilding=!!info?.rebuild_of
+  const fieldLabels=mode==="rebuild"?["","Surviving backup folder","Replacement destination"]:labels
+  const locations=saved?.destinations || run?.summary.destinations
+  const title=mode==="rebuild"?"Rebuild a copy":mode==="history"?"Backup history":mode==="audit"?"Check saved copies":mode==="form"?"Back up photos":mode==="review"?(rebuilding?"Review rebuild":"Review backup"):mode==="receipt"?"Verification receipt":
+    rebuilding?(verified?"Copy rebuilt":running?"Rebuilding copy":"Rebuild paused"):
     checking?(verified?"Both copies match":running?"Checking copies":"Check paused"):
     verified?"Backup verified":running?"Backing up photos":"Backup paused"
   const primary=info?.outputs[0]?.path
@@ -182,6 +199,11 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
       footer={<div className="backup-footer">
         {error && <p role="alert">{error}</p>}
         {mode==="history" && <Button onClick={()=>setMode("status")}>Back to backup</Button>}
+        {mode==="rebuild" && <>
+          <Button disabled={busy} onClick={()=>{setError("");setMode(saved?"receipt":"status")}}>Back</Button>
+          <Button variant="primary" disabled={busy||running||fields.slice(1).some(f=>!f.trim())}
+            onClick={()=>void perform(review)}>{busy?"Checking…":"Review rebuild"}</Button>
+        </>}
         {mode==="audit" && <>
           <Button disabled={busy} onClick={()=>{setError("");setMode(saved?"receipt":"status")}}>Back</Button>
           <Button variant="primary" disabled={busy||running||fields.slice(1).some(f=>!f.trim())}
@@ -193,8 +215,8 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           <Button variant="primary" disabled={busy||running||fields.some(f=>!f.trim())} onClick={()=>void perform(review)}>{busy?"Checking…":"Review backup"}</Button>
         </>}
         {mode==="review" && <>
-          <Button disabled={busy} onClick={()=>{setError("");setMode("form")}}>Back</Button>
-          <Button variant="primary" disabled={busy||running} onClick={()=>void perform(start)}>Copy and verify</Button>
+          <Button disabled={busy} onClick={()=>{setError("");setMode(rebuilding?"rebuild":"form")}}>Back</Button>
+          <Button variant="primary" disabled={busy||running} onClick={()=>void perform(start)}>{rebuilding?"Rebuild and verify":"Copy and verify"}</Button>
         </>}
         {mode==="status" && run && (running?<>
           <Button disabled={busy} onClick={()=>void perform(async()=>{
@@ -204,7 +226,8 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
         </>:<>
           <Button variant="ghost" onClick={()=>setMode("history")}>History</Button>
           <Button variant="ghost" onClick={()=>configure()}>New backup</Button>
-          {checking?<Button onClick={setupCheck}>Check again</Button>:
+          {!verified && checking && <Button onClick={setupRebuild}>Rebuild a copy</Button>}
+          {rebuilding?(verified?null:<Button onClick={setupRebuild}>Review and resume</Button>):checking?<Button onClick={setupCheck}>Check again</Button>:
             <Button onClick={()=>configure(run.summary.source,run.summary.destinations)}>{verified?"Check with card":"Review and resume"}</Button>}
           {verified && primary && <Button variant="primary" onClick={()=>{
             setOpen(false)
@@ -214,20 +237,30 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           {!verified && <Button onClick={()=>setOpen(false)}>Close</Button>}
         </>)}
         {mode==="receipt" && (saved?<><Button onClick={()=>{setSaved(undefined);setMode("history")}}>Back to history</Button>
+          <Button disabled={running} onClick={setupRebuild}>Rebuild a copy</Button>
           <Button variant="primary" disabled={running} onClick={setupCheck}>Check without card</Button></>:
           <Button onClick={()=>setMode("status")}>Back to backup</Button>)}
       </div>}>
       <div className="backup-content">
         {offline && <p role="alert">Reconnecting to the local engine…</p>}
         {mode==="history"?<BackupHistory select={row=>{setSaved(row);setMode("receipt")}}/>:
-          mode==="form" || mode==="audit"?<>
-          {mode==="audit"?<p>Choose the two folders containing <strong>{fields[0].split("/").pop()}</strong>. Each saved file will be checked against its receipt. No card is needed and nothing will be written to either folder.</p>:<p>Copy RAWs, all JPEGs and XMP sidecars to two folders. Both copies are checked against the originals. Hidden files and other formats are excluded.</p>}
-          {fields.map((value,index)=>mode==="audit" && index===0 ? null : <div className="backup-field" key={index}>
-            <label htmlFor={"backup-"+index}>{labels[index]}</label>
+          mode==="form" || mode==="audit" || mode==="rebuild"?<>
+          {mode==="rebuild"?<>
+            <p>Choose the folder containing <strong>{fields[0].split("/").pop()}</strong>. We’ll check it against the receipt, then copy only missing files to the replacement. The surviving copy stays read-only.</p>
+            {locations && <div className="backup-controls">
+              <span>Use saved location</span>
+              {locations.map((path,i)=><Button key={path} title={path} size="sm" disabled={busy}
+                aria-pressed={fields[1]===path} variant={fields[1]===path?"primary":"outline"}
+                onClick={()=>change(1,path)}>{i?"Second":"Primary"}</Button>)}
+            </div>}
+          </>:
+          mode==="audit"?<p>Choose the two folders containing <strong>{fields[0].split("/").pop()}</strong>. Each saved file will be checked against its receipt. No card is needed and nothing will be written to either folder.</p>:<p>Copy RAWs, all JPEGs and XMP sidecars to two folders. Both copies are checked against the originals. Hidden files and other formats are excluded.</p>}
+          {fields.map((value,index)=>mode!=="form" && index===0 ? null : <div className="backup-field" key={index}>
+            <label htmlFor={"backup-"+index}>{fieldLabels[index]}</label>
             <div>
               <input id={"backup-"+index} disabled={busy} placeholder="Paste a folder path" value={value} onChange={e=>change(index,e.target.value)}/>
-              <Button disabled={busy} aria-label={"Browse "+labels[index]} onClick={()=>void perform(async()=>{
-                const choice=await choosePhotoFolder(index === 0 ? "source" : index === 1 ? "primary" : "secondary")
+              <Button disabled={busy} aria-label={"Browse "+fieldLabels[index]} onClick={()=>void perform(async()=>{
+                const choice=await choosePhotoFolder(index === 0 || (mode==="rebuild" && index===1) ? "source" : index === 1 ? "primary" : "secondary")
                 if(choice.path) change(index,choice.path)
               })}><FolderOpen size={15}/>Browse</Button>
             </div>
@@ -239,7 +272,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           <Receipts id={saved?.id || run.id}/></>:info && <>
           <div className="backup-overview">
             {verified?<CircleCheck size={25}/>:<ShieldCheck size={25}/>}
-            <div><strong>{formatInt(info.count)} {info.count===1?"file":"files"} · {formatBytes(info.size)}</strong><p>{info.source}</p></div>
+            <div><strong>{formatInt(info.count)} {info.count===1?"file":"files"} · {formatBytes(info.size)}</strong><p>{rebuilding?info.source.split("/").pop():info.source}</p></div>
           </div>
           {mode==="status" && running && <div className="backup-live">
             <progress aria-label="Backup progress" max={100} value={percent}/>
@@ -247,7 +280,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           </div>}
           {mode==="status" && run?.state==="paused" && <p role="alert">{run.message} {checking?"Check both locations and try again.":"Existing copies will be rechecked."}</p>}
           {info.outputs.map((dest,index)=><div className="backup-dest" key={dest.path}>
-            <HardDrive size={17}/><div><strong>{index?"Second copy":"Primary copy"}</strong><p>{dest.path}</p>
+            <HardDrive size={17}/><div><strong>{mode==="review" && rebuilding?(index?"Replacement":"Survivor · read only"):index?"Second copy":"Primary copy"}</strong><p>{dest.path}</p>
               {mode==="review" && <small>{formatBytes(dest.bytes)} to copy · {formatBytes(dest.free)} free{dest.existing>0?" · "+formatInt(dest.existing)+" to recheck":""}</small>}
             </div>
           </div>)}
@@ -255,6 +288,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           {mode==="review" && <p>{info.ignored>0 && <>{formatInt(info.ignored)} {info.ignored===1?"unsupported file":"unsupported files"} excluded. </>}Existing files must match exactly. Nothing will be overwritten.</p>}
           {verified && run?.finished && <div className="backup-controls">
             <small>{new Date(run.finished).toLocaleString()}</small>
+            <Button size="sm" onClick={setupRebuild}>Rebuild a copy</Button>
             {!checking && <Button size="sm" onClick={setupCheck}>Check without card</Button>}
             <Button size="sm" onClick={()=>setMode("receipt")}>View receipt</Button>
           </div>}

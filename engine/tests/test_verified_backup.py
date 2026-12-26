@@ -363,3 +363,105 @@ def test_verified_history_has_stable_pages_and_omits_unfinished_runs(client, car
     last = client.get("/backups/history", headers=AUTH, params={"before": first["next"]}).json()
     assert last["next"] is None
     assert [item["id"] for item in last["items"]] == ["1", "0"]
+
+
+def test_card_free_rebuild_from_remounted_secondary(client, card, tmp_path):
+    source, a, b = card
+    request = backup.plan(str(source), [str(a), str(b)])[0]
+
+    def finish(job):
+        assert job.status_code == 200, job.text
+        for _ in range(250):
+            status = client.get("/backups/latest", headers=AUTH).json()["run"]
+            assert status["id"] == job.json()["id"]
+            if status["state"] != "running":
+                return status
+            time.sleep(.02)
+        pytest.fail("Backup worker did not stop")
+
+    first = finish(client.post("/backups", headers=AUTH, json=request))
+    assert first["state"] == "verified"
+    receipt = f"/backups/{first['id']}/receipt"
+    original = client.get(receipt, headers=AUTH).json()
+    source.rename(tmp_path / "offline")
+    a.rename(tmp_path / "lost")
+    b = b.rename(tmp_path / "remounted")
+    new = tmp_path / "replacement"
+    new.mkdir()
+    route = f"/backups/{first['id']}/rebuild"
+    body = {"destinations": [str(b), str(new)]}
+    assert client.post(route + "/plan", json=body).status_code == 401
+    assert client.post(route, json=body).status_code == 401
+    assert client.post(route, headers=AUTH, json=body).status_code == 409
+    assert client.post(route+"/plan", headers=AUTH, json={"destinations":[str(b)]*2}).status_code == 409
+
+    def plan():
+        response = client.post(route+"/plan", headers=AUTH, json=body)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    stale = plan()
+    assert stale["outputs"][1]["bytes"] == first["summary"]["size"]
+    survivor = b / "Wedding/frame.XMP"
+    old = survivor.read_bytes()
+    survivor.write_bytes(b"x" * len(old))
+    assert client.post(route, headers=AUTH, json=stale).status_code == 409
+    bad = finish(client.post(route, headers=AUTH, json=plan()))
+    assert bad["state"] == "paused" and "Receipt mismatch" in bad["message"]
+    assert not list(new.iterdir())
+    assert client.get(f"/backups/{bad['id']}/receipt", headers=AUTH).status_code == 404
+    survivor.write_bytes(old)
+    (new / "Wedding").mkdir()
+    target = new / "Wedding/frame.XMP"
+    target.write_bytes(b"z" * len(old))
+    conflict = finish(client.post(route, headers=AUTH, json=plan()))
+    assert conflict["state"] == "paused"
+    assert list(target.parent.iterdir()) == [target] and target.read_bytes() == b"z" * len(old)
+    target.write_bytes(old)
+    check = backup._stamp(target)
+    summary = plan()
+    assert summary["outputs"][1]["existing"] == 1
+    result = finish(client.post(route, headers=AUTH, json=summary))
+    assert result["state"] == "verified" and result["completed"] == 8
+    assert result["summary"]["rebuild_of"] == first["id"]
+    assert backup._stamp(target) == check
+    rows = client.get(f"/backups/{result['id']}/receipt", headers=AUTH).json()["items"]
+    assert len(rows) == 8 and sum(r["copied"] for r in rows) == 3
+    for row in rows:
+        path = (new if row["destination"] else b) / "Wedding" / row["name"]
+        assert sha256(path.read_bytes()).hexdigest() == row["sha256"]
+    assert client.get(receipt, headers=AUTH).json() == original
+    assert client.post(route+"/plan", headers=AUTH, json=body).status_code == 409
+    audit = finish(client.post(f"/backups/{result['id']}/audit", headers=AUTH, json=body))
+    assert audit["state"] == "verified" and "rebuild_of" not in audit["summary"]
+
+
+def test_rebuild_pause_and_race_never_publish_unverified_bytes(client, card, tmp_path):
+    source, a, b = card
+    db = client.app.state.engine.db
+    manager = backup.BackupManager(client.app.state.engine)
+    job = manager.start(backup.plan(str(source), [str(a), str(b)])[0])
+    assert manager.lock.acquire(timeout=5)
+    manager.lock.release()
+    replacement = tmp_path / "new"
+    replacement.mkdir()
+    plan = backup._rebuild_plan(db, job, [str(a), str(replacement)])
+    cancel = threading.Event()
+
+    def pause(n, name, step):
+        if step == 2 and n == 1:
+            cancel.set()
+
+    with pytest.raises(backup.Paused):
+        backup._rebuild(*plan, cancel, pause)
+    assert not list(replacement.rglob("*.partial"))
+    resumed = backup._rebuild_plan(db, job, [str(a), str(replacement)])
+    assert resumed[0]["outputs"][1]["existing"] == 1
+
+    def race(n, name, step):
+        if step == 2 and n == 1:
+            (a / "Wedding" / name).write_bytes(b"changed")
+
+    with pytest.raises(backup.BackupError, match="changed"):
+        backup._rebuild(*resumed, threading.Event(), race)
+    assert len(backup._inventory(replacement)[0]) == 1

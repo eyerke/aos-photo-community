@@ -217,7 +217,7 @@ def _publish_exclusive(temp, target, expected, cancel):
             raise
 
 
-def _copy_pair(original, stamp, targets, cancel, progress):
+def _copy_pair(original, stamp, targets, cancel, progress, *, required_digest=None):
     """Read the card once. Verify both byte streams before publishing new files."""
     with ExitStack() as cleanup:
         temporary = {}
@@ -231,6 +231,8 @@ def _copy_pair(original, stamp, targets, cancel, progress):
                     temporary[dest] = temp
                     writers.append(handles.enter_context(os.fdopen(fd, "wb")))
             expected = _digest(original, cancel, writers)
+            if required_digest is not None and expected != required_digest:
+                raise BackupError(f"Surviving copy changed · {original.name}")
             for writer in writers:
                 writer.flush()
                 os.fsync(writer.fileno())
@@ -337,6 +339,7 @@ def _audit_plan(db, run, destinations):
             or any((name, 0) not in files or files[name, 0] != files.get((name, 1)) for name in names)):
         raise BackupError("The receipt does not contain two matching records per file.")
     devices = [root.stat().st_dev for root in roots]
+    summary.pop("rebuild_of", None)
     summary.update(audit_of=summary.get("audit_of", run), destinations=list(map(str, roots)),
                    outputs=[dict(path=str(root / folder), bytes=0, existing=len(names), free=0) for root in roots],
                    same_volume=devices[0] == devices[1])
@@ -364,7 +367,7 @@ def _audit(summary, files, cancel, progress):
                 raise BackupError(f"Both copies point to the same file · {name}")
             identities.add(check[:2])
             if check[2] != size or _digest(target, cancel) != expected or _stamp(target) != check:
-                raise BackupError(f"Receipt mismatch · {target}. No files were changed.")
+                raise BackupError(f"Receipt mismatch · {target}. Existing files were kept.")
             verified[target] = check
             rows.append(dict(name=name, destination=i, size=size, sha256=expected, copied=False))
     # A checked primary can be opened as an entire shoot. Refuse unlisted
@@ -377,6 +380,105 @@ def _audit(summary, files, cancel, progress):
             raise Paused
         if _stamp(path) != check:
             raise BackupError(f"Destination changed · {path}")
+    return rows
+
+
+def _rebuild_plan(db, run, destinations):
+    """Use a verified receipt to replace a lost drive without reading the card."""
+    summary, files = _audit_plan(db, run, destinations)
+    summary.pop("audit_of", None)
+    summary.update(rebuild_of=run, ignored=0)
+    original = Path(summary["source"])
+    roots = [Path(path) for path in summary["destinations"]]
+    folder = original.name
+    expected = {name for name, _, _ in files}
+    identities = []
+    inventory = []
+    for i, root in enumerate(roots):
+        if original == root or original in root.parents or root / folder in original.parents:
+            raise BackupError("Keep the replacement separate from the original card.")
+        info = root.lstat()
+        identities.append((info.st_dev, info.st_ino))
+        _check_contents(root / folder, expected)
+        missing = 0
+        required = 0
+        stamps = {}
+        for name, size, _ in files:
+            path = _target(root, str(Path(folder) / name))
+            if not path.exists():
+                if i == 0:
+                    raise BackupError(f"Surviving copy is missing {name}. Choose a complete copy.")
+                missing += 1
+                required += size
+                continue
+            stamp = _stamp(path)
+            if stamp[2] != size or (i and stamp[:2] == inventory[0][name][:2]):
+                raise BackupError(f"Existing file conflict · {path}. Choose a separate folder.")
+            stamps[name] = stamp
+        inventory.append(stamps)
+        free = shutil.disk_usage(root).free
+        if required > free:
+            raise BackupError(f"Not enough free space · {root}")
+        summary["outputs"][i].update(bytes=required, existing=len(files)-missing, free=free)
+    if not missing:
+        raise BackupError("No missing files. Use Check without card to verify both copies.")
+    manifest = json.dumps([run, summary["destinations"], identities, files, inventory], sort_keys=True)
+    summary["token"] = hashlib.sha256(manifest.encode()).hexdigest()
+    return summary, files, (identities, inventory)
+
+
+@activity("AOS Photo - Rebuilding a verified backup")
+def _rebuild(summary, files, snapshot, cancel, progress):
+    roots = [Path(path) for path in summary["destinations"]]
+    folder = Path(summary["source"]).name
+    identities, inventory = snapshot
+
+    def locate(i, name, create=False):
+        root = roots[i]
+        info = root.lstat()
+        if (info.st_dev, info.st_ino) != identities[i]:
+            raise BackupError(f"Folder changed · {root}. Review again.")
+        return _target(root, str(Path(folder) / name), create)
+
+    # Validate every surviving file and every existing target before any writes.
+    for name, _, expected in files:
+        for i, stamps in enumerate(inventory):
+            if cancel.is_set():
+                raise Paused
+            path = locate(i, name)
+            if name not in stamps:
+                if path.exists():
+                    raise BackupError(f"File appeared · {path}. Review again.")
+                continue
+            progress(0, name, i)
+            if (_stamp(path) != stamps[name] or _digest(path, cancel) != expected
+                    or _stamp(path) != stamps[name]):
+                raise BackupError(f"Receipt mismatch · {path}. No files were changed.")
+
+    created = set()
+    for n, (name, _, expected) in enumerate(files):
+        if cancel.is_set():
+            raise Paused
+        if name in inventory[1]:
+            continue
+        progress(n, name, 2)
+        source = locate(0, name)
+        stamp = inventory[0][name]
+        if _stamp(source) != stamp:
+            raise BackupError(f"Surviving copy changed · {name}")
+        dest = locate(1, name, True)
+        if dest.exists():
+            raise BackupError(f"File appeared · {dest}. Review again.")
+        _, copied, _ = _copy_pair(source, stamp, [dest], cancel, lambda _: None, required_digest=expected)
+        if dest in copied:
+            created.add(name)
+
+    # Check the final names and bytes, including previously present files.
+    for i in range(2):
+        locate(i, files[0][0])
+    rows = _audit(summary, files, cancel, lambda n, name, i: progress(len(files) + n // 2, name, i))
+    for row in rows:
+        row["copied"] = row["destination"] == 1 and row["name"] in created
     return rows
 
 
@@ -398,11 +500,15 @@ class BackupManager:
             row["summary"] = json.loads(row["summary"])
         return row
 
-    def start(self, body, *, audit_of=None):
+    def start(self, body, *, audit_of=None, rebuild_of=None):
         if not self.lock.acquire(blocking=False):
             raise BackupError("A backup is already running.")
         try:
-            if audit_of is not None:
+            if rebuild_of is not None:
+                summary, files, identity = _rebuild_plan(self.db, rebuild_of, body.get("destinations"))
+                if summary["token"] != body.get("token"):
+                    raise BackupError("Folders or files changed. Review the rebuild again.")
+            elif audit_of is not None:
                 summary, files = _audit_plan(self.db, audit_of, body.get("destinations"))
                 identity = None
             else:
@@ -430,10 +536,12 @@ class BackupManager:
             if last is not None and now - last < .2:
                 return
             last = now
-            stage = {-1: "Reading", 0: "Checking primary", 1: "Checking second copy"}[index]
+            stage = {-1: "Reading", 0: "Checking primary", 1: "Checking second copy", 2: "Rebuilding"}[index]
             self.db.execute("UPDATE backup_runs SET completed=?,message=? WHERE id=?", (n, f"{stage} · {name}", run))
         try:
-            if identity is None:
+            if summary.get("rebuild_of"):
+                receipts = _rebuild(summary, files, identity, cancel, progress)
+            elif identity is None:
                 receipts = _audit(summary, files, cancel, progress)
             else:
                 receipts = execute(summary, files, identity, cancel, progress)
@@ -470,6 +578,14 @@ def register_backups(app, guard):
     def audit(run: str, body: dict, engine=Depends(guard)):
         return {"id": checked(lambda: manager.start(body, audit_of=run))}
 
+    @app.post("/backups/{run}/rebuild/plan")
+    def review_rebuild(run: str, body: dict, engine=Depends(guard)):
+        return checked(lambda: _rebuild_plan(manager.db, run, body.get("destinations"))[0])
+
+    @app.post("/backups/{run}/rebuild")
+    def start_rebuild(run: str, body: dict, engine=Depends(guard)):
+        return {"id": checked(lambda: manager.start(body, rebuild_of=run))}
+
     @app.get("/backups/history")
     def history(before: int | None = Query(None, gt=0), engine=Depends(guard)):
         # Cursor pagination keeps already displayed receipts stable when a
@@ -483,7 +599,7 @@ def register_backups(app, guard):
             summary = json.loads(row["summary"])
             items.append(dict(id=row["id"], source=summary["source"], count=summary["count"],
                               destinations=summary["destinations"], finished=row["finished"],
-                              checked=bool(summary.get("audit_of"))))
+                              rebuilt=bool(summary.get("rebuild_of")), checked=bool(summary.get("audit_of"))))
         return {"items": items, "next": page[9]["cursor"] if len(page) > 10 else None}
 
     @app.get("/backups/latest")
