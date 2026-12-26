@@ -11,7 +11,7 @@ import unicodedata
 
 from aos_engine.catalog import CatalogError, closed_catalog_stamp
 from aos_engine.develop_text import parse_develop_text
-from aos_engine.xmp import (CROP_EDGES, HSL_BANDS, PARAMETRIC, REVIEW_ONLY, TONE_CURVES,
+from aos_engine.xmp import (COLOR_EFFECTS, CROP_EDGES, HSL_BANDS, PARAMETRIC, REVIEW_ONLY, TONE_CURVES,
                             destination_revision,
                             find_sidecar, read_lightroom_sidecar)
 
@@ -115,13 +115,19 @@ def _curve_changes(values, disk):
     return issues
 
 
+def _integer(value, low, high):
+    if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]{1,10}(?:[.]0+)?", value):
+        value = float(value)
+    if type(value) in (int, float) and low <= value <= high and int(value) == value:
+        return int(value)
+    return None
+
+
 def _parametric(values):
     result = {}
     for key, (_, neutral) in PARAMETRIC.items():
-        value = values.get(key, neutral)
-        if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]{1,3}(?:[.]0+)?", value):
-            value = float(value)
-        if _number(value) is None or not -100 <= value <= 100 or int(value) != value:
+        value = _integer(values.get(key, neutral), -100, 100)
+        if value is None:
             return None
         result[key] = int(value)
     if not (0 < result["ParametricShadowSplit"] < result["ParametricMidtoneSplit"]
@@ -140,6 +146,22 @@ def _develop_changes(values, packet, details):
             if left[key] != right[key]:
                 changes.append(label)
                 details[label] = [left[key], right[key]]
+
+    for key, (label, neutral, low, high) in COLOR_EFFECTS.items():
+        if key not in values and key not in packet:
+            continue
+        a = _integer(values.get(key, neutral), low, high)
+        b = _integer(packet.get(key, neutral), low, high)
+        if a is None or b is None or a != b:
+            changes.append(label)
+            details[label] = [a, b]
+    # Seeds determine the grain pattern only when grain is enabled. No
+    # neutral seed can be inferred when only one application supplied it.
+    if any(_integer(side.get("GrainAmount"), 0, 100) for side in (values, packet)):
+        if "GrainSeed" in values or "GrainSeed" in packet:
+            seeds = [_integer(side.get("GrainSeed"), 0, 2_147_483_647) for side in (values, packet)]
+            if None in seeds or seeds[0] != seeds[1]:
+                changes.append("Grain pattern needs review")
 
     # Never send free-form profile names, paths or digests to the browser.
     profile = values.get("CameraProfile")
@@ -188,8 +210,12 @@ def _differences(raw, record, details):
         for name in CONTROLS:
             key = name if name in values else "Custom" + name if name in ("Temperature", "Tint") else None
             if key not in values:
-                continue
-            value = values[key]
+                if name not in COLOR_LABELS or name not in fields:
+                    continue
+                # A removed mixer adjustment can still be present on disk.
+                value = 0
+            else:
+                value = values[key]
             actual = disk["sliders"].get(name)
             # Lightroom can omit neutral color and detail controls from XMP.
             if actual is None and name not in fields and name in OPTIONAL_ZERO and _number(value) == 0:

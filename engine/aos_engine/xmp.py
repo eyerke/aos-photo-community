@@ -73,7 +73,34 @@ PARAMETRIC = {
     "ParametricHighlightSplit": ("Highlight split", 75),
 }
 PROFILE_FIELDS = ("CameraProfile", "CameraProfileDigest")
-REVIEW_ONLY = frozenset((*PARAMETRIC, *PROFILE_FIELDS))
+# Display label, neutral value, minimum, maximum. Use only global fields.
+COLOR_EFFECTS = {
+    "SplitToningShadowHue": ("Shadow hue", 0, 0, 360),
+    "SplitToningShadowSaturation": ("Shadow saturation", 0, 0, 100),
+    "ColorGradeShadowLum": ("Shadow luminance", 0, -100, 100),
+    "ColorGradeMidtoneHue": ("Midtone hue", 0, 0, 360),
+    "ColorGradeMidtoneSat": ("Midtone saturation", 0, 0, 100),
+    "ColorGradeMidtoneLum": ("Midtone luminance", 0, -100, 100),
+    "SplitToningHighlightHue": ("Highlight hue", 0, 0, 360),
+    "SplitToningHighlightSaturation": ("Highlight saturation", 0, 0, 100),
+    "ColorGradeHighlightLum": ("Highlight luminance", 0, -100, 100),
+    "ColorGradeGlobalHue": ("Global hue", 0, 0, 360),
+    "ColorGradeGlobalSat": ("Global saturation", 0, 0, 100),
+    "ColorGradeGlobalLum": ("Global luminance", 0, -100, 100),
+    "SplitToningBalance": ("Grading balance", 0, -100, 100),
+    "ColorGradeBlending": ("Grading blending", 50, 0, 100),
+    "PostCropVignetteAmount": ("Vignette amount", 0, -100, 100),
+    "PostCropVignetteMidpoint": ("Vignette midpoint", 50, 0, 100),
+    "PostCropVignetteFeather": ("Vignette feather", 50, 0, 100),
+    "PostCropVignetteRoundness": ("Vignette roundness", 0, -100, 100),
+    "GrainAmount": ("Grain amount", 0, 0, 100),
+    "GrainSize": ("Grain size", 25, 0, 100),
+    "GrainFrequency": ("Grain roughness", 50, 0, 100),
+    "ShadowTint": ("Calibration shadow tint", 0, -100, 100),
+    **{primary + channel: (f"{primary} primary {channel.lower()}", 0, -100, 100)
+       for primary in ("Red", "Green", "Blue") for channel in ("Hue", "Saturation")},
+}
+REVIEW_ONLY = frozenset((*PARAMETRIC, *PROFILE_FIELDS, *COLOR_EFFECTS, "GrainSeed"))
 HSL_BANDS = ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")
 for _band in HSL_BANDS:
     for _kind in ("HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment"):

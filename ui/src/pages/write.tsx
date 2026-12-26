@@ -27,21 +27,29 @@ type Comparison = Record<string,[number|null,number|null]>
 type CatalogReview = {revision:string; issues:Record<string,string[]>; comparisons?:Record<string,Comparison>}
 
 function CatalogValues({values}:{values:Comparison}) {
+  const [expanded,setExpanded] = useState(false)
+  const rows = Object.entries(values)
+  const compact = rows.length > 7
   function format(name:string,value:number|null) {
     if(value===null) return "Unknown"
     if(name.startsWith("Crop ")) return Number((value*100).toFixed(6))+"%"
     if(name.endsWith(" split")) return value+"%"
-    if(name==="Angle") return Number(value.toFixed(6))+"°"
+    if(name==="Angle" || /^(Shadow|Midtone|Highlight|Global) hue$/.test(name)) return Number(value.toFixed(6))+"°"
     if(name==="Pick") return value===1?"Pick":value===-1?"Reject":value===0?"Unflagged":String(value)
     if(name==="Rating" && value===0) return "Unrated"
     return String(value)
   }
-  return <span className="catalog-values" role="table" aria-label="Differences before writing">
+  return <div className="catalog-details">
+    {compact && <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      {expanded?"Show fewer fields":`Show all ${rows.length} fields`}
+    </button>}
+    <span className="catalog-values" role="table" aria-label="Differences before writing">
     <span role="row"><span role="columnheader">Field</span><span role="columnheader">Lightroom</span><span role="columnheader">XMP</span></span>
-    {Object.entries(values).map(([field,[catalog,xmp]])=><span role="row" key={field}>
+    {(compact && !expanded ? rows.slice(0,4) : rows).map(([field,[catalog,xmp]])=><span role="row" key={field}>
       <span role="rowheader">{field}</span><span role="cell">{format(field,catalog)}</span><span role="cell">{format(field,xmp)}</span>
     </span>)}
   </span>
+  </div>
 }
 
 type Review = {
@@ -328,7 +336,8 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
               ? [differences.length+" catalog difference"+(differences.length===1?"":"s"), ...other].join(" · ")
               : ""
             const problem = failures.get(item.id) || problemFor(item) || summary || (changedIds.has(item.id) ? "Changed since review" : "")
-            return <label key={item.id} data-selected={selected.has(item.id)}>
+            return <div className="xmp-entry" key={item.id}>
+              <label data-selected={selected.has(item.id)}>
               {!result && <input type="checkbox" aria-label={item.filename} checked={selected.has(item.id)} disabled={busy} onChange={e=>{
                 const next = new Set(selected)
                 if(e.target.checked) next.add(item.id)
@@ -342,9 +351,11 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
                   {!!info.kept.length && " · Kept "+info.kept.join(", ")}
                 </div>}
                 {problem && <em>{problem}</em>}
-                {values && <CatalogValues values={values}/>}</span>
+              </span>
               {problem?<TriangleAlert size={15}/>:result?<Check size={16}/>:(info?info.existing&&info.changed:!only&&replacing(item))?<b>Update</b>:null}
-            </label>
+              </label>
+              {values && <CatalogValues values={values}/>}
+            </div>
           })}
           {visible.length>limit && <Button onClick={()=>setLimit(n=>n+60)}>Show more</Button>}
           {!visible.length && !!term && <Button onClick={()=>setQuery("")}>No results · Clear search</Button>}
@@ -374,7 +385,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
           </label>)}</div>
           {beside && !only && <details className="xmp-iptc">
             <summary>Lightroom catalog <span>{!guarding?"Optional":!chosen.length?"Select photos":unchecked?"Check needed":flagged.length?flagged.length+" flagged":"Checked"}</span></summary>
-            <p>Close Lightroom first. Compare ratings, picks, crop, tone curves and available color and detail settings with adjacent XMP. Review masks and retouching manually.</p>
+            <p>Close Lightroom first. Compare ratings, picks, crop, curves, color grading, calibration, grain and vignette with adjacent XMP. Review masks and retouching manually.</p>
             <fieldset disabled={busy}>
               <label>Catalog path<input autoComplete="off" placeholder="Path to a .lrcat file" value={catalog}
                 onChange={e=>{setCatalog(e.target.value);setCatalogReview(undefined);invalidate()}}/></label>

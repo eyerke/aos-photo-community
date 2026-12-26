@@ -331,3 +331,85 @@ def test_named_look_requires_manual_review_even_when_base_profile_matches(client
     assert check_first(client, cat, settings) == (["Creative profile needs review"], {})
     assert check_first(client, cat, 'Look={ UUID="PRIVATE", Amount=0 }') == (["Creative profile needs review"], {})
     assert check_first(client, cat, 'Look={}') == ([], {})
+
+
+@pytest.mark.parametrize("key,label,default,edit", [
+    ("SplitToningShadowHue", "Shadow hue", 0, 218),
+    ("SplitToningShadowSaturation", "Shadow saturation", 0, 20),
+    ("ColorGradeShadowLum", "Shadow luminance", 0, -15),
+    ("ColorGradeMidtoneHue", "Midtone hue", 0, 302),
+    ("ColorGradeMidtoneSat", "Midtone saturation", 0, 22),
+    ("ColorGradeMidtoneLum", "Midtone luminance", 0, 16),
+    ("SplitToningHighlightHue", "Highlight hue", 0, 42),
+    ("SplitToningHighlightSaturation", "Highlight saturation", 0, 19),
+    ("ColorGradeHighlightLum", "Highlight luminance", 0, -20),
+    ("ColorGradeGlobalHue", "Global hue", 0, 144),
+    ("ColorGradeGlobalSat", "Global saturation", 0, 38),
+    ("ColorGradeGlobalLum", "Global luminance", 0, -28),
+    ("SplitToningBalance", "Grading balance", 0, -13),
+    ("ColorGradeBlending", "Grading blending", 50, 75),
+    ("PostCropVignetteAmount", "Vignette amount", 0, -12),
+    ("PostCropVignetteMidpoint", "Vignette midpoint", 50, 0),
+    ("PostCropVignetteFeather", "Vignette feather", 50, 42),
+    ("PostCropVignetteRoundness", "Vignette roundness", 0, 13),
+    ("GrainAmount", "Grain amount", 0, 24),
+    ("GrainSize", "Grain size", 25, 18),
+    ("GrainFrequency", "Grain roughness", 50, 37),
+    ("ShadowTint", "Calibration shadow tint", 0, -8),
+    ("RedHue", "Red primary hue", 0, 17),
+    ("GreenSaturation", "Green primary saturation", 0, -12),
+    ("BlueHue", "Blue primary hue", 0, -20),
+])
+def test_color_and_effects_guard(client, catalog, key, label, default, edit):
+    from aos_engine.xmp import read_lightroom_sidecar
+    cat, _ = catalog
+    setting = f"{key}={edit}"
+    assert check_first(client, cat, setting) == ([label], {label: [edit, default]})
+    path = cat.parent/"1/same.xmp"
+    old = read_lightroom_sidecar(path)
+    path.write_text(path.read_text().replace('crs:CameraProfile=', f'crs:{key}="{edit:+d}" crs:CameraProfile='))
+    assert check_first(client, cat, setting) == ([], {})
+    assert check_first(client, cat, "") == ([label], {label: [default, edit]})
+    assert read_lightroom_sidecar(path) == old
+
+
+def test_real_grade_tags_and_mixer_match_without_masking_removed_settings(client, catalog):
+    from aos_photo.color_grading import settings_to_xmp_tags
+    cat, _ = catalog
+    tags = settings_to_xmp_tags({
+        "hsl": {"Orange": {"hue": 9, "sat": -13}},
+        "grading": {"shadows": {"hue": 210, "sat": 25}, "balance": -20},
+        "grain": {"amount": 8, "seed": 2147483647},
+        "vignette": {"amount": -16},
+    })
+    side = cat.parent / "1/same.xmp"
+    side.write_text(render_xmp(dict(Exposure2012=.5, **tags), {"rating": 4}, "qa", "p"))
+    settings = ", ".join(f"{k}={v}" for k, v in tags.items())
+    assert check_first(client, cat, settings) == ([], {})
+    assert check_first(client, cat, settings.replace("GrainSeed=2147483647", "GrainSeed=1")) == (
+        ["Grain pattern needs review"], {})
+    issues, details = check_first(client, cat, "Look={ Parameters={ SplitToningShadowHue=210 } }")
+    assert "Grain pattern needs review" in issues
+    assert details == {"Orange hue": [0, 9], "Orange saturation": [0, -13],
+                       "Shadow hue": [0, 210], "Shadow saturation": [0, 25],
+                       "Grading balance": [0, -20], "Vignette amount": [0, -16], "Grain amount": [0, 8]}
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("ColorGradeBlending", "101"), ("GrainSize", "-1"), ("PostCropVignetteAmount", "false"),
+    ("ColorGradeGlobalHue", "361"), ("SplitToningBalance", "1.1"), ("BlueSaturation", "101"),
+])
+def test_invalid_effect_never_matches_same_invalid_value(client, catalog, key, bad):
+    from aos_engine.xmp import COLOR_EFFECTS
+    cat, _ = catalog
+    label = COLOR_EFFECTS[key][0]
+    side = cat.parent / "1/same.xmp"
+    side.write_text(side.read_text().replace('crs:CameraProfile=', f'crs:{key}="{bad}" crs:CameraProfile='))
+    assert check_first(client, cat, f"{key}={bad}") == ([label], {label: [None, None]})
+
+
+def test_effect_duplicate_and_table_cannot_pass_as_global(client, catalog):
+    cat, _ = catalog
+    assert check_first(client, cat, "GrainSeed=12") == ([], {})
+    for text in ("GrainAmount=4, GrainAmount=0", "ColorGradeShadowLum={ Balance=1 }"):
+        assert check_first(client, cat, text) == (["Unrecognized settings"], {})
