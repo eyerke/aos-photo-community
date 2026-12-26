@@ -1,56 +1,22 @@
 """Compare two packaged engines on public RAFs and check a disposable library upgrade."""
 import argparse
-from contextlib import contextmanager
 import hashlib
 import io
 from pathlib import Path
-import secrets
 import shutil
-import subprocess
 import tempfile
 
-import cv2
 import numpy as np
 from PIL import Image
 import rawpy
 
-from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job
+from mac_camera_check import engine, lab
 
 SAMPLES = {
     "865.RAF": ("f756ad5be551a8b3e1b503a8a6f7e8e637fba519c0b0f8c79dd58e94b0287602", 1),
     "3069.RAF": ("929d4ab996145d06787a684154585d00b01c68240e3aead0a3193232259c1849", -1),
     "2783.RAF": ("95b33021160b239ceb1a09d46a1b29cb60cb7dd47581feb126b337c219091754", 0),
 }
-
-
-@contextmanager
-def engine(app, root):
-    resources = app.resolve() / "Contents/Resources"
-    port, token = free_port(), secrets.token_urlsafe(32)
-    env = dict(AOS_DATA_DIR=str(root / "library"), AOS_ENGINE_TOKEN=token, AOS_ENGINE_PORT=str(port),
-               HOME=str(root), OMP_NUM_THREADS="1", PATH=f"{resources}/exiftool:/usr/bin:/bin")
-
-    def request(route, body=None):
-        status, result = http_call(port, "GET" if body is None else "POST", route, token, body)
-        if status != 200 or not isinstance(result, dict):
-            raise RuntimeError(f"{route} returned {status}")
-        if "job_id" in result:
-            return wait_job(port, token, result["job_id"], 600)
-        return result
-
-    with (root / "engine.log").open("a") as log:
-        proc = subprocess.Popen([resources / "engine/aos-engine"], cwd=root, env=env,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        wait_healthy(port, proc, 90)
-        yield request
-    finally:
-        stop_engine(proc)
-
-
-def lab(image):
-    rgb = np.asarray(image.convert("RGB"), dtype=np.float32) / 255
-    return cv2.cvtColor(cv2.resize(rgb, (64, 44), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2LAB)
 
 
 def inspect(request, root, sid, references, state):
