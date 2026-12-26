@@ -8,7 +8,7 @@
 
 ## December 26 acceptance review
 
-All eight checks below remain open. Measurements use public fixtures or synthetic records. No new Imagen order was placed. The application binary is unchanged at `fbab43a`. The workflow, scoring and optional Shortcuts helper changes ship separately in the source.
+All eight checks below remain open. Measurements use public fixtures or synthetic records. No new Imagen order was placed. The original measurements below used `fbab43a`. The keyboard fix is in `123aabc`. The workflow, scoring and optional Shortcuts helper changes ship separately in the source.
 
 | Check | Evidence from this pass | Still needed |
 | --- | --- | --- |
@@ -26,6 +26,10 @@ All eight checks below remain open. Measurements use public fixtures or syntheti
 The local engine suite at `aa5aa09` passed 689 tests. The optional external data store was absent. In an isolated native upgrade from `95a07e1` to `fbab43a`, all three Sony RAW hashes and IDs matched. A five-star pick retained its blue label and manual lock. Both app processes exited cleanly. The remount test also passed three pauses, six copies, six reuses and an offline relink. Reopening the older RAF library preserved three decoded JPEG hashes.
 
 The [hosted browser run](https://github.com/eyerke/aos-photo-community/actions/runs/51949372982) reached a WebKit wedding review with zero tiles at the assertion deadline. No error snapshot was retained, so the cause is unconfirmed. CI now gives each browser its own engine and catalog, checks the exact shoot link and frame response before checking all three tiles, and keeps failure context for three days. The [Mac run](https://github.com/eyerke/aos-photo-community/actions/runs/51949372905) needed a retry after a runner allocation timeout. See [Actions](https://github.com/eyerke/aos-photo-community/actions) for the latest hosted verdict.
+
+### Keyboard access at first paint
+
+The [isolated WebKit run](https://github.com/eyerke/aos-photo-community/actions/runs/51951537926) passed the wedding check and exposed a different failure on F2 in a grid of 854 photos. A regression test now sends F2 at the first DOM update with a focusable photo. Both engines failed before the fix. Registering the handler during layout lets the first keystroke reach the rating controls. Three repeats per browser passed, including Escape, arrow keys, paging, burst controls and the check for unintended writes. UI typecheck, lint, 14 unit tests and production build passed. Native spoken feedback is still unverified.
 
 ## What works today
 
@@ -178,6 +182,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 
 | Date | Community revision | Change |
 | --- | --- | --- |
+| Dec 26, 2026 | [f446e49](https://github.com/eyerke/aos-photo-community/commit/f446e49) · [123aabc](https://github.com/eyerke/aos-photo-community/commit/123aabc) | Separate browser test catalogs, preserve failure context and handle F2 from the first visible cull tile. |
 | Dec 26, 2026 | [3ab550e](https://github.com/eyerke/aos-photo-community/commit/3ab550e) · [b5098b6](https://github.com/eyerke/aos-photo-community/commit/b5098b6) | Report per-shoot thresholds, withhold incomplete confidence intervals, migrate checkout, setup and artifact upload actions to Node 24, and check work counters and repeated identities in Shortcuts. 65 focused tests passed. |
 | Dec 26, 2026 | [0271773](https://github.com/eyerke/aos-photo-community/commit/0271773) · [fbab43a](https://github.com/eyerke/aos-photo-community/commit/fbab43a) · [19c4249](https://github.com/eyerke/aos-photo-community/commit/19c4249) | Check the primary inventory before opening Import, reuse the preview index across saved images and test drive removal and storage exhaustion during active jobs. |
 | Dec 26, 2026 | [95a07e1](https://github.com/eyerke/aos-photo-community/commit/95a07e1) | Compare grading, primary calibration, vignette and grain before writing beside originals. Flag removed mixer edits. Expand longer tables without changing the selection. |
