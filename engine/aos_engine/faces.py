@@ -68,6 +68,7 @@ class Face:
             "blink_r": round(float(self.blink_r), 4),
             "ear": round(float(self.ear), 4),
             "eye_open_score": round(float(self.eye_open_score), 4),
+            "eyes_unmeasured": bool(self.extra.get("eyes_unmeasured")),
             "eye_sharpness": round(float(self.eye_sharpness), 4),
             "main": bool(self.main),
             "person_key": self.extra.get("person_key"),
@@ -819,7 +820,7 @@ def _best_donor(group: list[dict], person_key: str | None, hero_id: str | None) 
         for face in frame.get("faces") or []:
             if face.get("person_key") != person_key:
                 continue
-            if float(face.get("eye_open_score") or 0) < 0.65:
+            if face.get("eyes_unmeasured") or not 0.65 <= float(face.get("eye_open_score") or 0) <= 1:
                 continue
             sharp = float(face.get("eye_sharpness") or 0)
             if best is None or sharp > best[0]:
@@ -837,8 +838,6 @@ def _best_alternate(frame: dict, group: list[dict]) -> tuple[str | None, bool]:
     required = {f.get("person_key") for f in mains}
     if None in required or len(required) != len(mains):
         return None, False
-    all_open_id = None
-    people_id = None
     for other in ranked:
         if other.get("id") == frame.get("id"):
             continue
@@ -849,27 +848,17 @@ def _best_alternate(frame: dict, group: list[dict]) -> tuple[str | None, bool]:
         present = {f.get("person_key") for f in other.get("faces") or [] if f.get("main")}
         if not required.issubset(present):
             continue
-        if all_open_id is None and _all_main_open(other):
-            all_open_id = str(other.get("id"))
-        if people_id is None and people and _people_open(other, people):
-            people_id = str(other.get("id"))
-    if all_open_id:
-        return all_open_id, True
-    return people_id, False
+        # A partial match can donate individual eyes, but swapping the entire
+        # frame would trade one person's blink for someone else's.
+        if _all_main_open(other):
+            return str(other["id"]), True
+    return None, False
 
 
 def _all_main_open(frame: dict) -> bool:
     mains = [face for face in frame.get("faces") or [] if face.get("main")]
-    return bool(mains) and all(float(face.get("eye_open_score") or 0) >= 0.55 for face in mains)
-
-
-def _people_open(frame: dict, people: list[str]) -> bool:
-    found = {}
-    for face in frame.get("faces") or []:
-        key = face.get("person_key")
-        if key in people:
-            found[key] = float(face.get("eye_open_score") or 0)
-    return all(found.get(key, 0.0) >= 0.65 for key in people)
+    return bool(mains) and all(not face.get("eyes_unmeasured") and
+                               0.55 <= float(face.get("eye_open_score") or 0) <= 1 for face in mains)
 
 
 def _annotate_features(group: list[dict]) -> None:

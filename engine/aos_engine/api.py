@@ -662,10 +662,10 @@ def create_app(root: Path | None = None) -> FastAPI:
         return {"frames": engine.list_frames(shoot_id, include_embeddings=include_embeddings)}
 
     @app.post("/shoots/{shoot_id}/frames/{frame_id}/swap-alternate")
-    def swap_alternate(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+    def swap_alternate(shoot_id: str, frame_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         try:
-            return engine.swap_alternate(shoot_id, frame_id)
+            return engine.swap_alternate(shoot_id, frame_id, body)
         except KeyError:
             raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."})
         except RuntimeError as exc:

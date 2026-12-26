@@ -950,40 +950,48 @@ class Engine:
         self.db.execute(f"UPDATE frames SET {', '.join(fields)} WHERE id=?", tuple(args))
         return self.get_frame(frame_id)
 
-    def swap_alternate(self, shoot_id: str, frame_id: str) -> dict:
-        """Swap pick and rating with the open-eye alternate. Both frames lock."""
-        hero = self.get_frame(frame_id)
-        if not hero or hero.get("shoot_id") != shoot_id:
-            raise KeyError(frame_id)
-        alt_id = hero.get("open_eye_alternate_id")
-        if not alt_id:
-            raise RuntimeError("This frame has no open-eye alternate.")
-        alt = self.get_frame(alt_id)
-        if not alt or alt.get("shoot_id") != shoot_id:
-            raise KeyError(alt_id)
+    def swap_alternate(self, shoot_id: str, frame_id: str, expected: dict | None = None) -> dict:
+        """Commit both picks, both ratings and the audit trail together."""
         now = _now()
-        pairs = (
-            (hero["id"], alt.get("pick"), hero.get("pick"), alt.get("rating"), hero.get("rating")),
-            (alt["id"], hero.get("pick"), alt.get("pick"), hero.get("rating"), alt.get("rating")),
-        )
-        for fid, pick, previous_pick, rating, previous_rating in pairs:
-            self.db.execute(
-                "UPDATE frames SET pick=?, user_pick=?, rating=?, user_rating=?, locked_manual=1 WHERE id=?",
-                (pick, pick, rating, rating, fid),
+        with self.db.transaction() as conn:
+            def read(fid):
+                row = conn.execute(
+                    """SELECT id, group_id, eyes, open_eye_alternate_id, pick, rating,
+                              locked_manual, blur, misfire, duplicate_of
+                         FROM frames WHERE shoot_id=? AND id=?""", (shoot_id, fid),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(fid)
+                return row
+
+            hero = read(frame_id)
+            alt_id = hero["open_eye_alternate_id"]
+            if not alt_id or alt_id == frame_id:
+                raise RuntimeError("This frame has no open-eye alternate.")
+            alt = read(alt_id)
+            if (not hero["group_id"] or hero["group_id"] != alt["group_id"]
+                    or alt["eyes"] != "open" or alt["blur"] or alt["misfire"] or alt["duplicate_of"]):
+                raise RuntimeError("This alternate no longer qualifies. Review the burst again.")
+            snapshot = {row["id"]: [row["pick"], row["rating"], row["locked_manual"]] for row in (hero, alt)}
+            if expected is not None and expected != snapshot:
+                raise RuntimeError("A decision changed. Reload the burst before swapping.")
+            if alt["locked_manual"] and alt["pick"] != 1:
+                raise RuntimeError("This alternate was set aside manually. Review it before swapping.")
+            for target, source in ((hero, alt), (alt, hero)):
+                conn.execute(
+                    "UPDATE frames SET pick=?, user_pick=?, rating=?, user_rating=?, locked_manual=1 WHERE id=?",
+                    (source["pick"], source["pick"], source["rating"], source["rating"], target["id"]),
+                )
+                for field in ("pick", "rating"):
+                    conn.execute(
+                        "INSERT INTO overrides (frame_id, shoot_id, slider, value, previous, scope, created_at) VALUES (?,?,?,?,?,?,?)",
+                        (target["id"], shoot_id, field, source[field], target[field], "swap-alternate", now),
+                    )
+            conn.execute(
+                "INSERT INTO audit (at, action, detail) VALUES (?, 'swap-alternate', ?)",
+                (now, json.dumps({"shoot_id": shoot_id, "frame_id": frame_id, "alternate_id": alt_id})),
             )
-            self.db.execute(
-                "INSERT INTO overrides (frame_id, shoot_id, slider, value, previous, scope, created_at) VALUES (?,?,?,?,?,?,?)",
-                (fid, shoot_id, "pick", pick, previous_pick, "swap-alternate", now),
-            )
-            self.db.execute(
-                "INSERT INTO overrides (frame_id, shoot_id, slider, value, previous, scope, created_at) VALUES (?,?,?,?,?,?,?)",
-                (fid, shoot_id, "rating", rating, previous_rating, "swap-alternate", now),
-            )
-        self.db.execute(
-            "INSERT INTO audit (at, action, detail) VALUES (?, 'swap-alternate', ?)",
-            (now, json.dumps({"shoot_id": shoot_id, "frame_id": frame_id, "alternate_id": alt_id})),
-        )
-        return {"frame": self.get_frame(hero["id"]), "alternate": self.get_frame(alt["id"])}
+        return {"frame": self.get_frame(frame_id), "alternate": self.get_frame(alt_id)}
 
     def blinkfix_enabled(self) -> bool:
         return bool(self._setting("blinkfix_enabled", False))

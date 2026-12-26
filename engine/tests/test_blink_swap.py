@@ -119,7 +119,8 @@ def test_patchable_when_no_frame_is_fully_open():
         ],
     }
     assign_open_eye_alternates([hero, donor])
-    assert hero["open_eye_alternate_id"] == "donor"
+    assert hero["open_eye_alternate_id"] is None
+    assert hero["blink_faces"][0]["donor_frame_id"] == "donor"
     assert hero["patchable"] is True
 
 
@@ -288,3 +289,37 @@ def test_blinkfix_job_and_undo(client, data_root, monkeypatch):
     listed = client.get("/shoots/sht/frames", headers=AUTH).json()["frames"]
     hero = next(row for row in listed if row["id"] == "hero")
     assert hero["blink_patch"] is None
+
+
+def test_swap_failure_rolls_back_both_decisions_and_history(client, data_root):
+    import sqlite3
+    import pytest
+    engine = client.app.state.engine
+    _seed_pair(engine, data_root)
+    sql = "SELECT id,pick,rating,locked_manual,user_pick,user_rating FROM frames ORDER BY id"
+    original = engine.db.query(sql)
+    engine.db.execute("""CREATE TRIGGER fail_second BEFORE UPDATE ON frames WHEN OLD.id='donor'
+                         BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="interrupted"):
+        engine.swap_alternate("sht", "hero")
+    assert engine.db.query(sql) == original
+    assert not engine.db.query("SELECT * FROM overrides WHERE scope='swap-alternate'")
+    assert not engine.db.query("SELECT * FROM audit WHERE action='swap-alternate'")
+
+
+def test_swap_ignores_stale_group_and_decisions(client, data_root):
+    engine = client.app.state.engine
+    _seed_pair(engine, data_root)
+    url = "/shoots/sht/frames/hero/swap-alternate"
+    expected = {"hero": [1, 5, 0], "donor": [-1, 2, 0]}
+    for field, value, prior in [("eyes", "closed", "open"), ("eyes", "cant_tell", "open"),
+                                 ("group_id", "different", "B0007"), ("locked_manual", 1, 0),
+                                 ("rating", 3, 2)]:
+        engine.db.execute(f"UPDATE frames SET {field}=? WHERE id='donor'", (value,))
+        assert client.post(url, headers=AUTH, json=expected).status_code == 400
+        engine.db.execute(f"UPDATE frames SET {field}=? WHERE id='donor'", (prior,))
+    assert not engine.db.query("SELECT * FROM overrides WHERE scope='swap-alternate'")
+    assert client.post(url, headers=AUTH, json=expected).status_code == 200
+    assert client.post(url, headers=AUTH, json=expected).status_code == 400
+    assert engine.get_frame("donor")["pick"] == 1
+    assert len(engine.db.query("SELECT * FROM overrides WHERE scope='swap-alternate'")) == 4
