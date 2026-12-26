@@ -93,33 +93,39 @@ export function Histogram({ src }: { src: string }) {
 
   useEffect(() => {
     let live = true
-    const image = new Image()
-    image.onload = async () => {
+    let image: HTMLImageElement | undefined
+    let timer: number | undefined
+    function read(attemptIndex: number) {
       if (!live) return
-      let next: Bins | null
-      try {
-        // WebKit can signal load before a full-resolution preview is ready to draw.
-        await image.decode()
-        if (!live) return
-        next = sampleBins(image)
-      } catch {
-        if (live) setFailed(true)
-        return
+      const current = new Image()
+      image = current
+      function recover() {
+        if (!live || image !== current) return
+        current.onload = current.onerror = null
+        if (attemptIndex === 2) setFailed(true)
+        else timer = window.setTimeout(() => read(attemptIndex+1), attemptIndex ? 400 : 100)
       }
-      if (!next) {
-        setFailed(true)
-        return
+      current.onload = async () => {
+        try {
+          // WebKit can fire load before a preview is ready for canvas readback.
+          await current.decode()
+          if (!live || image !== current) return
+          const next = sampleBins(current)
+          if (!next) return recover()
+          setBins(next)
+          setFailed(false)
+        } catch {
+          recover()
+        }
       }
-      setBins(next)
-      setFailed(false)
+      current.onerror = recover
+      current.src = src
     }
-    image.onerror = () => {
-      if (live) setFailed(true)
-    }
-    image.src = src
+    read(0)
     return () => {
       live = false
-      image.onload = image.onerror = null
+      window.clearTimeout(timer)
+      if (image) image.onload = image.onerror = null
     }
   }, [src, attempt])
 

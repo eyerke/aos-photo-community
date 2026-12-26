@@ -386,3 +386,32 @@ test("curve keyboard editing, rollback, conflict and camera preview", async ({pa
     expect((await page.request.put(route,{data:{curves:initial}})).ok()).toBe(true)
   }
 })
+
+test("histogram recovers from one failed WebKit decode and bounds persistent failures",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string})=>s.status==="edited")
+  await page.addInitScript(()=>{
+    const decode=HTMLImageElement.prototype.decode
+    HTMLImageElement.prototype.decode=function(){
+      if(!this.isConnected && this.src.includes("/render?")){
+        const root=document.documentElement
+        const count=Number(root.dataset.decodeChecks ?? "0")+1
+        root.dataset.decodeChecks=String(count)
+        if(count===1 || location.search.includes("persist=1")){
+          return Promise.reject(new Error("Simulated decode failure"))
+        }
+      }
+      return decode.call(this)
+    }
+  })
+  const url="/shoots/"+sample.id+"/edit"
+  const retry=page.getByRole("button",{name:"Retry histogram"})
+  await page.goto(url)
+  await expect(page.getByRole("img",{name:/RGB and luminance histogram/})).toBeVisible()
+  await expect(page.locator("html")).toHaveAttribute("data-decode-checks","2")
+  await expect(retry).toHaveCount(0)
+  await page.goto(url+"?persist=1")
+  await expect(retry).toBeVisible()
+  await expect(page.locator("html")).toHaveAttribute("data-decode-checks","3")
+})
