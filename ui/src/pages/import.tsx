@@ -1,3 +1,4 @@
+import { useFolderDrop } from "../lib/useFolderDrop.ts"
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
@@ -111,6 +112,19 @@ export function ImportPage() {
   const [error, setError] = useState<string | null>(null)
   const [skipped, setSkipped] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [dropPath, setDropPath] = useState("")
+  const [dropError, setDropError] = useState("")
+  const drop = useFolderDrop(!choose && !busy && !imported, paths => {
+    if (pending.current) return
+    const candidate = paths[0]
+    setDropPath("")
+    if (paths.length !== 1 || !candidate?.startsWith("/") || candidate.trim() !== candidate) {
+      setDropError("Drop one photo folder at a time.")
+      return
+    }
+    cancelSample()
+    setDropPath(candidate)
+  })
 
   useEffect(() => {
     setText(busy ? `${copy["L-ING-01"]} ${job?.message || ""}`.trim() : "Ready to import")
@@ -129,16 +143,34 @@ export function ImportPage() {
   }, [])
 
   useEffect(() => {
-    if (!folderPath || loadingSample) return
+    const target = dropPath || folderPath
+    if (!target || loadingSample || (!dropPath && inspected)) return
     const controller = new AbortController()
     const timer = window.setTimeout(
       () =>
-        api<Inspect>(`/import/inspect?path=${encodeURIComponent(folderPath)}&previews=true`, {signal: controller.signal})
+        api<Inspect>(`/import/inspect?path=${encodeURIComponent(target)}&previews=true`, {signal: controller.signal})
           .then((row) => {
-            if (!controller.signal.aborted) setInspection({path: folderPath, row})
+            if (controller.signal.aborted) return
+            if (dropPath) {
+              setDropPath("")
+              if (document.querySelector('[role="dialog"],[role="alertdialog"]')) return
+              if (!row.count) {
+                setDropError("No usable RAW files or JPEGs in the dropped folder.")
+                return
+              }
+              setIncludePairs(false)
+              setName("")
+              setError("")
+              setPath(dropPath)
+            }
+            setInspection({path: target, row})
           })
           .catch(() => {
-            if (!controller.signal.aborted) setInspection({path: folderPath, row: null})
+            if (controller.signal.aborted) return
+            if (dropPath) {
+              setDropPath("")
+              setDropError("Drop a readable photo folder from Finder.")
+            } else setInspection({path: folderPath, row: null})
           }),
       300,
     )
@@ -146,15 +178,17 @@ export function ImportPage() {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [folderPath, retry, loadingSample])
+  }, [folderPath, retry, loadingSample, dropPath, inspected])
 
   function cancelSample() {
+    setDropPath("")
+    setDropError("")
     sampleRequest.current?.abort()
     setLoadingSample(false)
   }
 
   async function loadSample() {
-    sampleRequest.current?.abort()
+    cancelSample()
     const request = new AbortController()
     sampleRequest.current = request
     setLoadingSample(true)
@@ -191,7 +225,7 @@ export function ImportPage() {
   }
 
   async function start() {
-    if (!inspect?.count || loadingSample || choose || pending.current) return
+    if (!inspect?.count || dropPath || loadingSample || choose || pending.current) return
     setStarted(false)
     setReconnecting(false)
     setError(null)
@@ -301,8 +335,8 @@ export function ImportPage() {
             <input
               id="path"
               data-testid="import-path"
-              placeholder="Paste a folder path"
-              className="studio-input min-w-0 flex-1"
+              placeholder={drop.ready ? "Drop a folder from Finder or paste its path" : "Paste a folder path"}
+              className="studio-input min-w-0 flex-1" data-drop={drop.hover || undefined}
               value={path}
               onChange={(e) => {
                 cancelSample()
@@ -317,8 +351,11 @@ export function ImportPage() {
               {choose ? "Choosing…" : "Browse"}
             </Button>
           </div>
+          {dropError && <p role="alert" className="folder-problem mt-2">{dropError}</p>}
           <div role="status" className="folder-feedback" data-testid="folder-feedback">
-            {folderPath && !loadingSample && (inspect?.count ?
+            {drop.hover ? <span>Release to preview this folder</span> :
+              dropPath ? <span className="folder-check"><LoaderCircle size={14} className="motion-safe:animate-spin"/>Checking dropped folder…</span> :
+              folderPath && !loadingSample && (inspect?.count ?
               <div className="folder-report">
                 <ContactSheet report={inspect}/>
                 <div>
@@ -392,7 +429,7 @@ export function ImportPage() {
       <div className="import-actions">
         <span><LockKeyhole size={14} />Originals stay local</span>
         <Button variant="ghost" onClick={() => navigate("/shoots")}>Cancel</Button>
-        <Button data-testid="start-import" variant="primary" disabled={loadingSample || choose || !inspect?.count} onClick={() => void start()}>
+        <Button data-testid="start-import" variant="primary" disabled={!!dropPath || loadingSample || choose || !inspect?.count} onClick={() => void start()}>
           {workflow === "edit" ? "Import, cull & edit" : workflow === "cull" ? "Import & cull" : "Import"}
         </Button>
       </div>

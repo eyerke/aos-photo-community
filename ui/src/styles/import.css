@@ -78,3 +78,8 @@
 .import-skipped input {width:100%;padding:8px 10px;color:var(--ink);background:var(--panel);border-radius:7px;border:1px solid var(--line);margin-block:8px}
 .import-skipped li {display:flex;gap:10px;justify-content:space-between;overflow-wrap:anywhere}
 .import-skipped li span {color:var(--accent-tint);flex:none;max-width:42%}
+.studio-import .studio-input[data-drop] {
+  outline: 2px solid var(--accent-tint);
+  outline-offset: 2px;
+  background: color-mix(in srgb,var(--accent-tint) 10%,var(--panel));
+}
