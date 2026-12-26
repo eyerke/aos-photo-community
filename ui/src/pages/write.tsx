@@ -17,8 +17,14 @@ type Plan = {
 }
 type Result = {
   files:string[]; failures:{frame_id:string; error:string}[]
+  fields_added?:number; keywords_added?:number
   clamped?:{frame_id:string}[]
 }
+
+const fields = [
+  ["creator","Creator",256],["rights","Copyright",512],["title","Title",256],
+  ["city","City",128],["caption","Caption",4000],["keywords","Keywords",2048],
+] as const
 
 export default function WritePage() {
   const {shootId} = useParams()
@@ -39,6 +45,9 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const [limit,setLimit] = useState(60)
   const [copied,setCopied] = useState("")
   const [failedOnly,setFailedOnly] = useState(false)
+  const [template,setTemplate] = useState<Record<string,string>>({})
+  const metadata = Object.fromEntries(Object.entries(template).filter(([,value])=>value.trim()))
+  const count = Object.keys(metadata).length
   const lock = useRef(false)
   const back = base+"/edit"+(active?"/"+active:"")
   useEffect(()=>{
@@ -54,6 +63,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   },[attempt,base,initial])
 
   function reload() {
+    setTemplate({})
     setFailedOnly(false)
     setResult(undefined)
     setPlan(undefined)
@@ -86,7 +96,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         }
       }
       const response = await api<Result>(base+"/write-xmp",{
-        method:"POST",body:JSON.stringify({beside,frame_ids:ids,revisions}),
+        method:"POST",body:JSON.stringify({beside,frame_ids:ids,revisions,metadata:count?metadata:undefined}),
       })
       if(response.files.length+response.failures.length!==ids.length) throw new Error("The engine couldn’t confirm every file. Check the destination before retrying.")
       setFailedOnly(!!response.failures.length)
@@ -95,6 +105,8 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
       setResult(prev=>({
         files:[...(prev?.files??[]),...response.files],
         clamped:[...(prev?.clamped??[]),...(response.clamped??[])],
+        fields_added:(prev?.fields_added??0)+(response.fields_added??0),
+        keywords_added:(prev?.keywords_added??0)+(response.keywords_added??0),
         failures:response.failures,
       }))
     } catch(err) {
@@ -175,6 +187,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
           {failures.size?<TriangleAlert size={24}/>:<FileCheck2 size={24}/>}
           <h2>{result.files.length} of {chosen.length} written</h2>
           <p>{label}</p>
+          {count>0 && result.files.length>0 && <p>IPTC · {result.fields_added} fields filled · {result.keywords_added} keywords added</p>}
           {failures.size>0 && <em>{failures.size} failed. Review the marked photos before retrying.</em>}
           {!!result.clamped?.length && <p>{copy["E-WRT-03"]} {copy["E-WRT-03b"]}</p>}
           {result.files.length>0 && <p>{beside?copy.readMetadata:"Move each XMP beside its original before reading metadata in Lightroom."}</p>}
@@ -187,6 +200,24 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             <input type="radio" name="destination" disabled={busy} checked={beside===adjacent}
               onChange={()=>{setBeside(adjacent);confirm(false);setError("")}}/>
           </label>)}</div>
+          <details className="xmp-iptc">
+            <summary>IPTC metadata <span>{count?count+" selected":"Optional"}</span></summary>
+            <p>Fill missing fields in the selected sidecars. Existing text stays intact. Separate new keywords with commas.</p>
+            <fieldset disabled={busy}>
+              {fields.map(([key,name,maxLength])=>{
+                const props = {value:template[key]??"",maxLength,autoComplete:"off",
+                  onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>{
+                    setTemplate({...template,[key]:e.target.value})
+                    confirm(false)
+                  }}
+                return <label key={key}>{name}
+                  {key==="caption"?<textarea {...props} rows={3}/>:<input type="text" {...props}/>}
+                </label>
+              })}
+              <button type="button" disabled={!Object.keys(template).length}
+                onClick={()=>{setTemplate({});confirm(false)}}>Clear fields</button>
+            </fieldset>
+          </details>
           {blocked && <em role="alert">Deselect the marked photos or use the staging folder.</em>}
           {warning && <label className="xmp-warning" data-testid="catalog-newer">
             <input disabled={busy} type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/>

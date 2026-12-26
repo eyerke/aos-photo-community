@@ -21,8 +21,8 @@
 .xmp-list span:last-of-type,.xmp-options span {flex:1;min-width:0}
 .xmp-list small,.xmp-list strong {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .xmp-list small {font-size:11px;margin-top:4px;direction:rtl;text-align:left;unicode-bidi:plaintext}
-.xmp-page svg,.xmp-page input:not([type=search]) {flex:none}
-.xmp-page input:not([type=search]) {accent-color:var(--accent-tint);width:16px;height:16px}
+.xmp-page svg,.xmp-page input:is([type=checkbox],[type=radio]) {flex:none}
+.xmp-page input:is([type=checkbox],[type=radio]) {accent-color:var(--accent-tint);width:16px;height:16px}
 .xmp-grid aside {background:var(--panel);padding:20px;border:1px solid var(--line);border-radius:14px;align-self:start;display:flex;flex-direction:column;gap:14px;font-size:12px}
 .xmp-options {display:grid;gap:8px}
 .xmp-options label {padding-block:14px}
@@ -57,3 +57,13 @@
  .xmp-options label {padding-block:10px}
  .xmp-grid aside {gap:11px}
 }
+
+.xmp-iptc {border-block:1px solid var(--line);padding-block:10px}
+.xmp-iptc summary {color:var(--ink);font-weight:500;line-height:24px}
+.xmp-iptc summary span {float:right;color:var(--muted);font-weight:400}
+.xmp-iptc fieldset {display:grid;gap:10px;margin-top:12px;min-width:0}
+.xmp-iptc label {display:grid;gap:4px;min-width:0}
+.xmp-iptc :is(input,textarea) {background:var(--base);border:1px solid var(--line);border-radius:7px;padding:8px 10px;width:100%;min-width:0;color:var(--ink);font:inherit;resize:vertical}
+.xmp-iptc :is(input,textarea):focus {outline:2px solid var(--accent-tint);outline-offset:1px}
+.xmp-iptc button {justify-self:end;color:var(--accent-tint);min-height:32px}
+.xmp-iptc button:disabled {color:var(--muted);opacity:.6}

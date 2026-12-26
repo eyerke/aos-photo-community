@@ -1,5 +1,6 @@
 """Library-wide photo lookup without reading image files or model vectors."""
 import json
+import re
 import sqlite3
 import unicodedata
 from contextlib import closing
@@ -50,6 +51,15 @@ def search(db, filters):
         haystack = _fold(fields + "\n" + (keywords or "") + "\n" + personal_text(personal))
         return all(term in haystack for term in terms)
 
+    # Long digit runs survive case folding and NFC. Let SQLite skip the
+    # Python callback for unrelated rows, including during a card import.
+    # Escaped JSON may contain digits encoded as Unicode escapes.
+    digits = max(re.findall("[0-9]{4,}", filters.text), key=len, default="")
+    if digits:
+        clauses.append("""(instr(f.filename, ?) OR instr(s.name, ?) OR instr(f.camera, ?)
+                       OR instr(f.lens, ?) OR instr(f.captured_at, ?) OR instr(f.keywords, ?)
+                       OR instr(k.words, ?) OR instr(f.keywords, char(92)) OR instr(k.words, char(92)))""")
+        args.extend([digits] * 7)
     if terms:
         clauses.append("""photo_matches(s.name || char(10) || f.filename || char(10) ||
             coalesce(f.camera,'') || char(10) || coalesce(f.lens,'') || char(10) ||

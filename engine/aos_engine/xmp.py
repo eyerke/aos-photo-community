@@ -78,7 +78,8 @@ def _register(text: str = "") -> None:
     for prefix, uri in NAMESPACES.items():
         ET.register_namespace(prefix, uri)
     for prefix, uri in _XMLNS.findall(text):
-        if prefix != "xml":
+        if (prefix not in NAMESPACES and uri not in NAMESPACES.values()
+                and not re.fullmatch(r"xml.*|ns[0-9]+", prefix, re.I)):
             ET.register_namespace(prefix, uri)
 
 
@@ -154,11 +155,39 @@ def clamp_to_ranges(sliders: dict) -> tuple[dict, list[dict]]:
     return adjusted, clamped
 
 
-def _description(root: ET.Element) -> ET.Element:
-    found = list(root.iter(_q("rdf", "Description")))
+def _descriptions(root: ET.Element) -> list[ET.Element]:
+    """Only the photograph's RDF subject. Ignore masks, history and other assets."""
+    rdf = root if root.tag == _q("rdf", "RDF") else root.find(_q("rdf", "RDF"))
+    found = rdf.findall(_q("rdf", "Description")) if rdf is not None else []
     if not found:
-        raise ValueError("XMP has no rdf:Description")
-    return found[0]
+        raise ValueError("XMP has no top-level rdf:Description")
+    about = _q("rdf", "about")
+    subject = "" if any(not node.get(about) for node in found) else found[0].get(about)
+    return [node for node in found if node.get(about, "") == subject]
+
+
+def _description(root: ET.Element) -> ET.Element:
+    return _descriptions(root)[0]
+
+
+def _properties(text: str) -> dict[tuple[str, str], str]:
+    """Accept compact Adobe attributes and expanded ExifTool elements by URI."""
+    names = {uri: prefix for prefix, uri in NAMESPACES.items()}
+    values = {}
+    try:
+        descriptions = _descriptions(ET.fromstring(text))
+    except (ET.ParseError, ValueError):
+        return values
+    for node in descriptions:
+        entries = list(node.attrib.items())
+        entries.extend((child.tag, child.text) for child in node if not len(child))
+        for key, value in entries:
+            if not key.startswith("{") or value is None:
+                continue
+            uri, local = key[1:].split("}", 1)
+            if uri in names:
+                values.setdefault((names[uri], local), value.strip())
+    return values
 
 
 def _serialize(root: ET.Element) -> str:
@@ -286,19 +315,78 @@ def _bag_words(desc: ET.Element, tag: str) -> list[str]:
 def _merge_keyword_bag(desc: ET.Element, prefix: str, local: str, keywords: list) -> None:
     """Keep existing keywords and append any new AOS words. Never drop IPTC bags."""
     tag = _q(prefix, local)
-    merged = _bag_words(desc, tag)
+    _append_keywords([desc], tag, keywords)
+
+
+def _append_keywords(nodes, tag, keywords):
+    """Append in place so existing qualifiers, order and hierarchy survive."""
+    bags = []
+    seen = set()
+    for node in nodes:
+        if tag in node.attrib:
+            raise ValueError("Cannot safely merge nonstandard XMP keywords")
+        for prop in node.findall(tag):
+            if len(prop) != 1 or prop[0].tag != _q("rdf", "Bag"):
+                raise ValueError("Cannot safely merge nonstandard XMP keywords")
+            bags.append(prop[0])
+        seen.update(_bag_words(node, tag))
+    added = 0
     for word in keywords:
-        text = str(word)
-        if text and text not in merged:
-            merged.append(text)
-    for child in list(desc):
-        if child.tag == tag:
-            desc.remove(child)
-    bag = ET.SubElement(desc, tag)
-    container = ET.SubElement(bag, _q("rdf", "Bag"))
-    for word in merged:
-        item = ET.SubElement(container, _q("rdf", "li"))
-        item.text = word
+        word = str(word).strip()
+        if not word or word in seen:
+            continue
+        if not bags:
+            bags.append(ET.SubElement(ET.SubElement(nodes[0], tag), _q("rdf", "Bag")))
+        ET.SubElement(bags[0], _q("rdf", "li")).text = word
+        seen.add(word)
+        added += 1
+    return added
+
+
+_IPTC = {
+    "title": ("dc", "title", "Alt", 256),
+    "caption": ("dc", "description", "Alt", 4000),
+    "creator": ("dc", "creator", "Seq", 256),
+    "rights": ("dc", "rights", "Alt", 512),
+    "city": ("photoshop", "City", None, 128),
+    "keywords": ("dc", "subject", "Bag", 2048),
+}
+
+
+def validate_iptc(values):
+    if not isinstance(values, dict) or values.keys() - _IPTC.keys():
+        raise ValueError("Unsupported IPTC fields.")
+    clean = {}
+    for key, value in values.items():
+        if (not isinstance(value, str) or len(value) > _IPTC[key][-1]
+                or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", value)):
+            raise ValueError(f"Check the length and characters in {key}.")
+        if value.strip():
+            clean[key] = value.strip()
+    return clean
+
+
+def fill_iptc(text: str, values: dict) -> tuple[str, int, int]:
+    """Fill missing fields only. Count fields and individual keyword additions."""
+    root = ET.fromstring(text)
+    nodes = _descriptions(root)
+    fields = words = 0
+    for key, value in values.items():
+        prefix, local, kind, _ = _IPTC[key]
+        tag = _q(prefix, local)
+        if kind == "Bag":
+            words = _append_keywords(nodes, tag, value.split(","))
+            continue
+        if any(tag in node.attrib or node.find(tag) is not None for node in nodes):
+            continue
+        prop = ET.SubElement(nodes[0], tag)
+        if kind:
+            prop = ET.SubElement(ET.SubElement(prop, _q("rdf", kind)), _q("rdf", "li"))
+            if kind == "Alt":
+                prop.set("{http://www.w3.org/XML/1998/namespace}lang", "x-default")
+        prop.text = value
+        fields += 1
+    return _serialize(root), fields, words
 
 
 def render_xmp(sliders: dict, cull: dict, preset_ref: str, prediction_id: str, process_version: str = "15.4") -> str:
@@ -331,10 +419,30 @@ def apply_develop(
     """Set owned develop fields on an existing sidecar. Everything else stays."""
     _register(text)
     root = ET.fromstring(text)
-    desc = _description(root)
-    _apply_sliders(desc, sliders, process_version)
-    if cull or preset_ref or prediction_id:
-        _apply_cull(desc, cull or {}, preset_ref, prediction_id)
+    nodes = _descriptions(root)
+    # Generate only the fields being changed. Keep each existing field on its
+    # owning description, even when another tool splits the packet by namespace.
+    patch = ET.Element(_q("rdf", "Description"))
+    _apply_sliders(patch, sliders, process_version)
+    _apply_cull(patch, cull or {}, preset_ref, prediction_id)
+    children = {child.tag: child for child in patch}
+    tags = list(patch.attrib) + list(children)
+    if patch.get(_q("crs", "WhiteBalance")) == "As Shot":
+        tags.extend([_q("crs", "Temperature"), _q("crs", "Tint")])
+    for tag in tags:
+        owners = [node for node in nodes if tag in node.attrib or node.find(tag) is not None]
+        target = owners[0] if owners else nodes[0]
+        if tag in (_q("dc", "subject"), _q("lr", "hierarchicalSubject")):
+            _append_keywords(nodes, tag, _bag_words(patch, tag))
+            continue
+        for owner in owners:
+            owner.attrib.pop(tag, None)
+            for item in owner.findall(tag):
+                owner.remove(item)
+        if tag in patch.attrib:
+            target.set(tag, patch.attrib[tag])
+        elif tag in children:
+            target.append(children[tag])
     return _serialize(root)
 
 
@@ -374,8 +482,7 @@ def semantic_diff(left: str, right: str) -> list[str]:
 
 
 def parse_xmp_sliders(text: str) -> dict[str, str]:
-    """Read crs: attributes back out of a sidecar we wrote."""
-    return dict(re.findall(r'\bcrs:([A-Za-z0-9]+)="([^"]*)"', text))
+    return {name: value for (prefix, name), value in _properties(text).items() if prefix == "crs"}
 
 
 def parse_tone_curves(text: str) -> dict[str, list[str]]:
@@ -383,7 +490,7 @@ def parse_tone_curves(text: str) -> dict[str, list[str]]:
     root = ET.fromstring(text)
     found = {}
     for name in TONE_CURVES:
-        nodes = list(root.iter(_q("crs", name)))
+        nodes = [n for desc in _descriptions(root) for n in desc.findall(_q("crs", name))]
         if not nodes:
             continue
         found[name] = [(item.text or "").strip() for item in nodes[0].iter(_q("rdf", "li"))]
@@ -403,7 +510,6 @@ def slider_mismatches(text: str, sliders: dict, names: list[str]) -> list[str]:
     return mismatches
 
 
-_ATTR = re.compile(r'\b([A-Za-z][\w.-]*):([A-Za-z][\w.-]*)="([^"]*)"')
 _DEVELOP = (
     "Exposure2012",
     "Contrast2012",
@@ -434,16 +540,18 @@ def read_lightroom_sidecar(path: Path) -> dict | None:
     if not path.is_file():
         return None
     text = path.read_text(encoding="utf-8", errors="replace")
-    attrs: dict[tuple[str, str], str] = {}
-    for prefix, local, value in _ATTR.findall(text):
-        attrs[(prefix, local)] = value
+    attrs = _properties(text)
+    if not attrs:
+        return None
     sliders: dict[str, float] = {}
     for name in _DEVELOP:
         raw = attrs.get(("crs", name))
         if raw in (None, ""):
             continue
         try:
-            sliders[name] = float(raw)
+            value = float(raw)
+            if math.isfinite(value):
+                sliders[name] = value
         except ValueError:
             continue
     rating = _optional_int(attrs.get(("xmp", "Rating")))
@@ -472,7 +580,7 @@ def _optional_int(value: str | None) -> int | None:
         return None
     try:
         return int(float(value))
-    except ValueError:
+    except (OverflowError, ValueError):
         return None
 
 

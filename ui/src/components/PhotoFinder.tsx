@@ -75,11 +75,13 @@ export function PhotoFinder(){
   }
   useEffect(()=>{
     const controller=new AbortController()
+    // A complete filename is commonly pasted from Finder or a client list.
+    const filename=/\.[a-z0-9]{3,5}$/i.test(filters.text.trim())
     const timer=window.setTimeout(()=>{
       api<Results>("/library/photos",{method:"POST",signal:controller.signal,body:JSON.stringify({...filters,offset})})
         .then(rows=>{if(!controller.signal.aborted)setResult(rows)})
         .catch(()=>{if(!controller.signal.aborted)setFailed(true)})
-    },filters.text.length > 3 ? 65 : filters.text ? 150 : 0)
+    },filename ? 0 : filters.text.length >= 3 ? 65 : filters.text ? 150 : 0)
     return ()=>{controller.abort();window.clearTimeout(timer)}
   },[filters,offset,retry])
   useEffect(()=>{

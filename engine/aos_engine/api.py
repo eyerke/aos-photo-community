@@ -103,7 +103,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             model = "unavailable"
         return {"ok": True, "engine": ENGINE_VERSION, "app": APP_VERSION, "model": model, "platform": "mac-apple-silicon"}
 
-    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None, revisions=None) -> dict:
+    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None, revisions=None, metadata=None) -> dict:
         selected = None
         if frame_ids is not None:
             if not isinstance(frame_ids, list) or not frame_ids or not all(isinstance(fid, str) and fid for fid in frame_ids):
@@ -116,7 +116,16 @@ def create_app(root: Path | None = None) -> FastAPI:
                 if (not beside or not isinstance(revisions, dict) or set(revisions) != selected
                         or not all(isinstance(value, str) and value for value in revisions.values())):
                     raise HTTPException(400, detail="Refresh the write plan and check the selected originals.")
-            result = engine.write_xmp(shoot_id, beside=beside, frame_ids=selected, revisions=revisions)
+            from aos_engine.xmp import validate_iptc
+
+            try:
+                template = validate_iptc({} if metadata is None else metadata)
+            except ValueError as exc:
+                raise HTTPException(400, detail=str(exc)) from exc
+            if template and selected is None:
+                raise HTTPException(400, detail="Select photos for IPTC metadata.")
+            result = engine.write_xmp(shoot_id, beside=beside, frame_ids=selected, revisions=revisions,
+                                      metadata=template)
         except OSError as exc:
             raise HTTPException(
                 status_code=500,
@@ -1100,7 +1109,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         body = body or {}
         if "frame_ids" in body and body["frame_ids"] is None:
             raise HTTPException(400, detail="Missing photo selection.")
-        return _xmp_write(shoot_id, beside=body.get("beside") is True, frame_ids=body.get("frame_ids"), revisions=body.get("revisions"))
+        return _xmp_write(shoot_id, beside=body.get("beside") is True, frame_ids=body.get("frame_ids"), revisions=body.get("revisions"), metadata=body.get("metadata"))
 
     @app.post("/shoots/{shoot_id}/export")
     def export_route(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

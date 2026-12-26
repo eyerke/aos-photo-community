@@ -134,3 +134,15 @@ def test_keyword_pages_keep_shoot_order_and_recompute_after_changes(library):
     assert clipped["offset"] == 0 and clipped["total"] == 39
     assert [r["id"] for r in clipped["items"]] == ids[60:]
     assert not db.query("SELECT name FROM sqlite_master WHERE name='matches'")
+
+
+def test_digit_prefilter_includes_all_fields_and_escaped_keywords(library):
+    client, db = library
+    db.execute("UPDATE shoots SET name='Event 7351' WHERE id='b'")
+    for i, column in enumerate(("filename", "camera", "lens", "captured_at", "keywords"), 1):
+        value = '["\\u0037351"]' if column == "keywords" else "7351"
+        db.execute(f"UPDATE frames SET {column}=? WHERE id=?", (value, f"f{i:03}"))
+    db.execute("INSERT INTO catalog_keywords(frame_id,words) VALUES (?,?)", ("f006", '["\\u0037351"]'))
+    assert query(client, text="7351")["total"] == 7
+    assert query(client, text="7351 85mm")["total"] == 6
+    assert query(client, text="7351 00000")["total"] == 0

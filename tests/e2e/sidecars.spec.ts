@@ -15,10 +15,17 @@ test("review selection, stage sidecars, retry only failed photos and recheck des
   await t("reveal-backups").click()
   await expect(t("backup-path")).not.toHaveText("")
   await t("reveal-backups").click()
+  await page.getByText("IPTC metadata").click()
+  await page.getByLabel("Creator",{exact:true}).fill("Draft")
+  await page.getByRole("button",{name:"Clear fields"}).click()
+  await expect(page.getByLabel("Creator",{exact:true})).toHaveValue("")
+  await page.getByLabel("Caption",{exact:true}).fill("Boda & Niños")
+  await page.getByLabel("Keywords",{exact:true}).fill("Family, Group")
   for(const [width,height] of [[320,568],[390,844],[740,390],[1280,820]]){
     await page.setViewportSize({width,height})
     expect(await t("write-page").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
   }
+  await page.getByText("IPTC metadata").click()
   await page.getByLabel("Find photo").fill(items[1].filename)
   await expect(t("xmp-files").locator("label")).toHaveCount(1)
   await page.getByLabel("Find photo").clear()
@@ -26,6 +33,7 @@ test("review selection, stage sidecars, retry only failed photos and recheck des
   await page.route("**/shoots/*/write-xmp",async route=>{
     const body=route.request().postDataJSON()
     expect(body.beside).toBe(false)
+    expect(body.metadata).toEqual({caption:"Boda & Niños",keywords:"Family, Group"})
     calls.push(body.frame_ids)
     if(calls.length!==1) return route.continue()
     const response=await route.fetch({data:{...body,frame_ids:body.frame_ids.slice(1)}})
@@ -37,6 +45,7 @@ test("review selection, stage sidecars, retry only failed photos and recheck des
   await expect(t("write-result")).toContainText("1 failed")
   await expect(t("xmp-files").locator("label")).toHaveCount(1)
   await t("retry-failed").click()
+  await expect(t("write-result")).toContainText("IPTC · ")
   await expect(t("write-result")).toContainText(items.length+" of "+items.length+" written")
   expect(calls).toEqual([items.map((i:{id:string})=>i.id),[items[0].id]])
   await page.getByText("New write plan").click()

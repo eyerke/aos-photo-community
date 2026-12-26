@@ -66,6 +66,7 @@ from aos_engine.style_offset import KAPPA, shrunk_residual_mean
 from aos_engine.train import signals_from_frame
 from aos_engine.xmp import (
     destination_revision,
+    fill_iptc,
     apply_develop as apply_xmp_develop,
     clamp_to_ranges,
     find_sidecar,
@@ -2597,12 +2598,13 @@ class Engine:
         }
 
     def write_xmp(self, shoot_id: str, beside: bool = False, frame_ids: set[str] | None = None,
-                  *, delivery_frame: dict | None = None, preserve_recipe: bool = False, revisions=None) -> dict:
+                  *, delivery_frame: dict | None = None, preserve_recipe: bool = False, revisions=None, metadata=None) -> dict:
         with self._sidecar_lock:
-            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame, preserve_recipe=preserve_recipe, revisions=revisions)
+            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame, preserve_recipe=preserve_recipe, revisions=revisions, metadata=metadata)
 
     def _write_xmp(self, shoot_id: str, beside: bool, frame_ids: set[str] | None,
-                   *, delivery_frame: dict | None, preserve_recipe: bool = False, revisions=None) -> dict:
+                   *, delivery_frame: dict | None, preserve_recipe: bool = False, revisions=None, metadata=None) -> dict:
+        fields_added = keywords_added = 0
         if delivery_frame is not None:
             if delivery_frame.get("shoot_id") != shoot_id:
                 raise ValueError("That photo does not belong to this shoot.")
@@ -2663,17 +2665,6 @@ class Engine:
                 if orient != 1:
                     sliders["Orientation"] = orient
             sliders, hits = clamp_to_ranges(sliders)
-            if hits and not preserve_recipe:
-                limited = {item["field"]: item["clamped"] for item in hits}
-                for row in pred["sliders"]:
-                    if row["name"] in limited:
-                        row["value"] = limited[row["name"]]
-                        row["clamped"] = True
-                self.db.execute(
-                    "UPDATE predictions SET sliders_json=? WHERE frame_id=?",
-                    (json.dumps(pred["sliders"]), frame["id"]),
-                )
-                clamped.append({"frame_id": frame["id"], "fields": hits})
             cull = {
                 "rating": frame.get("rating"),
                 "label": frame.get("label"),
@@ -2688,17 +2679,37 @@ class Engine:
                 revision = destination_revision(raw) if beside else None
                 if revisions is not None and revisions.get(frame["id"]) != revision:
                     raise OSError("Original or XMP changed. Refresh the write plan.")
-                text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], folder,
-                                          protect_existing=beside and delivery_frame is None)
+                text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], folder)
                 if delivery_frame is not None:
                     return {"text": text}
+                if metadata:
+                    try:
+                        text, fields, words = fill_iptc(text, metadata)
+                    except ValueError as exc:
+                        raise OSError(str(exc)) from exc
                 path = write_sidecar(raw, text, beside=beside, staging_dir=folder, backup_dir=backup, revision=revision)
+                if metadata:
+                    fields_added += fields
+                    keywords_added += words
+                if hits and not preserve_recipe:
+                    limited = {item["field"]: item["clamped"] for item in hits}
+                    for row in pred["sliders"]:
+                        if row["name"] in limited:
+                            row["value"] = limited[row["name"]]
+                            row["clamped"] = True
+                    self.db.execute(
+                        "UPDATE predictions SET sliders_json=? WHERE frame_id=?",
+                        (json.dumps(pred["sliders"]), frame["id"]),
+                    )
+                    clamped.append({"frame_id": frame["id"], "fields": hits})
                 updated.append(str(path))
             except OSError as exc:
                 failures.append({"frame_id": frame["id"], "error": str(exc), "code": "E-ENG"})
         if updated and not failures and (frame_ids is None or frame_ids == set(preds)):
             self._advance(shoot_id, "written")
         result = {
+            "fields_added": fields_added,
+            "keywords_added": keywords_added,
             "files_updated": len(updated),
             "files": updated,
             "failures": failures,
@@ -2719,7 +2730,6 @@ class Engine:
         preset_ref: str,
         prediction_id: str,
         staging: Path,
-        protect_existing: bool = False,
     ) -> str:
         """Merge onto an existing sidecar when one is present. Otherwise write a new one."""
         candidates = [find_sidecar(raw), staging / sidecar_name(raw)]
@@ -2737,9 +2747,7 @@ class Engine:
                     PROCESS_VERSION,
                 )
             except Exception as exc:
-                if protect_existing and candidate == candidates[0]:
-                    raise OSError("Existing XMP could not be read. It was left unchanged.") from exc
-                self.log(f"sidecar merge fell back for {raw.name}: {exc}")
+                raise OSError("Existing XMP could not be read. It was left unchanged.") from exc
         return render_xmp(sliders, cull, preset_ref, prediction_id, PROCESS_VERSION)
 
     def set_constraints(self, shoot_id: str, locks: dict, base: dict | None, seed_ids: list[str]) -> dict:
