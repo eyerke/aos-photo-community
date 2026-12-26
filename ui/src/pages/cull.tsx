@@ -28,7 +28,7 @@ import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
-import { firstFaceBox, type ZoomMode } from "../cull/geometry.ts"
+import { burstItems, firstFaceBox, gridTarget, type ZoomMode } from "../cull/geometry.ts"
 import { prefetchUrls } from "../cull/prefetch.ts"
 import { copy } from "../copy.ts"
 import { friendlyCamera } from "../lib/camera.ts"
@@ -91,7 +91,7 @@ export function CullPage() {
   const [applying, setApplying] = useState(false)
   const [topNote, setTopNote] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
-  const gridWidth = useRef(1)
+  const gridSize = useRef({columns:1,pageRows:1})
   const [query, setQuery] = useState(review?.query ?? "")
   const [refine,setRefine] = useState<Refinement>(review?.refine ?? {})
   const [filtersOpen,setFiltersOpen] = useState(false)
@@ -260,7 +260,26 @@ export function CullPage() {
   const selecting = view==="grid" && selectionMode
   const chosenIds = useMemo(()=>visible.filter(f=>selected.has(f.id)).map(f=>f.id),[visible,selected])
   const hiddenCount = Math.max(0,selected.size-chosenIds.length)
-  const activeId = visible.some((frame) => frame.id === focusId) ? focusId : (visible[0]?.id ?? null)
+  const stacked = view==="grid" && stacking && !selecting
+  const gridItems = useMemo(()=>burstItems(visible,expanded,stacked),[visible,expanded,stacked])
+  const navigation = useMemo(()=>stacked
+    ? gridItems.map(item=>item.kind==="stack"?item.frames[0]:item.frame)
+    : visible,[gridItems,stacked,visible])
+  const current = visible.find(frame=>frame.id===focusId)
+  const collapsed = stacked && current?.group_id && !expanded.has(current.group_id)
+  const activeId = (collapsed ? navigation.find(frame=>frame.group_id===current.group_id) : current)?.id ?? navigation[0]?.id ?? null
+  const activeIndex = navigation.findIndex(frame=>frame.id===activeId)
+  const activeItem = gridItems[activeIndex]
+  function toggleStack(groupId:string) {
+    const cover=visible.find(frame=>frame.group_id===groupId)
+    if(cover) setFocusId(cover.id)
+    setExpanded(previous=>{
+      const next=new Set(previous)
+      if(next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }
   const criteriaState = useMemo(()=>({shootId,filter,v2Filter,columns,query,infantMode,autoAdvance,refine}),
     [shootId,filter,v2Filter,columns,query,infantMode,autoAdvance,refine])
   const editTarget = selecting && chosenIds.length && (!activeId || !selected.has(activeId)) ? chosenIds[0] : activeId
@@ -307,7 +326,7 @@ export function CullPage() {
       if (name === "loupe-toggle") openLoupe(focused?.id)
     }
     function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented) return
+      if (event.defaultPrevented || event.isComposing) return
       if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
       if (view==="grid" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && ["a","d"].includes(event.key.toLowerCase())) {
         event.preventDefault()
@@ -330,6 +349,25 @@ export function CullPage() {
         return
       }
       if (event.target instanceof Element && event.target.closest("button, .tile-controls") && (event.key==="Enter" || event.code==="Space")) return
+      if (view==="grid" && !event.altKey && !event.shiftKey && activeIndex>=0
+          && (event.target===document.body || (event.target instanceof Element && event.target.closest('[role="grid"]')))) {
+        const whole=event.ctrlKey || event.metaKey
+        if (!whole || event.key==="Home" || event.key==="End") {
+          const {columns,pageRows}=gridSize.current
+          const index=gridTarget(event.key,activeIndex,navigation.length,columns,pageRows,whole)
+          if(index!==null) {
+            event.preventDefault()
+            setFocusId(navigation[index].id)
+            return
+          }
+        }
+        if(!whole && event.key==="Escape" && stacked && focused?.group_id && expanded.has(focused.group_id)
+          && event.target instanceof Element && event.target.closest('[role="grid"]')) {
+          event.preventDefault()
+          toggleStack(focused.group_id)
+          return
+        }
+      }
       if (nativeAccelerator(event)) return
       if (event.metaKey && event.shiftKey) return
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "d" || event.key === "D")) {
@@ -348,14 +386,10 @@ export function CullPage() {
           search.current.select()
           return
         }
-        if (view === "grid" && (!stacking || selecting) && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-          event.preventDefault()
-          moveFocus(event.key === "ArrowDown" ? gridWidth.current : -gridWidth.current)
-          return
-        }
         if (event.key === "Enter" && event.target === document.body && focused) {
           event.preventDefault()
-          openLoupe(focused.id)
+          if(activeItem?.kind==="stack") toggleStack(activeItem.groupId)
+          else openLoupe(focused.id)
           return
         }
       }
@@ -366,6 +400,7 @@ export function CullPage() {
       )
       if (!command || command.type === "loupe") return
       event.preventDefault()
+      if (event.repeat && ["pick","reject","unflag","rate","label"].includes(command.type)) return
       runCommand(command)
     }
     window.addEventListener("aos-shortcut", onShortcut)
@@ -385,7 +420,7 @@ export function CullPage() {
 
   function moveFocus(delta: number) {
     if (visible.length === 0) return
-    const pool = view==="compare" ? visible.filter(f=>selected.has(f.id)) : visible
+    const pool = view==="compare" ? visible.filter(f=>selected.has(f.id)) : navigation
     const index = Math.max(0, pool.findIndex(f=>f.id===activeId))
     const next = pool[Math.min(pool.length - 1, Math.max(0, index + delta))]
     if (next) setFocusId(next.id)
@@ -393,8 +428,7 @@ export function CullPage() {
 
   function stepGroup(direction: 1 | -1) {
     if (!focused) return
-    const index = visible.findIndex((frame) => frame.id === focused.id)
-    const pool = direction > 0 ? visible.slice(index + 1) : visible.slice(0, index).reverse()
+    const pool = direction > 0 ? navigation.slice(activeIndex + 1) : navigation.slice(0, activeIndex).reverse()
     const next = pool.find((item) => item.group_id !== focused.group_id) || pool[0]
     if (next) setFocusId(next.id)
   }
@@ -418,7 +452,7 @@ export function CullPage() {
     setFocusId(id)
   }
 
-  const afterGridDecision=useAutoAdvance(activeId,autoAdvance,visible)
+  const afterGridDecision=useAutoAdvance(activeId,autoAdvance,navigation)
   function flagFrame(id:string, body:{pick?:number;rating?:number;label?:string;undo?:string}, advance:boolean, success?:string) {
     if(job) return
     setDecisionBusy(true)
@@ -532,6 +566,11 @@ export function CullPage() {
       return
     }
     if (!focused) return
+    if (activeItem?.kind==="stack") {
+      toggleStack(activeItem.groupId)
+      setToast("Burst expanded. Choose a photo before applying a decision.")
+      return
+    }
     if (command.type === "pick") void flagFrame(focused.id, { pick: 1 }, true)
     if (command.type === "reject") void flagFrame(focused.id, { pick: -1 }, true)
     if (command.type === "unflag") void flagFrame(focused.id, { pick: 0 }, true)
@@ -946,28 +985,22 @@ export function CullPage() {
               <CullGrid
                 selecting={selecting}
                 groupLookup={groupLookup}
-                frames={visible}
+                items={gridItems}
+                frames={navigation}
                 columns={Math.min(columns, Math.max(1,visible.length))}
                 stacking={stacking && !selecting}
                 expanded={expanded}
                 selected={selected}
                 focusId={focused?.id || null}
                 infantMode={infantMode}
-                onGridWidth={n=>{gridWidth.current=n}}
+                onGridSize={(columns,pageRows)=>{gridSize.current={columns,pageRows}}}
                 onDecision={(id,change)=>{setFocusId(id);flagFrame(id,change,false)}}
                 decisionBusy={decisionBusy || !!job}
                 onSelectFocus={setFocusId}
                 onOpen={(id) => openLoupe(id)}
                 onMeta={toggleSelected}
                 onShift={shiftSelect}
-                onToggleStack={(groupId) =>
-                  setExpanded((current) => {
-                    const next = new Set(current)
-                    if (next.has(groupId)) next.delete(groupId)
-                    else next.add(groupId)
-                    return next
-                  })
-                }
+                onToggleStack={toggleStack}
                 onColumns={(delta) => setColumns((current) => Math.min(12, Math.max(2, current + delta)))}
               />
             </div>

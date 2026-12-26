@@ -2,13 +2,13 @@ import { LABEL_COLOR } from "./review.ts"
 import "../styles/darkroom.css"
 import { Check, X, ScanEye, Star } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { friendlyCamera } from "../lib/camera.ts"
 import { previewUrl, type Frame } from "../lib/api.ts"
 import { readNaturalSize } from "../lib/image.ts"
-import { boundedOffset, burstItems, containNormBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
+import { boundedOffset, type BurstItem, containNormBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
 import { prefetchUrls } from "./prefetch.ts"
 
 
@@ -246,6 +246,7 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
 }
 
 type GridProps = {
+  items: BurstItem<Frame>[]
   selecting: boolean
   groupLookup: ReadonlyMap<string,Frame[]>
   frames: Frame[]
@@ -259,7 +260,7 @@ type GridProps = {
   onDecision: (id:string,change:{pick:number}|{rating:number})=>void
   decisionBusy: boolean
   onSelectFocus?: (id: string) => void
-  onGridWidth?: (columns: number) => void
+  onGridSize?: (columns: number, pageRows:number) => void
   onMeta: (id: string) => void
   onShift: (id: string) => void
   onToggleStack: (groupId: string) => void
@@ -267,6 +268,7 @@ type GridProps = {
 }
 
 export function CullGrid({
+  items,
   selecting,
   groupLookup,
   frames,
@@ -280,7 +282,7 @@ export function CullGrid({
   onDecision,
   decisionBusy,
   onSelectFocus,
-  onGridWidth,
+  onGridSize,
   onMeta,
   onShift,
   onToggleStack,
@@ -290,11 +292,15 @@ export function CullGrid({
   const [viewport, setViewport] = useState(800)
   const [width, setWidth] = useState(960)
   const [scrollTop, setScrollTop] = useState(0)
-  const items = useMemo(() => burstItems(frames, expanded, stacking), [frames, expanded, stacking])
+  const ownsFocus = useRef(false)
+  const activeIndex = frames.findIndex(frame=>frame.id===focusId)
   const columns = Math.min(preferredColumns, Math.max(1, Math.floor((width - 12) / 152)))
-  useLayoutEffect(()=>onGridWidth?.(columns),[columns,onGridWidth])
+
   const cell = Math.max(100, (width - 12 * (columns - 1) - 24) / columns)
   const rowHeight = Math.round(Math.min(cell * 2/3, Math.max(160,viewport - 72)) + 54)
+  const pageRows = Math.max(1,Math.floor((viewport-12)/rowHeight))
+  useLayoutEffect(()=>onGridSize?.(columns,pageRows),[columns,pageRows,onGridSize])
+  const activeRow = Math.floor(activeIndex/columns)
   const rowCount = Math.ceil(items.length / columns)
   const range = virtualRange(scrollTop, Math.max(viewport, 1), rowHeight, rowCount)
 
@@ -323,19 +329,19 @@ export function CullGrid({
     return () => node.removeEventListener("wheel", onWheel)
   }, [onColumns])
 
-  useEffect(() => {
-    if (!focusId || !scroller.current) return
-    const index = items.findIndex((item) => (item.kind === "frame" ? item.frame.id === focusId : item.frames[0]?.id === focusId))
-    if (index < 0) return
-    const row = Math.floor(index / columns)
-    const top = row * rowHeight
-    const node = scroller.current
-    if (node.contains(document.activeElement)) {
-      node.querySelector<HTMLButtonElement>("[data-focused=true]")?.focus({preventScroll:true})
+  useLayoutEffect(() => {
+    const node=scroller.current
+    if(!node || activeRow<0) return
+    const top=activeRow*rowHeight
+    if(top<node.scrollTop) node.scrollTop=top
+    else if(top+rowHeight+12>node.scrollTop+node.clientHeight)
+      node.scrollTop=top+rowHeight+12-node.clientHeight
+    const target=node.querySelector<HTMLButtonElement>("[data-focused=true]")
+    if(ownsFocus.current && target && !target.parentElement?.contains(document.activeElement)
+        && (node.contains(document.activeElement) || document.activeElement===document.body)) {
+      target.focus({preventScroll:true})
     }
-    if (top < node.scrollTop) node.scrollTop = top
-    else if (top + rowHeight > node.scrollTop + node.clientHeight) node.scrollTop = top - node.clientHeight + rowHeight
-  }, [columns, focusId, items, rowHeight])
+  },[activeRow,columns,focusId,rowHeight,items])
 
   useEffect(() => {
     const index = frames.findIndex((frame) => frame.id === focusId)
@@ -343,40 +349,75 @@ export function CullGrid({
     prefetchUrls(frames.slice(start, start + 6).map((frame) => previewUrl(frame.id)))
   }, [focusId, frames])
 
-  const slice = items.slice(range.start * columns, range.end * columns)
-  const rows: (typeof slice)[] = []
-  for (let index = 0; index < slice.length; index += columns) rows.push(slice.slice(index, index + columns))
+  // Keep just the active row mounted outside the virtual window. Otherwise
+  // Page Down or a trackpad scroll can remove the grid's only Tab stop.
+  const rows=Array.from({length:Math.max(0,range.end-range.start)},(_,i)=>range.start+i)
+  if(activeRow>=0 && activeRow<range.start) rows.unshift(activeRow)
+  if(activeRow>=range.end && activeRow<rowCount) rows.push(activeRow)
 
   return (
     <div
       ref={scroller}
       data-testid="cull-grid"
       role="grid"
+      tabIndex={-1}
+      aria-label="Cull photos"
+      aria-rowcount={rowCount}
+      aria-colcount={columns}
+      onFocusCapture={()=>{ownsFocus.current=true}}
+      onBlurCapture={e=>{if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) ownsFocus.current=false}}
+      onKeyDown={event=>{
+        const target=event.target as HTMLElement
+        const cell=target.closest('[role="gridcell"]')
+        if(event.nativeEvent.isComposing || (event.key!=="F2" && !target.closest(".tile-controls"))) return
+        if(!cell || event.metaKey || event.ctrlKey || event.altKey) return
+        const actions=[...cell.querySelectorAll<HTMLButtonElement>(".tile-controls button:enabled")]
+          .filter(button=>button.getClientRects().length)
+        if(event.key==="F2" && actions.length) {
+          event.preventDefault()
+          const start=actions.find(button=>button.closest(".tile-rating")) ?? actions[0]
+          start.focus()
+        }
+        if(!target.closest(".tile-controls")) return
+        if(event.key==="Escape") {
+          event.preventDefault()
+          cell.querySelector<HTMLButtonElement>("[data-testid=cull-tile]")?.focus()
+        } else if(actions.length && ["ArrowLeft","ArrowRight"].includes(event.key)) {
+          event.preventDefault()
+          const index=actions.findIndex(button=>button===target)
+          actions[(index+(event.key==="ArrowRight"?1:-1)+actions.length)%actions.length].focus()
+        }
+      }}
       aria-multiselectable="true"
       className="h-full min-h-0 flex-1 overflow-auto px-3 pb-4 pt-3"
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
       <div style={{ height: range.total, position: "relative" }}>
-        <div style={{ position: "absolute", top: range.offset, left: 0, right: 0 }} className="grid gap-3">
-          {rows.map((row, rowIndex) => (
-            <div key={range.start + rowIndex} className="grid gap-3" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, height: rowHeight - 12 }}>
-              {row.map((item) => {
+          {rows.map(rowIndex => (
+            <div key={rowIndex} role="row" aria-rowindex={rowIndex+1} className="absolute inset-x-0 grid gap-3"
+              style={{top:rowIndex*rowHeight,gridTemplateColumns:`repeat(${columns}, minmax(0, 1fr))`,height:rowHeight-12}}>
+              {items.slice(rowIndex*columns,(rowIndex+1)*columns).map((item,column) => {
                 if (item.kind === "stack") {
                   const cover = item.frames[0]
                   return (
+                    <div key={"burst-"+item.groupId} role="gridcell" aria-colindex={column+1} className="min-h-0">
                     <button
-                      key={item.groupId}
                       type="button"
+                      data-focused={cover.id===focusId}
+                      tabIndex={cover.id===focusId?0:-1}
+                      aria-expanded={false}
+                      aria-label={`Expand burst of ${item.frames.length} photos, ${cover.filename}`}
                       data-testid="burst-stack"
-                      className="overflow-hidden rounded-lg border border-[var(--line)] bg-[#141416] text-left"
+                      className="h-full w-full overflow-hidden rounded-lg border border-[var(--line)] bg-[#141416] text-left"
                       onClick={() => onToggleStack(item.groupId)}
                     >
-                      <PhotoThumb src={previewUrl(cover.id)} eager />
+                      <div style={{height:rowHeight-66}}><PhotoThumb className="h-full" src={previewUrl(cover.id)} eager /></div>
                       <div className="px-2.5 py-2 text-[12px]">
                         <span className="num">{item.frames.length}</span> in this burst
                         <span className="mt-1 block text-[11px] text-[var(--faint)]">Expand</span>
                       </div>
                     </button>
+                    </div>
                   )
                 }
                 const frame = item.frame
@@ -389,12 +430,12 @@ export function CullGrid({
                 const unscored = frame.cull_score == null && !frame.pick
 
                 return (
-                  <div className="review-cell" data-selecting={selecting} key={frame.id}>
+                  <div className="review-cell" role="gridcell" aria-colindex={column+1} aria-selected={picked} data-selecting={selecting} key={frame.id}>
                   <button
                     type="button"
-                    role="gridcell"
                     data-testid="cull-tile"
-                    aria-selected={picked}
+                    aria-pressed={selecting?picked:undefined}
+                    aria-keyshortcuts={selecting?undefined:"F2"}
                     tabIndex={focused ? 0 : -1}
                     data-focused={focused ? "true" : "false"}
                     className={`min-w-0 overflow-hidden rounded-md border bg-[#141416] text-left transition-colors ${
@@ -404,7 +445,10 @@ export function CullGrid({
                           ? "border-[#1F7A7A] ring-1 ring-[#1F7A7A]"
                           : "border-[var(--line)]"
                     }`}
-                    aria-label={unscored ? `Frame ${frame.filename}, manual review` : `Frame ${frame.filename}, ${stMeta.label}, ${v2.reasonChip}`}
+                    aria-label={[`Frame ${frame.filename}`,unscored?"manual review":stMeta.label,!unscored && v2.reasonChip,
+                      frame.pick===1?"Picked":frame.pick===-1?"Rejected":null,
+                      frame.rating ? `${frame.rating} ${frame.rating===1?"star":"stars"}`:null,
+                      frame.label,eyeWarning && (frame.eyes==="closed"?"Eyes closed":"Eyes partly closed")].filter(Boolean).join(", ")}
                     onClick={(event) => {
                       if (event.metaKey || event.ctrlKey) {
                         onMeta(frame.id)
@@ -485,17 +529,22 @@ export function CullGrid({
                       {!!frame.rating && <span className="tile-stars" aria-label={`${frame.rating} stars`}><Star size={12} fill="currentColor"/>{frame.rating}</span>}
                     </span>
                   </button>
-                  {!selecting && <div className="tile-controls" role="group" aria-label={"Rate "+frame.filename}>
-                    <button aria-label={"Reject "+frame.filename} data-testid="tile-reject" disabled={decisionBusy}
+                  {!selecting && <div className="tile-controls" role="group" aria-label={"Rate "+frame.filename}
+                    onClickCapture={event=>{
+                      // Disabling the action during a save would otherwise drop keyboard focus.
+                      if(event.detail===0) event.currentTarget.parentElement
+                        ?.querySelector<HTMLButtonElement>("[data-testid=cull-tile]")?.focus({preventScroll:true})
+                    }}>
+                    <button tabIndex={-1} aria-label={"Reject "+frame.filename} data-testid="tile-reject" disabled={decisionBusy}
                       title="Reject · X" aria-pressed={frame.pick===-1}
                       onClick={()=>onDecision(frame.id,{pick:frame.pick===-1?0:-1})}><X/></button>
                     <div className="tile-rating">
-                      {[1,2,3,4,5].map(n=><button key={n} disabled={decisionBusy} data-testid={"tile-rate-"+n}
-                        aria-label={"Rate "+frame.filename+" "+n+" stars"} aria-pressed={frame.rating===n} data-lit={(frame.rating??0)>=n}
+                      {[1,2,3,4,5].map(n=><button key={n} tabIndex={-1} disabled={decisionBusy} data-testid={"tile-rate-"+n}
+                        aria-label={"Rate "+frame.filename+" "+n+(n===1?" star":" stars")} aria-pressed={frame.rating===n} data-lit={(frame.rating??0)>=n}
                         title={frame.rating===n ? "Clear rating" : n+" stars"}
                         onClick={()=>onDecision(frame.id,{rating:frame.rating===n?0:n})}><Star/></button>)}
                     </div>
-                    <button aria-label={"Pick "+frame.filename} data-testid="tile-pick" disabled={decisionBusy}
+                    <button tabIndex={-1} aria-label={"Pick "+frame.filename} data-testid="tile-pick" disabled={decisionBusy}
                       title="Pick · P" aria-pressed={frame.pick===1}
                       onClick={()=>onDecision(frame.id,{pick:frame.pick===1?0:1})}><Check/></button>
                   </div>}
@@ -504,7 +553,6 @@ export function CullGrid({
               })}
             </div>
           ))}
-        </div>
       </div>
     </div>
   )

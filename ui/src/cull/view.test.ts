@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { inspectionBox, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
+import { inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
 import { cullCommand } from "./keys.ts"
 
 test("columns stay between 2 and 12", () => {
@@ -129,4 +129,21 @@ test("interleaved bursts keep first-seen order and independent expansion",()=>{
   const result = burstItems(frames,new Set(["a"]),true)
   assert.deepEqual(result.map(item=>item.kind==="frame" ? item.frame.id : item.frames.map(f=>f.id)),["0","3","1",["2","5"],"4"])
   assert.equal(burstItems(frames,new Set(),false).length,frames.length)
+})
+
+test("keyboard grid positions respect incomplete rows, paging and boundaries",()=>{
+  const target=(key:string,index:number,whole=false)=>gridTarget(key,index,854,4,3,whole)
+  assert.equal(target("Home",851),848)
+  assert.equal(target("End",852),853)
+  assert.equal(target("Home",853,true),0)
+  assert.equal(target("End",5,true),853)
+  assert.equal(target("ArrowDown",851),853)
+  assert.equal(target("ArrowDown",852),852)
+  assert.equal(target("ArrowUp",2),2)
+  assert.equal(target("ArrowUp",852),848)
+  assert.equal(target("PageUp",83),71)
+  assert.equal(target("PageDown",83),95)
+  assert.equal(target("PageDown",849),853)
+  assert.equal(target("Space",5),null)
+  assert.equal(gridTarget("End",0,0,3,1),null)
 })

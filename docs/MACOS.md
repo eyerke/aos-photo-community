@@ -142,6 +142,15 @@ The helper reports the latest recorded import, cull, edit, export or folder chec
 
 This action only queries the catalog. SQLite may create shared locking files for an existing WAL database. It does not launch an import, write photos, return paths, return error messages or read API keys. No shortcut is installed automatically.
 
+### Cull with the keyboard
+
+Press **Tab** to enter the photo grid once. Use **← →** for adjacent photos, **↑ ↓** for rows and **Page Up / Page Down** for a screenful. **Home / End** move to either end of the row. Hold **⌘** with Home or End to jump to the first or last photo in the grid.
+
+- **Enter** opens a photo or expands a burst. **Escape** collapses an expanded burst. A decision shortcut on a closed burst reveals its photos first. Choose a frame and press the shortcut again to apply it.
+- Use **P**, **X** or **U** to pick, reject or remove a flag. **1–5** set a rating and **0** clears it.
+- Press **F2** (or **fn–F2**) on a photo to reach its visible controls. Use **← →** to move between them, **Enter** to apply a decision or **Escape** to return to the photo. On narrow tiles use the number keys for stars.
+- Press **Tab** again to leave the grid. In Edit, focus **Style Intensity** and use arrows for small changes or **Home / End** for 0% and 150%.
+
 ### Review a shortlist
 
 In **Cull**, open **Shortlist** after the first cull. **Variety** spreads picks across scenes and can stop below the requested number. **Exact count** ranks eligible photos and requires enough candidates. Both work across the shoot, including photos hidden by grid filters.

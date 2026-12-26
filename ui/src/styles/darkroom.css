@@ -102,10 +102,10 @@
 .selection-actions>button:not([data-testid]):enabled:hover {background:var(--hover);color:var(--ink)}
 .tile-selection {position:absolute;right:9px;top:9px;display:grid;place-items:center;background:#11121799;border:1.5px solid #fffd;border-radius:50%;height:23px;width:23px;box-shadow:0 1px 5px #0005}
 .tile-selection svg {stroke-width:3}
-.review-cell[data-selecting=true] [aria-selected=true] .tile-selection {color:#08221f;background:var(--accent-tint);border-color:var(--accent-tint)}
-.review-cell[data-selecting=true] [aria-selected=true] {border-color:var(--accent-tint);box-shadow:0 0 0 1px var(--accent-tint)}
-.review-cell[data-selecting=true] [aria-selected=true] .tile-caption {background:var(--accent-soft)}
-.review-cell[data-selecting=true] [aria-selected=false]:not(:focus-visible) {border-color:var(--line);box-shadow:none}
+.review-cell[data-selecting=true] [aria-pressed=true] .tile-selection {color:#08221f;background:var(--accent-tint);border-color:var(--accent-tint)}
+.review-cell[data-selecting=true] [aria-pressed=true] {border-color:var(--accent-tint);box-shadow:0 0 0 1px var(--accent-tint)}
+.review-cell[data-selecting=true] [aria-pressed=true] .tile-caption {background:var(--accent-soft)}
+.review-cell[data-selecting=true] [aria-pressed=false]:not(:focus-visible) {border-color:var(--line);box-shadow:none}
 @media(max-width:1000px) {
   .selection-actions {gap:2px}
   .selection-actions output {flex-direction:column;gap:0}
@@ -126,3 +126,5 @@
 
 .darkroom-filters .manual-review {color:var(--muted);font-size:12px;white-space:nowrap;padding-inline:6px;font-variant-numeric:tabular-nums}
 @media (max-width:720px) {.darkroom-filters .manual-review {display:none}}
+
+[data-testid=cull-grid] [data-focused]:focus-visible {outline:2px solid var(--accent-tint);outline-offset:2px}

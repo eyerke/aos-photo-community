@@ -197,3 +197,21 @@ export function faceBoxes(faces?:{bbox?:number[] | null}[] | null) {
     b && b.length>=4 && b.every(Number.isFinite) && b[2]>0 && b[3]>0 ? [b] : []
   ).sort((a,b)=>b[2]*b[3]-a[2]*a[3])
 }
+
+/** Follow displayed rows, including a short final row and collapsed bursts. */
+export function gridTarget(key:string, index:number, count:number, columns:number, pageRows:number, whole=false) {
+  if (!count) return null
+  const last=count-1
+  const width=Math.max(1,columns)
+  const row=Math.floor(index/width)
+  const page=Math.max(1,pageRows)
+  switch(key) {
+    case "Home": return whole ? 0 : row*width
+    case "End": return whole ? last : Math.min(last,(row+1)*width-1)
+    case "ArrowUp": return row ? index-width : index
+    case "ArrowDown": return (row+1)*width>last ? index : Math.min(last,index+width)
+    case "PageUp": return Math.max(0,index-page*width)
+    case "PageDown": return Math.min(last,index+page*width)
+    default: return null
+  }
+}

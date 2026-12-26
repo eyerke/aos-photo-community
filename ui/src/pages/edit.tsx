@@ -925,18 +925,38 @@ function EditWorkspace() {
       setNotice("Run edit before changing style intensity.")
       return
     }
+    if (prediction.frame_id !== id) return
+    setNotice(null)
     setStyleIntensity(pct)
-    try {
-      await api<IntensityResult>(`/shoots/${shootId}/intensity`, {
-        method: "POST",
-        body: JSON.stringify({ intensity: pct / 100, frame_ids: [id] }),
-      })
-      await loadPrediction(id)
-      setRev((value) => value + 1)
-      setNotice(`Style intensity ${pct}%.`)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    }
+    const pending = writes.current.get(id) ?? Promise.resolve(prediction)
+    const task = pending.then(async current => {
+      let saved = false
+      try {
+        const result = await api<IntensityResult>(`/shoots/${shootId}/intensity`, {
+          method: "POST",
+          body: JSON.stringify({ intensity: pct / 100, frame_ids: [id] }),
+        })
+        if (!result.frames.includes(id)) throw new Error("This photo has no edit to adjust.")
+        saved = true
+        refreshPhoto(id)
+        const detail = await api<{prediction: Prediction | null}>(`/frames/${id}`)
+        if (!detail.prediction) throw new Error("The edit is no longer available.")
+        if (liveId.current === id && writes.current.get(id) === task) {
+          setPrediction(detail.prediction)
+          setError(null)
+          setNotice(`Style intensity ${pct}%.`)
+        }
+        return detail.prediction
+      } catch (err) {
+        if (liveId.current === id && writes.current.get(id) === task) {
+          if (!saved) setStyleIntensity(Math.round((current.intensity ?? 1) * 100))
+          setError(saved ? "Intensity saved. Reopen the photo to refresh its adjustments."
+            : err instanceof Error ? err.message : copy["E-EDT-01"])
+        }
+        return current
+      }
+    })
+    await trackWrite(id, task)
   }
 
   async function autoStraighten() {
@@ -1209,7 +1229,7 @@ function EditWorkspace() {
 
   useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (document.querySelector('[role="dialog"]')) return
+      if (event.defaultPrevented || event.isComposing || document.querySelector('[role="dialog"]')) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (event.key === "Escape" && inspecting) {
         setCompareFaces(false)
@@ -1528,6 +1548,8 @@ function EditWorkspace() {
               </span>
               <input
                 data-testid="style-intensity"
+                aria-label="Style intensity"
+                aria-valuetext={styleIntensity+"%"}
                 className="mt-1 w-full"
                 type="range"
                 min={0}
@@ -1535,7 +1557,7 @@ function EditWorkspace() {
                 step={1}
                 value={styleIntensity}
                 onChange={(event) => setStyleIntensity(Number(event.target.value))}
-                onKeyUp={event => { if (event.key.startsWith("Arrow")) void applyStyleIntensity(Number(event.currentTarget.value)) }}
+                onKeyUp={event => { if (/^(Arrow|Page|Home|End)/.test(event.key)) void applyStyleIntensity(Number(event.currentTarget.value)) }}
                 onPointerUp={(event) => void applyStyleIntensity(Number((event.target as HTMLInputElement).value))}
               />
             </label>}
