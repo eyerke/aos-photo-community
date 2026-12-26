@@ -73,7 +73,7 @@ def compare_raw_pair(standard, wide, inverse):
     total = wide.size // 3
     print("16-bit projected max in 8-bit levels", round(worst, 4), "over two", over_two,
           "outside sRGB", outside, "of", total, flush=True)
-    # Public Sony fixtures only. Reject both visible divergence and collapsing
+    # Public fixtures with known out-of-gamut pixels only. Reject both visible divergence and collapsing
     # the wider TIFF to an sRGB image in a P3 container.
     if not outside or over_two:
         raise ValueError("Wide RAW delivery lost gamut or diverged from the archive")
@@ -119,7 +119,7 @@ def check_delivery(folder, *, raw=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--delivery", type=Path, help="Check matching sRGB and Display P3 TIFFs")
-    parser.add_argument("--raw-check", action="store_true", help="Enforce public Sony RAW projection and gamut checks")
+    parser.add_argument("--raw-check", action="store_true", help="Enforce public RAW projection and gamut checks")
     args = parser.parse_args()
     if args.raw_check and not args.delivery:
         parser.error("--raw-check needs --delivery")

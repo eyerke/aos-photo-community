@@ -107,13 +107,47 @@ def verify_eye_review(request, sid, originals):
                       "faces": sum(states.values()), "states": states}))
 
 
+# CC0 samples from raw.pixls.us, named by repository ID.
+CAMERA_SAMPLES = {
+    "771.CR2": "ec069b178b9383d80c72f8cdc1b79bd54ca451e7c20793b109d8ad73bef6bdf6",
+    "3069.RAF": "929d4ab996145d06787a684154585d00b01c68240e3aead0a3193232259c1849",
+    "2783.RAF": "95b33021160b239ceb1a09d46a1b29cb60cb7dd47581feb126b337c219091754",
+    "865.RAF": "f756ad5be551a8b3e1b503a8a6f7e8e637fba519c0b0f8c79dd58e94b0287602",
+    "898.NEF": "f90deb2819863f5a6ca9913c255fdd83a94963f4284eb88df9d389da7a6c7665",
+    "4659.CR3": "74abb0a113d075ad9887a058082f40dd2a938c4813a08474d82356f11a027778",
+    "2545.RW2": "e7ba64725da183b07af44eb3ff66d4e84c08480dd6b2fff7eb3312bb4989df50",
+    "772.CR2": "bca87871cd91523e0ff4450a51a1a677de9241c3110b213b99198b9ed3751f66",
+}
+
+
+def stage_cameras(folder, source, originals, dimensions):
+    import rawpy
+
+    source.mkdir()
+    for name, expected in CAMERA_SAMPLES.items():
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing public fixture {name}")
+        copy = Path(shutil.copyfile(path, source / name))
+        digest = hashlib.sha256(copy.read_bytes()).digest()
+        if digest.hex() != expected:
+            raise ValueError(f"Unexpected public fixture digest for {name}")
+        originals[copy] = digest
+        with rawpy.imread(str(copy)) as raw:
+            dimensions[name] = (raw.sizes.width, raw.sizes.height)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("--frames", type=int, default=3)
-    parser.add_argument("--jpeg-folder", type=Path, help="Use isolated copies of public JPEG fixtures")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--camera-folder", type=Path, help="Use the eight public CC0 camera fixtures")
+    inputs.add_argument("--jpeg-folder", type=Path, help="Use isolated copies of public JPEG fixtures")
     parser.add_argument("--eyes-only", action="store_true", help="Check culling and eye crops instead of delivery")
     args = parser.parse_args()
+    if args.camera_folder:
+        args.frames = len(CAMERA_SAMPLES)
     if args.frames < 3:
         parser.error("Use at least three frames.")
     app = args.app.resolve()
@@ -133,7 +167,9 @@ def main():
         source = root / "samples"
         originals = {}
         dimensions = {}
-        if args.jpeg_folder:
+        if args.camera_folder:
+            stage_cameras(args.camera_folder, source, originals, dimensions)
+        elif args.jpeg_folder:
             source.mkdir()
             for path in args.jpeg_folder.iterdir():
                 if path.is_file() and path.suffix.lower() in (".jpg", ".jpeg"):
@@ -174,6 +210,12 @@ def main():
             frames = request(f"/shoots/{sid}/proof")["frames"]
             if len(frames) != args.frames or not all(f["rendered"] for f in frames):
                 raise RuntimeError("Missing edited previews")
+            if args.camera_folder:
+                offsets = {"865.RAF": 1, "3069.RAF": -1}
+                for frame in frames:
+                    row = request(f"/frames/{frame['id']}")
+                    if row["raf_ev"] != offsets.get(row["filename"], 0):
+                        raise RuntimeError("Incorrect RAF exposure offset")
             proof = time.monotonic()
             print(f"Verified {len(frames)} edited previews", flush=True)
             # Check scoped staging and adjacent writes in this disposable directory.
@@ -223,23 +265,30 @@ def main():
                     for path in result["files"]:
                         with Image.open(path) as image:
                             image.load()
-                            if image.format.lower() != fmt or not image.info.get("icc_profile") or (not args.jpeg_folder and max(image.size) < 5000):
+                            if image.format.lower() != fmt or not image.info.get("icc_profile") or (not dimensions and max(image.size) < 5000):
                                 raise RuntimeError(f"Invalid full resolution {fmt}")
                             if fmt == "tiff" and image.tag_v2[258] != (16, 16, 16):
                                 raise RuntimeError("Invalid TIFF bit depth")
                         checked.add(path)
             exported = time.monotonic()
-            if not args.jpeg_folder and args.frames == 3:
+            if args.camera_folder or (not args.jpeg_folder and args.frames == 3):
                 pair_job = request(f"/shoots/{sid}/export/delivery", {
                     "preset_ids": ["archive", "display-p3"], "template": "{original}",
                     "frame_ids": [f["id"] for f in frames],
                 })
                 pair = wait_job(port, token, pair_job["job_id"], 1200)["result"]
-                if pair.get("skipped") or len(set(pair["files"])) != 6:
+                if pair.get("skipped") or len(set(pair["files"])) != 2 * len(frames):
                     raise RuntimeError("Incomplete RAW color delivery")
+                if args.camera_folder:
+                    expected = {Path(name).stem: size for name, size in dimensions.items()}
+                    for preset in ("archive", "display-p3"):
+                        for stem, size in expected.items():
+                            with Image.open(Path(pair["output_folder"]) / preset / (stem + ".tif")) as tif:
+                                if tif.size != size:
+                                    raise RuntimeError(f"{stem} expected {size}, received {tif.size}")
                 subprocess.run([sys.executable, Path(__file__).with_name("verify-mac-color.py"),
                                 "--delivery", pair["output_folder"], "--raw-check"], check=True)
-                print("Verified six additional 16-bit archive and Display P3 TIFFs", flush=True)
+                print(f"Verified {2 * len(frames)} additional 16-bit archive and Display P3 TIFFs", flush=True)
             # Only the disposable sample shoot is reset. Compare the recipe and
             # override history after the last export, when the shoot has advanced.
             base = f"/shoots/{sid}"
@@ -263,12 +312,12 @@ def main():
             for path, digest in originals.items():
                 if hashlib.sha256(path.read_bytes()).digest() != digest:
                     raise RuntimeError("Original modified during delivery or undo")
-            if args.jpeg_folder:
+            if dimensions:
                 sizes = []
                 for path in checked:
                     with Image.open(path) as image:
                         if image.format == "JPEG":
-                            sizes.append(sorted(image.size))
+                            sizes.append(image.size if args.camera_folder else sorted(image.size))
                 if sorted(sizes) != sorted(dimensions.values()):
                     raise RuntimeError("JPEG dimensions changed during export")
             if len(checked) != len(frames) + 1:
