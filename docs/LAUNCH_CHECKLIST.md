@@ -10,71 +10,48 @@ bash scripts/prepare-public-release.sh
 
 This writes nothing. It checks MIT `LICENSE`, version `1.0.0`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
 
-## 2. Export a single-commit public tree
+## 2. Keep community history separate
+
+The [community repository](https://github.com/eyerke/aos-photo-community) is already public. Make release commits in its clean history. Run the dry run again on the exact commit, check the diff for private paths and media and confirm that both hosted workflows pass. Keep all original private Git history outside this repository.
+
+## 3. Prepare the next tag
+
+The [published v1.0.0 assets](https://github.com/eyerke/aos-photo-community/releases/tag/v1.0.0) are immutable for this workflow. That release predates the Photos integration. Its disk image passes the original checksum and signature checks and lacks the add-only Photos purpose now required for newer builds.
+
+For an approved new version, update app and package versions, static packaging checks and the expected disk image version together. Tag the reviewed community commit with `v` plus its exact app version. Pushing the tag triggers [GitHub Release](../.github/workflows/release.yml). A manual run also requires an existing matching tag. Both workflows test the mounted image on `macos-15`. Confirm the new release contains `AOS-Photo-macOS-arm64.dmg` and `SHA256SUMS.txt`.
+
+## 4. Publish the site separately
+
+The Pages workflow uses manual dispatch. Review the release links under `site/` before starting it.
+
+## 5. Verify the Homebrew cask
+
+The [cask](../packaging/homebrew/aos-photo.rb) tracks the published binary. It targets Apple Silicon and macOS 14 or later. After each approved release, download both assets into a fresh folder and verify them together.
 
 ```bash
-bash scripts/prepare-public-release.sh --export /tmp/aos-photo-public
+gh release download v1.0.0 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64.dmg' --pattern SHA256SUMS.txt
+shasum -a 256 -c SHA256SUMS.txt
 ```
 
-`/tmp/aos-photo-public` must not already exist. The export is a new git repository whose only commit is the tracked `HEAD` files. Older private history is not copied.
-
-## 3. Push the public repo and tag `v1.0.0`
-
-```bash
-cd /tmp/aos-photo-public
-git remote add origin https://github.com/eyerke/aos-photo-community.git
-git push -u origin main
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-The `v1.0.0` tag starts [`.github/workflows/release.yml`](../.github/workflows/release.yml). On a free public repository that workflow uses `macos-14` and publishes:
-
-- `AOS-Photo-macOS-arm64.dmg`
-- `SHA256SUMS.txt`
-
-Confirm the assets on [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/tag/v1.0.0).
-
-## 4. Enable GitHub Pages for `site/`
-
-In the public repository: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-
-The Pages workflow deploys `site/` on pushes to `main` and on `workflow_dispatch`.
-
-## 5. Update the Homebrew cask and publish the tap
-
-Download the release checksums and copy the `AOS-Photo-macOS-arm64.dmg` hash into [`packaging/homebrew/aos-photo.rb`](../packaging/homebrew/aos-photo.rb):
-
-```bash
-curl -fsSL -o /tmp/SHA256SUMS.txt \
-  https://github.com/eyerke/aos-photo-community/releases/download/v1.0.0/SHA256SUMS.txt
-grep AOS-Photo-macOS-arm64.dmg /tmp/SHA256SUMS.txt
-```
-
-Replace the 64-zero `sha256` placeholder in the cask with that hash. Then copy the cask into the tap repository and push:
-
-```bash
-# in the tap checkout
-mkdir -p Casks
-cp packaging/homebrew/aos-photo.rb Casks/aos-photo.rb
-git add Casks/aos-photo.rb
-git commit -m "Add AOS Photo 1.0.0"
-git push
-```
-
-Install with `brew install --cask aos-photo` from that tap. The cask downloads:
-
-`https://github.com/eyerke/aos-photo-community/releases/download/v#{version}/AOS-Photo-macOS-arm64.dmg`
+Use the new tag when updating. Compare the checksum with GitHub's asset digest. Set the cask version and hash from the verified release. Check `brew info --cask --json=v2` for the resolved URL, checksum, architecture and OS requirement in a test tap. Keep the catalog and original folders out of the cleanup list. The cask in this repository is a recipe for a tap. Publishing the tap is a separate operation.
 
 ## 6. Optional Apple Silicon verification
 
-On an Apple Silicon Mac, after downloading the release assets:
+For images built from current source, use the matching verifier on an Apple Silicon Mac.
 
 ```bash
 bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64.dmg --checksums SHA256SUMS.txt
 ```
 
 The verifier requires exactly one matching filename in the supplied checksum file. It mounts the image read-only, checks the app version and bundle identifier, requires an arm64 host and engine, and checks for the desktop UI, ExifTool, DINOv2 and YuNet. A failed deep code signature check stops verification. Gatekeeper assessment is reported separately. An ad hoc signature can pass integrity checks while Gatekeeper rejects the app. Review the assessment before distributing a build.
+
+For trusted local builds, [build the Adobe test client](BENCHMARKS.md#adobe-xmpcore-round-trip) first. The following command runs the bundled engine from the read-only image, using disposable libraries and public fixtures. It requires the Python environment created by the Mac packaging script.
+
+```bash
+bash scripts/verify-release-dmg.sh dist-release/AOS-Photo-macOS-arm64.dmg --checksums dist-release/SHA256SUMS.txt --exercise "$work/xmp-check"
+```
+
+Metadata recovery, RAW delivery, backup rebuilding and export restart must pass. The verifier reads the disk image checksum again before unmounting. The regular static check never executes the bundled engine.
 
 On Linux, run the syntax and checksum self-test only.
 

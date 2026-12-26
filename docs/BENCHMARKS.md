@@ -20,6 +20,30 @@ engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/AOS Photo.app" 
 
 The runner serves the compiled UI from the bundle over loopback and starts the bundled engine with a temporary home and library. Omit the spec names for the full studio suite. Omit `--app` and its path to use the source checkout. On `8d73082`, eight checks passed in 34.2 seconds across Chromium and WebKit. Both tested backup recovery, keyboard delivery, burst navigation and restoration of blind review votes. Running the same command with `shoots.spec.ts shortlist.spec.ts` instead gave another 22 passes in 1.1 minutes. These used four staged shoots from the same three RAWs. They confirm that manual ratings and renders survive Undo cull, shortlists persist and eye warnings stay distinct. Independent photographer labels are still required to assess selection quality. Finder, VoiceOver and native panels still need direct checks in the desktop shell.
 
+The [GitHub Mac artifact for 487989d](https://github.com/eyerke/aos-photo-community/actions/runs/51937459932) passed the same eight browser checks in 40.6 seconds after download and read-only mounting on a separate Apple Silicon host. Its DMG SHA-256 was `18ba78babae82fefc6eb49f44913c8a5a3637b528f3434cb696ee798fb790e77`. The local `48e4a1e` build subsequently passed all 76 packaged checks in 3.3 minutes. Neither run proves clean installation or upgrade through Finder.
+
+## Photographer panels
+
+Freeze the cohort, group shots by their actual shoot, identify source face regions and set the number of reviewers before looking at results. Supply one independent reviewer per assigned folder. For a single reviewer the original command and output layout still work.
+
+```bash
+python scripts/blind-review.py candidate-jpegs reference-jpegs panel \
+  --cohort cohort.json --shoots shoots.json --faces faces.json --reviewers 3
+python scripts/score-review.py panel/key.json reviewer-1.json reviewer-2.json reviewer-3.json
+```
+
+Give each reviewer only their own `Review-01`, `Review-02` or `Review-03` folder. Keep `key.json` private. Each folder has an independent session, randomized order and balanced side assignment. Reviewers can save and reload progress. The scorer accepts ballots in any order and rejects duplicate sessions, missing sessions and votes from another panel. Session IDs cannot establish who voted or whether reviewers worked independently.
+
+Each scene and each face gets one consensus outcome. A majority requires more than half of all assigned reviewers to agree. A fully voted split counts as a nondecisive tie. The panel report identifies splits separately, records vote counts for disagreements and shows totals per reviewer. A missing vote leaves that item incomplete even when the majority is known. Failed renders stay in the denominator. Missing scene or face votes and render failures suppress the panel's shoot interval. The reported interval counts decisive shoots once each. Its interpretation requires independent shoots. The face and lighting breakdowns are descriptive.
+
+On December 26, three simulated reviewers used two WebKit sessions and one Chromium session on 80 existing public AOS and Imagen render pairs with 100 source face regions. The smoke test checked 480 PNG hashes, saved 240 scene votes and 300 face votes through the viewer, and recovered all four programmed scene outcomes 20 times each. It found all 100 programmed face disagreements. The 20 grouping IDs were artificial. This is interface and scoring evidence only. No photographer judgments or new competitive results were obtained.
+
+## Profile and parametric curve protection
+
+On `48e4a1e`, the packaged reader detected a creative profile, a changed camera profile, a shadow adjustment, the midtone split, texture, crop, a blue point curve and a local adjustment. The [Adobe SDK test](#adobe-xmpcore-round-trip) also generated an external edit with seven parametric values and a sample profile name and digest. Apple ImageIO and Adobe XMPCore recovered those fields and the nested mask after an IPTC retry.
+
+Removing just the mask in a disposable Adobe packet allowed four isolated checks. Each change to the profile name, digest, shadow amount or midtone split returned HTTP 409 on an attempted guarded write. Catalog and sidecar bytes stayed unchanged. A matching record allowed one write. ExifTool confirmed the saved camera profile, digest and split. All three RAW hashes remained unchanged. These checks used generated catalog records and a sample profile identifier. They cannot verify Lightroom rendering, actual profile files or ratings displayed in Bridge.
+
 ## Reproduce
 
 From a checkout, after `./setup.sh`:

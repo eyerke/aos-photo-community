@@ -214,6 +214,8 @@ PyInstaller warned that a few test submodules (`pytest`, `onnx_ir`) were not col
 
 `.github/workflows/release.yml` runs on a `v*` tag or `workflow_dispatch`. It repeats the Linux packaging check, builds the Apple Silicon `.dmg` on `macos-15`, writes SHA-256 checksums, and attaches `AOS-Photo-macOS-arm64.dmg` to the GitHub Release. Signing and notarization run only when the Apple secrets above are set.
 
+Before artifact upload or release publication, both workflows mount the actual image read-only. [The release checks](LAUNCH_CHECKLIST.md#6-optional-apple-silicon-verification) exercise Adobe and Apple metadata readers, Sony RAW delivery, APFS and exFAT recovery, and two interrupted exports. A checksum mismatch before or after the tests fails the job.
+
 ## Troubleshooting
 
 - **Build script exits 2** on Linux. That is intentional. Use `scripts/check-packaging.sh` here and the build script on the Mac.
