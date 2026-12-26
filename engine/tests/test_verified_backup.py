@@ -187,3 +187,56 @@ def test_restart_recovers_incomplete_run(client, card):
     manager.lock.release()
     assert manager.latest()["state"] == "verified"
     assert manager.latest()["id"] != "abandoned"
+
+
+@pytest.mark.parametrize("failure", ["full", "read", "publish"])
+def test_backup_io_fault_preserves_verified_files_and_retry(client, card, monkeypatch, failure):
+    """Exercise real writes and verification with one simulated destination fault."""
+    import errno
+
+    source, primary, secondary = card
+    originals = {p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+    manager = backup.BackupManager(client.app.state.engine)
+    first = backup.plan(str(source), [str(primary), str(secondary)])[0]
+    digest, publish = backup._digest, backup._publish
+
+    def interrupt_digest(path, cancel, writers=()):
+        if failure == "full" and writers:
+            for writer in writers:
+                writer.write(b"partial")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        if failure == "read" and secondary in path.parents:
+            raise OSError(errno.EIO, "Read failed")
+        return digest(path, cancel, writers)
+
+    def interrupt_publish(temp, target):
+        if failure == "publish" and secondary in target.parents:
+            raise OSError(errno.ENODEV, "Drive unavailable")
+        publish(temp, target)
+
+    def finish(plan):
+        job = manager.start(plan)
+        assert manager.lock.acquire(timeout=5)
+        manager.lock.release()
+        return job
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "_digest", interrupt_digest)
+        patch.setattr(backup, "_publish", interrupt_publish)
+        interrupted = finish(first)
+    assert manager.latest()["state"] == "paused"
+    assert client.get(f"/backups/{interrupted}/receipt", headers=AUTH).status_code == 404
+    assert not list(secondary.rglob("*.partial")) and not list(primary.rglob("*.partial"))
+    assert not any(p.is_file() for p in secondary.rglob("*"))
+    saved = {p: p.stat().st_ino for p in primary.rglob("*") if p.is_file()}
+    assert len(saved) == (1 if failure == "publish" else 0)
+
+    retry = finish(backup.plan(str(source), [str(primary), str(secondary)])[0])
+    assert manager.latest()["state"] == "verified"
+    assert client.get(f"/backups/{retry}/receipt", headers=AUTH).json()["total"] == 8
+    assert all(p.stat().st_ino == inode for p, inode in saved.items())
+    assert all((source / name).read_bytes() == data for name, data in originals.items())
+    for base in (primary, secondary):
+        copies = [p for p in base.rglob("*") if p.is_file()]
+        assert len(copies) == 4
+        assert all(p.read_bytes() == originals[p.relative_to(base / source.name)] for p in copies)
