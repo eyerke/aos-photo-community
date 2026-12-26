@@ -14,3 +14,7 @@ export type SyncGroupId = (typeof SYNC_GROUPS)[number]["id"]
 export function allGroups(on: boolean): Record<SyncGroupId, boolean> {
   return Object.fromEntries(SYNC_GROUPS.map((group) => [group.id, on])) as Record<SyncGroupId, boolean>
 }
+
+export function standardGroups():Record<SyncGroupId,boolean> {
+  return {...allGroups(true),heal:false,crop_straighten:false,local_masks:false}
+}

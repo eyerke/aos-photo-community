@@ -42,21 +42,6 @@
   .studio-cullbar .cull-actions>button {padding-inline:5px;font-size:11px}
   .studio-cullbar .cull-actions>button svg {display:none}
 }
-.paste-bar,.sync-choices {display:flex;align-items:center;gap:4px;font-size:12px}
-.paste-bar {padding-left:12px;border-top:1px solid var(--line)}
-.paste-bar button,.sync-choices button {height:30px;padding-inline:9px;border-radius:7px;color:var(--accent-tint);background:var(--accent-soft)}
-.paste-bar button:last-child {background:transparent;font-size:18px;color:var(--muted)}
-.paste-bar button:disabled {opacity:.55}
-.paste-bar button:enabled:hover,.sync-choices button:hover {background:var(--hover);color:var(--ink)}
-.sync-source {font-size:13px;color:var(--muted);line-height:1.55}
-.sync-source strong {display:block;color:var(--ink);font-weight:500;margin-bottom:3px;overflow-wrap:anywhere}
-.sync-choices {margin:18px 0 10px;color:var(--muted)}
-.sync-choices span {margin-right:auto}
-.sync-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:6px}
-.sync-options label {display:flex;align-items:center;gap:10px;padding:12px;cursor:pointer;border:1px solid var(--line);border-radius:8px;font-size:13px;color:var(--muted)}
-.sync-options label:has(:checked) {background:var(--accent-soft);border-color:transparent;color:var(--ink)}
-.sync-options label:hover,.sync-options label:focus-within {border-color:var(--accent-tint)}
-.sync-options input {width:15px;height:15px;accent-color:var(--accent-tint)}
 @container (max-width:205px) {
   .tile-caption .tile-reason:not(:has(svg)) {display:none}
 }
@@ -66,12 +51,6 @@
   .studio-cullbar .studio-views button span {display:inline}
   .studio-cullbar .cull-actions .studio-actions {margin-right:auto}
   .studio-cullbar {row-gap:6px}
-  .paste-bar {padding-left:4px;gap:0}
-  .paste-bar button {padding-inline:5px;font-size:11px}
-  .edit-strip:has(.paste-bar) .strip-nav {padding:0 1px}
-  .sync-options {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .sync-options label {padding:9px 6px;gap:5px;font-size:12px}
-  .sync-options input {flex:none}
 }
 .review-cell {min-width:0;position:relative;container-type:inline-size}
 .review-cell [data-testid=cull-tile] {display:block;width:100%;height:100%}

@@ -41,5 +41,4 @@
 .face-jump:hover,.face-jump[aria-pressed=true] {color:var(--accent-tint);background:var(--accent-soft)}
 @media(max-width:480px) {
   .face-jump {min-width:36px;padding-inline:3px;gap:2px;margin-inline:2px}
-  .edit-strip:has(.paste-bar) .face-jump {display:none}
 }

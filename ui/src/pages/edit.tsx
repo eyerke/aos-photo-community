@@ -31,8 +31,8 @@ import { typingTarget } from "../shortcuts.tsx"
 import { ExportDialog } from "./export-dialog.tsx"
 import { GeometryPanel, StageImage } from "./geometry-tools.tsx"
 import { emptyRecipe, recipeFrom, type CropRecipe } from "../edit/recipe.ts"
-import { allGroups, type SyncGroupId } from "../edit/groups.ts"
-import { SelectiveSyncModal } from "../edit/SelectiveSync.tsx"
+import { standardGroups } from "../edit/groups.ts"
+import { PasteBar, SelectiveSyncModal, type Groups, type Transfer } from "../edit/SelectiveSync.tsx"
 import { ToneCurveEditor } from "../edit/ToneCurveEditor.tsx"
 
 const LABELS: Record<string, string> = {
@@ -72,16 +72,6 @@ const CORE = [
 ]
 
 const TONE = ["Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"]
-const WHITE_BALANCE = ["Temperature", "Tint"]
-const COLOR = ["Vibrance", "Saturation", "Texture", "Clarity2012", "Dehaze"]
-const PRESENCE = ["Vibrance", "Saturation"]
-const CLIP_KEY = "aos-edit-clipboard"
-const COPY_GROUPS: { id: string; label: string; names: string[] }[] = [
-  { id: "wb", label: "White Balance", names: WHITE_BALANCE },
-  { id: "tone", label: "Exposure/Tone", names: TONE },
-  { id: "color", label: "Color", names: COLOR },
-]
-
 type Adjustment = {name: string; value: number | null}
 type Change = {before: Adjustment; after: Adjustment}
 type SliderHistory = { past: Change[]; future: Change[]; signature: string }
@@ -98,20 +88,6 @@ function adjustmentTitle(action: string, change?: Change) {
   if (!change) return action + " adjustment"
   const target = action === "Undo" ? change.before : change.after
   return action + " · " + (LABELS[target.name] || target.name) + " → " + adjustmentValue(target)
-}
-
-type Clip = { sliders: string[]; values: Record<string, number> }
-
-function readClip(): Clip | null {
-  try {
-    const raw = sessionStorage.getItem(CLIP_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Clip
-    if (!parsed?.values || !parsed.sliders?.length) return null
-    return parsed
-  } catch {
-    return null
-  }
 }
 
 function formatDelta(name: string, delta: number): string {
@@ -161,20 +137,14 @@ function EditWorkspace() {
   const [applyNote, setApplyNote] = useState<string | null>(null)
   const [applying, setApplying] = useState(false)
   const [styleNote, setStyleNote] = useState<string | null>(null)
-  const [copyOpen, setCopyOpen] = useState(false)
-  const [syncOpen, setSyncOpen] = useState(false)
-  const [copyPicked, setCopyPicked] = useState<string[]>(CORE)
-  const [syncPicked, setSyncPicked] = useState<string[]>(CORE)
-  const [source,setSource] = useState<{id:string;groups:Record<SyncGroupId,boolean>}>()
-  const [clip, setClip] = useState<Clip | null>(() => readClip())
+  const [source,setSource] = useState<{id:string;groups:Groups}>()
+  const [transfer,setTransfer] = useState<Transfer>()
+  const [transferError,setTransferError] = useState("")
   const [autoSync, setAutoSync] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [tool, setTool] = useState<"adjust" | "crop" | "heal" | "touchup" | "curves" | "color">("adjust")
   const [colorSrc, setColorSrc] = useState<string | null>(null)
   const [searchParams] = useSearchParams()
-  const [selectiveMode, setSelectiveMode] = useState<"copy" | "sync">("copy")
-  const [selectiveOpen, setSelectiveOpen] = useState(false)
-  const [selectiveGroups, setSelectiveGroups] = useState<Record<SyncGroupId, boolean>>(allGroups(true))
   const [recipe, setRecipe] = useState<CropRecipe>(emptyRecipe())
   const [healSize, setHealSize] = useState(0.04)
   const [healFeather, setHealFeather] = useState(0.45)
@@ -230,10 +200,6 @@ function EditWorkspace() {
   const holdView = useRef<ViewMode | null>(null)
   const [peekBefore, setPeekBefore] = useState(false)
   const [scale,setScale] = useState<Inspection["scale"]>(0)
-  const [copyCrop, setCopyCrop] = useState(true)
-  const [copyTouch, setCopyTouch] = useState(false)
-  const [syncCrop, setSyncCrop] = useState(true)
-  const [syncTouch, setSyncTouch] = useState(false)
   const [histories, setHistories] = useState(() => new Map<string, SliderHistory>())
   function forgetSteps(ids: string[]) {
     setHistories(current => {
@@ -296,7 +262,12 @@ function EditWorkspace() {
   useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex,review)
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
   const sourceFrame = useMemo(()=>source && frames?.find(f=>f.id===source.id),[frames,source])
-  const destinations = (selected.length ? selected : activeId ? [activeId] : []).filter(id=>id!==source?.id)
+  const destinations = useMemo(()=>{
+    if(!source) return []
+    const ids=new Set(selected.length ? selected : activeId ? [activeId] : [])
+    ids.delete(source.id)
+    return queue.filter(frame=>ids.has(frame.id))
+  },[source,selected,activeId,queue])
   const primaryId = activeId && selected.includes(activeId) ? activeId : selected[0]
   const faceReady = !!(prediction && faceBoxes.length && tool === "adjust" &&
     !recipe.crop && !recipe.angle && !recipe.rotation && !recipe.flip_h && !recipe.flip_v)
@@ -514,24 +485,19 @@ function EditWorkspace() {
     return [...CORE.filter((name) => present.has(name)), ...extras]
   }
 
-  function openCopy() {
-    openSelective("copy")
-  }
-
-  function openSelective(mode: "copy" | "sync") {
-    if (!prediction) {
-      setNotice("Run edit before copying adjustments.")
-      return
-    }
-    if (mode === "sync" && selected.length < 2) {
-      setNotice("Select at least two photos to sync.")
-      return
-    }
-    setSelectiveMode(mode)
-    setSelectiveGroups({...allGroups(true),heal:false,crop_straighten:false,local_masks:false})
-    setSelectiveOpen(true)
-    if (mode === "copy") setCopyOpen(false)
-    else setSyncOpen(false)
+  function openSelective(mode:Transfer["mode"]) {
+    if (savingGrade || editing) return
+    if (!prediction && mode==="copy") return setNotice("Run edit before copying adjustments.")
+    const from=mode==="sync" ? primaryId : mode==="copy" ? activeId : source?.id
+    const origin=frames?.find(frame=>frame.id===from)
+    if(!origin) return setNotice("Copy adjustments first.")
+    const ids=new Set(selected)
+    const targets=mode==="paste" ? destinations : mode==="sync"
+      ? queue.filter(frame=>frame.id!==from && ids.has(frame.id)) : []
+    if ((mode==="sync" || mode==="paste") && !targets.length) return setNotice("Select a different photo to receive settings.")
+    const groups=(mode==="paste" || mode==="update") && source ? source.groups : standardGroups()
+    setTransferError("")
+    setTransfer({mode,source:origin,targets,groups})
   }
 
   const picks = queue.filter(frame => frame.pick === 1).map(frame => frame.id)
@@ -737,102 +703,53 @@ function EditWorkspace() {
     }
   }
 
-  async function confirmSelective() {
-    if (!prediction || !activeId || savingGrade || editing) return
-    if (selectiveMode === "copy") {
-      setSource({id:activeId,groups:selectiveGroups})
-      setClip(null)
-      setSelectiveOpen(false)
-      setNotice("Settings source · "+frames?.find(f=>f.id===activeId)?.filename)
-      return
-    }
-    const sourceId = primaryId || activeId
-    const others = selected.filter((id) => id !== sourceId)
+  async function applySettings(origin:Frame,groups:Groups,ids:string[],mode:"paste"|"sync") {
+    if(savingGrade || editing || !ids.length) return
     setSyncing(true)
+    setTransferError("")
+    setError(null)
     try {
-      const result = await api<{ applied: string[] }>(`/shoots/${shootId}/selective-sync`, {
-        method: "POST",
-        body: JSON.stringify({ source_id: sourceId, frame_ids: others, groups: selectiveGroups }),
+      const {applied} = await api<{applied:string[]}>(`/shoots/${shootId}/selective-sync`,{
+        method:"POST",body:JSON.stringify({source_id:origin.id,frame_ids:ids,groups})
       })
-      setSelectiveOpen(false)
-      setRev((value) => value + 1)
-      forgetSteps(result.applied)
-      if(liveId.current && result.applied.includes(liveId.current)) await loadPrediction(liveId.current)
-      setNotice(`Synced ${result.applied.length} ${result.applied.length === 1 ? "photo" : "photos"}.`)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    } finally {
-      setSyncing(false)
-    }
+      setTransfer(undefined)
+      forgetSteps(applied)
+      if(applied.length) setLocalRevisions(previous=>{
+        const next={...previous}
+        for(const id of applied) next[id]=(next[id]??0)+1
+        return next
+      })
+      setNotice(applied.length ? `${mode==="paste"?"Applied settings":"Synced"} from ${origin.filename} to ${applied.length} of ${ids.length}.` : "No matching adjustments were applied.")
+      if(liveId.current && applied.includes(liveId.current)) {
+        await loadPrediction(liveId.current).catch(()=>setError("Settings saved. Reopen this photo to refresh the preview."))
+      }
+    } catch(err) {
+      const message=err instanceof Error ? err.message : copy["E-EDT-01"]
+      if(transfer) setTransferError(message)
+      else setError(message)
+    } finally {setSyncing(false)}
   }
 
-  function confirmCopy() {
-    if (!prediction) return
-    const values: Record<string, number> = {}
-    for (const name of copyPicked) {
-      const row = prediction.sliders.find((item) => item.name === name)
-      if (row) values[name] = row.value
-    }
-    const next = { sliders: Object.keys(values), values }
-    if (!next.sliders.length) {
-      setNotice("Choose at least one adjustment to copy.")
+  function confirmSelective(groups:Groups,ids:string[]) {
+    if(!transfer || savingGrade || editing) return
+    const {mode,source:origin}=transfer
+    if(mode==="copy" || mode==="update") {
+      setSource({id:origin.id,groups})
+      setTransfer(undefined)
       return
     }
-    sessionStorage.setItem(CLIP_KEY, JSON.stringify(next))
-    setSource(undefined)
-    setClip(next)
-    setCopyOpen(false)
-    setNotice(`Copied ${next.sliders.length} adjustments.`)
+    void applySettings(origin,groups,ids,mode)
   }
 
-  async function pasteEdits() {
-    if (syncing || editing || savingGrade) return
-    if (source) {
-      if (!sourceFrame || !destinations.length) return setNotice("Select a different photo to paste onto.")
-      setSyncing(true)
-      try {
-        const {applied} = await api<{applied:string[]}>(`/shoots/${shootId}/selective-sync`, {
-          method:"POST", body:JSON.stringify({source_id:source.id,frame_ids:destinations,groups:source.groups})
-        })
-        forgetSteps(applied)
-        for(const id of applied) refreshPhoto(id)
-        if(liveId.current && applied.includes(liveId.current)) {
-          await loadPrediction(liveId.current)
-        }
-        setNotice(applied.length ? `Applied settings to ${applied.length} of ${destinations.length}.` : "No matching adjustments were applied.")
-      } catch(err) {
-        setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-      } finally {setSyncing(false)}
+  function pasteEdits() {
+    if(!source || !sourceFrame) return setNotice("Copy adjustments first.")
+    const {groups}=source
+    // An off-screen destination, a batch or a spatial adjustment merits a review.
+    if(destinations.length!==1 || destinations[0].id!==activeId || groups.heal || groups.local_masks || groups.crop_straighten) {
+      openSelective("paste")
       return
     }
-    const stored = clip ?? readClip()
-    if (!stored || !activeId) {
-      setNotice("Copy adjustments first.")
-      return
-    }
-    setSyncing(true)
-    try {
-      const ids = selected.length >= 2 ? selected : [activeId]
-      await pushEdits({ sourceId: activeId, frameIds: ids, sliders: stored.sliders, values: stored.values, verb: "Pasted" })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    } finally {
-      setSyncing(false)
-    }
-  }
-
-  async function confirmSync() {
-    if (!primaryId) return
-    const others = selected.filter((id) => id !== primaryId)
-    setSyncing(true)
-    try {
-      await pushEdits({ sourceId: primaryId, frameIds: others, sliders: syncPicked })
-      setSyncOpen(false)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    } finally {
-      setSyncing(false)
-    }
+    void applySettings(sourceFrame,groups,[activeId],"paste")
   }
 
   async function matchScene() {
@@ -1215,16 +1132,11 @@ function EditWorkspace() {
     }
   }
 
-  function toggleName(name: string, picked: string[], setPicked: (next: string[]) => void) {
-    setPicked(picked.includes(name) ? picked.filter((item) => item !== name) : [...picked, name])
-  }
-
   const changed = new Set(prediction?.sliders.filter(row =>
     GROUPS.some(([,names]) => names.includes(row.name)) && Math.abs(row.value - row.predicted) > 0.0001
   ).map(row => row.name))
   const clamped = (prediction?.sliders || []).filter((row) => row.clamped)
   const histogramSrc = activeId && view === "before" ? renderUrl(activeId, "before", rev) : afterSrc
-  const chooserNames = namesOnFrame()
   const stripSource = (frame:Frame) => (prediction || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))
   const selectedSet = new Set(selected)
   const exportIds = selected.length ? selected : activeId ? [activeId] : []
@@ -1296,8 +1208,8 @@ function EditWorkspace() {
           <div className="tool-list" onClick={e=>{if ((e.target as Element).closest("button")) setActionsOpen(false)}}>
             <button data-testid="open-critique" disabled={!prediction || !activeId || editing || savingGrade}
               onClick={() => activeId && setReviewFrame(activeId)}>Photo critique · OpenAI BYOK</button>
-            <button data-testid="open-copy" disabled={!prediction} onClick={openCopy}>Copy adjustments</button>
-            <button data-testid="paste-edits" disabled={!prediction || syncing || savingGrade || editing || (source ? !sourceFrame || !destinations.length : !clip)} onClick={()=>void pasteEdits()}>
+            <button data-testid="open-copy" disabled={!prediction} onClick={()=>openSelective("copy")}>Copy adjustments</button>
+            <button data-testid="paste-edits" disabled={!prediction || syncing || savingGrade || editing || !sourceFrame || !destinations.length} onClick={()=>void pasteEdits()}>
               {sourceFrame ? `Paste from ${sourceFrame.filename} · ${destinations.length} selected` : "Paste adjustments"}</button>
             <button data-testid="export-jpeg" disabled={!prediction} onClick={()=>void exportStill("jpeg")}>Quick export JPEG</button>
             <button data-testid="export-tiff" disabled={!prediction} onClick={()=>void exportStill("tiff")}>Quick export TIFF</button>
@@ -1711,132 +1623,8 @@ function EditWorkspace() {
           </Button>
         </div>
       </Modal>
-      <Modal open={copyOpen} onOpenChange={setCopyOpen} title="Copy adjustments" testId="copy-sheet">
-        <p>Copy the current values. Paste applies this snapshot, even if you move a slider afterward.</p>
-        <ul className="mt-3 space-y-1.5">
-          {COPY_GROUPS.map((group) => (
-            <li key={group.id}>
-              <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-                <input
-                  data-testid={`copy-group-${group.id}`}
-                  type="checkbox"
-                  checked={group.names.filter((name) => chooserNames.includes(name)).every((name) => copyPicked.includes(name)) && group.names.some((name) => chooserNames.includes(name))}
-                  onChange={() => {
-                    const names = group.names.filter((name) => chooserNames.includes(name))
-                    const allOn = names.every((name) => copyPicked.includes(name))
-                    setCopyPicked(allOn ? copyPicked.filter((name) => !names.includes(name)) : [...new Set([...copyPicked, ...names])])
-                  }}
-                />
-                {group.label}
-              </label>
-            </li>
-          ))}
-          <li>
-            <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-              <input data-testid="copy-group-crop" type="checkbox" checked={copyCrop} onChange={(event) => setCopyCrop(event.target.checked)} />
-              Crop/Straighten
-            </label>
-          </li>
-          <li>
-            <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-              <input data-testid="copy-group-touchup" type="checkbox" checked={copyTouch} onChange={(event) => setCopyTouch(event.target.checked)} />
-              Touch-Up
-            </label>
-          </li>
-        </ul>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" data-testid="copy-all" onClick={() => setCopyPicked(chooserNames)}>All</Button>
-          <Button size="sm" data-testid="copy-tone" onClick={() => setCopyPicked(TONE.filter((name) => chooserNames.includes(name)))}>Tone</Button>
-          <Button size="sm" data-testid="copy-presence" onClick={() => setCopyPicked(PRESENCE.filter((name) => chooserNames.includes(name)))}>Presence</Button>
-          <Button size="sm" data-testid="copy-wb" onClick={() => setCopyPicked(WHITE_BALANCE.filter((name) => chooserNames.includes(name)))}>White balance</Button>
-        </div>
-        <ul className="mt-3 grid grid-cols-2 gap-2">
-          {chooserNames.map((name) => (
-            <li key={name}>
-              <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-                <input data-testid={`copy-${name}`} type="checkbox" checked={copyPicked.includes(name)} onChange={() => toggleName(name, copyPicked, setCopyPicked)} />
-                {LABELS[name] || name}
-              </label>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button onClick={() => setCopyOpen(false)}>Cancel</Button>
-          <Button variant="primary" data-testid="copy-confirm" onClick={confirmCopy}>Copy</Button>
-        </div>
-      </Modal>
-      <Modal open={syncOpen} onOpenChange={setSyncOpen} title="Sync selection" testId="sync-sheet">
-        <p>
-          {selected.length} photos. Values come from the open photo when it is selected, otherwise the first selected photo.
-          Locked sliders stay put. Sidecars are staged for the photos that change.
-        </p>
-        <ul className="mt-3 space-y-1.5">
-          {COPY_GROUPS.map((group) => (
-            <li key={group.id}>
-              <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-                <input
-                  data-testid={`sync-group-${group.id}`}
-                  type="checkbox"
-                  checked={group.names.filter((name) => chooserNames.includes(name)).every((name) => syncPicked.includes(name)) && group.names.some((name) => chooserNames.includes(name))}
-                  onChange={() => {
-                    const names = group.names.filter((name) => chooserNames.includes(name))
-                    const allOn = names.every((name) => syncPicked.includes(name))
-                    setSyncPicked(allOn ? syncPicked.filter((name) => !names.includes(name)) : [...new Set([...syncPicked, ...names])])
-                  }}
-                />
-                {group.label}
-              </label>
-            </li>
-          ))}
-          <li>
-            <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-              <input data-testid="sync-group-crop" type="checkbox" checked={syncCrop} onChange={(event) => setSyncCrop(event.target.checked)} />
-              Crop/Straighten
-            </label>
-          </li>
-          <li>
-            <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-              <input data-testid="sync-group-touchup" type="checkbox" checked={syncTouch} onChange={(event) => setSyncTouch(event.target.checked)} />
-              Touch-Up
-            </label>
-          </li>
-        </ul>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" data-testid="sync-all" onClick={() => setSyncPicked(chooserNames)}>All</Button>
-          <Button size="sm" data-testid="sync-tone" onClick={() => setSyncPicked(TONE.filter((name) => chooserNames.includes(name)))}>Tone</Button>
-          <Button size="sm" data-testid="sync-presence" onClick={() => setSyncPicked(PRESENCE.filter((name) => chooserNames.includes(name)))}>Presence</Button>
-          <Button size="sm" data-testid="sync-wb" onClick={() => setSyncPicked(WHITE_BALANCE.filter((name) => chooserNames.includes(name)))}>White balance</Button>
-        </div>
-        <ul className="mt-3 grid grid-cols-2 gap-2">
-          {chooserNames.map((name) => (
-            <li key={name}>
-              <label className="flex items-center gap-2 text-[13px] text-[var(--ink)]">
-                <input data-testid={`sync-${name}`} type="checkbox" checked={syncPicked.includes(name)} onChange={() => toggleName(name, syncPicked, setSyncPicked)} />
-                {LABELS[name] || name}
-              </label>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
-          <Button data-testid="sync-match-scene" disabled={syncing} onClick={() => void matchScene()}>Match scene exposure</Button>
-          <Button data-testid="sync-to-burst" disabled={syncing} onClick={() => void syncBurst(syncPicked)}>Sync to burst</Button>
-          <Button onClick={() => setSyncOpen(false)}>Cancel</Button>
-          <Button variant="primary" data-testid="sync-confirm" disabled={syncing || syncPicked.length === 0} onClick={() => void confirmSync()}>
-            {syncing ? "Syncing…" : "Sync"}
-          </Button>
-        </div>
-      </Modal>
-      <SelectiveSyncModal
-        open={selectiveOpen}
-        mode={selectiveMode}
-        selectedCount={selected.length}
-        sourceName={frames?.find(f=>f.id===(selectiveMode==="copy" ? activeId : primaryId))?.filename}
-        groups={selectiveGroups}
-        busy={syncing || savingGrade || editing}
-        onOpenChange={open=>{if(!syncing) setSelectiveOpen(open)}}
-        onGroups={setSelectiveGroups}
-        onConfirm={() => void confirmSelective()}
-      />
+      {transfer && <SelectiveSyncModal plan={transfer} busy={savingGrade || editing} error={transferError}
+        srcFor={stripSource} close={()=>setTransfer(undefined)} confirm={confirmSelective}/>}
       {proofOpen && !!frames?.length && <ProofSheet draft={proofDraft} saveDraft={saveProofDraft} shootId={shootId} scope={filtered ? queue : undefined} explicit={!!batch || scope==="selection"} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}
         sidecars={ids=>navigate(`/shoots/${shootId}/write`,{state:{selection:ids,activeId}})}
         close={() => setProofOpen(false)}
@@ -1879,11 +1667,10 @@ function EditWorkspace() {
       </div>
       {(frames ?? []).length > 0 && activeId && (
         <div className="edit-strip cinema-hide">
-          {sourceFrame && <div className="paste-bar" title={"Current settings from "+sourceFrame.filename}>
-            <button disabled={!prediction || !destinations.length || savingGrade || editing} onClick={()=>void pasteEdits()}
-              data-testid="quick-paste">Paste to {destinations.length || "…"}</button>
-            <button aria-label="Clear copied settings" onClick={()=>setSource(undefined)}>×</button>
-          </div>}
+          {source && sourceFrame && <PasteBar source={sourceFrame} groups={source.groups}
+            total={destinations.length} target={destinations.length===1 ? destinations[0] : undefined}
+            busy={savingGrade || editing} review={()=>openSelective("update")} paste={pasteEdits}
+            clear={()=>setSource(undefined)}/>}
           <div className="strip-nav">
             {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title={batch ? "Clear selection and show entire shoot" : refinement ? refinement+" · Show entire shoot" : "Show entire shoot"}><span>{batch ? "Selection" : refinement || "Filtered"}</span> ×</button>
               : <span>Photos</span>}
