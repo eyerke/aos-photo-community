@@ -64,6 +64,9 @@ export function CullPage() {
   const [job, setJob] = useState<Job | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [undoOpen, setUndoOpen] = useState(false)
+  const [undoBusy, setUndoBusy] = useState(false)
+  const [undoError, setUndoError] = useState("")
+  const undoPending = useRef(false)
   const [lastDecision,setLastDecision] = useState<{id:string;token:string;message:string}>()
   const [decisionBusy,setDecisionBusy] = useState(false)
   const decisions = useRef(Promise.resolve())
@@ -147,7 +150,7 @@ export function CullPage() {
   }, [load])
 
   async function runCull() {
-    if(decisionBusy) return
+    if(decisionBusy || undoOpen || undoPending.current || job) return
     setLastDecision(undefined)
     setError(null)
     setTopNote(null)
@@ -194,6 +197,38 @@ export function CullPage() {
   }, [frames])
 
   const culled = frames?.some((frame) => frame.cull_score != null) ?? false
+  const allowUndo = culled && !job && !decisionBusy && !applying && !undoBusy
+  function requestUndo() {
+    if (!allowUndo || undoOpen) return
+    setUndoError("")
+    setMoreOpen(false)
+    setUndoOpen(true)
+  }
+
+  async function undoCull() {
+    if (!allowUndo || undoPending.current) return
+    undoPending.current = true
+    setUndoBusy(true)
+    setUndoError("")
+    try {
+      await api(`/shoots/${shootId}/undo-cull`, {method:"POST"})
+      setLastDecision(undefined)
+      setTopNote(null)
+      setShortlistUndo(null)
+      setBlinkNote(null)
+      freezeReview(undefined)
+      clearFilters()
+      setUndoOpen(false)
+      setToast(copy["TS-CUL-01"])
+      await load().catch(()=>setToast("Cull cleared. Reopen the shoot to refresh the grid."))
+    } catch (err) {
+      setUndoError(err instanceof Error ? err.message : "Couldn’t undo the cull. Check this shoot and retry.")
+    } finally {
+      undoPending.current = false
+      setUndoBusy(false)
+    }
+  }
+
   const [reviewSet,freezeReview] = useState<Set<string>>()
   const filtered = useMemo(
     () => filter==="all" && v2Filter==="all" ? pool : matchingFrames(pool, groupLookup, { query:"", filter, v2Filter, infantMode }),
@@ -264,7 +299,7 @@ export function CullPage() {
     function onShortcut(event: Event) {
       const name = (event as CustomEvent<string>).detail
       if (name === "run-cull") void runCull()
-      if (name === "undo-ingest" && culled) setUndoOpen(true)
+      if (name === "undo-ingest") requestUndo()
       if (name.startsWith("filter-")) setV2Filter("all")
       if (name === "filter-all") clearFilters()
       if (name === "filter-keepers") setFilter("keepers")
@@ -623,12 +658,13 @@ export function CullPage() {
       </div>
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
         footer={<div className="flex items-center gap-2">
-          <Button size="sm" data-testid="undo-cull" disabled={!culled} onClick={()=>{setMoreOpen(false);setUndoOpen(true)}}>Undo cull</Button>
+          <Button size="sm" data-testid="undo-cull" disabled={!allowUndo} onClick={requestUndo}>Undo cull</Button>
           <Button size="sm" data-testid="cull-targets" disabled={!culled || !!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>
           <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
         </div>}>
           <div className="space-y-4">
             {lastDecision && <Button disabled={decisionBusy || !!job} size="sm" onClick={undoDecision}>Undo last decision</Button>}
+            {!culled && <p data-testid="undo-tooltip" className="text-xs">Nothing to undo since your last import.</p>}
             <p className="text-xs" data-testid="cull-statusbar">{shootName} · {frames?.length} photos · {cameras.join(" + ")} {importedAt && new Date(importedAt).toLocaleDateString()}</p>
             <div className="flex items-center justify-between"><span>Grid columns</span>
               <input aria-label="Grid columns" type="range" min="2" max="12" value={columns} onChange={e=>setColumns(Number(e.target.value))}/>
@@ -1041,22 +1077,13 @@ export function CullPage() {
             })}/>}
         </fieldset>
       </Modal>
-      <Modal open={undoOpen} onOpenChange={setUndoOpen} title={copy["C-CUL-01"]}>
+      <Modal open={undoOpen} onOpenChange={open=>{if(!undoPending.current)setUndoOpen(open)}} title={copy["C-CUL-01"]}>
         <p>{copy["C-CUL-01b"].replace("{shoot}", shootName)}</p>
+        {undoError && <p className="mt-3 text-[var(--warn)]" role="alert">{undoError}</p>}
         <div className="mt-4 flex justify-end gap-2">
-          <Button onClick={() => setUndoOpen(false)}>Cancel</Button>
-          <Button
-            variant="danger"
-            data-testid="confirm-undo"
-            onClick={() => {
-              void api(`/shoots/${shootId}/undo`, { method: "POST" }).then(() => {
-                setUndoOpen(false)
-                setToast(copy["TS-CUL-01"])
-                void load()
-              })
-            }}
-          >
-            Undo cull
+          <Button disabled={undoBusy} onClick={() => setUndoOpen(false)}>Cancel</Button>
+          <Button variant="danger" data-testid="confirm-undo" disabled={!allowUndo} onClick={()=>void undoCull()}>
+            {undoBusy ? "Undoing…" : "Undo cull"}
           </Button>
         </div>
       </Modal>

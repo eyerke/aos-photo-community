@@ -45,7 +45,7 @@ export const SHORTCUTS: ShortcutRow[] = [
   { group: "Edit", keys: "⌘Z", action: "Undo edit slider", bound: "Edit" },
   { group: "Edit", keys: "⌘⇧Z", action: "Redo edit slider", bound: "Edit" },
   { group: "Edit", keys: "L", action: "Lock the active slider", bound: "Not bound" },
-  { group: "Edit", keys: "⌥⌘Z", action: "Undo to last import", bound: "Cull" },
+  { group: "Edit", keys: "⌥⌘Z", action: "Undo automatic culling", bound: "Cull" },
   { group: "Edit", keys: "⌘⇧C", action: "Run cull", bound: "Cull" },
   { group: "Edit", keys: "⌘⇧E", action: "Run edit", bound: "Edit" },
   { group: "Edit", keys: "⌘⇧W", action: "Write", bound: "Edit" },

@@ -62,7 +62,7 @@ export function StatesPage() {
         <StateCard
           testId="state-C-CUL-01"
           title={copy["C-CUL-01"]}
-          body="This resets picks on Sample Shoot A to your last import and removes what those changes taught AOS."
+          body={copy["C-CUL-01b"].replace("{shoot}", "Sample Shoot A")}
         >
           <Button>Cancel</Button>
           <Button variant="danger">Undo cull</Button>
