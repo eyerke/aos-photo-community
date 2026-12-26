@@ -28,9 +28,11 @@ test("native folder picks respect cancel and distinguish both backup destination
   await input.fill("/original")
   await browse.click()
   await expect(browse).toBeEnabled()
+  await expect(browse).toBeFocused()
   await expect(input).toHaveValue("/original")
   await browse.click()
   await expect(input).toHaveValue("/Volumes/Café & Co/source")
+  await expect(browse).toBeFocused()
   await page.getByTestId("open-backup").click()
   const dialog = page.getByTestId("backup-dialog")
   for (const [label, purpose] of [["Source folder", "source"], ["Primary destination", "primary"], ["Second destination", "secondary"]]) {

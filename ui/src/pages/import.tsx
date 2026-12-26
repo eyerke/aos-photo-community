@@ -1,3 +1,4 @@
+import { usePickerFocus } from "../lib/usePickerFocus.ts"
 import { pastedFolder, singleFolder, useFolderDrop } from "../lib/useFolderDrop.ts"
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { Backup } from "../components/Backup.tsx"
@@ -77,6 +78,7 @@ export function ImportPage() {
   const [looks, setLooks] = useState<PresetInfo[]>([])
   const [params] = useSearchParams()
   const [choose, setChoose] = useState(false)
+  const rememberBrowse = usePickerFocus(choose)
   const [workflow, setWorkflow] = useState("cull")
   const destination = workflow === "edit" ? "edit?review=1" : "cull"
   const pending = useRef<AbortController | null>(null)
@@ -356,7 +358,7 @@ export function ImportPage() {
                 setError("")
               }}
             />
-            <Button onClick={() => void browse()}>
+            <Button onClick={event => { rememberBrowse(event.currentTarget); void browse() }}>
               <FolderOpen size={16} />
               {choose ? "Choosing…" : "Browse"}
             </Button>

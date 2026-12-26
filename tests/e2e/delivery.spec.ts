@@ -152,6 +152,7 @@ test("Mac Share sends the completed job and image count only, and recovers on fa
   await expect(t("export-dialog").getByRole("alert")).toContainText("Couldn’t open Share")
   expect(await page.locator("body").getAttribute("data-share")).toBe(JSON.stringify({job:"job_share", count:2}))
   await expect(t("export-share")).toBeEnabled()
+  await expect(t("export-share")).toBeFocused()
   await expect(t("export-reveal")).toBeEnabled()
 })
 

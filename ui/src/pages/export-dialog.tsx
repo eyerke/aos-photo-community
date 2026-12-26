@@ -1,3 +1,4 @@
+import { usePickerFocus } from "../lib/usePickerFocus.ts"
 import { AddToPhotos } from "../components/AddToPhotos.tsx"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -319,6 +320,7 @@ export function ExportDialog({
   const [jobId, setJobId] = useState<string | null>(null)
   const [job, setJob] = useState<DeliveryJob | null>(null)
   const [sharing, setSharing] = useState(false)
+  const rememberShare = usePickerFocus(sharing)
   const [adding, setAdding] = useState(false)
   const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -651,7 +653,8 @@ export function ExportDialog({
               }}><Copy size={14} aria-hidden />{copied ? "Copied" : "Copy folder path"}</Button>
               {shareCount > 0 && <Button disabled={sharing || adding} data-testid="export-share"
                 title="Open the macOS share menu for JPEG and TIFF files only"
-                onClick={() => {
+                onClick={event => {
+                  rememberShare(event.currentTarget)
                   setSharing(true)
                   setLoadError(null)
                   void invoke("share_delivery", { job: job.job_id, count: shareCount })
