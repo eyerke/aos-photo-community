@@ -719,15 +719,17 @@ class Engine:
         shoot = self.get_shoot(shoot_id)
         if not shoot:
             raise KeyError(shoot_id)
-        self.db.execute(
-            """UPDATE frames SET group_id=NULL, scene_id=NULL, focus=NULL, blur=NULL, exposure_badge=NULL,
-               misfire=NULL, duplicate_of=NULL, cull_score=NULL, rating=NULL, pick=NULL, label=NULL, reasons=NULL, keywords=NULL
-               WHERE shoot_id=? AND locked_manual=0""",
-            (shoot_id,),
-        )
-        self.db.execute("DELETE FROM predictions WHERE shoot_id=?", (shoot_id,))
-        self.db.execute("DELETE FROM overrides WHERE shoot_id=?", (shoot_id,))
-        self.db.execute("UPDATE shoots SET status='ingested', consistency_score=NULL WHERE id=?", (shoot_id,))
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM shortlist_history WHERE shoot_id=?", (shoot_id,))
+            conn.execute(
+                """UPDATE frames SET group_id=NULL, scene_id=NULL, focus=NULL, blur=NULL, exposure_badge=NULL,
+                   misfire=NULL, duplicate_of=NULL, cull_score=NULL, rating=NULL, pick=NULL, label=NULL, reasons=NULL, keywords=NULL
+                   WHERE shoot_id=? AND locked_manual=0""",
+                (shoot_id,),
+            )
+            conn.execute("DELETE FROM predictions WHERE shoot_id=?", (shoot_id,))
+            conn.execute("DELETE FROM overrides WHERE shoot_id=?", (shoot_id,))
+            conn.execute("UPDATE shoots SET status='ingested', consistency_score=NULL WHERE id=?", (shoot_id,))
         return {"shoot_id": shoot_id, "status": "ingested"}
 
     @activity("AOS Photo - Culling photos")
@@ -781,47 +783,49 @@ class Engine:
             assign_open_eye_alternates(members)
         self.update_job(job_id, progress=0.85, step="pick", message="Deciding keep or reject")
         pick_groups(frames, keepers_per_group=keepers_per_group)
-        self.db.execute("DELETE FROM faces WHERE shoot_id=?", (shoot_id,))
-        face_rows = []
-        for frame in frames:
-            for face in frame.get("faces") or []:
-                face_rows.append(
-                    (
-                        frame["id"],
-                        shoot_id,
-                        face.get("face_idx"),
-                        face.get("person_key"),
-                        json.dumps(face.get("bbox")),
-                        face.get("yaw"),
-                        face.get("pitch"),
-                        face.get("roll"),
-                        face.get("eye_open_score"),
-                        face.get("eye_sharpness"),
-                        1 if face.get("main") else 0,
-                        face.get("backend"),
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM shortlist_history WHERE shoot_id=?", (shoot_id,))
+            conn.execute("DELETE FROM faces WHERE shoot_id=?", (shoot_id,))
+            face_rows = []
+            for frame in frames:
+                for face in frame.get("faces") or []:
+                    face_rows.append(
+                        (
+                            frame["id"],
+                            shoot_id,
+                            face.get("face_idx"),
+                            face.get("person_key"),
+                            json.dumps(face.get("bbox")),
+                            face.get("yaw"),
+                            face.get("pitch"),
+                            face.get("roll"),
+                            face.get("eye_open_score"),
+                            face.get("eye_sharpness"),
+                            1 if face.get("main") else 0,
+                            face.get("backend"),
+                        )
                     )
+            if face_rows:
+                conn.executemany(
+                    """INSERT INTO faces (frame_id, shoot_id, face_idx, person_key, bbox_json, yaw, pitch, roll, eye_open, eye_sharp, main, backend)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    face_rows,
                 )
-        if face_rows:
-            self.db.executemany(
-                """INSERT INTO faces (frame_id, shoot_id, face_idx, person_key, bbox_json, yaw, pitch, roll, eye_open, eye_sharp, main, backend)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                face_rows,
+            conn.executemany(
+                """UPDATE frames SET group_id=?, scene_id=?, eyes=?, focus=?, blur=?, exposure_badge=?, misfire=?,
+                   cull_score=?, rating=?, pick=?, label=?, reasons=?, keywords=?,
+                   open_eye_alternate_id=?, blink_faces_json=?, patchable=?, duplicate_of=? WHERE id=?
+                   AND COALESCE(locked_manual,0)=?""",
+                [(
+                        frame.get("group_id"), frame.get("scene_id"), frame.get("eyes"), frame.get("focus"),
+                        frame.get("blur"), frame.get("exposure_badge"), frame.get("misfire"), frame.get("cull_score"),
+                        frame.get("rating"), frame.get("pick"), frame.get("label"),
+                        json.dumps(frame.get("reasons") or []), json.dumps(frame.get("keywords") or []),
+                        frame.get("open_eye_alternate_id"), json.dumps(frame.get("blink_faces") or []),
+                        1 if frame.get("patchable") else 0, frame.get("duplicate_of"), frame["id"],
+                        int(bool(frame.get("locked_manual"))),
+                ) for frame in frames],
             )
-        self.db.executemany(
-            """UPDATE frames SET group_id=?, scene_id=?, eyes=?, focus=?, blur=?, exposure_badge=?, misfire=?,
-               cull_score=?, rating=?, pick=?, label=?, reasons=?, keywords=?,
-               open_eye_alternate_id=?, blink_faces_json=?, patchable=?, duplicate_of=? WHERE id=?
-               AND COALESCE(locked_manual,0)=?""",
-            [(
-                    frame.get("group_id"), frame.get("scene_id"), frame.get("eyes"), frame.get("focus"),
-                    frame.get("blur"), frame.get("exposure_badge"), frame.get("misfire"), frame.get("cull_score"),
-                    frame.get("rating"), frame.get("pick"), frame.get("label"),
-                    json.dumps(frame.get("reasons") or []), json.dumps(frame.get("keywords") or []),
-                    frame.get("open_eye_alternate_id"), json.dumps(frame.get("blink_faces") or []),
-                    1 if frame.get("patchable") else 0, frame.get("duplicate_of"), frame["id"],
-                    int(bool(frame.get("locked_manual"))),
-            ) for frame in frames],
-        )
         self._advance(shoot_id, "culled")
         keepers = sum(1 for frame in frames if frame.get("pick") == 1)
         rejects = sum(1 for frame in frames if frame.get("pick") == -1)
@@ -838,36 +842,55 @@ class Engine:
             "scenes": scenes,
         }
 
-    def select_top(self, shoot_id: str, n: int = 100, *, exact: bool = False, preview: bool = False) -> dict:
+    def select_top(self, shoot_id: str, n: int = 100, *, exact: bool = False, preview: bool = False,
+                   avoid_blinks: bool = False, revision: str | None = None,
+                   pinned: list[str] | None = None, excluded: list[str] | None = None) -> dict:
         """Flag a diverse delivery set. Locked picks stay and count toward ``n``."""
         if not self.get_shoot(shoot_id):
             raise KeyError(shoot_id)
-        frames = self.list_frames(shoot_id)
+        from aos_engine.shortlist import publish
+        frames = self.list_frames(shoot_id, include_embeddings=not exact)
         if not frames:
             raise RuntimeError("This shoot has no frames.")
         if not any(frame.get("cull_score") is not None for frame in frames):
             raise RuntimeError("Run cull first. Select top N uses those scores.")
-        locked = [f["id"] for f in frames if f.get("locked_manual") and f.get("pick") == 1]
-        if n < len(locked):
-            raise RuntimeError(f"Choose at least {len(locked)} photos to include your locked picks.")
-        eligible = [f for f in frames if not (f.get("locked_manual") or f.get("duplicate_of") or f.get("misfire"))
-                    and f.get("cull_score") is not None]
+        if n < 1:
+            raise RuntimeError("Select at least one photo.")
+        warnings = {f["id"] for f in frames if f.get("eyes") in ("closed", "partial")}
+        # Neither mode should recruit an unscored import or discard its existing flag.
+        fixed = [f for f in frames if f["locked_manual"] or f["cull_score"] is None]
+        locked = [f["id"] for f in fixed if f["pick"] == 1]
+        pinned_ids, excluded_ids = set(pinned or []), set(excluded or [])
+        available = {f["id"] for f in frames if not f["locked_manual"] and f["cull_score"] is not None}
+        if pinned_ids & excluded_ids or not (pinned_ids | excluded_ids) <= available:
+            raise RuntimeError("A photo is unavailable or locked. Clear your shortlist changes and try again.")
+        required = locked + sorted(pinned_ids)
+        if n < len(required):
+            raise RuntimeError(f"Choose at least {len(required)} photos to include your locked and pinned picks.")
+        blocked = excluded_ids | (warnings if avoid_blinks else set())
         if exact:
-            if n > len(locked) + len(eligible):
-                raise RuntimeError(f"Only {len(locked) + len(eligible)} photos are eligible. Lower the target.")
+            eligible = [f for f in frames if f["id"] in available and f["id"] not in pinned_ids
+                        and f["id"] not in blocked and not (f["duplicate_of"] or f["misfire"])]
+            if n > len(required) + len(eligible):
+                raise RuntimeError(f"Only {len(required) + len(eligible)} photos are eligible. Lower the target.")
             ranked = sorted(eligible, key=lambda f: f["cull_score"], reverse=True)
-            chosen = locked + [f["id"] for f in ranked[:n-len(locked)]]
+            chosen = required + [f["id"] for f in ranked[:n-len(required)]]
         else:
-            vectors = [(resolve_embedding(f, root=self.root) or {}).get("dinov2") or [] for f in frames]
-            chosen = select_top_n(frames, vectors, n=n)
+            # Keep scene sizes for quotas. Virtual locks apply to this proposal only.
+            pool = []
+            for f in frames:
+                if f["id"] not in available:
+                    pool.append(dict(f, locked_manual=1))
+                elif f["id"] in pinned_ids or f["id"] in blocked:
+                    pool.append(dict(f, locked_manual=1, pick=1 if f["id"] in pinned_ids else -1))
+                else:
+                    pool.append(f)
+            vectors = [(resolve_embedding(f, root=self.root) or {}).get("dinov2") or [] for f in pool]
+            chosen = select_top_n(pool, vectors, n=n)
         chosen_ids = set(chosen)
         previous = {f["id"] for f in frames if f.get("pick") == 1}
-        if not preview:
-            # Automated selection must never impersonate a photographer's decision.
-            self.db.executemany(
-                "UPDATE frames SET pick=? WHERE id=? AND COALESCE(locked_manual,0)=0",
-                [(1 if f["id"] in chosen_ids else -1, f["id"]) for f in frames if not f.get("locked_manual")],
-            )
+        options = (n, exact, avoid_blinks, sorted(pinned_ids), sorted(excluded_ids))
+        signature, undo = publish(self.db, shoot_id, frames, chosen_ids, options, preview, revision)
         per_scene: dict[str, int] = {}
         for frame in frames:
             if frame["id"] not in chosen_ids:
@@ -878,6 +901,15 @@ class Engine:
             "shoot_id": shoot_id,
             "n": int(n),
             "selected": len(chosen),
+            "missing_scenes": len({str(f["scene_id"] or "S0001") for f in frames} - set(per_scene)),
+            "available_ids": sorted(available),
+            "selected_ids": chosen,
+            "removed_ids": sorted(previous - chosen_ids),
+            "added_ids": sorted(chosen_ids - previous),
+            "locked_ids": locked,
+            "warning_ids": sorted(chosen_ids & warnings),
+            "revision": signature,
+            "undo": undo,
             "locked": len(locked),
             "added": len(chosen_ids - previous),
             "removed": len(previous - chosen_ids),

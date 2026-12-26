@@ -656,7 +656,9 @@ def create_app(root: Path | None = None) -> FastAPI:
     def frames(shoot_id: str, review: bool = False, include_embeddings: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         if review and not include_embeddings:
-            return JSONResponse({"frames": engine.review_frames(shoot_id)})
+            history = engine.db.query_one("SELECT token FROM shortlist_history WHERE shoot_id=?", (shoot_id,))
+            return JSONResponse({"frames": engine.review_frames(shoot_id),
+                                 "shortlist_undo": history["token"] if history else None})
         return {"frames": engine.list_frames(shoot_id, include_embeddings=include_embeddings)}
 
     @app.post("/shoots/{shoot_id}/frames/{frame_id}/swap-alternate")
@@ -735,16 +737,38 @@ def create_app(root: Path | None = None) -> FastAPI:
         if not engine.get_shoot(shoot_id):
             raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
         try:
-            n = int(body.get("n", 100))
+            if any(k in body and type(body[k]) is not bool for k in ("exact", "preview", "avoid_blinks")):
+                raise ValueError
+            if "n" in body and type(body["n"]) is not int:
+                raise ValueError
+            if "revision" in body and not isinstance(body["revision"], str):
+                raise ValueError
+            for key in ("pinned", "excluded"):
+                ids = body.get(key, [])
+                if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+                    raise HTTPException(400, detail="Invalid shortlist overrides.")
+            n = body.get("n", 100)
         except (TypeError, ValueError):
             raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Select top N needs a number of photos."})
         if n < 1:
             raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Select top N needs at least one photo."})
         try:
             return engine.select_top(shoot_id, n, exact=body.get("exact") is True,
-                                     preview=body.get("preview") is True)
+                                     preview=body.get("preview") is True,
+                                     avoid_blinks=body.get("avoid_blinks") is True, revision=body.get("revision"),
+                                     pinned=body.get("pinned"), excluded=body.get("excluded"))
         except RuntimeError as exc:
             raise HTTPException(400, detail={"code": "E-CUL-01", "message": str(exc)})
+
+    @app.post("/shoots/{shoot_id}/shortlist/undo")
+    def undo_shortlist(shoot_id: str, body: dict, authorization: str | None = Header(default=None),
+                       access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.shortlist import undo_last
+        try:
+            return undo_last(engine.db, shoot_id, body.get("token"))
+        except RuntimeError as exc:
+            raise HTTPException(409, detail=str(exc))
 
     @app.post("/shoots/{shoot_id}/edit")
     def edit(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

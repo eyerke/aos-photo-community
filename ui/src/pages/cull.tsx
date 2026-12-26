@@ -1,3 +1,4 @@
+import {ShortlistReview, type Shortlist} from "../cull/ShortlistReview.tsx"
 import { RevealOriginal } from "../components/AppleTools.tsx"
 import { Keywords } from "../components/Keywords.tsx"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
@@ -23,7 +24,7 @@ import {
   ZoomStage,
   type OverlayBox,
 } from "../cull/board.tsx"
-import {manualPick, mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
+import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
@@ -46,14 +47,6 @@ const V2_FILTERS: { id: "all" | V2CullState; label: string; dotColor?: string; h
 
 function quantity(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
-}
-
-type Shortlist = {
-  selected: number
-  scenes: number
-  added: number
-  removed: number
-  locked: number
 }
 
 export function CullPage() {
@@ -85,6 +78,11 @@ export function CullPage() {
   const [targetsOpen, setTargetsOpen] = useState(false)
   const [exactMode, setExactMode] = useState<"number" | "percent">("number")
   const [exactValue, setExactValue] = useState(10)
+  const [shortlistUndo,setShortlistUndo] = useState<string|null>(null)
+  const [overrides,setOverrides]=useState<Record<string,"pin"|"exclude">>({})
+  const pinned=Object.keys(overrides).filter(id=>overrides[id]==="pin")
+  const excluded=Object.keys(overrides).filter(id=>overrides[id]==="exclude")
+  const [avoidBlinks,setAvoidBlinks] = useState(false)
   const [exact, setExact] = useState(false)
   const [preview, setPreview] = useState<{ key: string; source: Frame[] | null; plan?: Shortlist; error?: string } | null>(null)
   const [applying, setApplying] = useState(false)
@@ -134,8 +132,11 @@ export function CullPage() {
   }, [shootId])
 
   const load = useCallback((signal?: AbortSignal) => {
-    return api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`, {signal}).then(payload => {
-      if (!signal?.aborted) setFrames(payload.frames)
+    return api<{ frames: Frame[]; shortlist_undo?:string|null }>(`/shoots/${shootId}/frames?review=true`, {signal}).then(payload => {
+      if (!signal?.aborted) {
+        setFrames(payload.frames)
+        setShortlistUndo(payload.shortlist_undo??null)
+      }
     })
   }, [shootId])
 
@@ -252,11 +253,6 @@ export function CullPage() {
   const focusedV2 = focused ? frameV2Meta(focused, focusedGroup, infantMode) : null
 
   const reviewCount = (frames || []).filter((frame) => frame.label === "Yellow").length
-  const blurCount = (frames || []).filter((frame) => frame.blur).length
-  const closedEyes = (frames || []).filter((frame) => frame.eyes === "closed").length
-  const exposureOff = (frames || []).filter((frame) => frame.exposure_badge === "overexposed" || frame.exposure_badge === "underexposed").length
-  const whyFrame = focused || (frames || []).find((frame) => frame.pick === 1) || frames?.[0]
-  const whyReasons = whyFrame ? whyChips(whyFrame) : []
 
   useEffect(() => {
     void api<{ blinkfix_enabled?: boolean }>("/settings").then((payload) => setBlinkfixOn(Boolean(payload.blinkfix_enabled)))
@@ -514,13 +510,14 @@ export function CullPage() {
   const targetPath = `/shoots/${shootId}/select-top`
   const validTarget = Number.isInteger(exactValue) && exactValue > 0 && exactValue <= (exactMode === "percent" ? 100 : total)
 
-  const key = JSON.stringify({ n: target, exact, preview: true })
+  const key = JSON.stringify({ n: target, exact, avoid_blinks:avoidBlinks, pinned, excluded, preview: true })
   const currentPlan = preview?.key === key && preview.source === frames ? preview : null
   const plan = currentPlan?.plan
   const exactNote = currentPlan?.error
 
   function openTargets() {
     setPreview(null)
+    setOverrides({})
     setMoreOpen(false)
     setExactMode("number")
     setExactValue(Math.max(1, Math.min(counts.keep || total, 100)))
@@ -535,6 +532,7 @@ export function CullPage() {
         method: "POST", signal: controller.signal,
         body: key,
       }).then(result => {
+        if(!result.revision || !Array.isArray(result.selected_ids) || !Array.isArray(result.available_ids)) throw new Error("Restart AOS Photo to update the culling engine.")
         if (!controller.signal.aborted) setPreview({ key, source: frames, plan: result })
       }).catch(err => {
         if (!controller.signal.aborted) setPreview({ key, source: frames, error: err instanceof Error ? err.message : "Preview unavailable" })
@@ -543,13 +541,36 @@ export function CullPage() {
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [targetsOpen, targetPath, key, validTarget, culled, frames])
 
+  async function undoShortlist() {
+    if(!shortlistUndo || applying || job || decisionBusy) return
+    setApplying(true)
+    try {
+      const result=await api<{restored:number;skipped:number}>(`/shoots/${shootId}/shortlist/undo`,{
+        method:"POST",body:JSON.stringify({token:shortlistUndo}),
+      })
+      setTargetsOpen(false)
+      setShortlistUndo(null)
+      setTopNote(null)
+      setLastDecision(undefined)
+      clearFilters()
+      setToast(`Restored ${quantity(result.restored,"flag")}`+(result.skipped?` · ${result.skipped} newer decisions kept`:""))
+    } catch(err) {
+      setTargetsOpen(false)
+      setError(err instanceof Error?err.message:"Couldn’t restore the shortlist.")
+    } finally {
+      await load().catch(()=>setError("Refresh this shoot to see the current flags."))
+      setApplying(false)
+    }
+  }
+
   async function applyTarget() {
-    if (!plan || applying || !validTarget) return
+    if (!plan || applying || decisionBusy || !validTarget) return
     setApplying(true)
     try {
       const result = await api<Shortlist>(targetPath, {
-        method: "POST", body: JSON.stringify({ n: target, exact }),
+        method: "POST", body: JSON.stringify({ n: target, exact, avoid_blinks:avoidBlinks, pinned, excluded, revision:plan.revision }),
       })
+      setLastDecision(undefined)
       await load()
       setTargetsOpen(false)
       setTopNote(`${quantity(result.selected,"pick")} across ${quantity(result.scenes,"scene")} · ${quantity(result.locked,"locked pick")} preserved`)
@@ -592,7 +613,7 @@ export function CullPage() {
             <button title="Photo info" aria-label="Photo info" data-testid="info-toggle" aria-pressed={info} onClick={()=>setInfo(v=>!v)}><Info size={16}/></button>
             <button title="Cull options" aria-label="Cull options" data-testid="cull-more" onClick={()=>setMoreOpen(true)}><SlidersHorizontal size={16}/></button>
           </div>
-          {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
+          {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>}
           {focused && <Button size="sm" variant={culled?"primary":"outline"} data-testid="develop-current"
             title={view==="survey" ? "Edit only "+focused.filename : undefined} onClick={editSelection}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight size={14}/></Button>}
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
@@ -601,7 +622,7 @@ export function CullPage() {
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
         footer={<div className="flex items-center gap-2">
           <Button size="sm" data-testid="undo-cull" disabled={!culled} onClick={()=>{setMoreOpen(false);setUndoOpen(true)}}>Undo cull</Button>
-          <Button size="sm" data-testid="cull-targets" disabled={!culled || !!job} onClick={openTargets}>Shortlist</Button>
+          <Button size="sm" data-testid="cull-targets" disabled={!culled || !!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>
           <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
         </div>}>
           <div className="space-y-4">
@@ -850,6 +871,7 @@ export function CullPage() {
       {topNote && (
         <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="top-n-note">
           {topNote}
+          {shortlistUndo && <button disabled={!!job||decisionBusy||applying} className="ml-3 underline" onClick={()=>void undoShortlist()}>Undo shortlist</button>}
           <button className="ml-3 underline" onClick={() => {setFilter("all");setV2Filter("all");setTopNote(null)}}>Show all</button>
           {reviewCount > 0 && <button className="ml-3 underline" onClick={() => {setFilter("review");setV2Filter("all")}}>Review flagged ({reviewCount})</button>}
         </p>
@@ -958,15 +980,16 @@ export function CullPage() {
         </>
       )}
 
-      <Modal open={targetsOpen} onOpenChange={open => { if (!applying) setTargetsOpen(open) }} title="Shortlist" testId="cull-targets-sheet"
+      <Modal xl open={targetsOpen} onOpenChange={open => { if (!applying) setTargetsOpen(open) }} title="Shortlist" testId="cull-targets-sheet"
         footer={<div className="flex items-center justify-end gap-2">
           <Button disabled={applying} onClick={() => setTargetsOpen(false)}>Cancel</Button>
-          <Button variant="primary" disabled={applying || !plan || !validTarget || !!exactNote || !plan.selected}
+          <Button variant="primary" disabled={applying || decisionBusy || !plan || !validTarget || !!exactNote || !plan.selected}
             data-testid="apply-exact" onClick={() => void applyTarget()}>
             {applying ? "Applying…" : plan ? `Keep ${quantity(plan.selected,"photo")}` : "Apply"}
           </Button>
         </div>}>
-        <fieldset disabled={applying} className="space-y-4">
+        <fieldset disabled={applying} className="short-plan">
+          <div className="space-y-4 short-controls">
           <div className="grid grid-cols-2 gap-2">
             {[false, true].map(mode => <button key={String(mode)} type="button" aria-pressed={exact === mode}
               className={`rounded-lg border p-3 text-left ${exact === mode ? "border-[var(--ink)] bg-[var(--hover)]" : "border-[var(--line)]"}`}
@@ -975,7 +998,7 @@ export function CullPage() {
               <span className="text-xs">{mode ? "Highest scores first" : "Spread picks across scenes"}</span>
             </button>)}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <label className="mr-auto text-[var(--ink)]" htmlFor="shortlist-count">{exact ? "Keep" : "Keep up to"}</label>
             <input id="shortlist-count" data-testid="exact-keep" className="num w-20 rounded-md border border-[var(--line)] bg-transparent px-2 py-1.5 text-[var(--ink)]"
               type="number" min={1} max={exactMode === "percent" ? 100 : total}
@@ -987,18 +1010,33 @@ export function CullPage() {
               <option value="number">Photos</option><option value="percent">Percent</option>
             </select>
           </div>
+          <label className="flex items-start gap-2 text-[var(--ink)]">
+            <input type="checkbox" className="mt-1" checked={avoidBlinks} onChange={e=>setAvoidBlinks(e.target.checked)}/>
+            Skip closed or partial eye warnings
+          </label>
           <div className="rounded-lg bg-[var(--hover)] p-4" role="status" data-testid="cull-target-result">
             {!validTarget ? `Enter a whole number from 1 to ${exactMode === "percent" ? 100 : total}.` : exactNote || (plan ? <>
               <div className="num text-xl text-[var(--ink)]">{counts.keep} → {quantity(plan.selected, "pick")}</div>
-              <p className="mt-1">{plan.added} added · {plan.removed} set aside · {quantity(plan.scenes, "scene")} · {quantity(plan.locked, "locked pick")}</p>
-              {!exact && plan.selected < target && <p className="mt-2">Fewer distinct photos than requested. Exact count can include similar poses.</p>}
+              <p className="mt-1">{quantity(plan.scenes,"scene")} represented</p>
+              {plan.missing_scenes>0 && <p className="mt-2">{quantity(plan.missing_scenes,"scene")} without a pick</p>}
+              {!exact && plan.selected < target && <p className="mt-2">Fewer eligible, distinct photos than requested.</p>}
             </> : "Checking the selection…")}
           </div>
-          <p>Manual decisions stay locked. AI skips flagged duplicates and misfires. You can change the target again.</p>
-          <details><summary className="cursor-pointer text-[var(--ink)]">Review this shoot · {reviewCount} flagged</summary>
-            <p className="my-2">{groups.length} bursts · {blurCount} soft · {closedEyes} closed eyes · {exposureOff} exposure warnings</p>
-            {whyFrame && <p>{whyFrame.filename} · {whyReasons.join(" · ") || "No reason recorded"}</p>}
-          </details>
+          {(pinned.length+excluded.length)>0 && <div className="short-changes">
+            <span>{pinned.length} pinned · {excluded.length} left out</span>
+            <button className="underline" type="button" onClick={()=>setOverrides({})}>Clear changes</button>
+          </div>}
+          <p>Open a photo to pin it or leave it out for this shortlist. Pins and locked picks take priority over eye warnings. Ratings stay unchanged.</p>
+          {shortlistUndo && <button className="underline" disabled={decisionBusy||!!job} onClick={()=>void undoShortlist()}>Undo last shortlist</button>}
+          {exactNote && <button className="block underline" onClick={()=>void load().catch(()=>setError("Couldn’t refresh photos."))}>Refresh shortlist</button>}
+          </div>
+          {plan && frames && <ShortlistReview key={plan.revision} plan={plan} frames={frames} overrides={overrides}
+            change={(id,choice)=>setOverrides(prev=>{
+              const next={...prev}
+              if(choice) next[id]=choice
+              else delete next[id]
+              return next
+            })}/>}
         </fieldset>
       </Modal>
       <Modal open={undoOpen} onOpenChange={setUndoOpen} title={copy["C-CUL-01"]}>
@@ -1022,20 +1060,6 @@ export function CullPage() {
       </Modal>
     </div>
   )
-}
-
-function whyChips(frame: Frame): string[] {
-  const chips: string[] = []
-  const text = (frame.reasons || []).join(" ").toLowerCase()
-  if (frame.eyes === "closed" || text.includes("eyes closed")) chips.push("Blink")
-  if (frame.blur || text.includes("blur") || text.includes("soft")) chips.push("Soft focus")
-  if (frame.misfire || text.includes("misfire")) chips.push("Misfire")
-  if (text.includes("better frame") || text.includes("duplicate") || text.includes("lower lambdarank")) chips.push("Better frame in group")
-  if (manualPick(frame)) chips.unshift("Manual decision")
-  else if (frame.user_rating != null) chips.unshift("Manual rating")
-  if (frame.duplicate_of) chips.push(`Duplicate of ${frame.duplicate_of}`)
-  if (!chips.length) chips.push(frame.pick === 1 ? "Selected" : "Outside selection")
-  return chips
 }
 
 function eyeLabel(eyes: string | null): string {

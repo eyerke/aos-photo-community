@@ -46,7 +46,7 @@ test("filtered review keeps its place, keyboard navigation and density", async (
 test("large filmstrips mount a window and let reviewers reach the last photo", async ({page})=>{
   test.skip(process.env.AOS_STUDIO_TEST !== "1", "Use an isolated sample library")
   const {shoots} = await (await page.request.get("/engine/shoots")).json()
-  const path = "/shoots/"+shoots[0].id
+  const path = "/shoots/"+shoots.find((s:{frame_count:number})=>s.frame_count>0).id
   const {frames} = await (await page.request.get("/engine"+path+"/frames")).json()
   const many = Array.from({length:2000},(_,i)=>({...frames[0],id:"sample-"+i,filename:i+".jpg"}))
   await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames:many}}))
@@ -68,7 +68,7 @@ test("large filmstrips mount a window and let reviewers reach the last photo", a
 test("jump searches a large Loupe queue without moving the active photo on cancel",async({page})=>{
   test.skip(process.env.AOS_STUDIO_TEST!=="1","Use an isolated sample library")
   const {shoots}=await (await page.request.get("/engine/shoots")).json()
-  const path="/shoots/"+shoots[0].id
+  const path="/shoots/"+shoots.find((s:{frame_count:number})=>s.frame_count>0).id
   const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
   const many=Array.from({length:5000},(_,i)=>({...frames[0],id:"jump-"+i,filename:"Beach_"+i+".jpg",rating:i===4444?5:2}))
   await page.route("**/engine"+path+"/frames?review=true",r=>r.fulfill({json:{frames:many}}))
