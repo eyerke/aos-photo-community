@@ -267,6 +267,11 @@ type GridProps = {
   onColumns: (delta: number) => void
 }
 
+function tileActions(cell: Element) {
+  return [...cell.querySelectorAll<HTMLButtonElement>(".tile-controls button:enabled")]
+    .filter(button=>button.getClientRects().length)
+}
+
 export function CullGrid({
   items,
   selecting,
@@ -292,6 +297,26 @@ export function CullGrid({
   const [viewport, setViewport] = useState(800)
   const [width, setWidth] = useState(960)
   const [scrollTop, setScrollTop] = useState(0)
+  useEffect(()=>{
+    function focusActions(event:KeyboardEvent) {
+      if(event.key!=="F2" || event.defaultPrevented || event.isComposing ||
+        event.metaKey || event.ctrlKey || event.altKey || document.querySelector('[role="dialog"]')) return
+      const node=scroller.current
+      if(!node || !(event.target instanceof Element)) return
+      const target=event.target===document.body ? node.querySelector('[data-focused=true]') : event.target
+      if(!target || !node.contains(target)) return
+      const cell=target.closest('[role="gridcell"]')
+      if(!cell) return
+      const actions=tileActions(cell)
+      const start=actions.find(button=>button.closest(".tile-rating")) ?? actions[0]
+      if(start) {
+        event.preventDefault()
+        start.focus()
+      }
+    }
+    window.addEventListener("keydown",focusActions)
+    return ()=>window.removeEventListener("keydown",focusActions)
+  },[])
   const ownsFocus = useRef(false)
   const activeIndex = frames.findIndex(frame=>frame.id===focusId)
   const columns = Math.min(preferredColumns, Math.max(1, Math.floor((width - 12) / 152)))
@@ -369,16 +394,9 @@ export function CullGrid({
       onKeyDown={event=>{
         const target=event.target as HTMLElement
         const cell=target.closest('[role="gridcell"]')
-        if(event.nativeEvent.isComposing || (event.key!=="F2" && !target.closest(".tile-controls"))) return
+        if(event.nativeEvent.isComposing || !target.closest(".tile-controls")) return
         if(!cell || event.metaKey || event.ctrlKey || event.altKey) return
-        const actions=[...cell.querySelectorAll<HTMLButtonElement>(".tile-controls button:enabled")]
-          .filter(button=>button.getClientRects().length)
-        if(event.key==="F2" && actions.length) {
-          event.preventDefault()
-          const start=actions.find(button=>button.closest(".tile-rating")) ?? actions[0]
-          start.focus()
-        }
-        if(!target.closest(".tile-controls")) return
+        const actions=tileActions(cell)
         if(event.key==="Escape") {
           event.preventDefault()
           cell.querySelector<HTMLButtonElement>("[data-testid=cull-tile]")?.focus()
@@ -445,10 +463,10 @@ export function CullGrid({
                           ? "border-[#1F7A7A] ring-1 ring-[#1F7A7A]"
                           : "border-[var(--line)]"
                     }`}
-                    aria-label={[`Frame ${frame.filename}`,unscored?"manual review":stMeta.label,!unscored && v2.reasonChip,
+                    aria-label={Array.from(new Set([`Frame ${frame.filename}`,unscored?"manual review":stMeta.label,!unscored && v2.reasonChip,
                       frame.pick===1?"Picked":frame.pick===-1?"Rejected":null,
                       frame.rating ? `${frame.rating} ${frame.rating===1?"star":"stars"}`:null,
-                      frame.label,eyeWarning && (frame.eyes==="closed"?"Eyes closed":"Eyes partly closed")].filter(Boolean).join(", ")}
+                      frame.label,eyeWarning && (frame.eyes==="closed"?"Eyes closed":"Eyes partly closed")].filter(Boolean))).join(", ")}
                     onClick={(event) => {
                       if (event.metaKey || event.ctrlKey) {
                         onMeta(frame.id)
@@ -541,7 +559,7 @@ export function CullGrid({
                     <div className="tile-rating">
                       {[1,2,3,4,5].map(n=><button key={n} tabIndex={-1} disabled={decisionBusy} data-testid={"tile-rate-"+n}
                         aria-label={"Rate "+frame.filename+" "+n+(n===1?" star":" stars")} aria-pressed={frame.rating===n} data-lit={(frame.rating??0)>=n}
-                        title={frame.rating===n ? "Clear rating" : n+" stars"}
+                        title={frame.rating===n ? "Clear rating" : n+(n===1?" star":" stars")}
                         onClick={()=>onDecision(frame.id,{rating:frame.rating===n?0:n})}><Star/></button>)}
                     </div>
                     <button tabIndex={-1} aria-label={"Pick "+frame.filename} data-testid="tile-pick" disabled={decisionBusy}
