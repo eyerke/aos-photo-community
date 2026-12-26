@@ -22,6 +22,7 @@ YUNET_REL="Contents/Resources/engine/_internal/models/backbones/face_detection_y
 DMG_PATH=""
 CHECKSUMS_PATH=""
 SELF_TEST=0
+EXERCISE=""
 MOUNT_POINT=""
 WORKDIR=""
 
@@ -35,6 +36,7 @@ Verify an AOS Photo Apple Silicon disk image.
 
   DMG_PATH                 Path to AOS-Photo-macOS-arm64.dmg
   --checksums FILE         SHA256SUMS.txt from the same GitHub Release
+  --exercise SDK_CLIENT    Run packaged workflows on a trusted local build with checksums
   --self-test              bash -n plus a SHA-256 match against a temp file
   --help                   Show this help
 
@@ -175,6 +177,7 @@ verify_macos_dmg() {
   if plist_value "$plist" NSPhotoLibraryUsageDescription >/dev/null 2>&1; then
     fail "Unexpected Photos read access purpose"
   fi
+  [[ "$(plist_value "$plist" LSMinimumSystemVersion)" == "14.0" ]] || fail "Expected macOS 14.0 as minimum"
   local version bundle_id
   version="$(plist_value "$plist" CFBundleShortVersionString)"
   bundle_id="$(plist_value "$plist" CFBundleIdentifier)"
@@ -205,6 +208,17 @@ verify_macos_dmg() {
   report_tool "codesign --verify --deep --strict" codesign --verify --deep --strict --verbose=2 "$app" || fail "Bundle signature verification failed"
   report_tool "spctl --assess" spctl --assess --type execute --verbose=4 "$app" || echo "Gatekeeper assessment is advisory for local ad hoc builds."
 
+  if [[ -n "$EXERCISE" ]]; then
+    local scripts python
+    scripts="$(dirname "$SCRIPT_PATH")"
+    python="$scripts/../src-tauri/.packaging-venv/bin/python"
+    [[ -x "$python" ]] || fail "Build the packaging environment first"
+    "$python" "$scripts/verify-mac-iptc.py" "$app/Contents/Resources" --adobe "$EXERCISE"
+    "$python" "$scripts/verify-mac-delivery.py" "$app"
+    "$python" "$scripts/verify-mac-rebuild.py" "$app"
+    "$python" "$scripts/verify-export-restart.py" "$app/Contents/Resources"
+    verify_checksum "$dmg" "$CHECKSUMS_PATH"
+  fi
   echo "macOS disk image checks finished"
 }
 
@@ -256,6 +270,11 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 0
       ;;
+    --exercise)
+      [[ $# -ge 2 && -n "$2" && -x "$2" && -f "$2" ]] || fail "--exercise needs an executable SDK client"
+      EXERCISE="$2"
+      shift 2
+      ;;
     --self-test)
       SELF_TEST=1
       shift
@@ -281,6 +300,10 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -n "$EXERCISE" ]]; then
+  [[ "$(uname -s)" == Darwin && "$SELF_TEST" -eq 0 && -n "$CHECKSUMS_PATH" ]] || fail "--exercise requires a Mac and --checksums"
+fi
 
 if [[ "$SELF_TEST" -eq 1 || "$(uname -s)" != "Darwin" ]]; then
   run_self_test

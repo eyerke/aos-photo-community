@@ -12,10 +12,10 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: github-release-${{ github.event.inputs.tag || github.ref }}
+  group: github-release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -26,7 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - name: Require a release tag matching the app version
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          test "$RELEASE_TAG" = "v$version"
       - name: System packages
         run: |
           sudo apt-get update
@@ -54,6 +61,8 @@ jobs:
         run: bash scripts/check-packaging.sh
 
   macos-release:
+    permissions:
+      contents: write
     name: Apple Silicon dmg and GitHub Release
     needs: linux-packaging-check
     runs-on: macos-15
@@ -61,7 +70,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - name: Require a release tag matching the app version
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          test "$RELEASE_TAG" = "v$version"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
@@ -75,6 +91,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: ImageIO native packet readback
+        timeout-minutes: 5
+        run: bash scripts/check-imageio.sh
       - name: Import Developer ID certificate when present
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -89,8 +108,19 @@ jobs:
         run: bash scripts/build-macos.sh
       - name: Package checksums
         run: bash scripts/package-release-assets.sh
-      - name: Verify disk image and checksums
-        run: bash scripts/verify-release-dmg.sh dist-release/AOS-Photo-macOS-arm64.dmg --checksums dist-release/SHA256SUMS.txt
+      - name: Get public Adobe XMP Toolkit for metadata verification
+        uses: actions/checkout@v4
+        with:
+          repository: adobe/XMP-Toolkit-SDK
+          ref: 7093513bd3caaad29da01db0f275d88a39d6bcc2
+          path: xmp-check-sdk
+          persist-credentials: false
+      - name: Verify metadata, RAW delivery, backup and restart from the mounted disk image
+        timeout-minutes: 40
+        run: |
+          bash scripts/build-xmp-check.sh xmp-check-sdk "$RUNNER_TEMP/xmp-check"
+          bash scripts/verify-release-dmg.sh dist-release/AOS-Photo-macOS-arm64.dmg \
+            --checksums dist-release/SHA256SUMS.txt --exercise "$RUNNER_TEMP/xmp-check"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -119,7 +149,7 @@ jobs:
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Release already exists. Keeping its original assets and checksum."
           else
-            gh release create "$RELEASE_TAG" \
+            gh release create "$RELEASE_TAG" --verify-tag \
               dist-release/AOS-Photo-macOS-arm64.dmg \
               dist-release/SHA256SUMS.txt \
               --title "AOS Photo ${RELEASE_TAG}" \

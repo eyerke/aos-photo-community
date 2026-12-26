@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -148,6 +149,19 @@ def main() -> None:
     for needle in ("v*", "workflow_dispatch", "SHA256SUMS.txt", "AOS-Photo-macOS-arm64.dmg", "gh release"):
         if needle not in release:
             fail(f"release.yml missing {needle}")
+    for job, publish in ((mac_job, "actions/upload-artifact"), (release, "gh release create")):
+        gates = ["bash scripts/check-imageio.sh", "bash scripts/build-macos.sh",
+                 "bash scripts/package-release-assets.sh", "bash scripts/build-xmp-check.sh",
+                 "bash scripts/verify-release-dmg.sh", '--exercise "$RUNNER_TEMP/xmp-check"', publish]
+        positions = [job.find(gate) for gate in gates]
+        if -1 in positions or positions != sorted(positions):
+            fail("Exercise the mounted disk image before uploading or publishing")
+    cask = (ROOT / "packaging/homebrew/aos-photo.rb").read_text(encoding="utf-8")
+    digests = re.findall(r'^  sha256 "([0-9a-f]{64})"$', cask, re.MULTILINE)
+    if 'depends_on macos: :sonoma' not in cask or len(digests) != 1 or digests[0] == "0" * 64:
+        fail("Pin a release checksum and the supported macOS version in the cask")
+    if any(path in cask for path in ("~/Library/Application Support/", "~/.aos-photo")):
+        fail("Keep application data out of Homebrew zap")
     if "macos-15" not in release:
         fail("release.yml must use macos-15")
     if "macos-14" in release:
