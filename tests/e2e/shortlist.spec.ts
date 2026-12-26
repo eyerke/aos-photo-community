@@ -85,7 +85,7 @@ test("shortlist separates uncertain eyes from blink warnings and no-face photos"
   const group=[
     {bbox:[.12,.2,.14,.18],eye_open_score:.92},
     {bbox:[.42,.25,.13,.17],eye_open_score:.4},
-    {bbox:[.72,.35,.16,.18],eye_open_score:.1},
+    {bbox:[.86,.35,.16,.18],eye_open_score:.1},
   ]
   await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({
     json:{frames:frames.map((f:{id:string},i:number)=>({...f,eyes:eyes[i],faces:i===1?group:[],blink_faces:[]}))}
@@ -111,6 +111,13 @@ test("shortlist separates uncertain eyes from blink warnings and no-face photos"
   await page.keyboard.press("f")
   await expect(state).toHaveText("Face 1 / 3 · Closed")
   await expect.poll(()=>t("shortlist-preview").evaluate(img=>img.clientWidth>img.parentElement!.clientWidth)).toBe(true)
+  // The warning face extends beyond the right edge of the original.
+  // Verify that its visible center is actually on screen after the zoom.
+  await expect.poll(()=>t("shortlist-preview").evaluate(img=>{
+    const photo=img.getBoundingClientRect(), stage=img.parentElement!.getBoundingClientRect()
+    const x=photo.x+.93*photo.width, y=photo.y+.44*photo.height
+    return x>=stage.left && x<=stage.right && y>=stage.top && y<=stage.bottom
+  })).toBe(true)
   await page.keyboard.press("Shift+f")
   await expect(state).toHaveText("Face 3 / 3 · Open")
   await sheet.getByRole("button",{name:"Previous face"}).click()
