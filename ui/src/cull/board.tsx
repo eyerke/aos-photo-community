@@ -297,7 +297,8 @@ export function CullGrid({
   const [viewport, setViewport] = useState(800)
   const [width, setWidth] = useState(960)
   const [scrollTop, setScrollTop] = useState(0)
-  useEffect(()=>{
+  // Install the shortcut in the same commit that exposes the active tile.
+  useLayoutEffect(()=>{
     function focusActions(event:KeyboardEvent) {
       if(event.key!=="F2" || event.defaultPrevented || event.isComposing ||
         event.metaKey || event.ctrlKey || event.altKey || document.querySelector('[role="dialog"]')) return

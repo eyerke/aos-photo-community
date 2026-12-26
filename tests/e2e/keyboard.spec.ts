@@ -87,6 +87,18 @@ test("virtual grid keeps the active photo and burst shortcuts aligned",async ({p
   })
   const t=(id:string)=>page.getByTestId(id)
   const key=(name:string)=>page.keyboard.press(name)
+  // A fast keyboard user can press F2 before React's passive effects run.
+  // Observe the first commit with a roving tab stop, then also test real keys below.
+  await page.addInitScript(()=>{
+    const observer = new MutationObserver(()=>{
+      const tile=document.querySelector('[data-testid="cull-tile"][tabindex="0"]')
+      if(!tile)return
+      observer.disconnect()
+      document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}))
+      document.body.dataset.initialRatingFocus=document.activeElement?.getAttribute("data-testid") ?? "none"
+    })
+    observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:["tabindex"]})
+  })
   await page.goto(path+"/cull")
   const grid=page.getByRole("grid",{name:"Cull photos"})
   await expect(grid).toBeVisible()
@@ -95,6 +107,9 @@ test("virtual grid keeps the active photo and burst shortcuts aligned",async ({p
   const active=grid.locator('button[tabindex="0"]')
   await expect(active).toHaveCount(1)
   await expect(active).not.toHaveAccessibleName(/(Picked|Rejected).*, \1/)
+  expect(await page.locator("body").getAttribute("data-initial-rating-focus")).toBe("tile-rate-1")
+  await key("Escape")
+  await expect(active).toBeFocused()
   await key("F2")
   await expect(t("tile-rate-1").first()).toBeFocused()
   await key("Escape")
