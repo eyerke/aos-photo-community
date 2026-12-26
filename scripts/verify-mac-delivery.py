@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 
 from PIL import Image
 
+from catalog_fixture import create_catalog
 from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job, working_set
 
 
@@ -31,21 +32,7 @@ def verify_catalog(root, request, sid, item):
     rating = int(attrs.get("{http://ns.adobe.com/xap/1.0/}Rating", "0"))
     pick = int(attrs.get("{http://ns.adobe.com/xmp/1.0/DynamicMedia/}pick", "0"))
     exposure = float(attrs["{http://ns.adobe.com/camera-raw-settings/1.0/}Exposure2012"])
-    with closing(sqlite3.connect(cat)) as db:
-        db.executescript("""
-            CREATE TABLE Adobe_images (id_local INTEGER PRIMARY KEY, rating INT, pick INT, rootFile INT, masterImage INT);
-            CREATE TABLE AgLibraryFile (id_local INT, folder INT, baseName TEXT, extension TEXT);
-            CREATE TABLE AgLibraryFolder (id_local INT, rootFolder INT, pathFromRoot TEXT);
-            CREATE TABLE AgLibraryRootFolder (id_local INT, absolutePath TEXT);
-            CREATE TABLE Adobe_imageDevelopSettings (image INT, text TEXT);
-            INSERT INTO AgLibraryFolder VALUES (1,1,'');
-        """)
-        raw = Path(item["filename"])
-        db.execute("INSERT INTO AgLibraryRootFolder VALUES (1,?)", (str(path.parent),))
-        db.execute("INSERT INTO AgLibraryFile VALUES (1,1,?,?)", (raw.stem, raw.suffix[1:]))
-        db.execute("INSERT INTO Adobe_images VALUES (1,?,?,1,NULL)", (rating, pick))
-        db.execute("INSERT INTO Adobe_imageDevelopSettings VALUES (1,?)", ("s = { Exposure2012 = "+str(exposure)+" }",))
-        db.commit()
+    create_catalog(cat, path.parent / item["filename"], rating, pick, f"s = {{ Exposure2012 = {exposure} }}")
     base = f"/shoots/{sid}"
     fid = item["id"]
     row = next(i for i in request(base+"/write-plan", {})["items"] if i["id"] == fid)

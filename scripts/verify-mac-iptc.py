@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from catalog_fixture import create_catalog
 from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job, working_set
 
 
@@ -49,7 +50,7 @@ def verify(resources, root, adobe=None):
                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         wait_healthy(port, process, 90)
-        job = request("/shoots", dict(name="Metadata QA", path=str(samples)))
+        job = request("/shoots", dict(name="Metadata QA", path=str(samples), workflow="edit"))
         sid = wait_job(port, token, job["job_id"], 600)["result"]["shoot_id"]
         base = "/shoots/" + sid
         ids = [i["id"] for i in request(base + "/frames")["frames"]]
@@ -79,6 +80,20 @@ def verify(resources, root, adobe=None):
                 raise RuntimeError(f"Unexpected metadata or changed original: {row}")
         print("Verified three RAW hashes, an external rating change and two unchanged files on retry.")
 
+        if adobe:
+            # Agree on every global value. Only the SDK packet contains a local edit.
+            cat = root / "Recovered.lrcat"
+            create_catalog(cat, next(iter(originals)), 5, 0,
+                           "s={Exposure2012=.73,CropTop=0,CropBottom=1,CropLeft=.125,CropRight=1,"
+                           "CropAngle=-2,HueAdjustmentBlue=-15,ToneCurvePV2012Blue={0,0,128,134,255,255}}")
+            before = digest(cat), digest(side)
+            plan = request(base + "/write-plan", {})
+            item, = [i for i in plan["items"] if Path(i["beside"]) == side]
+            fid = item["id"]
+            check = request(base + "/check-catalog", {"path": str(cat), "revisions": {fid: item["revision"]}})
+            if check["issues"] != {fid: ["Local edits need review"]} or before != (digest(cat), digest(side)):
+                raise RuntimeError(f"Recovered Adobe mask check failed: {check}")
+            print("Verified the recovered Adobe mask alone blocks a global catalog match.")
         raw_sidecar = side
         localized = root / "multilingual"
         localized.mkdir()
