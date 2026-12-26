@@ -270,3 +270,96 @@ def test_exclusive_copy_cancellation_and_conflict(tmp_path):
     with pytest.raises(FileExistsError):
         backup._publish_exclusive(src, dest, "", cancel)
     assert dest.read_bytes() == b"existing"
+
+
+def test_replacement_during_second_publication_cannot_receive_receipt(card, monkeypatch):
+    publish = backup._publish
+
+    def replace_first(temp, dest):
+        publish(temp, dest)
+        if dest.is_relative_to(card[2]):
+            first = card[1] / dest.relative_to(card[2])
+            first.unlink()
+            first.write_bytes(b"different contents")
+
+    monkeypatch.setattr(backup, "_publish", replace_first)
+    with pytest.raises(backup.BackupError, match="Destination changed"):
+        run(card)
+
+
+def test_audit_after_remount_without_card(client, card, tmp_path):
+    source, a, b = card
+    plan = backup.plan(str(source), [str(a), str(b)])[0]
+
+    def wait(run):
+        for _ in range(200):
+            current = client.get("/backups/latest", headers=AUTH).json()["run"]
+            assert current["id"] == run
+            if current["state"] != "running":
+                return current
+            time.sleep(.02)
+        pytest.fail("Backup did not finish")
+
+    job = client.post("/backups", headers=AUTH, json=plan).json()["id"]
+    assert wait(job)["state"] == "verified"
+    source.rename(tmp_path / "offline")
+    b = b.rename(tmp_path / "remounted")
+    url = f"/backups/{job}/audit"
+    body = {"destinations": [str(a), str(b)]}
+    assert client.post(url, json=body).status_code == 401
+    assert client.post(url, headers=AUTH, json={"destinations": [str(a)]*2}).status_code == 409
+    assert client.post("/backups/missing/audit", headers=AUTH, json=body).status_code == 409
+
+    def audit():
+        run_id = client.post(url, headers=AUTH, json=body).json()["id"]
+        current = wait(run_id)
+        assert current["summary"]["audit_of"] == job
+        assert current["summary"]["destinations"] == body["destinations"]
+        return current
+
+    good = audit()
+    assert good["state"] == "verified" and good["completed"] == 8
+    unrelated = a / source.name / "unexpected.jpg"
+    unrelated.write_bytes(b"other shoot")
+    assert "Unrelated file" in audit()["message"]
+    assert unrelated.read_bytes() == b"other shoot"
+    unrelated.unlink()
+    file = b / source.name / "frame.jpg"
+    file.write_bytes(b"x"*file.stat().st_size)
+    changed = audit()
+    assert changed["state"] == "paused" and "mismatch" in changed["message"]
+    assert client.get(f"/backups/{changed['id']}/receipt", headers=AUTH).status_code == 404
+    assert file.read_bytes() == b"x"*len(b"frame.jpg")
+    file.unlink()
+    assert audit()["state"] == "paused" and not file.exists()
+    file.hardlink_to(a / source.name / file.name)
+    assert "same file" in audit()["message"]
+    file.unlink()
+    file.symlink_to(a / source.name / file.name)
+    assert "Linked destination" in audit()["message"]
+    assert not source.exists()
+    assert client.get(f"/backups/{job}/receipt", headers=AUTH).json()["total"] == 8
+
+
+
+def test_verified_history_has_stable_pages_and_omits_unfinished_runs(client, card):
+    import json
+    db = client.app.state.engine.db
+    source, a, b = card
+    summary = backup.plan(str(source), [str(a), str(b)])[0]
+
+    def insert(i, state):
+        db.execute("INSERT INTO backup_runs(id,state,summary,receipts) VALUES (?,?,?,?)",
+                   (str(i), state, json.dumps(summary), "[]"))
+
+    for i in range(12):
+        insert(i, "verified")
+    insert(12, "paused")
+    assert client.get("/backups/history").status_code == 401
+    first = client.get("/backups/history", headers=AUTH).json()
+    assert [item["id"] for item in first["items"]] == list(map(str, range(11, 1, -1)))
+    assert all("receipts" not in item for item in first["items"])
+    insert(13, "verified")
+    last = client.get("/backups/history", headers=AUTH, params={"before": first["next"]}).json()
+    assert last["next"] is None
+    assert [item["id"] for item in last["items"]] == ["1", "0"]

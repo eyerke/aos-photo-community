@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test"
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
@@ -32,9 +32,48 @@ test("verify both copies, search the receipt and reuse the primary folder", asyn
       await expect(dialog.getByText(status,{exact:false}).first()).toBeVisible()
       await expect(dialog.locator("code").first()).toContainText(createHash("sha256").update(data).digest("hex"))
       await click("Back to backup")
-      if (status.startsWith("Copied")) await click("Recheck")
+      if (status.startsWith("Copied")) await click("Check with card")
     }
     for (const path of [primary, second]) expect(await readFile(join(path,"Shoot","portrait.xmp"))).toEqual(data)
+    const remounted = join(root,"Remounted")
+    await rename(source,join(root,"Offline"))
+    await rename(second,remounted)
+    await click("History")
+    await expect(dialog.getByRole("heading",{name:"Backup history"})).toBeVisible()
+    await dialog.getByRole("button",{name:/Shoot · 2 files/}).nth(1).waitFor()
+    for (const width of [390,768,1100]) {
+      await page.setViewportSize({width,height:720})
+      expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    await dialog.getByRole("button",{name:/Shoot · 2 files/}).nth(1).click()
+    await expect(dialog.locator("summary")).toHaveCount(4)
+    await click("Check without card")
+    await expect(dialog.getByLabel("Source folder",{exact:true})).toHaveCount(0)
+    await dialog.getByLabel("Second destination",{exact:true}).fill(remounted)
+    const copy = join(remounted,"Shoot","portrait.xmp")
+    const unrelated = join(primary,"Shoot","unrelated.jpg")
+    await writeFile(unrelated,data)
+    await click("Verify both copies")
+    await expect(dialog.getByRole("alert")).toContainText("Unrelated file")
+    await expect(dialog.getByRole("button",{name:"Use primary copy"})).toHaveCount(0)
+    expect(await readFile(unrelated)).toEqual(data)
+    await rm(unrelated)
+    await click("Check again")
+    const altered = Buffer.alloc(data.length)
+    await writeFile(copy,altered)
+    await click("Verify both copies")
+    await expect(dialog.getByRole("alert")).toContainText("Receipt mismatch")
+    await expect(dialog.getByRole("button",{name:"Use primary copy"})).toHaveCount(0)
+    expect(await readFile(copy)).toEqual(altered)
+    await page.reload()
+    await page.getByTestId("open-backup").click()
+    await expect(dialog.getByRole("heading",{name:"Check paused"})).toBeVisible()
+    await writeFile(copy,data)
+    await click("Check again")
+    await expect(dialog.getByLabel("Second destination",{exact:true})).toHaveValue(remounted)
+    await click("Verify both copies")
+    await expect(dialog.getByRole("heading",{name:"Both copies match"})).toBeVisible()
+    await expect(dialog.getByText(join(remounted,"Shoot"),{exact:true})).toBeVisible()
     await click("Use primary copy")
     await expect(page.getByTestId("import-path")).toHaveValue(join(primary,"Shoot"))
   } finally {

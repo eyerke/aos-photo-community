@@ -95,6 +95,11 @@ def run(root):
             for destination in (primary, secondary):
                 actual = hashes(destination / source.name)
                 assert actual == original, (destination, actual, original)
+            manager = backup.BackupManager(engine)
+            receipt = manager.start(backup.plan(str(source), destinations)[0])
+            assert manager.lock.acquire(timeout=60)
+            manager.lock.release()
+            assert manager.latest()["state"] == "verified"
             stale = verify_folder()
         try:
             relink.apply(sid, stale)
@@ -103,10 +108,19 @@ def run(root):
         else:
             raise AssertionError("Detached volume accepted")
         assert engine.get_shoot(sid)["path"] == str(source)
-        with mounted(*images[1]):
+        secondary = root / "Remounted"
+        destinations[1] = str(secondary)
+        with mounted(images[1][0], secondary):
             rows = backup.execute(*backup.plan(str(source), destinations), threading.Event(), lambda *_: None)
             assert len(rows) == 6 and not any(row["copied"] for row in rows)
             renamed = source.rename(root / "Disconnected")
+            manager.start({"destinations": destinations}, audit_of=receipt)
+            assert manager.lock.acquire(timeout=60)
+            manager.lock.release()
+            checked = manager.latest()
+            assert checked["state"] == "verified" and checked["completed"] == 6
+            assert checked["summary"]["audit_of"] == receipt and not source.exists()
+            print("Verified 6 receipt hashes after remount under a new path with source offline.")
             relink.apply(sid, verify_folder())
             assert [f["id"] for f in engine.list_frames(sid)] == ids
             assert engine.get_frame(ids[0])["rating"] == 5 and len(engine.list_shoots()) == 1

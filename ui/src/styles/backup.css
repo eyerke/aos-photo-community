@@ -30,3 +30,8 @@
   .backup-footer button {padding-inline:9px}
   .backup-content {gap:10px}
 }
+.backup-history-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;text-align:left;padding:10px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line)}
+.backup-history-row strong {font-size:14px}
+.backup-history-row svg {grid-column:2;grid-row:1/4;color:var(--muted)}
+.backup-history-row small {color:var(--muted)}
+.backup-history-row:hover,.backup-history-row:focus-visible {border-color:var(--accent-tint)}

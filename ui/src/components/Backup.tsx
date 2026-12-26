@@ -1,7 +1,7 @@
 import { choosePhotoFolder } from "../lib/folders.ts"
 import {useEffect, useState} from "react"
 import {useNavigate} from "react-router-dom"
-import {CircleCheck, FolderOpen, HardDrive, LoaderCircle, ShieldCheck, TriangleAlert} from "lucide-react"
+import {ChevronRight, CircleCheck, FolderOpen, HardDrive, LoaderCircle, ShieldCheck, TriangleAlert} from "lucide-react"
 import {api} from "../lib/api.ts"
 import {formatBytes, formatInt} from "../lib/format.ts"
 import {Button} from "./ui/button.tsx"
@@ -9,7 +9,7 @@ import {Modal} from "./ui/dialog.tsx"
 import "../styles/backup.css"
 
 type Plan = {
-  source:string; destinations:string[]; count:number; size:number; ignored:number
+  audit_of?:string; source:string; destinations:string[]; count:number; size:number; ignored:number
   outputs:{path:string;bytes:number;existing:number;free:number}[]
   same_volume:boolean; token:string
 }
@@ -20,6 +20,39 @@ type Run = {
 type Receipt = {total:number;items:{name:string;destination:number;sha256:string;copied:boolean;size:number}[]}
 const labels=["Source folder","Primary destination","Second destination"]
 const latest=()=>api<{run:Run|null}>("/backups/latest")
+
+type SavedReceipt = Pick<Plan,"source"|"destinations"|"count"> & {id:string;finished:string;checked:boolean}
+type HistoryPage = {items:SavedReceipt[];next:number|null}
+
+function BackupHistory({select}:{select:(row:SavedReceipt)=>void}) {
+  const [page,setPage]=useState<HistoryPage>()
+  const [stack,setStack]=useState<number[]>([])
+  const [failed,setFailed]=useState(false)
+  const cursor=stack.at(-1)
+  useEffect(()=>{
+    const controller=new AbortController()
+    api<HistoryPage>("/backups/history"+(cursor?"?before="+cursor:""),{signal:controller.signal})
+      .then(data=>{if(!controller.signal.aborted)setPage(data)})
+      .catch(()=>{if(!controller.signal.aborted)setFailed(true)})
+    return ()=>controller.abort()
+  },[cursor])
+  if(failed)return <p role="alert">Couldn’t load saved receipts. Reopen history to retry.</p>
+  if(!page)return <p role="status">Loading receipts…</p>
+  if(!page.items.length)return <p>No verified backups yet.</p>
+  const next=page.next
+  return <div className="backup-receipt">
+    {page.items.map(row=><button key={row.id} className="backup-history-row" onClick={()=>select(row)}>
+      <strong>{row.source.split("/").pop()} · {formatInt(row.count)} {row.count===1?"file":"files"}</strong>
+      <small>{row.checked?"Checked":"Backed up"} · {new Date(row.finished).toLocaleString()}</small>
+      <small title={row.destinations.join("\n")}>{row.destinations.map(path=>path.split("/").pop()).join(" · ")}</small>
+      <ChevronRight size={16} aria-hidden="true"/>
+    </button>)}
+    {(cursor || next) && <div className="backup-controls">
+      <Button size="sm" disabled={!cursor} onClick={()=>{setPage(undefined);setStack(stack.slice(0,-1))}}>Newer</Button>
+      <Button size="sm" disabled={!next} onClick={()=>{if(next){setPage(undefined);setStack([...stack,next])}}}>Older</Button>
+    </div>}
+  </div>
+}
 
 function Receipts({id}:{id:string}) {
   const [search,setSearch]=useState("")
@@ -58,7 +91,8 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
   const navigate=useNavigate()
   const [open,setOpen]=useState(false)
   const [run,setRun]=useState<Run|null>(null)
-  const [mode,setMode]=useState<"form"|"review"|"status"|"receipt">("form")
+  const [saved,setSaved]=useState<SavedReceipt>()
+  const [mode,setMode]=useState<"history"|"audit"|"form"|"review"|"status"|"receipt">("form")
   const [fields,setFields]=useState(["","",""])
   const [plan,setPlan]=useState<Plan>()
   const [busy,setBusy]=useState(false)
@@ -91,6 +125,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
     setFields([source,...targets]);setMode("form");setError("")
   }
   function show(){
+    setSaved(undefined)
     if(run && (running || !folder || folder===run.summary.source))setMode("status")
     else configure()
     setError("");setOpen(true)
@@ -112,10 +147,30 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
     setRun({id,summary:plan,state:"running",completed:0,message:"Preparing copies…",finished:null})
     setMode("status")
   }
+  function setupCheck(){
+    if(!run)return
+    const chosen=saved || run.summary
+    setFields([chosen.source,...chosen.destinations])
+    setMode("audit")
+    setError("")
+  }
+  async function checkCopies(){
+    if(!run)return
+    const receipt=saved?.id || run.summary.audit_of || run.id
+    const destinations=fields.slice(1).map(value=>value.trim())
+    const {id}=await api<{id:string}>(`/backups/${receipt}/audit`,{method:"POST",body:JSON.stringify({destinations})})
+    const {run:started}=await latest()
+    if(!started || started.id!==id)throw new Error("Reopen Backup to check the latest progress.")
+    setRun(started)
+    setSaved(undefined)
+    setMode("status")
+  }
+  const checking=!!run?.summary.audit_of
   const info=mode==="review"?plan:run?.summary
   const verified=mode==="status" && run?.state==="verified"
   const percent=run?Math.floor(run.completed*100/(2*run.summary.count)):0
-  const title=mode==="form"?"Back up photos":mode==="review"?"Review backup":mode==="receipt"?"Verification receipt":
+  const title=mode==="history"?"Backup history":mode==="audit"?"Check saved copies":mode==="form"?"Back up photos":mode==="review"?"Review backup":mode==="receipt"?"Verification receipt":
+    checking?(verified?"Both copies match":running?"Checking copies":"Check paused"):
     verified?"Backup verified":running?"Backing up photos":"Backup paused"
   const primary=info?.outputs[0]?.path
   return <>
@@ -126,6 +181,12 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
     {open && <Modal open title={title} testId="backup-dialog" onOpenChange={value=>{if(!busy)setOpen(value)}}
       footer={<div className="backup-footer">
         {error && <p role="alert">{error}</p>}
+        {mode==="history" && <Button onClick={()=>setMode("status")}>Back to backup</Button>}
+        {mode==="audit" && <>
+          <Button disabled={busy} onClick={()=>{setError("");setMode(saved?"receipt":"status")}}>Back</Button>
+          <Button variant="primary" disabled={busy||running||fields.slice(1).some(f=>!f.trim())}
+            onClick={()=>void perform(checkCopies)}>Verify both copies</Button>
+        </>}
         {mode==="form" && <>
           {run && <Button variant="ghost" disabled={busy} onClick={()=>{setError("");setMode("status")}}>Latest backup</Button>}
           <Button disabled={busy} onClick={()=>setOpen(false)}>Cancel</Button>
@@ -141,8 +202,10 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           })}>Pause</Button>
           <Button variant="primary" onClick={()=>setOpen(false)}>Run in background</Button>
         </>:<>
+          <Button variant="ghost" onClick={()=>setMode("history")}>History</Button>
           <Button variant="ghost" onClick={()=>configure()}>New backup</Button>
-          <Button onClick={()=>configure(run.summary.source,run.summary.destinations)}>{verified?"Recheck":"Review and resume"}</Button>
+          {checking?<Button onClick={setupCheck}>Check again</Button>:
+            <Button onClick={()=>configure(run.summary.source,run.summary.destinations)}>{verified?"Check with card":"Review and resume"}</Button>}
           {verified && primary && <Button variant="primary" onClick={()=>{
             setOpen(false)
             if(onUsePrimary)onUsePrimary(primary)
@@ -150,13 +213,16 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           }}>Use primary copy</Button>}
           {!verified && <Button onClick={()=>setOpen(false)}>Close</Button>}
         </>)}
-        {mode==="receipt" && <Button onClick={()=>setMode("status")}>Back to backup</Button>}
+        {mode==="receipt" && (saved?<><Button onClick={()=>{setSaved(undefined);setMode("history")}}>Back to history</Button>
+          <Button variant="primary" disabled={running} onClick={setupCheck}>Check without card</Button></>:
+          <Button onClick={()=>setMode("status")}>Back to backup</Button>)}
       </div>}>
       <div className="backup-content">
         {offline && <p role="alert">Reconnecting to the local engine…</p>}
-        {mode==="form"?<>
-          <p>Copy RAWs, all JPEGs and XMP sidecars to two folders. Both copies are checked against the originals. Hidden files and other formats are excluded.</p>
-          {fields.map((value,index)=><div className="backup-field" key={index}>
+        {mode==="history"?<BackupHistory select={row=>{setSaved(row);setMode("receipt")}}/>:
+          mode==="form" || mode==="audit"?<>
+          {mode==="audit"?<p>Choose the two folders containing <strong>{fields[0].split("/").pop()}</strong>. Each saved file will be checked against its receipt. No card is needed and nothing will be written to either folder.</p>:<p>Copy RAWs, all JPEGs and XMP sidecars to two folders. Both copies are checked against the originals. Hidden files and other formats are excluded.</p>}
+          {fields.map((value,index)=>mode==="audit" && index===0 ? null : <div className="backup-field" key={index}>
             <label htmlFor={"backup-"+index}>{labels[index]}</label>
             <div>
               <input id={"backup-"+index} disabled={busy} placeholder="Paste a folder path" value={value} onChange={e=>change(index,e.target.value)}/>
@@ -166,7 +232,11 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
               })}><FolderOpen size={15}/>Browse</Button>
             </div>
           </div>)}
-        </>:mode==="receipt" && run?<Receipts id={run.id}/>:info && <>
+        </>:mode==="receipt" && run?<>
+          {saved && <div className="backup-overview"><div><strong>{saved.source.split("/").pop()}</strong>
+            <p>{new Date(saved.finished).toLocaleString()}</p>
+            {saved.destinations.map(path=><p key={path}>{path}</p>)}</div></div>}
+          <Receipts id={saved?.id || run.id}/></>:info && <>
           <div className="backup-overview">
             {verified?<CircleCheck size={25}/>:<ShieldCheck size={25}/>}
             <div><strong>{formatInt(info.count)} {info.count===1?"file":"files"} · {formatBytes(info.size)}</strong><p>{info.source}</p></div>
@@ -175,7 +245,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
             <progress aria-label="Backup progress" max={100} value={percent}/>
             <div>{percent}% · {run.message}</div>
           </div>}
-          {mode==="status" && run?.state==="paused" && <p role="alert">{run.message} Existing copies will be rechecked.</p>}
+          {mode==="status" && run?.state==="paused" && <p role="alert">{run.message} {checking?"Check both locations and try again.":"Existing copies will be rechecked."}</p>}
           {info.outputs.map((dest,index)=><div className="backup-dest" key={dest.path}>
             <HardDrive size={17}/><div><strong>{index?"Second copy":"Primary copy"}</strong><p>{dest.path}</p>
               {mode==="review" && <small>{formatBytes(dest.bytes)} to copy · {formatBytes(dest.free)} free{dest.existing>0?" · "+formatInt(dest.existing)+" to recheck":""}</small>}
@@ -185,6 +255,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           {mode==="review" && <p>{info.ignored>0 && <>{formatInt(info.ignored)} {info.ignored===1?"unsupported file":"unsupported files"} excluded. </>}Existing files must match exactly. Nothing will be overwritten.</p>}
           {verified && run?.finished && <div className="backup-controls">
             <small>{new Date(run.finished).toLocaleString()}</small>
+            {!checking && <Button size="sm" onClick={setupCheck}>Check without card</Button>}
             <Button size="sm" onClick={()=>setMode("receipt")}>View receipt</Button>
           </div>}
         </>}

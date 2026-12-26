@@ -248,6 +248,7 @@ def _copy_pair(original, stamp, targets, cancel, progress):
             checks.append(check)
         if _stamp(original) != stamp:
             raise BackupError(f"Source changed · {original.name}")
+        published = {}
         for i, dest in enumerate(targets):
             if cancel.is_set():
                 raise Paused
@@ -262,9 +263,13 @@ def _copy_pair(original, stamp, targets, cancel, progress):
                         raise
                     checks[i] = _publish_exclusive(temp, dest, expected, cancel)
                 temp.unlink(missing_ok=True)
-            if _stamp(dest)[:4] != checks[i][:4]:
+            current = _stamp(dest)
+            # Atomic rename/link may change ctime. Reused files must still
+            # match every field from the read that established the digest.
+            if current[:4] != checks[i][:4] or (dest not in temporary and current != checks[i]):
                 raise BackupError(f"Destination changed · {dest}")
-        return expected, temporary.keys()
+            published[dest] = current
+        return expected, temporary.keys(), published
 
 
 @activity("AOS Photo - Verifying photo backups")
@@ -284,10 +289,10 @@ def execute(summary, files, identity, cancel, progress):
                 raise BackupError(f"Destination changed · {base}")
             targets.append(_target(base, str(Path(source.name) / name), True))
         progress(len(receipts), name, -1)
-        digest, copied = _copy_pair(original, stamp, targets, cancel,
+        digest, copied, published = _copy_pair(original, stamp, targets, cancel,
                                     lambda i: progress(len(receipts), name, i))
         for i, target in enumerate(targets):
-            verified[target] = _stamp(target)
+            verified[target] = published[target]
             receipts.append(dict(name=name, destination=i, size=stamp[2], sha256=digest, copied=target in copied))
     if _inventory(source)[0] != files:
         raise BackupError("The source folder changed. Review it again.")
@@ -300,6 +305,79 @@ def execute(summary, files, identity, cancel, progress):
         if _stamp(path) != check:
             raise BackupError(f"Destination changed · {path}")
     return receipts
+
+
+def _audit_plan(db, run, destinations):
+    saved = db.query_one("SELECT summary, receipts FROM backup_runs WHERE id=? AND state='verified'", (run,))
+    if not saved:
+        raise BackupError("Choose a verified backup receipt.")
+    if not isinstance(destinations, list) or len(destinations) != 2:
+        raise BackupError("Choose both destination folders.")
+    roots = [_folder(d) for d in destinations]
+    a, b = roots
+    if a.samefile(b) or a in b.parents or b in a.parents:
+        raise BackupError("Choose separate folders outside each other.")
+    summary = json.loads(saved["summary"])
+    folder = Path(summary["source"]).name
+    if not folder or folder in {".", ".."}:
+        raise BackupError("Invalid source folder in receipt.")
+    if any(root / folder == Path(summary["source"]) for root in roots):
+        raise BackupError("Choose the backup destinations, not the original card.")
+    files = {}
+    for row in json.loads(saved["receipts"]):
+        name = row["name"]
+        path = Path(name)
+        key = (name, row["destination"])
+        if (path.is_absolute() or ".." in path.parts or str(path) != name
+                or path.suffix.lower() not in MEDIA or key in files):
+            raise BackupError("Invalid path or repeated file in receipt.")
+        files[key] = (row["size"], row["sha256"])
+    names = sorted({key[0] for key in files})
+    if (not names or len(names) != summary["count"] or len(files) != 2 * len(names)
+            or any((name, 0) not in files or files[name, 0] != files.get((name, 1)) for name in names)):
+        raise BackupError("The receipt does not contain two matching records per file.")
+    devices = [root.stat().st_dev for root in roots]
+    summary.update(audit_of=summary.get("audit_of", run), destinations=list(map(str, roots)),
+                   outputs=[dict(path=str(root / folder), bytes=0, existing=len(names), free=0) for root in roots],
+                   same_volume=devices[0] == devices[1])
+    return summary, [(name, *files[name, 0]) for name in names]
+
+
+@activity("AOS Photo - Checking saved photo backups")
+def _audit(summary, files, cancel, progress):
+    """Read both destinations against the receipt without accessing the card."""
+    roots = [Path(d) for d in summary["destinations"]]
+    folder = Path(summary["source"]).name
+    identity = [p.stat() for p in roots]
+    verified, rows = {}, []
+    for name, size, expected in files:
+        identities = set()
+        for i, root in enumerate(roots):
+            if cancel.is_set():
+                raise Paused
+            progress(len(rows), name, i)
+            if not os.path.samestat(root.lstat(), identity[i]):
+                raise BackupError(f"Destination changed · {root}")
+            target = _target(root, str(Path(folder) / name))
+            check = _stamp(target)
+            if check[:2] in identities:
+                raise BackupError(f"Both copies point to the same file · {name}")
+            identities.add(check[:2])
+            if check[2] != size or _digest(target, cancel) != expected or _stamp(target) != check:
+                raise BackupError(f"Receipt mismatch · {target}. No files were changed.")
+            verified[target] = check
+            rows.append(dict(name=name, destination=i, size=size, sha256=expected, copied=False))
+    # A checked primary can be opened as an entire shoot. Refuse unlisted
+    # media that could otherwise enter the library under the wrong receipt.
+    expected_names = {name for name, _, _ in files}
+    for root in roots:
+        _check_contents(root / folder, expected_names)
+    for path, check in verified.items():
+        if cancel.is_set():
+            raise Paused
+        if _stamp(path) != check:
+            raise BackupError(f"Destination changed · {path}")
+    return rows
 
 
 class BackupManager:
@@ -320,13 +398,17 @@ class BackupManager:
             row["summary"] = json.loads(row["summary"])
         return row
 
-    def start(self, body):
+    def start(self, body, *, audit_of=None):
         if not self.lock.acquire(blocking=False):
             raise BackupError("A backup is already running.")
         try:
-            summary, files, identity = plan(body.get("source"), body.get("destinations"))
-            if body.get("token") != summary["token"]:
-                raise BackupError("Folders or files changed. Review the backup again.")
+            if audit_of is not None:
+                summary, files = _audit_plan(self.db, audit_of, body.get("destinations"))
+                identity = None
+            else:
+                summary, files, identity = plan(body.get("source"), body.get("destinations"))
+                if body.get("token") != summary["token"]:
+                    raise BackupError("Folders or files changed. Review the backup again.")
             run = uuid.uuid4().hex
             cancel = threading.Event()
             self.active = (run, cancel)
@@ -351,7 +433,10 @@ class BackupManager:
             stage = {-1: "Reading", 0: "Checking primary", 1: "Checking second copy"}[index]
             self.db.execute("UPDATE backup_runs SET completed=?,message=? WHERE id=?", (n, f"{stage} · {name}", run))
         try:
-            receipts = execute(summary, files, identity, cancel, progress)
+            if identity is None:
+                receipts = _audit(summary, files, cancel, progress)
+            else:
+                receipts = execute(summary, files, identity, cancel, progress)
             self.db.execute("""UPDATE backup_runs SET state='verified',completed=?,message='',
                              finished=?,receipts=? WHERE id=?""",
                             (len(receipts), datetime.now(timezone.utc).isoformat(), json.dumps(receipts), run))
@@ -380,6 +465,26 @@ def register_backups(app, guard):
     @app.post("/backups")
     def start(body: dict, engine=Depends(guard)):
         return {"id": checked(lambda: manager.start(body))}
+
+    @app.post("/backups/{run}/audit")
+    def audit(run: str, body: dict, engine=Depends(guard)):
+        return {"id": checked(lambda: manager.start(body, audit_of=run))}
+
+    @app.get("/backups/history")
+    def history(before: int | None = Query(None, gt=0), engine=Depends(guard)):
+        # Cursor pagination keeps already displayed receipts stable when a
+        # background check finishes. Never fetch the per-file JSON here.
+        page = manager.db.query(
+            "SELECT rowid AS cursor,id,summary,finished FROM backup_runs "
+            "WHERE state='verified' AND (? IS NULL OR rowid < ?) ORDER BY rowid DESC LIMIT 11",
+            (before, before))
+        items = []
+        for row in page[:10]:
+            summary = json.loads(row["summary"])
+            items.append(dict(id=row["id"], source=summary["source"], count=summary["count"],
+                              destinations=summary["destinations"], finished=row["finished"],
+                              checked=bool(summary.get("audit_of"))))
+        return {"items": items, "next": page[9]["cursor"] if len(page) > 10 else None}
 
     @app.get("/backups/latest")
     def latest(engine=Depends(guard)):
