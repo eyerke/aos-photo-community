@@ -1,3 +1,4 @@
+import { choosePhotoFolder } from "../lib/folders.ts"
 import {useEffect, useState} from "react"
 import {useNavigate} from "react-router-dom"
 import {CircleCheck, FolderOpen, HardDrive, LoaderCircle, ShieldCheck, TriangleAlert} from "lucide-react"
@@ -160,7 +161,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
             <div>
               <input id={"backup-"+index} disabled={busy} placeholder="Paste a folder path" value={value} onChange={e=>change(index,e.target.value)}/>
               <Button disabled={busy} aria-label={"Browse "+labels[index]} onClick={()=>void perform(async()=>{
-                const choice=await api<{path:string|null}>("/import/choose-folder",{method:"POST"})
+                const choice=await choosePhotoFolder(index === 0 ? "source" : index === 1 ? "primary" : "secondary")
                 if(choice.path) change(index,choice.path)
               })}><FolderOpen size={15}/>Browse</Button>
             </div>

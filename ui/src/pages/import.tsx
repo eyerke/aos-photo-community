@@ -1,3 +1,4 @@
+import { choosePhotoFolder } from "../lib/folders.ts"
 import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
 import { FolderOpen, CircleCheck, LoaderCircle, RotateCw, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
@@ -174,7 +175,7 @@ export function ImportPage() {
     setChoose(true)
     setError("")
     try {
-      const folder = await api<{ path: string | null }>("/import/choose-folder", { method: "POST" })
+      const folder = await choosePhotoFolder("source")
       if (folder.path) {
         setInspection(null)
         setRetry(n => n + 1)

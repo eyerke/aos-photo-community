@@ -45,6 +45,21 @@ struct ShellState {
 struct DataDir(PathBuf);
 
 #[tauri::command]
+async fn choose_photo_folder(app: tauri::AppHandle, purpose: String) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || macos::choose_photo_folder(&app, purpose))
+            .await
+            .map_err(|err| err.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, purpose);
+        Err("native-picker-unavailable".into())
+    }
+}
+
+#[tauri::command]
 fn pick_folder(app: tauri::AppHandle, data: tauri::State<'_, DataDir>) -> Result<bookmarks::PickedFolder, String> {
     pick_folder_inner(&app, &data.0)
 }
@@ -101,9 +116,14 @@ fn main() {
     engine::install_panic_hook();
     tauri::Builder::default()
         .menu(menu::native_menu)
-        .invoke_handler(tauri::generate_handler![pick_folder, refresh_bookmarks])
+        .invoke_handler(tauri::generate_handler![choose_photo_folder, pick_folder, refresh_bookmarks])
         .setup(|app| {
-            launch(app).map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
+            if let Err(err) = launch(app) {
+                eprintln!("AOS Photo startup failed: {err}");
+                #[cfg(target_os = "macos")]
+                macos::show_launch_error(&err.to_string());
+                app.handle().exit(1);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -223,7 +243,7 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
         .map(|item| item.note.clone())
         .unwrap_or_else(|| "engine binary missing; dev window only".into());
     engine::append_log(&shell_log, &note)?;
-    // The engine writes power-activity.json. The shell mirrors it in this process.
+    // Support older engines that publish power-activity.json.
     #[cfg(target_os = "macos")]
     macos::spawn_power_watcher(data_dir.clone());
 

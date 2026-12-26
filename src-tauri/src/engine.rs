@@ -126,7 +126,7 @@ pub fn boot(request: BootRequest<'_>) -> Result<EngineSupervisor, Msg> {
         }
         PortChoice::Refuse => {
             let note = format!(
-                "127.0.0.1:{} is in use and rejected this install's token. The sidecar was not started. Quit the process on that port, or set AOS_ENGINE_PORT to a free port.",
+                "Another process is using local port {}. If another copy of AOS Photo is running, let its jobs finish and quit it before reopening this copy. You can also set AOS_ENGINE_PORT to an unused port.",
                 request.port
             );
             append_log(&shell_log, &note)?;

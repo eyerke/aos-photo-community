@@ -30,6 +30,15 @@ use crate::power::{self, PowerAction, PowerGate};
 
 static HELD_URLS: Mutex<Vec<Retained<NSURL>>> = Mutex::new(Vec::new());
 
+pub fn show_launch_error(message: &str) {
+    if let Some(mtm) = MainThreadMarker::new() {
+        let alert = objc2_app_kit::NSAlert::new(mtm);
+        alert.setMessageText(&NSString::from_str("AOS Photo couldn’t start"));
+        alert.setInformativeText(&NSString::from_str(message));
+        alert.runModal();
+    }
+}
+
 pub fn pick_folder_on_main(app: &AppHandle, data_dir: PathBuf) -> Result<PickedFolder, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
@@ -102,23 +111,49 @@ pub fn spawn_power_watcher(data_dir: PathBuf) {
     });
 }
 
-fn pick_directory(data_dir: &Path) -> Result<PickedFolder, String> {
+// Transient picks never create bookmarks or start a security scope.
+pub fn choose_photo_folder(app: &AppHandle, purpose: String) -> Result<Option<String>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let result = choose_directory(&purpose).and_then(|choice| {
+            choice.as_deref().map(url_path).transpose()
+                .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
+        });
+        let _ = tx.send(result);
+    })
+    .map_err(|err| err.to_string())?;
+    rx.recv().map_err(|err| err.to_string())?
+}
+
+fn choose_directory(purpose: &str) -> Result<Option<Retained<NSURL>>, String> {
+    let (message, create) = match purpose {
+        "source" => ("Choose the folder containing your photos", false),
+        "primary" => ("Choose the primary backup destination", true),
+        "secondary" => ("Choose the second backup destination", true),
+        "training" => ("Choose a folder of examples for your personal style", false),
+        _ => return Err("Unknown folder purpose".into()),
+    };
     let mtm = MainThreadMarker::new().ok_or("NSOpenPanel must run on the main thread")?;
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseFiles(false);
     panel.setCanChooseDirectories(true);
     panel.setAllowsMultipleSelection(false);
-    panel.setCanCreateDirectories(false);
+    panel.setCanCreateDirectories(create);
     let prompt = NSString::from_str("Choose");
-    let message = NSString::from_str("Choose a folder of raw files");
+    let message = NSString::from_str(message);
     panel.setPrompt(Some(&prompt));
     panel.setMessage(Some(&message));
     if panel.runModal() != NSModalResponseOK {
-        return Err("cancelled".into());
+        return Ok(None);
     }
     let url = panel
         .URL()
         .ok_or_else(|| "The panel did not return a folder.".to_string())?;
+    Ok(Some(url))
+}
+
+fn pick_directory(data_dir: &Path) -> Result<PickedFolder, String> {
+    let url = choose_directory("source")?.ok_or("cancelled")?;
     let fallback = url_path(&url)?;
     if !fallback.is_dir() {
         return Err("Choose a folder of raw files.".into());

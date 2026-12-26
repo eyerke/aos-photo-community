@@ -1,3 +1,4 @@
+import { choosePhotoFolder } from "../lib/folders.ts"
 import { JobProgress } from "../components/JobProgress.tsx"
 import { FolderOpen, ScanLine, ArrowLeft, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import { ProvidersTab } from "../components/PhotoCritique.tsx"
@@ -97,7 +98,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     setError(null)
     setBusy(true)
     try {
-      const result = await api<{path:string|null}>("/import/choose-folder",{method:"POST"})
+      const result = await choosePhotoFolder("training")
       if(result.path) setFolder(result.path)
     } catch {setError("Paste the folder path to continue.")}
     finally {setBusy(false)}

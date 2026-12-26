@@ -7,3 +7,8 @@ commands.allow = ["pick_folder"]
 identifier = "allow-refresh-bookmarks"
 description = "Re-resolve stored folder bookmarks."
 commands.allow = ["refresh_bookmarks"]
+
+[[permission]]
+identifier = "allow-choose-photo-folder"
+description = "Return the single folder selected in a user-facing panel."
+commands.allow = ["choose_photo_folder"]
