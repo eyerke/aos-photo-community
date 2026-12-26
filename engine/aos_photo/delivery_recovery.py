@@ -29,6 +29,35 @@ def validate_saved(result):
         raise ValueError("A saved file changed or moved. Review the folder and start a new export.") from exc
 
 
+class PublishedFiles:
+    """Bind the receipt to the staged inode, never a later occupant of its name."""
+
+    def __init__(self, previous, journal):
+        self.files = list(previous.get("files") or [])
+        self.identities = list(previous.get("identities") or [])
+        self.sizes = list(previous.get("sizes") or [])
+        self.journal = journal
+        self.candidate = None
+
+    def before_link(self, key, paired=False, fingerprint=None):
+        record = self.journal.before_link(key, paired, fingerprint) if self.journal else None
+
+        def capture(temp, destination):
+            # A collision can call this repeatedly. Commit only the winning link.
+            identity = record(temp, destination) if record else _identity(temp)
+            self.candidate = (destination, identity)
+        return capture
+
+    def append(self, path):
+        if not self.candidate or self.candidate[0] != path:
+            raise ValueError("Missing export identity.")
+        _, identity = self.candidate
+        self.candidate = None
+        self.files.append(str(path))
+        self.identities.append(identity[:3])
+        self.sizes.append(identity[3])
+
+
 class Journal:
     def __init__(self, db, job, connection, previous=None):
         self.db, self.job = db, job
@@ -43,9 +72,11 @@ class Journal:
         def record(temp, destination):
             # Both names refer to the same inode after a successful hard link.
             # Record each candidate before link(), including collision retries.
-            entry = [*key, needs_sidecar, str(destination), _identity(temp), fingerprint]
+            identity = _identity(temp)
+            entry = [*key, needs_sidecar, str(destination), identity, fingerprint]
             self.db.execute("INSERT INTO delivery_links(job, entry) VALUES (?,?)",
                             (self.job, json.dumps(entry)))
+            return identity
         return record
 
     def close(self):

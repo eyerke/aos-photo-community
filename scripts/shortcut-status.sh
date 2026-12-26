@@ -38,7 +38,22 @@ SELECT COALESCE((SELECT json_object(
       WHEN json_type(result_json,'$.files') IS NOT 'array' OR
            json_array_length(result_json,'$.files')=0 OR
            EXISTS (SELECT 1 FROM json_each(result_json,'$.files') WHERE type!='text' OR trim(value)='') OR
-           json_extract(result_json,'$.file_count')!=json_array_length(result_json,'$.files') THEN 'unknown'
+           (SELECT count(DISTINCT value) FROM json_each(result_json,'$.files'))!=json_array_length(result_json,'$.files')
+           THEN 'unknown'
+      WHEN EXISTS (SELECT 1 FROM json_each(result_json)
+                   WHERE key IN ('count','file_count') AND
+                     (type!='integer' OR value!=json_array_length(result_json,'$.files'))) THEN 'unknown'
+      -- Older exports may have neither list. A modern receipt requires both.
+      WHEN (json_type(result_json,'$.sizes') IS NOT NULL OR json_type(result_json,'$.identities') IS NOT NULL)
+           AND (json_type(result_json,'$.sizes') IS NOT 'array' OR
+                json_type(result_json,'$.identities') IS NOT 'array' OR
+                json_array_length(result_json,'$.sizes')!=json_array_length(result_json,'$.files') OR
+                json_array_length(result_json,'$.identities')!=json_array_length(result_json,'$.files') OR
+                EXISTS (SELECT 1 FROM json_each(result_json,'$.sizes') WHERE type!='integer' OR value<=0) OR
+                EXISTS (SELECT 1 FROM json_each(result_json,'$.identities')
+                        WHERE CASE WHEN type!='array' THEN 1 ELSE json_array_length(value)!=3 OR
+                            json_type(value,'$[0]') IS NOT 'integer' OR json_type(value,'$[1]') IS NOT 'integer' OR
+                            json_type(value,'$[2]') IS NOT 'integer' END)) THEN 'unknown'
       ELSE 'done' END
     WHEN status IN ('running','error','cancelled','done') THEN status
     ELSE 'unknown' END,

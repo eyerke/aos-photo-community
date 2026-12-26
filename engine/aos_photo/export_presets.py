@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from aos_photo.delivery_recovery import validate_saved
+from aos_photo.delivery_recovery import PublishedFiles, validate_saved
 from aos_photo.gallery import write_gallery
 from aos_engine import display_p3
 from aos_engine.activity import activity
@@ -592,14 +592,13 @@ def _sidecar_text(engine, shoot_id, frame):
     return result.get("text")
 
 
-def _image_link(journal, key, fingerprint):
-    record = journal.before_link(key, bool(fingerprint), fingerprint) if journal else None
+def _image_link(receipt, key, fingerprint):
+    record = receipt.before_link(key, bool(fingerprint), fingerprint)
 
     def check(tmp, candidate):
         if fingerprint and any(os.path.lexists(candidate.with_suffix(ext)) for ext in (".xmp", ".XMP")):
             return False
-        if record:
-            record(tmp, candidate)
+        record(tmp, candidate)
 
     return check
 
@@ -728,7 +727,8 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
         raise ValueError("A photo in this export is no longer in the shoot.")
     total = max(1, len(order) * len(presets))
     completed = total - len(pending)
-    written: list[str] = list(previous.get("files") or [])
+    receipt = PublishedFiles(previous, journal)
+    written = receipt.files
     skipped: list[dict] = []
     cancelled = False
     low_space = False
@@ -807,7 +807,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                     stem = pending[key] or stem
                     paired = bool(pending[key])
                     sidecar = str(folder / f"{stem}.xmp")
-                    record = journal.before_link(key) if journal else None
+                    record = receipt.before_link(key)
                     if paired:
                         path = _copy_xmp(engine, shoot_id, frame, folder, stem, record,
                                          paired=True, expected=fingerprints.get(sidecar))
@@ -818,7 +818,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                     if path is None:
                         skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
                     else:
-                        written.append(str(path))
+                        receipt.append(path)
                         del pending[key]
                 else:
                     space = preset.get("icc") or "srgb"
@@ -867,19 +867,19 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                         profile = display_p3.profile_bytes() if space == "display-p3" else None
                         path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality,
                                             tiff_profile=profile, preserve_existing=True,
-                                            before_link=_image_link(journal, key, fingerprint))
-                        written.append(str(path))
+                                            before_link=_image_link(receipt, key, fingerprint))
+                        receipt.append(path)
                         if preset.get("xmp"):
                             pending[key] = path.stem
                             sidecar = str(path.with_suffix(".xmp"))
                             fingerprints[sidecar] = fingerprint
                             extra = _copy_xmp(engine, shoot_id, frame, folder, path.stem,
-                                              journal.before_link(key) if journal else None,
+                                              receipt.before_link(key),
                                               paired=True, text=text)
                             fingerprints.pop(sidecar, None)
                             if not extra:
                                 raise OSError("Could not stage the XMP sidecar")
-                            written.append(str(extra))
+                            receipt.append(extra)
                         del pending[key]
                         del rendered
             except Exception as exc:
@@ -895,18 +895,9 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
         if cancelled or low_space:
             break
 
-    sizes, identities = [], []
-    for file in written:
-        try:
-            stat = Path(file).stat()
-            sizes.append(stat.st_size)
-            identities.append([stat.st_dev, stat.st_ino, stat.st_mtime_ns])
-        except OSError:
-            sizes.append(None)
-            identities.append(None)
     result = {
-        "sizes": sizes,
-        "identities": identities,
+        "sizes": receipt.sizes,
+        "identities": receipt.identities,
         "low_space": low_space,
         "cancelled": cancelled,
         "files": written,
@@ -918,6 +909,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
         "completed": completed,
         "total": total,
     }
+    validate_saved(result)
     if gallery:
         result["gallery_folder"] = export_root.name
         if not pending and not cancelled:
@@ -925,6 +917,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                 result["gallery"] = str(write_gallery(export_root, written, shoot.get("name") or "Photos"))
             except (OSError, ValueError) as exc:
                 result["gallery_error"] = str(exc)
+            validate_saved(result)
     if pending:
         result.update(plan=body, settings=presets, order=order, sidecar_fingerprints=fingerprints,
                       remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()])

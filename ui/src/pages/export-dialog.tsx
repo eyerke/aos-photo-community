@@ -1,11 +1,11 @@
 import { AddToPhotos } from "../components/AddToPhotos.tsx"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { Button } from "../components/ui/button.tsx"
 import { Input } from "../components/ui/input.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
-import { CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd, Share } from "lucide-react"
+import { ChevronLeft, ChevronRight, CircleCheck, Copy, FolderOpen, GalleryHorizontalEnd, Share } from "lucide-react"
 import { SocialFraming, type Framing } from "./social-framing.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { api, ApiError, previewUrl, type Frame } from "../lib/api.ts"
@@ -138,19 +138,52 @@ function SavedImage({ jobId, index, name }: {jobId:string; index:number; name:st
   </div>
 }
 
-function DeliveryReceipt({ job, frames, shoot }: { job: DeliveryJob; frames: string[]; shoot: string }) {
+const receiptPageSize = 50
+
+function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
+  job: DeliveryJob; frames: string[]; shoot: string; escapeRef: {current:(()=>void)|null}
+}) {
   const files = job.result?.files ?? []
   const sizes = job.result?.sizes ?? []
   const bytes = sizes.reduce<number>((total, size) => total + (size ?? 0), 0)
-  const [expanded, setExpanded] = useState(false)
+  const [query, setQuery] = useState("")
+  const [start, setStart] = useState(0)
   const [active, setActive] = useState<number | null>(null)
-  const images = job.result?.identities?.length === files.length
-    ? files.flatMap((file,index)=>/\.(jpe?g|tiff?)$/i.test(file) ? [index] : []) : []
-  const position = active === null ? -1 : images.indexOf(active)
-  const name = active === null ? "" : files[active]?.slice(job.output_folder.length + 1)
+  const viewer = useRef<HTMLElement>(null)
+  const restore = useRef<number|null>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const canPreview = job.result?.identities?.length === files.length
+  const rows = useMemo(() => {
+    const prefix = job.output_folder + "/"
+    const term = query.trim().toLowerCase()
+    return files.flatMap((file,index)=>{
+      const label = file.startsWith(prefix) ? file.slice(prefix.length) : file.split("/").pop() || file
+      return label.toLowerCase().includes(term)
+        ? [{index,label,preview:canPreview && /\.(jpe?g|tiff?)$/i.test(file)}] : []
+    })
+  },[files,canPreview,job.output_folder,query])
+  const images = rows.filter(row=>row.preview)
+  const position = images.findIndex(row=>row.index===active)
+  const name = images[position]?.label ?? ""
+  useLayoutEffect(()=>{
+    if(active===null){
+      if(restore.current!==null){
+        list.current?.querySelector<HTMLButtonElement>(`[data-entry="${restore.current}"]`)?.focus()
+        restore.current=null
+      }
+      return
+    }
+    viewer.current?.querySelector("button")?.focus()
+    escapeRef.current=()=>{
+      restore.current=active
+      setStart(Math.floor(rows.findIndex(row=>row.index===active)/receiptPageSize)*receiptPageSize)
+      setActive(null)
+    }
+    return ()=>{escapeRef.current=null}
+  },[active,escapeRef,rows])
   return <>
     <div className="flex items-center gap-4 py-3">
-      <div className="flex shrink-0 gap-1">
+      <div className="hidden shrink-0 gap-1 sm:flex">
         {frames.slice(0, 3).map(id => <div key={id} className="size-16 overflow-hidden rounded-md bg-black/40">
           <PhotoThumb src={previewUrl(id)} className="size-full" />
         </div>)}
@@ -167,29 +200,49 @@ function DeliveryReceipt({ job, frames, shoot }: { job: DeliveryJob; frames: str
       <div><strong>Gallery.html is ready</strong><p>Keep the JPEGs and gallery together. Open Gallery.html in a browser to review the photos offline.</p></div>
     </div>}
     {job.result?.gallery_error && <p role="alert" className="text-[var(--warn)]">JPEGs saved. Gallery unavailable. {job.result.gallery_error}</p>}
-    {active !== null && position >= 0 ? <section aria-label="Saved image preview" className="mb-3">
+    {active !== null && position >= 0 ? <section ref={viewer} aria-label="Saved image preview" className="mb-3"
+      onKeyDown={event=>{
+        if(event.metaKey || event.altKey || event.ctrlKey) return
+        if(event.key!=="ArrowLeft" && event.key!=="ArrowRight") return
+        event.preventDefault()
+        event.stopPropagation()
+        const next=images[position+(event.key==="ArrowLeft"?-1:1)]
+        if(next) setActive(next.index)
+      }}>
       <SavedImage key={active} jobId={job.job_id} index={active} name={name}/>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-        <Button size="sm" onClick={()=>setActive(null)}>Back to files</Button>
-        <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
-        {images.length > 1 && <>
-          <Button size="sm" disabled={position===0} onClick={()=>setActive(images[position-1])}>Previous</Button>
+        <Button size="sm" onClick={()=>escapeRef.current?.()}>Back to files</Button>
+        <span className="order-first w-full truncate sm:order-none sm:min-w-0 sm:flex-1" title={name} aria-live="polite">{name}</span>
+        {images.length > 1 && <div className="flex items-center gap-2">
+          <Button size="sm" disabled={position===0} onClick={()=>setActive(images[position-1].index)}>Previous</Button>
           <span className="num">{position+1} / {images.length}</span>
-          <Button size="sm" disabled={position===images.length-1} onClick={()=>setActive(images[position+1])}>Next</Button>
-        </>}
+          <Button size="sm" disabled={position===images.length-1} onClick={()=>setActive(images[position+1].index)}>Next</Button>
+        </div>}
       </div>
       <p className="mt-2 text-xs text-[var(--muted)]">Scaled from the saved file with its embedded color profile.</p>
-    </section> : <ul className="my-3 max-h-56 divide-y divide-[var(--line)] overflow-auto border-y border-[var(--line)] text-xs">
-      {files.slice(0, expanded ? files.length : 50).map((file, i) =>
-        <li className="flex items-center gap-3 py-2.5" key={file}>
-          <span className="w-12 shrink-0 rounded bg-white/5 py-1 text-center text-[10px] font-semibold tracking-wide">{file.split(".").pop()?.toUpperCase()}</span>
-          <span className="min-w-0 flex-1 truncate text-[var(--ink)]" title={file}>{file.slice(job.output_folder.length + 1)}</span>
-          {images.length > 0 && /\.(jpe?g|tiff?)$/i.test(file) &&
-            <Button size="sm" variant="ghost" aria-label={`Preview ${file.slice(job.output_folder.length+1)}`} onClick={()=>setActive(i)}>Preview</Button>}
-          <span className="num shrink-0">{sizes[i] != null ? formatSize(sizes[i]) : ""}</span>
-        </li>)}
-      {!expanded && files.length > 50 && <li><Button size="sm" variant="ghost" onClick={() => setExpanded(true)}>Show all {files.length} files</Button></li>}
-    </ul>}
+    </section> : <>
+      {files.length>12 && <div className="flex flex-wrap items-center gap-2 text-xs">
+        <Input type="search" className="min-w-36 flex-1" aria-label="Find exported files" placeholder="Find a file or preset folder"
+          value={query} onChange={event=>{setQuery(event.target.value);setStart(0)}}/>
+        <div className="flex items-center gap-2">
+          {rows.length>receiptPageSize && <Button size="sm" variant="ghost" disabled={!start} onClick={()=>setStart(start-receiptPageSize)} aria-label="Previous files"><ChevronLeft size={16}/></Button>}
+          <span role="status" className="num">{rows.length>receiptPageSize
+            ? `${start+1}–${Math.min(start+receiptPageSize,rows.length)} of ${rows.length}`
+            : `${rows.length} ${rows.length===1?"file":"files"}`}</span>
+          {rows.length>receiptPageSize && <Button size="sm" variant="ghost" disabled={start+receiptPageSize>=rows.length} onClick={()=>setStart(start+receiptPageSize)} aria-label="Next files"><ChevronRight size={16}/></Button>}
+        </div>
+      </div>}
+      {!rows.length && <p className="py-4 text-center text-xs">No matching files. <button className="underline" onClick={()=>setQuery("")}>Clear search</button></p>}
+      <ul ref={list} key={start+"-"+query} aria-label="Exported files" className="my-3 max-h-56 divide-y divide-[var(--line)] overflow-auto border-y border-[var(--line)] text-xs">
+        {rows.slice(start,start+receiptPageSize).map(({index,label,preview})=>
+          <li className="flex items-center gap-2 py-2.5 sm:gap-3" key={index}>
+            <span className="w-10 shrink-0 rounded bg-white/5 py-1 text-center text-[10px] font-semibold tracking-wide">{label.split(".").pop()?.toUpperCase()}</span>
+            <span className="min-w-0 flex-1 truncate text-[var(--ink)]" title={label}>{label}</span>
+            {preview && <Button size="sm" variant="ghost" data-entry={index} aria-label={`Preview ${label}`} onClick={()=>setActive(index)}>Preview</Button>}
+            <span className="num hidden shrink-0 sm:inline">{sizes[index] != null ? formatSize(sizes[index]) : ""}</span>
+          </li>)}
+      </ul>
+    </>}
     <details className="text-xs">
       <summary className="cursor-pointer">Folder location</summary>
       <p className="mt-2 select-all break-all">{job.output_folder}</p>
@@ -214,6 +267,7 @@ export function ExportDialog({
   onExported: (file: string, skipped: number) => void
   onError: (message: string) => void
 }) {
+  const receiptEscape = useRef<(()=>void)|null>(null)
   const [builtin, setBuiltin] = useState<ExportPreset[]>([])
   const [custom, setCustom] = useState<ExportPreset[]>([])
   const [selected, setSelected] = useState<string[]>(["print"])
@@ -522,6 +576,7 @@ export function ExportDialog({
       xl={!finished && !recovered}
       wide={finished}
       testId="export-dialog"
+      onEscapeKeyDown={event=>{if(receiptEscape.current){event.preventDefault();receiptEscape.current()}}}
       footer={
         <div className={`flex flex-wrap items-center justify-between gap-2 ${finished ? "delivery-receipt-actions" : ""}`}>
           <div className="min-w-0 flex-1" data-testid="export-progress">
@@ -614,7 +669,7 @@ export function ExportDialog({
         <p>Continue with the same settings and numbering. Completed files stay in place.</p>
         <p className="mt-2 select-all break-all text-xs">{job.output_folder}</p>
         <Button className="mt-4" size="sm" onClick={() => { setDismissed(job.job_id); setJob(null); setLoadError(null) }}>Start a new export</Button>
-      </div> : finished ? <DeliveryReceipt key={job.job_id} job={job} frames={frameIds} shoot={sample.shoot} /> : busy ? (
+      </div> : finished ? <DeliveryReceipt escapeRef={receiptEscape} key={job.job_id} job={job} frames={frameIds} shoot={sample.shoot} /> : busy ? (
         <div className="delivery-running" role="status">
           <div className="delivery-strip">{frameIds.slice(0, 5).map(id =>
             <PhotoThumb key={id} src={previewUrl(id)} className="h-full min-w-0 flex-1" />

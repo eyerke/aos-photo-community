@@ -61,3 +61,26 @@ def test_shortcut_export_completion(client, result, expected):
     assert status(engine.root)["status"] == expected
     engine.update_job(jid, result_json="invalid private data")
     assert status(engine.root)["status"] == "unknown"
+
+
+@pytest.mark.parametrize("changes,expected", [
+    ({}, "done"),
+    ({"count": 2}, "unknown"),
+    ({"file_count": None}, "unknown"),
+    ({"file_count": True}, "unknown"),
+    ({"sizes": []}, "unknown"),
+    ({"sizes": [0]}, "unknown"),
+    ({"sizes": [None]}, "unknown"),
+    ({"identities": None}, "unknown"),
+    ({"identities": ["private"]}, "unknown"),
+    ({"identities": [[1, 2]]}, "unknown"),
+    ({"identities": [[1, 2, False]]}, "unknown"),
+    ({"identities": [[1, 2, 3], [1, 3, 4]], "sizes": [5, 6],
+      "files": ["private.jpg", "private.jpg"], "file_count": 2}, "unknown"),
+])
+def test_shortcut_checks_delivery_receipt_shape(client, changes, expected):
+    engine = client.app.state.engine
+    jid = engine.create_job("export")["id"]
+    receipt = dict(files=["private.jpg"], sizes=[5], identities=[[1, 2, 1798284602000000000]], file_count=1)
+    engine.finish_job(jid, {**receipt, **changes})
+    assert status(engine.root)["status"] == expected

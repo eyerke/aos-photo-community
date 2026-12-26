@@ -663,3 +663,37 @@ def test_display_p3_mixed_delivery_preserves_saturated_colors(data_root, tmp_pat
             assert tif.pages[0].tags[34675].value == (profile if wide else srgb_icc())
             np.testing.assert_allclose(data / 257, expected if wide else srgb, atol=.01)
     assert original == image.read_bytes()
+
+
+@pytest.mark.parametrize("timing", ["after_image", "during_gallery"])
+def test_delivery_cannot_adopt_a_replacement(data_root, tmp_path, monkeypatch, timing):
+    from aos_photo import export_presets as delivery
+    from aos_photo.delivery_recovery import Journal, recover_deliveries
+
+    engine, sid, _ = _ready_shoot(data_root, tmp_path)
+    recover_deliveries(engine.db)
+    with engine.db.transaction() as conn:
+        job = engine.create_job("export", sid, connection=conn)
+        journal = Journal(engine.db, job["id"], conn)
+    name = "export_image" if timing == "after_image" else "write_gallery"
+    original = getattr(delivery, name)
+    changed = []
+
+    def replace(*args, **kwargs):
+        value = original(*args, **kwargs)
+        photo = value if timing == "after_image" else Path(args[1][0])
+        old = photo.stat()
+        other = photo.with_suffix(".other")
+        other.write_bytes(b"x" * old.st_size)
+        import os
+        os.utime(other, ns=(old.st_atime_ns, old.st_mtime_ns))
+        other.replace(photo)
+        changed.append(photo)
+        return value
+
+    monkeypatch.setattr(delivery, name, replace)
+    with pytest.raises(ValueError, match="changed or moved"):
+        run_delivery(engine, sid, {"preset_ids": ["web"], "gallery": True}, job["id"], journal=journal)
+    assert len(changed) == 1 and changed[0].read_bytes().startswith(b"xxx")
+    if timing == "after_image":
+        assert not (changed[0].parent / "Gallery.html").exists()

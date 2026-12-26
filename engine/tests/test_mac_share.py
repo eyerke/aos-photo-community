@@ -106,3 +106,34 @@ def test_photos_receipt_only_includes_completed_jpegs(delivery):
 
 def test_photos_receipt_requires_authorization_header(client):
     assert client.get("/export/delivery/jobs/job_1/photos-receipt").status_code == 401
+
+
+def test_preview_checks_selected_file_but_handoff_still_requires_all_images(delivery):
+    from PIL import Image
+    from aos_engine.pipeline import srgb_icc
+    from aos_photo.routes_export import _saved_preview
+
+    engine, job, files = delivery
+    Image.new("RGB", (20, 30)).save(files[0], icc_profile=srgb_icc())
+    info = files[0].stat()
+    job["result"]["sizes"][0] = info.st_size
+    job["result"]["identities"][0] = [info.st_dev, info.st_ino, info.st_mtime_ns]
+    files[1].unlink()
+    assert _saved_preview(engine, "job", 0).startswith(b"\x89PNG")
+    for action in [lambda: _saved_preview(engine, "job", 1),
+                   lambda: share_files(engine, "job"), lambda: share_files(engine, "job", photos=True)]:
+        with pytest.raises(HTTPException) as exc:
+            action()
+        assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("key,value", [
+    ("files", [None, "x", "y"]), ("sizes", "444"), ("identities", [None] * 3),
+    ("file_count", 3.0), ("output_folder", 7), ("output_folder", "\x00"),
+])
+def test_invalid_receipt_is_a_conflict(delivery, key, value):
+    engine, job, _ = delivery
+    job["result"][key] = value
+    with pytest.raises(HTTPException) as exc:
+        share_files(engine, "job")
+    assert exc.value.status_code == 409

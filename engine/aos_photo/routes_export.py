@@ -241,49 +241,66 @@ def cancel_delivery(
     }
 
 
-def share_files(engine, job_id, *, photos=False):
-    """Resolve only intact image outputs from a completed job. Exclude XMP and galleries."""
+def _checked_images(engine, job_id, index=None):
+    """One receipt snapshot. Only handoff requires every image on disk."""
     job = engine.get_job(job_id) or {}
-    result = job.get("result") or {}
-    files = result.get("files") or []
-    sizes = result.get("sizes") or []
-    identities = result.get("identities") or []
-    if (job.get("kind") != "export" or job.get("status") != "done" or not job.get("shoot_id")
-            or not files or len(files) != len(identities) or len(files) != len(sizes) or len(files) != result.get("file_count")
+    result = job.get("result")
+    if not isinstance(result, dict):
+        raise HTTPException(409, "Complete this export first.")
+    files, sizes, identities = (result.get(k) for k in ("files", "sizes", "identities"))
+    if (job.get("kind") != "export" or job.get("status") != "done"
+            or not isinstance(job.get("shoot_id"), str) or not job["shoot_id"]
+            or not all(isinstance(v, list) for v in (files, sizes, identities))
+            or not files or len(files) != len(identities) or len(files) != len(sizes)
+            or type(result.get("file_count")) is not int or len(files) != result["file_count"]
+            or not isinstance(result.get("output_folder"), str)
             or any(result.get(k) for k in ("cancelled", "skipped", "remaining", "low_space"))):
         raise HTTPException(409, "Complete this export first.")
+    if index is not None and not 0 <= index < len(files):
+        raise HTTPException(404, "Choose a saved JPEG or TIFF.")
     base = Path(engine.root).absolute()
     root = base / "exports" / job["shoot_id"]
-    folder = Path(result.get("output_folder") or "")
-    if (root.parent != base / "exports" or root.name != job["shoot_id"] or ".." in root.parts
-            or not folder.is_relative_to(root) or ".." in folder.parts
-            or folder.resolve() != base.resolve() / folder.relative_to(base)):
-        raise HTTPException(409, "Export location changed.")
+    folder = Path(result["output_folder"])
     selected = []
-    for file, size, identity in zip(files, sizes, identities):
-        path = Path(file)
-        if path.suffix.lower() == ".xmp":
-            continue
-        try:
-            stat = path.stat()
-            if (path.suffix.lower() not in {".jpg", ".jpeg", ".tif", ".tiff"}
+    seen = set()
+    try:
+        resolved = folder.resolve()
+        if (root.parent != base / "exports" or root.name != job["shoot_id"] or ".." in root.parts
+                or not folder.is_relative_to(root) or ".." in folder.parts
+                or resolved != base.resolve() / folder.relative_to(base)):
+            raise HTTPException(409, "Export location changed.")
+        for i in range(len(files)) if index is None else (index,):
+            if not isinstance(files[i], str):
+                raise HTTPException(409, "Invalid export receipt.")
+            path, size, identity = Path(files[i]), sizes[i], identities[i]
+            if path.suffix.lower() == ".xmp":
+                if index is not None:
+                    raise HTTPException(404, "Choose a saved JPEG or TIFF.")
+                continue
+            if (path in seen or path.suffix.lower() not in {".jpg", ".jpeg", ".tif", ".tiff"}
                     or not path.is_relative_to(folder) or ".." in path.parts
-                    or path.resolve() != folder.resolve() / path.relative_to(folder)
+                    or path.resolve() != resolved / path.relative_to(folder)):
+                raise HTTPException(409, "Export location changed.")
+            stat = path.stat()
+            if (not isinstance(identity, list) or not all(type(n) is int for n in identity)
                     or [stat.st_dev, stat.st_ino, stat.st_mtime_ns] != identity
-                    or not path.is_file() or not size or stat.st_size != size):
+                    or not path.is_file() or type(size) is not int or size <= 0 or stat.st_size != size):
                 raise HTTPException(409, "Export files changed. Export again before sharing.")
-        except (OSError, RuntimeError):
-            raise HTTPException(409, "Export unavailable.") from None
-        selected.append(str(path))
-    if not selected or len(set(selected)) != len(selected):
+            seen.add(path)
+            selected.append(dict(path=str(path), size=size, identity=identity))
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(409, "Export unavailable.") from None
+    if not selected:
         raise HTTPException(409, "No unique images available.")
-    if photos:
-        # Never let a webview supply paths. Send exact 64-bit identities directly
-        # to the native worker, which rechecks the open file before and after reading.
-        return [dict(path=path, size=size, identity=identity)
-                for path, size, identity in zip(files, sizes, identities)
-                if Path(path).suffix.lower() in (".jpeg", ".jpg")]
     return selected
+
+
+def share_files(engine, job_id, *, photos=False):
+    """Check the entire saved image set before exposing any files."""
+    rows = _checked_images(engine, job_id)
+    if photos:
+        return [row for row in rows if Path(row["path"]).suffix.lower() in (".jpeg", ".jpg")]
+    return [row["path"] for row in rows]
 
 
 @router.get("/export/delivery/jobs/{job_id}/photos-receipt")
@@ -301,17 +318,14 @@ def _saved_preview(engine, job_id: str, index: int) -> bytes:
     import os
     from PIL import Image
 
-    images = share_files(engine, job_id)
-    result = engine.get_job(job_id)["result"]
-    if index < 0 or index >= len(result["files"]) or result["files"][index] not in images:
-        raise HTTPException(404, "Choose a saved JPEG or TIFF.")
-    path = Path(result["files"][index])
-    expected = result["identities"][index]
+    row, = _checked_images(engine, job_id, index)
+    path = Path(row["path"])
+    expected = row["identity"]
 
     def check(handle):
         info = os.fstat(handle.fileno())
         if ([info.st_dev, info.st_ino, info.st_mtime_ns] != expected
-                or info.st_size != result["sizes"][index] or not os.path.samestat(info, path.lstat())):
+                or info.st_size != row["size"] or not os.path.samestat(info, path.lstat())):
             raise HTTPException(409, "Export changed. Check the saved file.")
 
     with _PREVIEW_SLOT:
