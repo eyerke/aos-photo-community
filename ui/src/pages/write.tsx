@@ -22,6 +22,8 @@ type Result = {
   clamped?:{frame_id:string}[]
 }
 
+type CatalogReview = {revision:string; issues:Record<string,string[]>}
+
 type Review = {
   items:{id:string;path:string;token:string;changed:boolean;existing:boolean;fields:number;keywords:number;kept:string[]}[]
   failures:Result["failures"]
@@ -54,6 +56,10 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const [template,setTemplate] = useState<Record<string,string>>({})
   const [only,setOnly] = useState(false)
   const [review,setReview] = useState<Review>()
+  const [catalog,setCatalog] = useState("")
+  const [catalogReview,setCatalogReview] = useState<CatalogReview>()
+  const [checking,setChecking] = useState(false)
+  const guarding = beside && !only && !!catalog.trim()
   const [changedIds,setChangedIds] = useState(new Set<string>())
   function invalidate() {
     setChangedIds(new Set())
@@ -80,6 +86,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
 
   function reload() {
     invalidate()
+    setCatalogReview(undefined)
     setTemplate({})
     setFailedOnly(false)
     setResult(undefined)
@@ -90,6 +97,30 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
     setQuery("")
     setCopied("")
     setAttempt(n=>n+1)
+  }
+
+  async function checkCatalog(){
+    if(lock.current || !guarding) return
+    lock.current=true
+    setBusy(true)
+    setChecking(true)
+    setCatalogReview(undefined)
+    invalidate()
+    try{
+      const revisions=Object.fromEntries(chosen.map(i=>[i.id,i.revision]))
+      const response=await api<CatalogReview>(base+"/check-catalog",{
+        method:"POST",body:JSON.stringify({path:catalog.trim(),revisions}),
+      })
+      if(!response.revision || !response.issues || chosen.some(i=>!Array.isArray(response.issues[i.id])))
+        throw new Error("Incomplete catalog check. Check the selection again.")
+      setCatalogReview(response)
+    }catch(err){
+      setError(err instanceof Error?err.message:"Couldn’t check the catalog.")
+    }finally{
+      setBusy(false)
+      setChecking(false)
+      lock.current=false
+    }
   }
 
   async function write(ids:string[], recheck=false) {
@@ -142,6 +173,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
       }
       if(stale.size){
         // Preserve the draft and scope. Never retry successful files after a partial batch.
+        setCatalogReview(undefined)
         setPlan(latest)
         setSelected(new Set(ids.filter(id=>byId.has(id))))
         setResult(undefined)
@@ -154,8 +186,11 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         return
       }
       setChangedIds(new Set())
+      const catalog_check=guarding ? {path:catalog.trim(),revision:catalogReview?.revision} : undefined
+      if(guarding && (!catalogReview || ids.some(id=>catalogReview.issues[id]?.length!==0)))
+        throw new Error("Check the Lightroom catalog again.")
       const response = await api<Result>(base+"/write-xmp",{
-        method:"POST",body:JSON.stringify({beside,frame_ids:ids,revisions,metadata:count?metadata:undefined}),
+        method:"POST",body:JSON.stringify({beside,frame_ids:ids,revisions,catalog_check,metadata:count?metadata:undefined}),
       })
       if(response.files.length+response.failures.length!==ids.length) throw new Error("The engine couldn’t confirm every file. Check the destination before retrying.")
       setFailedOnly(!!response.failures.length)
@@ -170,6 +205,15 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
       }))
     } catch(err) {
       if(only) invalidate()
+      if(guarding){
+        setCatalogReview(undefined)
+        confirm(false)
+        if(result){
+          setResult(undefined)
+          setSelected(new Set(ids))
+          setFailedOnly(false)
+        }
+      }
       setError(err instanceof Error?err.message:copy["E-WRT-01"])
     } finally {setBusy(false);lock.current=false}
   }
@@ -197,11 +241,14 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const unchanged = details.size-changed.length
   const failures = new Map((result??review)?.failures.map(f=>[f.frame_id,f.error]))
   const visible = (result?chosen:items).filter(item=>(!failedOnly || failures.has(item.id)) && item.filename.toLowerCase().includes(term))
+  const catalogIssues=guarding?catalogReview?.issues:undefined
+  const unchecked=guarding && chosen.some(item=>!catalogIssues?.[item.id])
+  const flagged=chosen.filter(item=>catalogIssues?.[item.id]?.length)
   function problemFor(item:Item) {
     if(!beside && !only) return item.staged_revision ? "" : "Check staging folder or update the engine"
     return item.conflict?"Shared destination":item.offline?"Original offline":""
   }
-  const blocked = chosen.some(problemFor)
+  const blocked = chosen.some(problemFor) || flagged.length>0
   const replacing = (item:Item)=>beside?item.existing:item.staged_existing
   const existing = review ? changed.filter(i=>i.existing).length : chosen.filter(replacing).length
   const frozen = !!result || busy
@@ -236,7 +283,8 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             const info = details.get(item.id)
             const dest = info?.path ?? (beside?item.beside:stage+item.staged.slice(plan.staging_location.length))
             const display = !beside ? dest.slice(stage.length+1) : dest.split("/").slice(-2).join("/")
-            const problem = failures.get(item.id) || problemFor(item) || (changedIds.has(item.id) ? "Changed since review" : "")
+            const differences=catalogIssues?.[item.id]
+            const problem = failures.get(item.id) || problemFor(item) || (differences?.length?"Catalog check · "+differences.join(", "):"") || (changedIds.has(item.id) ? "Changed since review" : "")
             return <label key={item.id} data-selected={selected.has(item.id)}>
               {!result && <input type="checkbox" aria-label={item.filename} checked={selected.has(item.id)} disabled={busy} onChange={e=>{
                 const next = new Set(selected)
@@ -280,6 +328,22 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             <input type="radio" name="destination" disabled={busy} checked={beside===adjacent}
               onChange={()=>{setBeside(adjacent);invalidate()}}/>
           </label>)}</div>
+          {beside && !only && <details className="xmp-iptc">
+            <summary>Lightroom catalog <span>{!guarding?"Optional":unchecked?"Check needed":flagged.length?flagged.length+" flagged":"Checked"}</span></summary>
+            <p>Close Lightroom first. Compare ratings, picks and ten basic adjustments with adjacent XMP. Masks, crops and other settings still need manual review.</p>
+            <fieldset disabled={busy}>
+              <label>Catalog path<input autoComplete="off" placeholder="Path to a .lrcat file" value={catalog}
+                onChange={e=>{setCatalog(e.target.value);setCatalogReview(undefined);invalidate()}}/></label>
+              <button type="button" disabled={!guarding || !chosen.length || chosen.some(problemFor)}
+                onClick={()=>void checkCatalog()}>{checking?"Checking…":catalogReview?"Check again":"Check selected photos"}</button>
+            </fieldset>
+            {catalogReview && <p role="status">{flagged.length
+              ? "Save changes to XMP in Lightroom and refresh the plan, or use staging."
+              : unchecked?"Check the added photos before writing.":"No differences found in the fields checked."}</p>}
+            {flagged.length>0 && flagged.length<chosen.length && <button type="button" disabled={busy}
+              onClick={()=>update(new Set(chosen.filter(item=>catalogIssues?.[item.id]?.length===0).map(item=>item.id)))}>
+              Keep checked matches only</button>}
+          </details>}
           <details className="xmp-iptc" key={String(only)} open={only}>
             <summary>IPTC metadata <span>{count?count+" selected":only?"Required":"Optional"}</span></summary>
             <p>{only?"Fill gaps after checking the original and its adjacent XMP. Keep existing edits and ratings.":"Fill missing fields in the selected sidecars. Existing text stays intact."} Separate new keywords with commas.</p>
@@ -303,7 +367,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             {!!failures.size && <p>Couldn’t check {failures.size}. Recheck the selection or deselect the marked photos.</p>}
           </div>}
           {blocked && <em role="alert">Deselect the marked photos{!only && beside && " or use the staging folder"}.</em>}
-          {warning && <label className="xmp-warning" data-testid="catalog-newer">
+          {warning && !blocked && !unchecked && <label className="xmp-warning" data-testid="catalog-newer">
             <input disabled={busy} type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/>
             <span>{beside?"I’ve saved metadata in Lightroom. Update ":"Replace "}{existing} {beside?"existing":"staged"} sidecar{existing===1?"":"s"} after backup.</span>
           </label>}
@@ -317,8 +381,8 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         {!only && !!plan.pv_warnings && <em>{copy["W-WRT-02"]}</em>}
         {error && <em data-testid="write-error" role="alert">{error}</em>}
         {!result && !(only && failures.size) && <Button variant="primary" data-testid="write-xmp"
-          disabled={!chosen.length||busy||blocked||(warning&&!confirmed)||(only&&(!count||!!failures.size||!!review&&!changed.length))} onClick={()=>void write(chosen.map(item=>item.id))}>
-          {only&&!review?(busy?"Checking metadata…":"Preview changes"):busy?"Writing sidecars…":only?"Apply to "+changed.length+(changed.length===1?" photo":" photos"):"Write "+chosen.length+" XMP "+(chosen.length===1?"file":"files")}
+          disabled={!chosen.length||busy||blocked||unchecked||(warning&&!confirmed)||(only&&(!count||!!failures.size||!!review&&!changed.length))} onClick={()=>void write(chosen.map(item=>item.id))}>
+          {checking?"Checking catalog…":only&&!review?(busy?"Checking metadata…":"Preview changes"):busy?"Writing sidecars…":only?"Apply to "+changed.length+(changed.length===1?" photo":" photos"):"Write "+chosen.length+" XMP "+(chosen.length===1?"file":"files")}
         </Button>}
         {only && failures.size>0 && <Button variant="primary" data-testid="recheck-iptc" disabled={busy}
           onClick={()=>void write(result?[...failures.keys()]:chosen.map(item=>item.id),true)}>

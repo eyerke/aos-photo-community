@@ -230,3 +230,49 @@ test("skip existing respects the selected subset on narrow screens",async ({page
   await expect(t("write-xmp")).toBeEnabled()
   await expect(t("write-xmp")).toHaveText("Write 1 XMP file")
 })
+
+test("Lightroom check flags differing files and rechecks a changed catalog without widening the selection", async ({page})=>{
+  const base="/shoots/"+sampleId
+  const t=(id:string)=>page.getByTestId(id)
+  const checks:string[][]=[]
+  let written:string[]=[]
+  await page.route("**/shoots/*/write-plan",async route=>{
+    const plan=await (await route.fetch()).json()
+    plan.items.forEach((item:{existing:boolean})=>{item.existing=true})
+    await route.fulfill({json:plan})
+  })
+  await page.route("**/shoots/*/check-catalog",async route=>{
+    const body=route.request().postDataJSON()
+    expect(body.path).toBe("/tmp/Mock catalog.lrcat")
+    const ids=Object.keys(body.revisions)
+    checks.push(ids)
+    await route.fulfill({json:{revision:"review-"+checks.length,issues:Object.fromEntries(
+      ids.map((id,i)=>[id,i===1?["Rating","Exposure"]:[]]))}})
+  })
+  await page.route("**/shoots/*/write-xmp",async route=>{
+    const body=route.request().postDataJSON()
+    expect(body.catalog_check).toEqual({path:"/tmp/Mock catalog.lrcat",revision:"review-1"})
+    written=body.frame_ids
+    await route.fulfill({status:409,json:{detail:"The catalog changed. Check it again before writing."}})
+  })
+  await page.goto(base+"/write")
+  await page.getByText("Beside originals").click()
+  await page.getByText("Lightroom catalog",{exact:false}).click()
+  await page.getByLabel("Catalog path").fill("/tmp/Mock catalog.lrcat")
+  await expect(t("write-xmp")).toBeDisabled()
+  await page.getByRole("button",{name:"Check selected photos"}).click()
+  await expect(t("xmp-files")).toContainText("Rating, Exposure")
+  await expect(t("write-xmp")).toBeDisabled()
+  await page.getByRole("button",{name:"Keep checked matches only"}).click()
+  await expect(t("xmp-files").locator("input:checked")).toHaveCount(2)
+  await t("catalog-newer").locator("input").check()
+  await t("write-xmp").click()
+  await expect(t("write-error")).toContainText("catalog changed")
+  expect(written).toEqual([checks[0][0],checks[0][2]])
+  await expect(t("write-xmp")).toBeDisabled()
+  await page.getByRole("button",{name:"Check selected photos"}).click()
+  await expect(t("xmp-files")).toContainText("Rating, Exposure")
+  expect(checks[1]).toEqual(written)
+  await page.getByText("Staging folder",{exact:true}).click()
+  await expect(page.getByLabel("Catalog path")).toHaveCount(0)
+})

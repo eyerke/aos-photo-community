@@ -18,6 +18,53 @@ from PIL import Image
 from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job, working_set
 
 
+
+def verify_catalog(root, request, sid, item):
+    """Compare a real engine sidecar against a disposable Lightroom-shaped DB."""
+    import sqlite3
+    from contextlib import closing
+
+    cat = root / "Metadata #1.lrcat"
+    path = Path(item["beside"])
+    attrs = ET.parse(path).find(".//{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description").attrib
+    rating = int(attrs.get("{http://ns.adobe.com/xap/1.0/}Rating", "0"))
+    pick = int(attrs.get("{http://ns.adobe.com/xmp/1.0/DynamicMedia/}pick", "0"))
+    exposure = float(attrs["{http://ns.adobe.com/camera-raw-settings/1.0/}Exposure2012"])
+    with closing(sqlite3.connect(cat)) as db:
+        db.executescript("""
+            CREATE TABLE Adobe_images (id_local INTEGER PRIMARY KEY, rating INT, pick INT, rootFile INT, masterImage INT);
+            CREATE TABLE AgLibraryFile (id_local INT, folder INT, baseName TEXT, extension TEXT);
+            CREATE TABLE AgLibraryFolder (id_local INT, rootFolder INT, pathFromRoot TEXT);
+            CREATE TABLE AgLibraryRootFolder (id_local INT, absolutePath TEXT);
+            CREATE TABLE Adobe_imageDevelopSettings (image INT, text TEXT);
+            INSERT INTO AgLibraryFolder VALUES (1,1,'');
+        """)
+        raw = Path(item["filename"])
+        db.execute("INSERT INTO AgLibraryRootFolder VALUES (1,?)", (str(path.parent),))
+        db.execute("INSERT INTO AgLibraryFile VALUES (1,1,?,?)", (raw.stem, raw.suffix[1:]))
+        db.execute("INSERT INTO Adobe_images VALUES (1,?,?,1,NULL)", (rating, pick))
+        db.execute("INSERT INTO Adobe_imageDevelopSettings VALUES (1,?)", ("s = { Exposure2012 = "+str(exposure)+" }",))
+        db.commit()
+    base = f"/shoots/{sid}"
+    fid = item["id"]
+    row = next(i for i in request(base+"/write-plan", {})["items"] if i["id"] == fid)
+    body = {"path":str(cat), "revisions":{fid:row["revision"]}}
+    before = cat.read_bytes()
+    check = request(base+"/check-catalog", body)
+    if check["issues"] != {fid: []} or cat.read_bytes() != before:
+        raise RuntimeError("Catalog check did not match the engine sidecar")
+    with closing(sqlite3.connect(cat)) as db:
+        db.execute("UPDATE Adobe_images SET rating=?", (1 if rating != 1 else 2,))
+        db.commit()
+    before = cat.read_bytes()
+    sidecar = path.read_bytes()
+    changed = request(base+"/check-catalog", body)
+    if (changed["issues"] != {fid:["Rating"]} or changed["revision"] == check["revision"]
+            or cat.read_bytes() != before or path.read_bytes() != sidecar):
+        raise RuntimeError("External catalog rating was missed or changed")
+    print("Verified a catalog match and an external rating difference without modifying either input.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
@@ -117,6 +164,7 @@ def main():
                         raise RuntimeError("An unreviewed staged modification was overwritten")
                     print("Verified changed staged XMP was preserved", flush=True)
             print("Verified selected XMP in staging and beside the original", flush=True)
+            verify_catalog(root, request, sid, target)
             checked = set()
             for fmt, selected in (("jpeg", frames), ("tiff", frames[:1])):
                 for i in range(0, len(selected), 6):
