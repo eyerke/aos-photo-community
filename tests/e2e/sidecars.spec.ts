@@ -251,8 +251,9 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
     const ids=Object.keys(body.revisions)
     expect(Object.values(body.revisions)).toEqual(ids.map(()=>"xmp-"+generation))
     checks.push(ids)
-    await route.fulfill({json:{revision:"review-"+checks.length,issues:Object.fromEntries(
-      ids.map((id,i)=>[id,i===1?["Rating","Exposure"]:[]]))}})
+    await route.fulfill({json:{revision:"review-"+checks.length,
+      comparisons:{[ids[1]]:{Rating:[5,4],Exposure:[1,0.5],Pick:[1,0]}},issues:Object.fromEntries(
+      ids.map((id,i)=>[id,i===1?["Rating","Exposure","Pick"]:[]]))}})
   })
   await page.route("**/shoots/*/write-xmp",async route=>{
     const body=route.request().postDataJSON()
@@ -268,6 +269,9 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   await page.getByRole("button",{name:"Check selected photos"}).click()
   await expect(t("xmp-files")).toContainText("Rating, Exposure")
   await expect(t("write-xmp")).toBeDisabled()
+  const comparison=page.getByRole("table",{name:"Differences before writing"})
+  await expect(comparison.getByRole("columnheader")).toHaveText(["Field","Lightroom","XMP"])
+  await expect(comparison.getByRole("cell")).toHaveText(["5","4","1","0.5","Pick","Unflagged"])
   await page.getByRole("button",{name:"Keep checked matches only"}).click()
   await expect(t("xmp-files").locator("input:checked")).toHaveCount(2)
   await t("catalog-newer").locator("input").check()

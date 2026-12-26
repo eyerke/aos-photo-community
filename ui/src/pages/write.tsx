@@ -22,7 +22,23 @@ type Result = {
   clamped?:{frame_id:string}[]
 }
 
-type CatalogReview = {revision:string; issues:Record<string,string[]>}
+type Comparison = Record<string,[number|null,number|null]>
+type CatalogReview = {revision:string; issues:Record<string,string[]>; comparisons?:Record<string,Comparison>}
+
+function CatalogValues({values}:{values:Comparison}) {
+  function format(name:string,value:number|null) {
+    if(value===null) return "Unknown"
+    if(name==="Pick") return value===1?"Pick":value===-1?"Reject":value===0?"Unflagged":String(value)
+    if(name==="Rating" && value===0) return "Unrated"
+    return String(value)
+  }
+  return <span className="catalog-values" role="table" aria-label="Differences before writing">
+    <span role="row"><span role="columnheader">Field</span><span role="columnheader">Lightroom</span><span role="columnheader">XMP</span></span>
+    {Object.entries(values).map(([field,[catalog,xmp]])=><span role="row" key={field}>
+      <span role="rowheader">{field}</span><span role="cell">{format(field,catalog)}</span><span role="cell">{format(field,xmp)}</span>
+    </span>)}
+  </span>
+}
 
 type Review = {
   items:{id:string;path:string;token:string;changed:boolean;existing:boolean;fields:number;keywords:number;kept:string[]}[]
@@ -292,6 +308,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             const dest = info?.path ?? (beside?item.beside:stage+item.staged.slice(plan.staging_location.length))
             const display = !beside ? dest.slice(stage.length+1) : dest.split("/").slice(-2).join("/")
             const differences=catalogIssues?.[item.id]
+            const values=differences?.length ? catalogReview?.comparisons?.[item.id] : undefined
             const problem = failures.get(item.id) || problemFor(item) || (differences?.length?"Catalog check · "+differences.join(", "):"") || (changedIds.has(item.id) ? "Changed since review" : "")
             return <label key={item.id} data-selected={selected.has(item.id)}>
               {!result && <input type="checkbox" aria-label={item.filename} checked={selected.has(item.id)} disabled={busy} onChange={e=>{
@@ -306,7 +323,8 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
                   {info.changed?[info.fields && info.fields+" field"+(info.fields===1?"":"s"),info.keywords && info.keywords+" keyword"+(info.keywords===1?"":"s")].filter(Boolean).join(" · "):"Unchanged"}
                   {!!info.kept.length && " · Kept "+info.kept.join(", ")}
                 </div>}
-                {problem && <em>{problem}</em>}</span>
+                {problem && <em>{problem}</em>}
+                {values && <CatalogValues values={values}/>}</span>
               {problem?<TriangleAlert size={15}/>:result?<Check size={16}/>:(info?info.existing&&info.changed:!only&&replacing(item))?<b>Update</b>:null}
             </label>
           })}

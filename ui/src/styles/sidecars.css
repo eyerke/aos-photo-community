@@ -72,3 +72,8 @@
 .xmp-mode button[aria-pressed=true] {color:var(--ink);background:var(--accent-soft)}
 .xmp-delta {font-size:11px;color:var(--accent-tint);margin-top:4px;overflow-wrap:anywhere}
 .xmp-summary {padding:12px;border-radius:8px;background:var(--accent-soft);font-size:13px}
+
+.catalog-values {display:block;max-width:360px;margin-top:7px;font-size:11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.catalog-values [role=row] {display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:4px;padding:3px 0;border-top:1px solid var(--line)}
+.catalog-values [role=row] > :nth-child(n+2) {text-align:right}
+.catalog-values [role=columnheader] {font-weight:600}

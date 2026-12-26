@@ -59,6 +59,7 @@ def test_match_masters_by_path_and_revalidate_when_writing(client, catalog):
     assert response.status_code == 200, response.text
     report = response.json()
     assert report["issues"] == {"1": [], "2": ["Rating", "Exposure"], "3": ["No matching original"]}
+    assert report["comparisons"] == {"2": {"Rating": [5, 4], "Exposure": [1, .5]}}
     assert str(cat.parent) not in response.text
     guard = dict(path=str(cat), revision=report["revision"])
 

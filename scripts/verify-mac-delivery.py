@@ -60,6 +60,7 @@ def verify_catalog(root, request, sid, item):
     sidecar = path.read_bytes()
     changed = request(base+"/check-catalog", body)
     if (changed["issues"] != {fid:["Rating"]} or changed["revision"] == check["revision"]
+            or changed["comparisons"] != {fid: {"Rating": [1 if rating != 1 else 2, rating]}}
             or cat.read_bytes() != before or path.read_bytes() != sidecar):
         raise RuntimeError("External catalog rating was missed or changed")
     print("Verified a catalog match and an external rating difference without modifying either input.", flush=True)

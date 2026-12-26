@@ -20,7 +20,12 @@ def _path_key(path):
     return unicodedata.normalize("NFC", str(path))
 
 
-def _differences(raw, record):
+def _number(value):
+    # Only expose bounded, finite numbers from known fields to the UI.
+    return value if type(value) in (int, float) and -1e9 < value < 1e9 else None
+
+
+def _differences(raw, record, details):
     side = find_sidecar(raw)
     if not side:
         return ["No adjacent XMP"]
@@ -36,10 +41,11 @@ def _differences(raw, record):
     for field in ("rating", "pick"):
         if (record[field] or 0) != (disk[field] or 0):
             changes.append(field.capitalize())
+            details[field.capitalize()] = [_number(record[field] or 0), _number(disk[field] or 0)]
     text = record["settings"]
     if text:
         values = parse_develop_text(text) if isinstance(text, str) else {}
-        if not any(name in values for name in CONTROLS):
+        if not any(name in values for name in (*CONTROLS, "CustomTemperature", "CustomTint")):
             changes.append("Unrecognized settings")
         for name in CONTROLS:
             key = name if name in values else "Custom" + name if name in ("Temperature", "Tint") else None
@@ -49,7 +55,9 @@ def _differences(raw, record):
             actual = disk["sliders"].get(name)
             if (type(value) not in (int, float) or actual is None or not -1e9 < value < 1e9
                     or not math.isclose(value, actual, rel_tol=0, abs_tol=0.00001)):
-                changes.append(name.removesuffix("2012"))
+                label = name.removesuffix("2012")
+                changes.append(label)
+                details[label] = [_number(value), _number(actual)]
     return changes
 
 
@@ -96,9 +104,11 @@ def compare_catalog(path, frames, expected=None):
         raise CatalogError("E-CAT-03", "Couldn’t read this Lightroom catalog. Check its format.") from exc
 
     items = {}
+    comparisons = {}
     for frame in frames:
         path = Path(frame["path"])
         found = matches[_path_key(path)]
+        details = {}
         try:
             if not found:
                 problems = ["No matching original"]
@@ -108,12 +118,14 @@ def compare_catalog(path, frames, expected=None):
                 problems = ["Original or XMP changed"]
             else:
                 found[0].setdefault("settings", None)
-                problems = _differences(path, found[0])
+                problems = _differences(path, found[0], details)
                 if destination_revision(path) != frame["revision"]:
                     problems = ["Original or XMP changed"]
         except OSError:
             problems = ["Original unavailable"]
         items[frame["id"]] = problems
+        if details and all(field in problems for field in details):
+            comparisons[frame["id"]] = details
 
     def recheck():
         try:
@@ -123,4 +135,4 @@ def compare_catalog(path, frames, expected=None):
             raise OSError(exc.message) from exc
 
     recheck()
-    return {"revision": token, "issues": items}, recheck
+    return {"revision": token, "issues": items, "comparisons": comparisons}, recheck
