@@ -609,10 +609,26 @@ test("adjustments change edited pixels during a drag and save once on release",a
   await page.mouse.up()
   await expect(after).toHaveCSS("filter","none")
   await page.getByText("Smart tools & local adjustments").click()
-  for(const id of ["local-subject","local-background","local-skin"]){
+  const localWrites:Record<string,number>[]=[]
+  page.on("request",req=>{
+    if(req.method()==="POST" && req.url().endsWith("/local-adjust")) localWrites.push(req.postDataJSON())
+  })
+  const expected:Record<string,number>={}
+  for(const key of ["subject","background","skin"]){
+    const id="local-"+key
+    const prior=await after.getAttribute("src")
     await moveRange(id)
     await expect(t("local-proof")).toBeVisible()
+    expect(localWrites).toHaveLength(Object.keys(expected).length)
+    expected[key]=Number(await t(id).inputValue())/100
     await page.mouse.up()
-    await expect(t("local-proof")).toHaveCount(0)
+    await expect(t("local-proof"),key+" preview should clear after save").toHaveCount(0)
+    expect(localWrites).toHaveLength(Object.keys(expected).length)
+    expect(localWrites.at(-1)).toMatchObject(expected)
+    await expect(after).not.toHaveAttribute("src",prior!)
   }
+  await page.reload()
+  await page.getByText("Smart tools & local adjustments").click()
+  for(const [key,value] of Object.entries(expected))
+    await expect(t("local-"+key)).toHaveValue(String(Math.round(value*100)))
 })

@@ -8,6 +8,13 @@
 
 ## December 26 acceptance review
 
+### December 26 · Faster skin adjustments
+
+- **GitHub failure.** On the [download update](https://github.com/eyerke/aos-photo-community/actions/runs/52010581234), Chromium and WebKit both reached the Skin Warmth / Smooth control. The preview layer remained visible at the 20-second limit. Both browsers passed locally before the change. The slow step was measurable, but the hosted failures did not include a CPU profile.
+- **Source fix.** The previous smoothing neighborhood grew with photo size. The engine now uses a fixed 15-pixel diameter at native resolution and skips inactive masks. On one 1,400-pixel public RAW, the single-thread filter took 0.092 s instead of 5.74 s. The browser test keeps the original timeout and also checks one save per release, a new render and all three settings after reload.
+- **Image comparison.** Replayed the local adjustment at 71% on 78 previously rendered public portraits and wedding photos, resized to a 1,400-pixel long edge, with 100 annotated face boxes. Median processing time fell from 921 ms to 61 ms. The mean absolute per-channel change averaged across boxes was 0.86 on a 0–255 scale. The largest individual channel change was 17.9. This changes the smoothing appearance. Independent visual grading remains open. The comparison used cached AOS renders and incurred no provider charges.
+- **Verification.** 47 engine tests passed, including texture, edge, empty-mask and bounded-filter checks. The published 1.1.1 download retains the previous filter.
+
 ### December 26 · Second Mac, removable media and crash recovery
 
 **2 of 10 accepted.** The clean install, upgrade and physical SD card reconnect checks passed. A real Finder drag into Shoots remains unverified. The [notarized release](https://github.com/eyerke/aos-photo-community/releases/tag/v1.1.1) and the local crash fix were tested separately.
@@ -17,7 +24,7 @@
 - **Physical SD card.** The notarized app on the first Mac previewed the pasted folder path, culled and edited three public RAWs on exFAT and ignored all three AppleDouble files. With the card unmounted the app rejected a previously verified reconnect plan (409). After remount a fresh check matched all three originals. Reconnection retained the decisions and edits, three JPEGs decoded and original hashes matched. The temporary folder was removed and the card left mounted. No full-disk or forced disconnect test was performed on user media.
 - **Crash fix in source.** Killing the 1.1.1 desktop twice left two engines behind on the second Mac. The test processes were stopped. Newly spawned engines now watch a pipe held by the desktop. Closing that pipe requests shutdown. A separate locally signed [test build](BUILD-macOS.md#forced-desktop-exit) passed on both Macs. Each machine released the same port twice and recovered the three photos and JPEG delivery records. The published installer does not include this change.
 - **Remaining evidence.** The automation could not deliver a drag across windows. The installed public-test Shortcut timed out at 12 seconds. Its local helper reported 100% from the test receipt. The helper and native status file agreed on interrupted and completed states during recovery, but live Shortcuts and Photos acceptance remain open.
-- **Checks.** The [release verifier CI](https://github.com/eyerke/aos-photo-community/actions/runs/52008902270) and [desktop build](https://github.com/eyerke/aos-photo-community/actions/runs/52008902257) passed. The [download page](https://github.com/eyerke/aos-photo-community/actions/runs/52010583057) deployed. Track the [download update CI](https://github.com/eyerke/aos-photo-community/actions/runs/52010581234) and [desktop build](https://github.com/eyerke/aos-photo-community/actions/runs/52010580844) separately. Local crash-fix verification passed 25 Rust tests, Clippy and 42 engine and status tests.
+- **Checks.** The [release verifier CI](https://github.com/eyerke/aos-photo-community/actions/runs/52008902270) and [desktop build](https://github.com/eyerke/aos-photo-community/actions/runs/52008902257) passed. The [download page](https://github.com/eyerke/aos-photo-community/actions/runs/52010583057) deployed. The [download desktop build](https://github.com/eyerke/aos-photo-community/actions/runs/52010580844) passed. See the slider failure above. Local crash-fix verification passed 25 Rust tests, Clippy and 42 engine and status tests.
 
 ### December 26 · Signed and notarized Mac download
 

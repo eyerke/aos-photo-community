@@ -203,6 +203,38 @@ def test_local_masks_are_finite_halo_light_and_safe_without_faces():
     assert np.isfinite(cleaned).all()
 
 
+def test_skin_smoothing_bounds_work_and_preserves_edges(monkeypatch):
+    import cv2
+
+    bilateral = cv2.bilateralFilter
+    calls = []
+
+    def bounded(pixels, **options):
+        # Automatic diameter used to grow into hundreds of pixels at export.
+        assert 0 < options["d"] <= 15
+        calls.append(pixels.shape)
+        return bilateral(pixels, **options)
+
+    monkeypatch.setattr(cv2, "bilateralFilter", bounded)
+    skin_only = {"subject": 0, "background": 0, "skin": .71}
+    for width in (1400, 6000):
+        rgb = np.full((64, width, 3), .1, dtype=np.float32)
+        mid = width // 2
+        rgb[:, :mid] = (.74, .56, .46)
+        rgb[:, :mid:2] += .02
+        original = rgb.copy()
+        faces = [{"bbox": [0, 0, .5, 1]}]
+        out = apply_local_adjustments(rgb, skin_only, faces)
+        np.testing.assert_array_equal(rgb, original)
+        assert out[:, :mid-8, 1].std() < rgb[:, :mid-8, 1].std()
+        assert out[:, mid-1, 0].min() > .73
+        np.testing.assert_allclose(out[:, mid:], rgb[:, mid:], atol=.002)
+    assert len(calls) == 2
+    apply_local_adjustments(rgb, {**skin_only, "skin": 0, "subject": .4}, faces)
+    apply_local_adjustments(np.zeros_like(rgb), skin_only, faces)
+    assert len(calls) == 2
+
+
 def test_xmp_round_trip_writes_straighten_and_crop_edges():
     recipe = {
         "aspect": "free",

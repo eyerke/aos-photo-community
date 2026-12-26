@@ -170,36 +170,44 @@ def apply_local_adjustments(
         return rgb
     if rgb.shape[0] < 2 or rgb.shape[1] < 2:
         return rgb
-    detected = list(faces) if faces is not None else detect_mask_faces(rgb)
-    subject = subject_mask(rgb, detected)
-    background = 1.0 - subject
-    skin = skin_mask(rgb, detected)
-    out = rgb.copy()
-
     subject_amt = float(settings["subject"])
+    bg_amt = float(settings["background"])
+    skin_amt = float(settings["skin"])
+    if max(subject_amt, bg_amt, skin_amt) <= 1e-4:
+        return rgb
+    detected = list(faces) if faces is not None else detect_mask_faces(rgb)
+    if max(subject_amt, bg_amt) > 1e-4:
+        subject = subject_mask(rgb, detected)
+    out = rgb
+
     if subject_amt > 1e-4:
         lift = 1.0 + subject_amt * 0.22
         out = out * (1.0 - subject[..., None] * (1.0 - lift))
         # Keep the lift from blowing already-bright skin.
         out = np.minimum(out, rgb + subject_amt * 0.18)
 
-    bg_amt = float(settings["background"])
     if bg_amt > 1e-4:
         luma = _luma(out)[..., None]
         darkened = out * (1.0 - bg_amt * 0.20)
         muted = luma + (darkened - luma) * (1.0 - bg_amt * 0.28)
-        mix = background[..., None] * bg_amt
+        mix = (1.0 - subject[..., None]) * bg_amt
         out = out * (1.0 - mix) + muted * mix
 
-    skin_amt = float(settings["skin"])
     if skin_amt > 1e-4:
         import cv2
 
+        skin = skin_mask(rgb, detected)
+        if not np.any(skin):
+            return np.clip(out, 0.0, 1.0)
         warm = out.copy()
         warm[..., 0] = np.clip(warm[..., 0] * (1.0 + 0.045 * skin_amt), 0, 1)
         warm[..., 2] = np.clip(warm[..., 2] * (1.0 - 0.030 * skin_amt), 0, 1)
-        radius = max(1, int(round(max(rgb.shape[:2]) / 160)))
-        smooth = cv2.bilateralFilter((np.clip(warm, 0, 1) * 255.0).astype(np.uint8), d=0, sigmaColor=18 + 20 * skin_amt, sigmaSpace=3 + 4 * radius)
+        # Bound the neighborhood at native resolution. With automatic diameter,
+        # OpenCV grew the work per pixel quadratically with the long edge.
+        smooth = cv2.bilateralFilter(
+            (np.clip(warm, 0, 1) * 255.0).astype(np.uint8),
+            d=15, sigmaColor=18 + 20 * skin_amt, sigmaSpace=5,
+        )
         smooth_f = smooth.astype(np.float32) / 255.0
         mix = (skin * skin_amt)[..., None]
         out = out * (1.0 - mix) + (0.55 * warm + 0.45 * smooth_f) * mix
