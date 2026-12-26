@@ -15,6 +15,7 @@ because namespace declarations and whitespace are serialized in one form.
 from __future__ import annotations
 
 import filecmp
+import hashlib
 import json
 import tempfile
 import uuid
@@ -489,6 +490,17 @@ def sidecar_name(raw_path: Path) -> str:
     return raw_path.stem + ".xmp"
 
 
+def destination_revision(raw: Path) -> str:
+    """Compare the original and adjacent metadata without reading the RAW again."""
+    def stamp(path):
+        info = path.lstat()
+        return str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    existing = find_sidecar(raw)
+    state = [stamp(raw), stamp(existing) if existing else None]
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
 def write_sidecar(
     raw_path: Path,
     xmp_text: str,
@@ -496,6 +508,7 @@ def write_sidecar(
     beside: bool,
     staging_dir: Path,
     backup_dir: Path,
+    revision: str | None = None,
 ) -> Path:
     raw_path = Path(raw_path)
     if beside:
@@ -505,6 +518,8 @@ def write_sidecar(
     else:
         staging_dir.mkdir(parents=True, exist_ok=True)
         dest = staging_dir / sidecar_name(raw_path)
+    if revision is not None and destination_revision(raw_path) != revision:
+        raise OSError("Original or XMP changed. Refresh the write plan.")
     if dest.is_symlink() or dest.resolve() == raw_path.resolve():
         raise OSError("This sidecar path is unsafe. Check the original folder.")
     if dest.is_file():
@@ -524,6 +539,8 @@ def write_sidecar(
             handle.write(xmp_text)
             handle.flush()
             os.fsync(handle.fileno())
+        if revision is not None and destination_revision(raw_path) != revision:
+            raise OSError("Original or XMP changed while saving. Refresh the write plan.")
         os.replace(temp, dest)
     finally:
         if temp is not None:

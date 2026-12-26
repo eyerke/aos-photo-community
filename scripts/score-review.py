@@ -7,6 +7,11 @@ from pathlib import Path
 
 def score(key, ballot):
     pairs, votes = key["pairs"], ballot["votes"]
+    if (len({p["pair"] for p in pairs}) != len(pairs)
+            or len({p["file"] for p in pairs}) != len(pairs)
+            or any(p["candidate"] not in ("A", "B") for p in pairs)
+            or len(pairs) + len(key.get("failures", [])) != key.get("expected", len(pairs))):
+        raise ValueError("Invalid review key")
     if (key["session"] != ballot["session"] or ballot["total"] != len(pairs)
             or not isinstance(votes, dict) or set(votes) - {str(p["pair"]) for p in pairs}):
         raise ValueError("Ballot does not match this review")
@@ -23,7 +28,8 @@ def score(key, ballot):
         totals[choice] += 1
         results.append({"file": pair["file"], "choice": choice})
     n = totals["candidate"] + totals["reference"]
-    report = {"totals": totals, "decisive": n}
+    report = {"totals": totals, "decisive": n, "expected": key.get("expected", len(pairs)),
+              "render_failures": key.get("failures", [])}
     if n:
         p = totals["candidate"] / n
         z = 1.96

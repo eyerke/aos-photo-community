@@ -225,27 +225,28 @@ export function ExportDialog({
   }
   const [previous, setPrevious] = useState<PreviousDelivery | null>(null)
   const [dismissed, setDismissed] = useState<string | null>(null)
-  const [checking, setChecking] = useState(true)
+  const lookup = open && !disconnected && !busy && !job ? storageKey : null
+  const [checked, setChecked] = useState<string | null>(null)
+  const checking = !!lookup && lookup !== checked
   const [stopping, setStopping] = useState(false)
   const invalidSize = resizeMode !== "none" && (!Number.isFinite(Number(resizeValue)) ||
     Number(resizeValue) <= 0 || (resizeMode !== "percent" && !Number.isInteger(Number(resizeValue))))
 
   useEffect(() => {
-    setPrevious(null)
-    if (!open || disconnected || busy || job) return
-    setChecking(true)
+    if (!lookup) return
     let active = true
     const ids = new Set(frameKey.split(","))
     void api<PreviousDelivery>(`/shoots/${shootId}/export/unfinished`, {signal: AbortSignal.timeout(8000)})
       .then(last => {
         if (active && last.job_id !== dismissed && last.remaining && last.frame_ids.length === ids.size && last.frame_ids.every(id => ids.has(id))) {
           setPrevious(last)
-        }
+        } else if (active) setPrevious(null)
       }).catch(() => {
+        if (active) setPrevious(null)
         if (active) setLoadError("Couldn’t check for unfinished exports. Check the destination before starting another copy.")
-      }).finally(() => { if (active) setChecking(false) })
+      }).finally(() => { if (active) setChecked(lookup) })
     return () => { active = false }
-  }, [open, shootId, frameKey, disconnected, busy, job, dismissed])
+  }, [lookup, shootId, frameKey, dismissed])
 
   useEffect(() => {
     if (!open) return
@@ -350,6 +351,7 @@ export function ExportDialog({
     remember(id)
     setJobId(id)
     setPrevious(null)
+    setChecked(null)
     setDisconnected(null)
     setBusy(true)
     setLoadError(null)
@@ -396,6 +398,7 @@ export function ExportDialog({
     setJobId(null)
     setJob(null)
     setPrevious(null)
+    setChecked(null)
     setLoadError(null)
     setStopping(false)
     try {
@@ -447,7 +450,7 @@ export function ExportDialog({
     }
   }
 
-  const recovered = !busy && !disconnected && !job && previous?.interrupted ? previous : null
+  const recovered = !checking && !busy && !disconnected && !job && previous?.interrupted ? previous : null
   const remaining = job?.result?.remaining?.length ?? 0
   const paused = !busy && job?.result?.low_space
   const finished = !busy && !remaining && job?.status === "done" && job.file_count > 0 && !job.result?.skipped?.length
@@ -525,7 +528,7 @@ export function ExportDialog({
         </div>
       }
     >
-      {!disconnected && !busy && !job && previous && !recovered && <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-[var(--hover)] p-3 text-xs">
+      {!disconnected && !busy && !job && !checking && previous && !recovered && <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-[var(--hover)] p-3 text-xs">
         <span>{previous.remaining} unfinished from your last export</span>
         <Button size="sm" data-testid="export-restore" onClick={() => void confirm(previous.job_id)}>Resume previous export</Button>
       </div>}

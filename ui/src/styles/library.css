@@ -84,3 +84,7 @@
   .library-list .studio-resume {justify-self:end}
   .library-list .studio-resume:last-child {grid-column:4}
 }
+.studio-grid .library-reconnect {right:48px}
+@media (hover:hover) {
+  .studio-grid article:not(:hover):not(:focus-within) .library-reconnect {opacity:0}
+}

@@ -9,7 +9,7 @@ import { copy } from "../copy.ts"
 
 type Item = {
   id:string; filename:string; staged:string; beside:string
-  existing:boolean; conflict:boolean; offline:boolean
+  revision?:string; existing:boolean; conflict:boolean; offline:boolean
 }
 type Plan = {
   items:Item[]; backup_location:string; staging_location:string; process_version:string
@@ -71,6 +71,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
     setBusy(true)
     setError("")
     try {
+      let revisions: Record<string,string> | undefined
       if(beside) {
         const latest = await api<Plan>(base+"/write-plan",{method:"POST"})
         const byId = new Map(latest.items.map(item=>[item.id,item]))
@@ -78,11 +79,14 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         if(ids.some(id=>{
           const item = byId.get(id)
           const old = previous.get(id)
-          return !item || !old || item.offline || item.conflict || item.existing!==old.existing || item.beside!==old.beside
+          return !item || !old || item.offline || item.conflict || item.existing!==old.existing || item.beside!==old.beside || item.revision!==old.revision
         })) throw new Error("The destination changed. Refresh the plan before writing.")
+        if (ids.every(id=>previous.get(id)?.revision)) {
+          revisions = Object.fromEntries(ids.map(id=>[id,previous.get(id)!.revision!]))
+        }
       }
       const response = await api<Result>(base+"/write-xmp",{
-        method:"POST",body:JSON.stringify({beside,frame_ids:ids}),
+        method:"POST",body:JSON.stringify({beside,frame_ids:ids,revisions}),
       })
       if(response.files.length+response.failures.length!==ids.length) throw new Error("The engine couldn’t confirm every file. Check the destination before retrying.")
       setFailedOnly(!!response.failures.length)

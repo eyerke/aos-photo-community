@@ -17,16 +17,40 @@ button:hover{background:#383838}button:focus-visible{outline:3px solid #baf2db}b
 button:disabled{opacity:.42}footer{justify-content:space-between}#note{text-align:center}
 @media(max-width:650px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr}button{padding:8px}body{padding:10px;gap:8px}footer{justify-content:center}}
 </style>
-<header><strong>Photo review</strong><span id="progress" role="status"></span><button id="zoom" aria-pressed="false">Compare detail</button></header>
+<header><strong>Photo review</strong><span id="progress" role="status"></span><button id="face" hidden>Compare faces</button><button id="zoom" aria-pressed="false">Compare detail</button></header>
 <main><figure><img alt="Version A"><figcaption>A</figcaption></figure><figure><img alt="Version B"><figcaption>B</figcaption></figure></main>
 <nav aria-label="Choose the version you would deliver"><button>A</button><button>B</button><button>Tie</button><button>Neither usable</button></nav>
 <footer><button id="prev">Previous</button><small id="note">Which version would you deliver? Check skin, light and detail.</small><button id="next">Next</button><button id="save">Save votes</button></footer>
 <script>
 const total=__COUNT__, session="__SESSION__", $=s=>document.querySelector(s)
 const images=[...document.images], buttons=[...document.querySelectorAll('nav button')]
-let votes={}, i=1, ticket=0
+const faces=__FACES__
+let votes={}, i=1, ticket=0, face=-1
+function centerFace(){
+ if(face<0)return
+ const [x,y,w,h]=faces[i-1][face]
+ for(const img of images){
+  const width=img.clientWidth, height=img.clientHeight
+  const fit=Math.min(width/img.naturalWidth,height/img.naturalHeight)
+  const iw=img.naturalWidth*fit, ih=img.naturalHeight*fit
+  const scale=Math.max(1,Math.min(12,.7*width/(iw*w),.7*height/(ih*h)))
+  img.style.transformOrigin='center'
+  img.style.transform='scale('+scale+') translate('+((.5-x-w/2)*iw)+'px,'+((.5-y-h/2)*ih)+'px)'
+  img.style.cursor='zoom-out'
+ }
+ $('#face').textContent='Face '+(face+1)+' / '+faces[i-1].length+' · '+(face+1===faces[i-1].length?'Show scene':'Next')
+}
+$('#face').onclick=()=>{
+ const next=face+1
+ detail(false)
+ if(next<faces[i-1].length){face=next;centerFace()}
+}
+window.addEventListener('resize',centerFace)
 try{votes=JSON.parse(localStorage.getItem(session))||{}}catch{}
 function detail(enabled){
+ face=-1
+ $('#face').textContent='Compare faces'
+ for(const img of images){img.style.transform='';img.style.cursor=''}
  $('main').classList.toggle('zoom',enabled)
  $('#zoom').setAttribute('aria-pressed',String(enabled))
  for(const img of images)img.style.transformOrigin='center'
@@ -38,6 +62,8 @@ function status(){
 async function show(n){
  i=n
  const id=++ticket
+ $('#face').hidden=!faces[i-1].length
+ $('#face').disabled=true
  detail(false)
  status()
  $('#prev').disabled=i===1
@@ -47,6 +73,7 @@ async function show(n){
  try{
   await Promise.all(images.map(img=>img.decode()))
   if(id!==ticket)return
+  $('#face').disabled=false
   for(const b of buttons)b.disabled=false
   $('#note').textContent='Which version would you deliver? Check skin, light and detail.'
  }catch{if(id===ticket)$('#note').textContent='Couldn’t load both photos. Check the review folder.'}
@@ -62,7 +89,7 @@ $('#prev').onclick=()=>show(i-1)
 $('#next').onclick=()=>show(i+1)
 $('#zoom').onclick=()=>detail(!$('main').classList.contains('zoom'))
 for(const img of images){
- img.onclick=()=>$('#zoom').click()
+ img.onclick=()=>face>=0?detail(false):$('#zoom').click()
  img.onpointermove=e=>{
   if(!$('main').classList.contains('zoom'))return
   const r=img.parentElement.getBoundingClientRect()
@@ -78,7 +105,7 @@ $('#save').onclick=()=>{
 }
 document.onkeydown=e=>{
  if(e.metaKey||e.ctrlKey||e.altKey||e.repeat)return
- const b={a:buttons[0],b:buttons[1],t:buttons[2],n:buttons[3],arrowleft:$('#prev'),arrowright:$('#next')}[e.key.toLowerCase()]
+ const b={f:$('#face').hidden?null:$('#face'),a:buttons[0],b:buttons[1],t:buttons[2],n:buttons[3],arrowleft:$('#prev'),arrowright:$('#next')}[e.key.toLowerCase()]
  if(b){e.preventDefault();b.click()}
 }
 show(Array.from({length:total},(_,k)=>k+1).find(k=>!votes[k])||1)

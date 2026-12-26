@@ -65,6 +65,7 @@ from aos_engine.presets import RANGES
 from aos_engine.style_offset import KAPPA, shrunk_residual_mean
 from aos_engine.train import signals_from_frame
 from aos_engine.xmp import (
+    destination_revision,
     apply_develop as apply_xmp_develop,
     clamp_to_ranges,
     find_sidecar,
@@ -1161,12 +1162,21 @@ class Engine:
         # An unedited grid tile needs only its existing JPEG. Avoid loading the
         # entire shoot or scheduling RAW decodes while scrolling a contact sheet.
         tile = self.db.query_one(
-            """SELECT f.preview_path, p.frame_id AS edited FROM frames f
+            """SELECT f.preview_path, p.frame_id AS edited, p.after_path FROM frames f
                LEFT JOIN predictions p ON f.id = p.frame_id WHERE f.id=?""", (frame_id,),
         )
         if not tile:
             return None
         screen = tile["preview_path"]
+        # The editor already publishes a cropped, color-managed JPEG atomically.
+        # A contact sheet should not run the full development pipeline again.
+        if tile["after_path"]:
+            edited = Path(tile["after_path"])
+            try:
+                if edited.is_file() and edited.stat().st_size > 32:
+                    return str(edited)
+            except OSError:
+                pass  # A concurrent cache clear can remove the render.
         if not tile["edited"] and screen and Path(screen).is_file():
             return screen
         frame = self.get_frame(frame_id)
@@ -2556,9 +2566,13 @@ class Engine:
             folder, shared = paths[frame["id"]]
             existing = find_sidecar(raw)
             adjacent = existing or raw.with_suffix(".xmp")
+            try:
+                revision = destination_revision(raw) if raw.is_file() else None
+            except OSError:
+                revision = None
             items.append({"id": frame["id"], "filename": raw.name,
                           "staged": str(folder / sidecar_name(raw)), "beside": str(adjacent),
-                          "existing": bool(existing), "conflict": shared, "offline": not raw.is_file()})
+                          "revision": revision, "existing": bool(existing), "conflict": shared, "offline": revision is None})
             sliders = {row["name"]: row["value"] for row in pred["sliders"]}
             bad = validate_ranges(sliders)
             if bad:
@@ -2583,12 +2597,12 @@ class Engine:
         }
 
     def write_xmp(self, shoot_id: str, beside: bool = False, frame_ids: set[str] | None = None,
-                  *, delivery_frame: dict | None = None, preserve_recipe: bool = False) -> dict:
+                  *, delivery_frame: dict | None = None, preserve_recipe: bool = False, revisions=None) -> dict:
         with self._sidecar_lock:
-            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame, preserve_recipe=preserve_recipe)
+            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame, preserve_recipe=preserve_recipe, revisions=revisions)
 
     def _write_xmp(self, shoot_id: str, beside: bool, frame_ids: set[str] | None,
-                   *, delivery_frame: dict | None, preserve_recipe: bool = False) -> dict:
+                   *, delivery_frame: dict | None, preserve_recipe: bool = False, revisions=None) -> dict:
         if delivery_frame is not None:
             if delivery_frame.get("shoot_id") != shoot_id:
                 raise ValueError("That photo does not belong to this shoot.")
@@ -2671,11 +2685,14 @@ class Engine:
             try:
                 if beside and shared:
                     raise OSError("Multiple originals share this sidecar. Use the staging folder.")
+                revision = destination_revision(raw) if beside else None
+                if revisions is not None and revisions.get(frame["id"]) != revision:
+                    raise OSError("Original or XMP changed. Refresh the write plan.")
                 text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], folder,
                                           protect_existing=beside and delivery_frame is None)
                 if delivery_frame is not None:
                     return {"text": text}
-                path = write_sidecar(raw, text, beside=beside, staging_dir=folder, backup_dir=backup)
+                path = write_sidecar(raw, text, beside=beside, staging_dir=folder, backup_dir=backup, revision=revision)
                 updated.append(str(path))
             except OSError as exc:
                 failures.append({"frame_id": frame["id"], "error": str(exc), "code": "E-ENG"})

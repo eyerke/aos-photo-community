@@ -104,6 +104,12 @@ class RawInfo:
         return asdict(self)
 
 
+def content_hash(path: Path) -> str:
+    """A portable full-file identity for reconnecting originals on another volume."""
+    with path.open("rb") as stream:
+        return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def file_hash(path: Path) -> str:
     """Hash of the first 1 MB plus size and mtime. Spec names xxh3 (§3.1);
     sha256 of the same window is used so the engine has no extra native dep.
@@ -550,7 +556,7 @@ def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
         path=str(path),
         filename=path.name,
         file_size=size,
-        file_hash=file_hash(path),
+        file_hash=content_hash(path),
         camera=str(camera) if camera else None,
         lens=(str(_pick(tags, "LensModel")) if _pick(tags, "LensModel") else None),
         iso=_first_int(_pick(tags, "ISO")),

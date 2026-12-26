@@ -1,9 +1,10 @@
+import { Reconnect } from "../components/Reconnect.tsx"
 import { PhotoFinder } from "../components/PhotoFinder.tsx"
 import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { readPins, readPlace, readPreference, storePreference } from "../lib/library.ts"
-import { ArrowRight, Pin, LayoutGrid, List, ArrowUpRight, Images, Plus, Search, X, CircleAlert, LoaderCircle } from "lucide-react"
+import { FolderSync, ArrowRight, Pin, LayoutGrid, List, ArrowUpRight, Images, Plus, Search, X, CircleAlert, LoaderCircle } from "lucide-react"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { Button } from "../components/ui/button.tsx"
 import { api, previewUrl, type Job, type Shoot } from "../lib/api.ts"
@@ -57,6 +58,7 @@ export function ShootsPage() {
   }, [])
   const [error, setError] = useState("")
   const [activity, setActivity] = useState<ImportTask[]>([])
+  const [relink,setRelink] = useState<Shoot>()
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     const abort = new AbortController()
@@ -228,6 +230,7 @@ export function ShootsPage() {
         </div>
       )}
       {photos && !empty && <PhotoFinder/>}
+      {relink && <Reconnect shoot={relink} close={()=>setRelink(undefined)} refresh={()=>setRefresh(r=>r+1)}/>}
       {!photos && <div className={layout === "list" ? "library-list" : "studio-grid"}>
         {filtered?.map((s, index) => {
           const edited = isEdited(s)
@@ -251,6 +254,8 @@ export function ShootsPage() {
                 <span className="sr-only">{s.name}</span>
                 <span className="library-stage">{stages[s.status] || s.status}</span>
               </Link>
+              <button className="library-pin library-reconnect" title="Reconnect originals"
+                aria-label={`Reconnect originals for ${s.name}`} onClick={()=>setRelink(s)}><FolderSync size={15}/></button>
               <button className="library-pin" aria-label={`Pin ${s.name}`} title={pinned ? "Unpin shoot" : "Pin shoot"}
                 aria-pressed={pinned} onClick={() => togglePin(s.id)}><Pin size={15} /></button>
               <div className="library-meta">

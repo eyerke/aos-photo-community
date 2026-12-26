@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog"
-import type { ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
 
 export function Modal({
   open,
@@ -20,12 +20,27 @@ export function Modal({
   xl?: boolean
   testId?: string
 }) {
+  // These controlled dialogs have no Radix Trigger. Remember the actual
+  // launcher, including keyboard focus inside another dialog.
+  const launcher = useRef<HTMLElement | null>(null)
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
         <Dialog.Content
           aria-describedby={undefined}
+          onOpenAutoFocus={() => {
+            const active = document.activeElement
+            launcher.current = active instanceof HTMLElement && active !== document.body ? active : null
+          }}
+          onCloseAutoFocus={event => {
+            const target = launcher.current
+            if (!target?.isConnected || target.matches(":disabled")) return
+            const active = document.activeElement
+            if (active && active !== document.body && active !== target) return
+            event.preventDefault()
+            target.focus({preventScroll:true})
+          }}
           data-testid={testId}
           className={`fixed left-1/2 top-1/2 z-50 flex max-h-[min(86vh,820px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--raised)] p-5 shadow-2xl ${xl ? "w-[min(980px,calc(100vw-2rem))]" : wide ? "w-[min(720px,calc(100vw-2rem))]" : "w-[min(520px,calc(100vw-2rem))]"}`}
         >

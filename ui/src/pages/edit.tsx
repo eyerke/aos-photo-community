@@ -112,6 +112,7 @@ function EditWorkspace() {
   const [frames, setFrames] = useState<Frame[] | null>(null)
   const decision = usePhotoDecision(shootId, updated =>
     setFrames(current=>current && current.map(item=>item.id===updated.id ? {...item,...updated} : item)))
+  const [loadedDetail, setLoadedDetail] = useState<{id:string; edited:boolean}>()
   const [prediction, setPrediction] = useState<Prediction | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -293,7 +294,7 @@ function EditWorkspace() {
     const id = frameId || payload.frames[0]?.id
     if (id && id !== frameId) navigate(`/shoots/${shootId}/edit/${id}${searchParams.size ? "?"+searchParams.toString() : ""}`, { replace: true })
     if (id) await loadPrediction(id)
-    else setPrediction(null)
+    else { setLoadedDetail(undefined); setPrediction(null) }
   }
 
   async function loadPrediction(id: string) {
@@ -315,6 +316,7 @@ function EditWorkspace() {
       next.delete(id)
       return next
     })
+    setLoadedDetail({id, edited:!!detail.prediction})
     setPrediction(detail.prediction)
     setStyleIntensity(Math.round((detail.prediction?.intensity ?? 1) * 100))
     const local = detail.prediction?.local
@@ -1164,7 +1166,10 @@ function EditWorkspace() {
   ).map(row => row.name))
   const clamped = (prediction?.sliders || []).filter((row) => row.clamped)
   const histogramSrc = activeId && view === "before" ? renderUrl(activeId, "before", rev) : afterSrc
-  const stripSource = (frame:Frame) => (prediction || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))
+  // Keep the strip stable while the next frame loads. An unresolved prediction
+  // must not trigger a full RAW preview or flash the unedited controls.
+  const detailPending = !!activeId && !prediction && loadedDetail?.id !== activeId
+  const stripSource = (frame:Frame) => (prediction || (detailPending && loadedDetail?.edited) || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))
   const selectedSet = new Set(selected)
   const exportIds = selected.length ? selected : activeId ? [activeId] : []
   const exportTarget = exportIds.length===1 ? frames?.find(frame=>frame.id===exportIds[0])?.filename : undefined
@@ -1288,7 +1293,8 @@ function EditWorkspace() {
         {frames !== null && frames.length === 0 && !error && (
           <p data-testid="edit-no-frames">This shoot has no photos to edit.</p>
         )}
-        {frames !== null && frames.length > 0 && !prediction && activeId && (
+        {detailPending && frames?.length ? <div className="min-h-0 flex-1" aria-busy="true" aria-label="Loading photo"/> : null}
+        {frames !== null && frames.length > 0 && !detailPending && !prediction && activeId && (
           <div className="relative min-h-0 flex-1">
             <FitPhoto src={previewUrl(activeId, "full")} alt="Preview" testId="edit-preview" className="absolute inset-0" />
             <div className="absolute left-3 top-3 z-10 max-w-sm rounded-lg border border-[var(--line)] bg-black/80 px-3 py-2">

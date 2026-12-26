@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from aos_engine import __version__
 from aos_engine.catalog import CatalogError, inventory
 from aos_engine.config import APP_VERSION, ENGINE_VERSION, engine_token, fixture_shoot_dir, pairing_target
+from aos_engine.relink import Relinker
 from aos_engine.service import Engine, _render_camera
 
 _POOL = ThreadPoolExecutor(max_workers=4)
@@ -36,6 +37,7 @@ def _cull_version(engine) -> str:
 
 def create_app(root: Path | None = None) -> FastAPI:
     engine = Engine(root)
+    relinker = Relinker(engine)
     token = engine_token()
     app = FastAPI(title="AOS Photo Engine", version=ENGINE_VERSION)
     app.state.engine = engine
@@ -101,7 +103,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             model = "unavailable"
         return {"ok": True, "engine": ENGINE_VERSION, "app": APP_VERSION, "model": model, "platform": "mac-apple-silicon"}
 
-    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None) -> dict:
+    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None, revisions=None) -> dict:
         selected = None
         if frame_ids is not None:
             if not isinstance(frame_ids, list) or not frame_ids or not all(isinstance(fid, str) and fid for fid in frame_ids):
@@ -110,7 +112,11 @@ def create_app(root: Path | None = None) -> FastAPI:
             if not selected.issubset(engine.predictions_for(shoot_id)):
                 raise HTTPException(409, detail="The selection changed. Reload the write plan.")
         try:
-            result = engine.write_xmp(shoot_id, beside=beside, frame_ids=selected)
+            if revisions is not None:
+                if (not beside or not isinstance(revisions, dict) or set(revisions) != selected
+                        or not all(isinstance(value, str) and value for value in revisions.values())):
+                    raise HTTPException(400, detail="Refresh the write plan and check the selected originals.")
+            result = engine.write_xmp(shoot_id, beside=beside, frame_ids=selected, revisions=revisions)
         except OSError as exc:
             raise HTTPException(
                 status_code=500,
@@ -617,6 +623,25 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
         return row
 
+    @app.post("/shoots/{shoot_id}/relink/check")
+    def check_folder(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        folder = body.get("path")
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail="Shoot unavailable.")
+        if not isinstance(folder, str) or not folder.strip():
+            raise HTTPException(400, detail="Choose a folder.")
+        return _spawn("relink", shoot_id, lambda job: relinker.check(shoot_id, folder, job))
+
+    @app.post("/shoots/{shoot_id}/relink/apply")
+    def reconnect_folder(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        try:
+            return relinker.apply(shoot_id, str(body.get("job_id", "")))
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(409, detail=str(exc) if isinstance(exc, ValueError)
+                                else "Folder unavailable. Check the originals again.") from None
+
     @app.get("/shoots/{shoot_id}/frames")
     def frames(shoot_id: str, review: bool = False, include_embeddings: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
@@ -1075,7 +1100,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         body = body or {}
         if "frame_ids" in body and body["frame_ids"] is None:
             raise HTTPException(400, detail="Missing photo selection.")
-        return _xmp_write(shoot_id, beside=body.get("beside") is True, frame_ids=body.get("frame_ids"))
+        return _xmp_write(shoot_id, beside=body.get("beside") is True, frame_ids=body.get("frame_ids"), revisions=body.get("revisions"))
 
     @app.post("/shoots/{shoot_id}/export")
     def export_route(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

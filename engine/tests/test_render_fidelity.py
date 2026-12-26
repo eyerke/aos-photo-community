@@ -423,3 +423,21 @@ def test_mac_display_p3_input_to_tagged_srgb_tiff(tmp_path):
         assert pixels.dtype == np.uint16
         assert "srgb" in ImageCms.getProfileName(ImageCms.ImageCmsProfile(io.BytesIO(embedded))).lower()
         np.testing.assert_allclose(pixels / 65535, expected, atol=2 / 255)
+
+
+def test_grid_reuses_editor_jpeg_and_falls_back_when_missing(data_root, tmp_path, monkeypatch):
+    preview = tmp_path / "screen.jpg"
+    Image.new("RGB", (64, 40), "red").save(preview)
+    engine = Engine(data_root)
+    fid = _seed_engine(engine, A7III, preview)
+    edited = tmp_path / "after.jpg"
+    Image.new("RGB", (32, 32), "blue").save(edited)
+    engine.db.execute("UPDATE predictions SET after_path=? WHERE frame_id=?", (str(edited), fid))
+    calls = []
+    def fallback(*args, **kwargs):
+        calls.append(1)
+        return str(preview)
+    monkeypatch.setattr(engine, "_developed_preview", fallback)
+    assert engine.screen_preview(fid) == str(edited) and not calls
+    edited.unlink()
+    assert engine.screen_preview(fid) == str(preview) and calls == [1]
