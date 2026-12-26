@@ -72,6 +72,8 @@ cd aos-photo-community
 
 ### Mac tools
 
+After a successful export, **Share** opens the system picker for the finished JPEGs and TIFFs. Confirm the count and destination. XMP sidecars and gallery pages stay out of the selection. Press Escape to cancel.
+
 In Loupe, open **Keywords → Suggest keywords** for one photo. Apple Vision analyzes the preview on your Mac for subjects and visible text. Try it on a venue sign, invitation or race bib. Choose suggestions, correct any mistakes and click **Apply**. Suggestions stay temporary until applied. This workflow uses no provider key. **Photo details → Reveal in Finder** selects the original on disk.
 
 The packaged engine asks macOS to prevent idle system sleep while importing, culling, developing, verifying backups and exporting. The display can sleep. Keep the lid open and drives connected. See [Mac integration notes](docs/MACOS.md).

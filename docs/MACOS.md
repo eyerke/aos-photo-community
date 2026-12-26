@@ -32,13 +32,20 @@ The Apple Silicon package builds the Objective-C bridge in `src-tauri/packaging/
 - **Finder.** Loupe resolves the original from the catalog and requests selection using the system open command. Export retains its separate completed-folder action. An offline original can still have a usable preview.
 - **Power.** Each synchronous job owns a [Foundation activity](https://developer.apple.com/documentation/foundation/processinfo/beginactivity(options:reason:)) in the engine process. The [idle sleep flag](https://developer.apple.com/documentation/foundation/processinfo/activityoptions/idlesystemsleepdisabled) lets the display sleep. Release happens on return, cancellation or exception. The legacy shell watcher is not required for these jobs. Verify with `pmset -g assertions` during overlapping jobs and again when idle.
 
+### Share delivered photos
+
+Select **Share** on a completed export receipt to open the [macOS share picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker). The app loads the job from the local engine and checks paths, sizes, device IDs, inodes and modification times before opening the picker. Only the JPEG and TIFF files listed on that receipt are eligible. Metadata can still be present. Cancel with Escape. The app never picks a recipient. A changed or older receipt may require a new export.
+
+### Storage limits
+
+On volumes that reject exclusive rename, including the tested exFAT image, Backup creates the destination exclusively and copies from the verified temporary file. This needs additional free space for one file and may expose a partially written filename until copying finishes. The app reads the destination again before reporting verification. Wait for the verified receipt before removing media. After a hard disconnect, compare any conflicting file with the original and move the incomplete copy aside before retrying. Never delete the only copy.
+
 ### Next integrations to evaluate
 
 | Priority | Workflow | Acceptance test |
 | --- | --- | --- |
 | 1 | Offer optional bookmark refresh for previously selected external folders. | Cancel, reconnect and rename an external folder. Confirm correct resolution, writable destination access and no duplicate access scopes. |
-| 2 | Offer the [macOS share picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker) after delivery. | Present only the reviewed, successfully exported files. Verify cancel and retry. Never choose a recipient automatically. |
-| 3 | Offer an explicit [Photos library](https://developer.apple.com/documentation/photos/phphotolibrary) export for selected finished JPEGs. | Request permission only on use. Test denial, limited access, duplicate detection and partial completion before release. |
-| 4 | Expose a small set of [Shortcuts actions](https://developer.apple.com/documentation/appintents) for starting an import and checking progress. | Confirm a shortcut cannot silently overwrite files or expand export scope. |
+| 2 | Offer an explicit [Photos library](https://developer.apple.com/documentation/photos/phphotolibrary) export for selected finished JPEGs. | Request permission only on use. Test denial, limited access, duplicate detection and partial completion before release. |
+| 3 | Expose a small set of [Shortcuts actions](https://developer.apple.com/documentation/appintents) for starting an import and checking progress. | Confirm a shortcut cannot silently overwrite files or expand export scope. |
 
 Keep catalog text, filenames and detected words out of system-wide indexes by default.

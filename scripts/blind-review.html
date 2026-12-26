@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:18px;background:#111;color:#eee;font:14px -apple-system,system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr auto auto;gap:14px;height:100dvh}
+header,footer,nav{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
+header{justify-content:space-between}strong{font-size:16px}small,span{color:#bfbfbf;font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-height:0}
+figure{margin:0;min-width:0;min-height:0;position:relative;overflow:hidden;background:#1c1c1c;border-radius:8px}
+img{height:100%;width:100%;object-fit:contain;display:block;cursor:zoom-in}
+main.zoom img{transform:scale(2.5);cursor:zoom-out}
+figcaption{position:absolute;top:10px;left:10px;padding:6px 10px;border-radius:6px;background:#111d;pointer-events:none}
+button{background:#292929;color:inherit;border:1px solid #454545;padding:10px 15px;border-radius:9px;font:inherit;cursor:pointer}
+button:hover{background:#383838}button:focus-visible{outline:3px solid #baf2db}button[aria-pressed=true],#save{background:#caeddb;color:#102719}
+button:disabled{opacity:.42}footer{justify-content:space-between}#note{text-align:center}
+@media(max-width:650px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr}button{padding:8px}body{padding:10px;gap:8px}footer{justify-content:center}}
+</style>
+<header><strong>Photo review</strong><span id="progress" role="status"></span><button id="zoom" aria-pressed="false">Compare detail</button></header>
+<main><figure><img alt="Version A"><figcaption>A</figcaption></figure><figure><img alt="Version B"><figcaption>B</figcaption></figure></main>
+<nav aria-label="Choose the version you would deliver"><button>A</button><button>B</button><button>Tie</button><button>Neither usable</button></nav>
+<footer><button id="prev">Previous</button><small id="note">Which version would you deliver? Check skin, light and detail.</small><button id="next">Next</button><button id="save">Save votes</button></footer>
+<script>
+const total=__COUNT__, session="__SESSION__", $=s=>document.querySelector(s)
+const images=[...document.images], buttons=[...document.querySelectorAll('nav button')]
+let votes={}, i=1, ticket=0
+try{votes=JSON.parse(localStorage.getItem(session))||{}}catch{}
+function detail(enabled){
+ $('main').classList.toggle('zoom',enabled)
+ $('#zoom').setAttribute('aria-pressed',String(enabled))
+ for(const img of images)img.style.transformOrigin='center'
+}
+function status(){
+ $('#progress').textContent='Pair '+i+' of '+total+' · '+Object.keys(votes).length+' votes'
+ for(const b of buttons)b.setAttribute('aria-pressed',String(votes[i]===b.textContent))
+}
+async function show(n){
+ i=n
+ const id=++ticket
+ detail(false)
+ status()
+ $('#prev').disabled=i===1
+ $('#next').disabled=i===total
+ for(const b of buttons)b.disabled=true
+ images.forEach((img,k)=>{img.src=i+'-'+(k?'B':'A')+'.jpg'})
+ try{
+  await Promise.all(images.map(img=>img.decode()))
+  if(id!==ticket)return
+  for(const b of buttons)b.disabled=false
+  $('#note').textContent='Which version would you deliver? Check skin, light and detail.'
+ }catch{if(id===ticket)$('#note').textContent='Couldn’t load both photos. Check the review folder.'}
+}
+for(const b of buttons)b.onclick=()=>{
+ votes[i]=b.textContent
+ try{localStorage.setItem(session,JSON.stringify(votes))}catch{}
+ status()
+ if(i<total)show(i+1)
+ else $('#note').textContent=Object.keys(votes).length===total?'Review complete. Save your votes.':'Some pairs are still unrated.'
+}
+$('#prev').onclick=()=>show(i-1)
+$('#next').onclick=()=>show(i+1)
+$('#zoom').onclick=()=>detail(!$('main').classList.contains('zoom'))
+for(const img of images){
+ img.onclick=()=>$('#zoom').click()
+ img.onpointermove=e=>{
+  if(!$('main').classList.contains('zoom'))return
+  const r=img.parentElement.getBoundingClientRect()
+  for(const other of images)other.style.transformOrigin=((e.clientX-r.left)/r.width*100)+'% '+((e.clientY-r.top)/r.height*100)+'%'
+ }
+}
+$('#save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify({session,total,votes},null,2)],{type:'application/json'}))
+ a.download='votes-'+session+'.json'
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+document.onkeydown=e=>{
+ if(e.metaKey||e.ctrlKey||e.altKey||e.repeat)return
+ const b={a:buttons[0],b:buttons[1],t:buttons[2],n:buttons[3],arrowleft:$('#prev'),arrowright:$('#next')}[e.key.toLowerCase()]
+ if(b){e.preventDefault();b.click()}
+}
+show(Array.from({length:total},(_,k)=>k+1).find(k=>!votes[k])||1)
+</script>
+</html>

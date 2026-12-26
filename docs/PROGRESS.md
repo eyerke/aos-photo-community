@@ -2,7 +2,7 @@
 
 **Updated December 25, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — Public MIT source and a locally tested Apple Silicon build. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The latest build is ad hoc signed for local use. Broad distribution and competitive claims still need independent validation.
+**Current state** — Public MIT source and a locally tested Apple Silicon build. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The latest build is ad hoc signed for local use. All ten larger workstreams still have open acceptance criteria below. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
@@ -18,7 +18,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 | Cull | Grid, Loupe, burst review, linked Survey zoom, face inspection, eye warnings, ratings and flags | Measure missed moments, false warnings and manual corrections at a fixed keeper count |
 | Develop | Before/after wipe, linked detail, crop, lighting reference, preset comparison, personal profile training, scoped paste and sync with recovery | Stress-test skin, highlights and mixed light. Measure slider latency and restart recovery |
 | Delivery | Review selection, social framing, JPEG, 16-bit TIFF, XMP, low-space pause and resume, Finder reveal | Verify print color management and independent Lightroom round-trips on a large event |
-| Mac | Native folder panels, Finder reveal, local Vision subject and text suggestions, idle-sleep protection, startup error alerts | Physical Finder gesture, external volume reconnection, Share sheet, Photos and Shortcuts |
+| Mac | Native folder panels, Share picker, Finder reveal, local Vision subject and text suggestions, idle-sleep protection, startup error alerts | Physical Finder gesture, external volume reconnection, Photos and Shortcuts |
 | Open source | Public community repository, offline core, optional BYOK critique with explicit preview confirmation | Fresh-machine build, privacy regression checks, release artifact verification |
 
 ## Next work in order
@@ -27,27 +27,37 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 
 - [x] **Simulate failed backups.** Inject full storage during a write, a read error during verification and a missing second drive at final publication. Require paused status, no false receipt, no partial files on accessible volumes and a verified retry that reuses the first copy.
 
+- [x] **Test macOS exFAT publication.** Filling a disposable 96 MiB exFAT disk image exposed an unsupported exclusive rename. The fallback creates each file exclusively and verifies its bytes again. After retry, eight copies verified and all eight were reused after remount. An interrupted fallback may leave an incomplete file requiring manual review. See [Mac storage limits](MACOS.md).
 - [ ] **Prove recovery on two physical drives.** Interrupt both copy and verification. Retry with a full disk, a conflicting filename and a disconnected destination. Compare every source and destination digest. No partial copy may appear verified.
+- [x] **Synthetic event drill.** [Run the drill](../scripts/event-drill.py) with 3,000 generated 320 × 216 JPEGs carrying two camera labels. Five engine processes preserved 400 picks, ten synced edits with undo history and 400 decodable ICC-tagged JPEG exports. Source hashes and first-half exports matched after restart. The drill uses orderly process boundaries and explicit selections.
 - [ ] **Run the complete event test.** Use 3,000 frames from two cameras and a 400-photo brief. Restart during review, sync and delivery. Reconcile decisions, sidecars and outputs against a manifest. Require zero modified originals, lost decisions and unexplained omissions.
-- [ ] **Validate the Mac release.** Drag a folder from Finder, cancel each picker, test a read-only source and reconnect an external drive. Check clean installation and upgrade on another Apple Silicon Mac. Record the exact build and [CI results](https://github.com/eyerke/aos-photo-community/actions). Public notarization remains deferred by choice.
+- [x] **Read-only media.** Three public JPEGs imported and developed from a mounted read-only image. Their hashes matched after processing. Four corrupt dummy images were skipped on a separate read-only exFAT image.
+- [ ] **Validate the Mac release.** Drag a folder from Finder, cancel each picker and reconnect an external drive. Check clean installation and upgrade on another Apple Silicon Mac. Record the exact build and [CI results](https://github.com/eyerke/aos-photo-community/actions). Public notarization remains deferred by choice.
 
 ### P1 · Earn the culling and editing claims
 
+- [x] **Repeat public regression checks.** Scored 80 culling inputs and compared 48 actual AOS renders with saved Adobe renders of Imagen edits. Added safeguards for unrecognized group members, blinks and invalid face boxes. [Measurements and scope](BENCHMARKS.md#portrait-and-wedding-regressions).
+- [x] **Prepare masked voting.** A local viewer randomized 48 pairs, balanced the two sides and passed a WebKit test with mock ballots. Real votes remain outstanding.
 - [ ] **Cull quality.** Freeze an independent public wedding set with bursts, groups, closed eyes and essential moments. Obtain photographer labels before scoring. Target at least 99% must-keep recall and zero missed designated moments. Compare false keeps at equal delivery counts.
 - [ ] **Edit quality.** Compare actual native AOS and Imagen renders on unseen public portraits and weddings. Randomize left and right, allow ties and unusable votes, include failed renders and score whole scenes alongside face crops. Report results by lighting, skin tone and group size. Target 60% of decisive votes with the lower 95% confidence bound above 50%.
 - [ ] **Check regressions.** Track bright faces, white dresses, deep shadows, difficult casts, group consistency and eye-warning precision. Keep tuning samples separate from the final comparison.
+- [x] **Batch metadata reads.** The median for 24 JPEGs fell from 1.105 s to 0.062 s. Changed files get a fresh read. This measures metadata alone.
+- [x] **Measure the synthetic catalog.** WebKit loaded 24 thumbnails in 291 ms at six columns. Exposure slider p95 was 14 ms to the first changed control value and 48 ms to the replacement render. The generated files were only 320 × 216. See [test conditions](BENCHMARKS.md#import-and-interactive-search).
 - [ ] **Measure responsiveness.** On a recorded Mac and SSD, target 24 useful previews within 2 seconds, warm next-photo p95 under 80 ms, slider response p95 under 50 ms and settled previews under 400 ms. Measure through screen paint.
 
 ### P2 · Finish the connected workflow
 
-- [ ] **Library and metadata.** Run a 100,000-photo search during ingest, with p95 under 300 ms through visible results. Review metadata conflicts before writing. Verify relinking without duplicate catalog entries.
-- [ ] **Mac delivery.** Offer the system Share sheet for reviewed, successfully exported files. Then evaluate opt-in Photos export and Shortcuts. Test cancellation, denied permission and duplicate delivery. See the [Mac integration notes](MACOS.md).
+- [ ] **Library and metadata.** In the 100,000-row search during import, WebKit filename p95 improved from 316 ms to 309 ms and 223 ms in two runs. Require repeatable results below 300 ms across realistic previews and queries. Review metadata conflicts before writing. Verify relinking without duplicate catalog entries.
+- [x] **Mac Share.** Verified opening, Escape and retry with two full-resolution sample JPEGs. No files sent. Receipts exclude XMP and reject missing, replaced or incomplete images.
+- [ ] **Mac delivery.** Evaluate opt-in Photos export and Shortcuts. Test cancellation, denied permission and duplicate delivery. See the [Mac integration notes](MACOS.md).
+- [x] **Verify the current color path.** A tagged Display P3 sample converted to a 16-bit sRGB TIFF within two 8-bit code values of the reference. Export progress has an accessible name. The Share action works by keyboard.
 - [ ] **Print and accessibility.** Verify wide-gamut output against a color-managed reference. Complete a keyboard-only and VoiceOver pass through import, cull, develop and export at minimum window size.
 
 ## Evidence and limits
 
 | Check | Result | What it establishes |
 | --- | --- | --- |
+| [Mac build 9c16d9c](https://github.com/eyerke/aos-photo-community/commit/9c16d9c) | 134 selected engine tests plus one Mac color test, 21 Rust tests, 11 UI tests and 33 browser checks passed. RAW and JPEG delivery verified four files each. | Local Apple Silicon testing and ad hoc signature verification. See CI for hosted runs. |
 | [Library benchmark](BENCHMARKS.md#cross-shoot-photo-search) | 100,000 synthetic rows, slowest reported query p95 115 ms | Warm local API only. Screen paint and concurrent imports are excluded. |
 | [Portrait replay](BENCHMARKS.md#portrait-and-wedding-jpeg-replay) | 12 unique public scenes plus 3 duplicates. Both grouped them into 12 sets. AOS flagged all seven wedding scenes for eye review. | Nine settings replayed in one renderer. No blind preference result or proof of superiority. |
 | [Backup recovery tests](../engine/tests/test_verified_backup.py) | 14 passed, including 3 injected failures. Retry verified 8 copies of 4 source files in each scenario. | Local temporary folders. Drive failure was simulated. |
@@ -59,6 +69,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 | Date | Community revision | Change |
 | --- | --- | --- |
 | Dec 25, 2026 | [0033653](https://github.com/eyerke/aos-photo-community/commit/0033653) | Confirm backup retry and receipt integrity under three simulated storage failures. |
+| Dec 25, 2026 | [9c16d9c](https://github.com/eyerke/aos-photo-community/commit/9c16d9c) | exFAT recovery, group expressions, faster metadata and search, native Share, event drill and print checks. |
 | Dec 25, 2026 | [1f49751](https://github.com/eyerke/aos-photo-community/commit/1f49751) | Preview a dropped folder before import. Preserve the previous selection after invalid drops. |
 | Dec 25, 2026 | [debd3cb](https://github.com/eyerke/aos-photo-community/commit/debd3cb) | Native folder panels and graceful recovery from an occupied engine port. |
 | Dec 25, 2026 | [7c1cfe8](https://github.com/eyerke/aos-photo-community/commit/7c1cfe8) | On-device Vision suggestions, Finder reveal and idle-sleep protection. |

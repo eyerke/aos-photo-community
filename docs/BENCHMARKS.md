@@ -137,3 +137,44 @@ Run `python scripts/benchmark-finder.py` with the engine environment. The script
 | Five-star picks | 16,666 | 7.6 ms | 9.2 ms |
 
 This measures warm local API latency. The synthetic rows use short repeated fields. Real catalogs vary in keyword length and disk performance. Free-text substring matching scans indexed metadata. Index creation, typing delay, preview decoding, network transport, browser paint and concurrent imports are outside this measurement.
+
+## December 25 release checks
+
+### Event integrity
+
+Run `python scripts/event-drill.py` from the repository with engine dependencies and ExifTool installed. The drill creates an isolated temporary catalog, generates 3,000 low-resolution JPEG files labeled as two cameras and selects 400 by deterministic index. Use `--frames 24 --picks 6` for a quick check. Each phase starts another Python process.
+
+On Apple Silicon, all 3,000 imported, 400 manual five-star picks persisted, 400 were developed, ten received a settings transfer and ten staged XMP files contained the expected exposure. All 400 delivered JPEG files decoded with ICC profiles. The first 200 output hashes still matched after the second 200 exported. All source hashes matched. This measures normal restart integrity. It leaves abrupt interruption, RAW throughput, human selection quality and realistic sensor data untested.
+
+### Import and interactive search
+
+Three timed runs over the same 24 generated JPEGs returned identical metadata. Median time for separate ExifTool calls was 1.105 seconds versus 0.062 seconds in one batch. This isolates metadata extraction. Model inference and image decoding still take time.
+
+During a separate 3,000-JPEG import, a WebKit test entered 20 distinct precise filenames after one warm-up in a 100,000-row synthetic catalog. Each result used a shared small preview. Timing ran from dispatch of the input event through the next animation frame after the correct caption and ready thumbnail appeared. This approximates visible response. The test used a local preview server and included the input delay.
+
+| Search build | Median | p95 |
+| --- | ---: | ---: |
+| Previous 150 ms delay | 282 ms | 316 ms |
+| New 65 ms delay for longer terms | 231 ms | 309 ms |
+| Repeat with the shorter delay | 199 ms | 223 ms |
+
+These are small samples under changing background load. The 300 ms p95 target remains open. Test realistic previews, broad keywords, short queries and repeated runs on the same hardware.
+
+The packaged engine also reopened the generated 3,000-frame catalog. WebKit at 1440 × 900 took 291 ms from navigation to the first animation frame after 24 thumbnails were ready, including changing from three to six columns. The default three-column grid did not mount 24 thumbnails at once. This was a warm test with precomputed previews, including offscreen rows. At 2560 × 1600, after one warm-up, 20 alternating arrow-key exposure steps on one developed frame gave p95 of 14 ms to observe a changed slider value and 48 ms to the first animation frame after a replacement image loaded. These small JPEG timings do not establish RAW responsiveness.
+
+### Portrait and wedding regressions
+
+The culling check used 64 previously evaluated public photographs and 16 copy or blur variants. Both current AOS and saved Imagen groups agreed with the constructed pairing for all 3,160 pair comparisons. AOS picked one in 16 of 16 paired groups. The stored Imagen ratings indicated one in 14 of 16. Neither selected the blurred variant. Total selections were 64 and 14 respectively using AOS picks and nonzero Imagen ratings. Different selection counts and missing photographer labels prevent a quality ranking.
+
+A separate comparison rendered 24 portraits and 24 wedding scenes in AOS and matched them with existing Adobe Camera Raw renders of Imagen edits. The reference files came from a previous public-sample run. No new cloud project ran. On 59 detected main faces, fixed cheek regions averaged per photograph gave a mean absolute lightness gap of 4.34 L* and mean a*b* distance of 3.26. The mean per-image share of sampled pixels with a channel at 254 or higher was 0.12% in AOS and 2.34% in the references. A lower peak share does not prove more texture or a preferred result. The wedding subset averaged 58.66 L* in AOS and 60.38 L* in the reference. Review darker faces and casts before changing defaults.
+
+### Masked local review
+
+Use matching filenames and dimensions. Keep full JPEG metadata private. These tools conceal labels in the review interface only. A person inspecting files or the answer key can infer their origin.
+
+```sh
+python scripts/blind-review.py candidate-jpegs reference-jpegs new-output
+python scripts/score-review.py new-output/key.json votes.json
+```
+
+Open `new-output/Review/index.html` locally. Keep the key separate. Choose A, B, Tie or Neither usable. A, B, T and N are keyboard shortcuts. Left and right revisit pairs. Toggle Compare detail for linked zoom. Save votes downloads a JSON ballot. File-page storage varies by browser, so save before closing. Confirm the session matches when scoring. The report keeps missing and unusable votes visible. Its Wilson interval describes decisive votes under independent sampling. Repeated people and related frames require shoot-level analysis before drawing competitive conclusions.
