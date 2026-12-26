@@ -15,6 +15,8 @@ type Inspect = {
   formats?: Record<string, number>
   excluded?: number
   excluded_jpegs?: number
+  pair_examples?: string[]
+  unavailable?: number
   previews?: { name: string; jpeg: string }[]
 }
 
@@ -88,10 +90,20 @@ export function ImportPage() {
   useEffect(() => {
     if (params.get("sample") === "1") void loadSample()
   }, [params])
+  const [includePairs, setIncludePairs] = useState(false)
+  const [skipReasons, setSkipReasons] = useState<Record<string,string>>({})
+  const [skipPage, setSkipPage] = useState(0)
+  const [skipFilter, setSkipFilter] = useState("")
   const [inspection, setInspection] = useState<{ path: string; row: Inspect | null } | null>(null)
   const folderPath = path.trim()
   const inspected = !!folderPath && inspection?.path === folderPath
-  const inspect = inspected ? inspection.row : null
+  const report = inspected ? inspection.row : null
+  const pairs = report?.excluded_jpegs ?? 0
+  const inspect = report && includePairs && pairs ? {
+    ...report, count:report.count+pairs,
+    formats:{...report.formats,JPEG:(report.formats?.JPEG ?? 0)+pairs},
+    excluded:(report.excluded ?? pairs)-pairs, excluded_jpegs:0,
+  } : report
   const [job, setJob] = useState<Job | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [skipped, setSkipped] = useState<string[]>([])
@@ -149,6 +161,7 @@ export function ImportPage() {
     setLoadingSample(false)
     if (!sample || sample.exists === false) return setError("Sample photos unavailable. Choose your own folder.")
     setInspection(null)
+    setIncludePairs(false)
     setPath(sample.path)
     setName("")
     setRetry(n => n + 1)
@@ -163,6 +176,7 @@ export function ImportPage() {
       if (folder.path) {
         setInspection(null)
         setRetry(n => n + 1)
+        setIncludePairs(false)
         setPath(folder.path)
         setName("")
       }
@@ -186,16 +200,17 @@ export function ImportPage() {
     try {
       const created = await api<{ job_id: string }>("/shoots", {
         method: "POST",
-        body: JSON.stringify({ path: path.trim(), name: name.trim() || undefined, preset, workflow }),
+        body: JSON.stringify({ path: path.trim(), name: name.trim() || undefined, preset, workflow, include_pairs:includePairs && pairs>0 }),
       })
       if (request.signal.aborted) return
       setStarted(true)
       const done = await followImport(created.job_id, request.signal, setJob, setReconnecting)
       if (request.signal.aborted) return
-      const result = done.result as { shoot_id: string; skipped?: string[]; imported: number }
+      const result = done.result as { shoot_id: string; skipped?: string[]; skip_reasons?:Record<string,string>; imported: number }
       setImportCount(result.imported)
       setImported(result.shoot_id)
       if (result.skipped?.length) {
+        setSkipReasons(result.skip_reasons ?? {})
         setSkipped(result.skipped)
         return
       }
@@ -209,13 +224,15 @@ export function ImportPage() {
     }
   }
 
+  const term = skipFilter.trim().toLowerCase()
+  const matches = term ? skipped.filter(file=>file.toLowerCase().includes(term) || skipReasons[file]?.toLowerCase().includes(term)) : skipped
   const progress = job ? Math.round((job.progress || 0) * 100) : 0
   const folderName = folderPath.split("/").filter(Boolean).pop()
   const title = name.trim() || folderName || "Shoot"
   const formats = inspect?.formats ? Object.entries(inspect.formats).map(([ext,n]) =>
     n === inspect.count ? ext : `${formatInt(n)} ${ext}`).join(" · ") : inspect?.suffix
   const ignored = inspect?.excluded_jpegs || 0
-  const others = (inspect?.excluded || 0) - ignored
+  const others = (inspect?.excluded || 0) - ignored - (inspect?.unavailable ?? 0)
 
   if (busy || imported) return (
     <div className="studio-import import-running">
@@ -237,9 +254,15 @@ export function ImportPage() {
         <p className="import-receipt" role="status"><CircleCheck size={17}/>{formatInt(importCount)} {importCount === 1 ? "photo" : "photos"} imported</p>
         <details className="import-skipped">
           <summary>{formatInt(skipped.length)} {skipped.length === 1 ? "file" : "files"} skipped</summary>
-          <p>Companion JPEGs, unsupported formats and unreadable files stay in the original folder.</p>
-          <ul>{skipped.slice(0,100).map(file => <li key={file}>{file}</li>)}</ul>
-          {skipped.length > 100 && <p>Showing the first 100 files.</p>}
+          <p>Originals stay in place. Sidecars can provide settings without adding photos.</p>
+          <input type="search" aria-label="Find skipped files" placeholder="Filter by name or reason" value={skipFilter} onChange={e=>{setSkipFilter(e.target.value);setSkipPage(0)}}/>
+          <ul key={skipPage}>{matches.slice(skipPage*100,skipPage*100+100).map(file => <li key={file}>{file} <span>{skipReasons[file]}</span></li>)}</ul>
+          {matches.length>100 && <div className="flex items-center justify-between mt-2">
+            <Button size="sm" disabled={!skipPage} onClick={()=>setSkipPage(skipPage-1)}>Previous</Button>
+            <span aria-live="polite">{formatInt(skipPage*100+1)}–{formatInt(Math.min(matches.length,skipPage*100+100))} of {formatInt(matches.length)}</span>
+            <Button size="sm" disabled={(skipPage+1)*100>=matches.length} onClick={()=>setSkipPage(skipPage+1)}>Next</Button>
+          </div>}
+          {!matches.length && <p>No matching files.</p>}
         </details>
         <div className="import-actions">
           <Button variant="primary" onClick={() => navigate(`/shoots/${imported}/${destination}`)}>Open shoot</Button>
@@ -252,7 +275,7 @@ export function ImportPage() {
     <div className="studio-import">
       <div className="import-heading">
         <h1>Import photos</h1>
-        <p>Choose a folder of RAW files or JPEGs. In mixed folders, only RAW files are imported.</p>
+        <p>Choose a folder of RAWs, JPEGs or both. Originals stay in place.</p>
       </div>
       <fieldset disabled={choose} className="space-y-5">
         <div>
@@ -272,6 +295,7 @@ export function ImportPage() {
               onChange={(e) => {
                 cancelSample()
                 if (e.target.value.trim() !== folderPath) setInspection(null)
+                setIncludePairs(false)
                 setPath(e.target.value)
                 setError("")
               }}
@@ -288,7 +312,14 @@ export function ImportPage() {
                 <div>
                   <strong><CircleCheck size={15}/> {formatInt(inspect.count)} {inspect.count === 1 ? "photo" : "photos"} found</strong>
                   <p>{[formats, ...inspect.cameras].filter(Boolean).join(" · ")}</p>
-                  {!!inspect.excluded && <p className="folder-exclusions">
+                  {pairs>0 && <div className="import-pairs">
+                    <label><input type="checkbox" checked={includePairs} onChange={e=>setIncludePairs(e.target.checked)}/>
+                      Include {formatInt(pairs)} paired {pairs===1?"JPEG":"JPEGs"}
+                    </label>
+                    <p>Matches a RAW filename in the same folder. {report?.pair_examples?.slice(0,2).join(" · ")}{pairs>2 && report?.pair_examples?.length ? "…" : ""}</p>
+                  </div>}
+                  {!!inspect.unavailable && <p className="folder-exclusions">{formatInt(inspect.unavailable)} {inspect.unavailable===1?"item":"items"} empty or unavailable.</p>}
+                  {(ignored > 0 || others > 0) && <p className="folder-exclusions">
                     {ignored > 0 && `${formatInt(ignored)} ${ignored === 1 ? "JPEG" : "JPEGs"} excluded`}
                     {ignored > 0 && others > 0 && " · "}
                     {others > 0 && `${formatInt(others)} other ${others === 1 ? "file" : "files"} excluded`}
@@ -296,7 +327,7 @@ export function ImportPage() {
                 </div>
               </div>
               : inspected ? <div className="folder-problem">
-                <span>{inspect ? "No RAW files or JPEGs found in this folder." : "Can’t read this folder. Check the path or use Browse."}</span>
+                <span>{inspect?.unavailable ? "No usable photos found. Check empty files and folder access." : inspect ? "No RAW files or JPEGs found in this folder." : "Can’t read this folder. Check the path or use Browse."}</span>
                 <button data-testid="retry-folder" onClick={() => {setInspection(null);setRetry(n => n + 1)}}><RotateCw size={13}/>Retry</button>
               </div> : <span className="folder-check"><LoaderCircle size={14} className="motion-safe:animate-spin"/>Checking folder…</span>)}
           </div>

@@ -285,7 +285,7 @@ function EditWorkspace() {
   const afterSrc = tool === "color" && colorSrc ? colorSrc : activeId ? renderUrl(activeId, "after", renderRevision(activeId), tool !== "crop") : ""
 
   async function loadFrames() {
-    const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`)
+    const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`)
     setFrames(payload.frames)
     const id = frameId || payload.frames[0]?.id
     if (id && id !== frameId) navigate(`/shoots/${shootId}/edit/${id}${searchParams.size ? "?"+searchParams.toString() : ""}`, { replace: true })
@@ -326,7 +326,7 @@ function EditWorkspace() {
 
   useEffect(() => {
     const request = new AbortController()
-    void api<{frames:Frame[]}>(`/shoots/${shootId}/frames`, {signal:request.signal})
+    void api<{frames:Frame[]}>(`/shoots/${shootId}/frames?review=true`, {signal:request.signal})
       .then(({frames}) => {
         if (request.signal.aborted) return
         setFrames(frames)

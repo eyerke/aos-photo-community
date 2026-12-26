@@ -123,3 +123,6 @@
 .strip-selected {position:absolute;left:1px;bottom:calc(100% + 5px);display:grid;place-items:center;background:var(--accent-tint);color:#08221f;border-radius:50%;width:15px;height:15px;box-shadow:0 1px 4px #0009}
 .strip-selected svg {stroke-width:3}
 .filmstrip-slot:has([data-testid=retouched-badge]) .strip-selected {bottom:auto;top:calc(100% + 3px)}
+
+.darkroom-filters .manual-review {color:var(--muted);font-size:12px;white-space:nowrap;padding-inline:6px;font-variant-numeric:tabular-nums}
+@media (max-width:720px) {.darkroom-filters .manual-review {display:none}}

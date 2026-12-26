@@ -132,7 +132,7 @@ export function CullPage() {
   }, [shootId])
 
   const load = useCallback((signal?: AbortSignal) => {
-    return api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`, {signal}).then(payload => {
+    return api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`, {signal}).then(payload => {
       if (!signal?.aborted) setFrames(payload.frames)
     })
   }, [shootId])
@@ -219,7 +219,7 @@ export function CullPage() {
   }, [groups])
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
-  const selecting = culled && view==="grid" && selectionMode
+  const selecting = view==="grid" && selectionMode
   const chosenIds = useMemo(()=>visible.filter(f=>selected.has(f.id)).map(f=>f.id),[visible,selected])
   const hiddenCount = Math.max(0,selected.size-chosenIds.length)
   const activeId = visible.some((frame) => frame.id === focusId) ? focusId : (visible[0]?.id ?? null)
@@ -274,7 +274,7 @@ export function CullPage() {
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented) return
       if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
-      if (view==="grid" && culled && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && ["a","d"].includes(event.key.toLowerCase())) {
+      if (view==="grid" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && ["a","d"].includes(event.key.toLowerCase())) {
         event.preventDefault()
         if (!event.repeat) selectVisible(event.key.toLowerCase()==="a")
         return
@@ -571,7 +571,7 @@ export function CullPage() {
           <button aria-label="Compare" title="Compare" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
           <button aria-label="Survey" title="Survey" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
         </div>
-        {selecting && culled ? <div className="selection-actions ml-auto" data-testid="selection-actions">
+        {selecting ? <div className="selection-actions ml-auto" data-testid="selection-actions">
           <output aria-live="polite">
             <strong>{chosenIds.length} selected</strong>
             {hiddenCount>0 && <span title="Hidden photos are excluded from editing">{hiddenCount} hidden</span>}
@@ -590,7 +590,7 @@ export function CullPage() {
             <button title="Cull options" aria-label="Cull options" data-testid="cull-more" onClick={()=>setMoreOpen(true)}><SlidersHorizontal size={16}/></button>
           </div>
           {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job} onClick={openTargets}>Shortlist</Button>}
-          {culled && focused && <Button size="sm" variant="primary" data-testid="develop-current"
+          {focused && <Button size="sm" variant={culled?"primary":"outline"} data-testid="develop-current"
             title={view==="survey" ? "Edit only "+focused.filename : undefined} onClick={editSelection}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight size={14}/></Button>}
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>}
@@ -700,7 +700,8 @@ export function CullPage() {
             <ScanEye size={15}/> Check eyes <span>{counts.eyes}</span>
           </button>
         )}
-        {frames && culled && <div className="grid-refine">
+        {frames && !culled && <span className="manual-review" data-testid="cull-empty" title={copy["EM-CUL-01"]}>Manual review · {frames.length} {frames.length===1?"photo":"photos"}<span className="sr-only">{copy["EM-CUL-01"]}</span></span>}
+        {frames && <div className="grid-refine">
           <label className="frame-search">
             <Search size={14} />
             <input ref={search} type="search" aria-keyshortcuts="/" title="Find a photo (/)" aria-label="Find a photo" placeholder="Find a photo" value={query}
@@ -721,12 +722,12 @@ export function CullPage() {
             <LayoutGrid size={12}/><input aria-label="Thumbnail size" type="range" min={2} max={12} value={14-columns} onChange={e=>setColumns(14-Number(e.target.value))}/><LayoutGrid size={17}/>
           </label>}
         </div>}
-        {frames && culled && <select className=" shrink-0 bg-transparent text-xs text-[var(--muted)]" aria-label="Filter by flag" value={filter}
+        {frames && <select className=" shrink-0 bg-transparent text-xs text-[var(--muted)]" aria-label="Filter by flag" value={filter}
           onChange={e=>{setV2Filter("all");setFilter(e.target.value as typeof filter)}}>
           {FILTERS.map(item=><option key={item.id} value={item.id}>{item.id === "all" ? "All flags" : item.label}</option>)}
         </select>}
       </div>
-      {culled && frames && filtersOpen && <ReviewFilters value={refine} change={setRefine} clear={clearFilters}
+      {frames && filtersOpen && <ReviewFilters value={refine} change={setRefine} clear={clearFilters}
         count={filtered.length} total={frames.length}/>}
       {infantMode && (
         <div
@@ -860,14 +861,7 @@ export function CullPage() {
         </p>
       )}
 
-      {frames && !culled && (
-        <div className="studio-empty" data-testid="cull-empty">
-          <p>{copy["EM-CUL-01"]}</p>
-
-        </div>
-      )}
-
-      {frames && culled && (
+      {frames && (
         <>
           {compareNote && (
             <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="compare-note">
@@ -1137,7 +1131,7 @@ async function fixBlink(shootId: string, frame: Frame, enabled: boolean, onFrame
       onNote(result.message || "Couldn't fix cleanly — use Swap Open-Eye")
       return
     }
-    const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`)
+    const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`)
     onFrames(payload.frames)
     onNote(null)
   } catch (error) {
@@ -1148,7 +1142,7 @@ async function fixBlink(shootId: string, frame: Frame, enabled: boolean, onFrame
 async function undoBlink(shootId: string, frame: Frame, onFrames: (frames: Frame[]) => void, onNote: (note: string | null) => void) {
   if (!frame.blink_patch) return
   await api(`/blink-patches/${frame.blink_patch.id}`, { method: "DELETE" })
-  const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`)
+  const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`)
   onFrames(payload.frames)
   onNote(null)
 }
@@ -1209,7 +1203,7 @@ function ReviewSession() {
   useEffect(() => {
     const request = new AbortController()
     const {review, frameId} = initial
-    void api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`, {signal:request.signal})
+    void api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`, {signal:request.signal})
       .then(({frames})=>{
         if (request.signal.aborted) return
         const matches = review ? matchingFrames(frames, groupIndex(frames), review) : frames

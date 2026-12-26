@@ -200,6 +200,8 @@ CREATE TABLE IF NOT EXISTS photo_retouch_versions (
   created_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_faces_by_frame ON faces(shoot_id, frame_id);
+CREATE INDEX IF NOT EXISTS idx_patches_by_hero ON blink_patches(shoot_id, hero_frame_id, undone_at);
 CREATE INDEX IF NOT EXISTS idx_frames_shoot ON frames(shoot_id, sort_index);
 CREATE INDEX IF NOT EXISTS idx_frames_group ON frames(shoot_id, group_id);
 CREATE INDEX IF NOT EXISTS idx_retouch_photo ON photo_retouch_versions(photo_id, version_number);

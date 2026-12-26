@@ -3,14 +3,14 @@ import { expect, test } from "@playwright/test"
 test("preview multiple formats and reconnect to the same export after reload", async ({page}) => {
   test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
   const {shoots} = await (await page.request.get("/engine/shoots")).json()
-  const sample = shoots.find((s: {frame_count:number}) => s.frame_count > 2)
+  const sample = shoots.find((s: {frame_count:number; status:string}) => s.status==="edited" && s.frame_count > 2)
   const t = (id: string) => page.getByTestId(id)
   await page.goto("/shoots/" + sample.id + "/edit")
   await expect(t("open-export")).toBeEnabled()
   let starts = 0, lists = 0, attempts = 0
   page.on("request", request => {
     if (request.url().endsWith("/export/delivery") && request.method() === "POST") starts++
-    if (request.url().endsWith("/frames")) lists++
+    if (new URL(request.url()).pathname.endsWith("/frames")) lists++
   })
   await page.route("**/export/delivery/jobs/*", route =>
     ++attempts <= 4 ? route.fulfill({status: 503, json: {detail: "Offline"}}) : route.continue())
@@ -45,7 +45,7 @@ test("preview multiple formats and reconnect to the same export after reload", a
 test("a storage pause never shows success and resumes the original job", async ({page}) => {
   test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
   const {shoots} = await (await page.request.get("/engine/shoots")).json()
-  const sample = shoots.find((s: {frame_count:number}) => s.frame_count > 2)
+  const sample = shoots.find((s: {frame_count:number; status:string}) => s.status==="edited" && s.frame_count > 2)
   const t = (id: string) => page.getByTestId(id)
   const requests: unknown[] = []
   await page.route("**/export/delivery/presets", async route => {

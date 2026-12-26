@@ -386,6 +386,7 @@ export function CullGrid({
                 const groupFrames = groupLookup.get(frame.group_id || frame.id) || [frame]
                 const v2 = frameV2Meta(frame, groupFrames, infantMode)
                 const stMeta = V2_STATE_META[v2.state]
+                const unscored = frame.cull_score == null && !frame.pick
 
                 return (
                   <div className="review-cell" data-selecting={selecting} key={frame.id}>
@@ -403,7 +404,7 @@ export function CullGrid({
                           ? "border-[#1F7A7A] ring-1 ring-[#1F7A7A]"
                           : "border-[var(--line)]"
                     }`}
-                    aria-label={`Frame ${frame.filename}, ${stMeta.label}, ${v2.reasonChip}`}
+                    aria-label={unscored ? `Frame ${frame.filename}, manual review` : `Frame ${frame.filename}, ${stMeta.label}, ${v2.reasonChip}`}
                     onClick={(event) => {
                       if (event.metaKey || event.ctrlKey) {
                         onMeta(frame.id)
@@ -421,8 +422,7 @@ export function CullGrid({
                   >
                     <span className="relative block" style={{ opacity: stMeta.opacity, height: rowHeight - 54 }}>
                       <PhotoThumb className="h-full" src={previewUrl(frame.id)} eager={focused} />
-                      {/* Top-left Cull v2 State Pill */}
-                      <span
+                      {!unscored && <span
                         className="absolute left-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-[#F4F4F6] backdrop-blur-sm"
                         data-testid="cull-state-pill"
                       >
@@ -435,7 +435,7 @@ export function CullGrid({
                           }
                         />
                         {stMeta.label}
-                      </span>
+                      </span>}
                       {selecting && <span aria-hidden="true" className="tile-selection">{picked && <Check size={15}/>}</span>}
                       {!selecting && v2.groupSize > 1 && <span
                         className="num absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-[#A1A1AA] backdrop-blur-sm"
@@ -478,7 +478,7 @@ export function CullGrid({
                     </span>
                     <span className="tile-caption">
                       <span className="truncate" title={frame.filename} data-testid="cull-filename">{frame.filename}</span>
-                      {(!v2.positiveReason || v2.groupSize > 1) && <span className="tile-reason" title={v2.reasonChip}
+                      {!unscored && (!v2.positiveReason || v2.groupSize > 1) && <span className="tile-reason" title={v2.reasonChip}
                         style={{color:eyeWarning ? "var(--warn)" : stMeta.textColor}} data-testid="cull-reason">
                         {eyeWarning && <ScanEye size={13}/>}<span>{v2.reasonChip}</span>
                       </span>}

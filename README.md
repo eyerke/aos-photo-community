@@ -66,6 +66,10 @@ cd aos-photo-community
 4. **Portrait Touch-Up.** On Edit, open **Touch Up**. The five controls are Acne Removal, Smooth Skin, Whiten Teeth, Eye Pop, and Hair Flyaways. Hold `\` or Space to compare. **Save Retouched Copy** writes a new file next to the original. The original is not overwritten. With no API key the touch-up runs locally.
 5. **Export finals.** On Edit, write XMP sidecars for Lightroom, or export JPEG or TIFF.
 
+### Importing multiple cameras
+
+Choose a folder with RAW files, JPEGs or both. A JPEG from another folder stays in the shoot even if it has the same name as a RAW. For one RAW and one JPEG with a matching name in the same folder, select **Include paired JPEGs** to bring in both. Search the import receipt by filename or reason to check skipped items. Keep a separate backup of the originals.
+
 ## Review and deliver from the current source
 
 Open **Edit → Proof sheet** to check the selection. Use **Check eyes** to see only selected photos with an eye warning. **Review large** supports left and right arrows. Inclusion changes affect the export selection and leave your cull decisions intact.

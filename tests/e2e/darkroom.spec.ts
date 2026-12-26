@@ -178,7 +178,7 @@ test("Loupe undo follows the decision across auto-advance and protects newer rat
 test("unflagging a filtered keeper keeps both arrows anchored at the edited photo",async({page})=>{
   const {path,frames}=await sample(page)
   // Simulate a three-keeper review without rewriting the fixture's other decisions.
-  const route="**/engine"+path+"/frames"
+  const route="**/engine"+path+"/frames?review=true"
   await page.route(route,r=>r.fulfill({json:{frames:frames.map((f:object)=>({...f,pick:1}))}}))
   await page.goto(path+"/cull")
   await page.getByLabel("Filter by flag").selectOption("keepers")
@@ -201,7 +201,7 @@ test("combined filters preserve original burst rank and editing scope",async({pa
   const t=(id:string)=>page.getByTestId(id)
   const rows=frames.map((f:object,i:number)=>({...f,group_id:"one",cull_score:3-i,locked_manual:0,pick:1,
     label:["Red","Yellow","Blue"][i],rating:[5,4,0][i],blur:i===1,eyes:"open",exposure_badge:i===0?"overexposed":null}))
-  await page.route("**/engine"+path+"/frames",r=>r.fulfill({json:{frames:rows}}))
+  await page.route("**/engine"+path+"/frames?review=true",r=>r.fulfill({json:{frames:rows}}))
   await page.goto(path+"/cull")
   await page.getByLabel("Refine photos").click()
   await page.getByLabel("Filter by 4 stars").click()
@@ -570,12 +570,13 @@ test("sync searches a large selection without dropping hidden destinations",asyn
   const {path,frames:[a]}=await sample(page)
   const t=(id:string)=>page.getByTestId(id)
   const extras=Array.from({length:24},(_,i)=>({...a,id:"destination-"+i,filename:"Photo_"+i+".jpg"}))
-  await page.route("**/engine"+path+"/frames",r=>r.fulfill({json:{frames:[a,...extras]}}))
+  await page.route("**/engine"+path+"/frames?review=true",r=>r.fulfill({json:{frames:[a,...extras]}}))
   await page.route("**/engine/frames/destination-*/**",r=>r.continue({url:r.request().url().replace(/destination-\d+/,a.id)}))
   await page.route("**/engine"+path+"/selective-sync",r=>r.fulfill({json:{applied:[]}}))
   await page.goto(path+"/edit/"+a.id)
   await t("open-export").waitFor()
   await page.keyboard.press("Control+a")
+  await expect(t("selection-count")).toHaveText("25 selected")
   await page.keyboard.press("Control+Shift+s")
   const sheet=t("selective-sync-sheet")
   await expect(sheet.locator(".transfer-row")).toHaveCount(4)

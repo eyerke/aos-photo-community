@@ -545,6 +545,9 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(400, detail={"code": "E-ING-01", "message": "Import didn't complete. Files already imported are kept."})
         if body.get("name") is not None and not isinstance(body["name"], str):
             raise HTTPException(400, detail="Enter a shoot name.")
+        include_pairs = body.get("include_pairs", False)
+        if not isinstance(include_pairs, bool):
+            raise HTTPException(400, detail="Choose whether to include paired JPEGs.")
         workflow = body.get("workflow", "import")
         if workflow not in ("import", "cull", "edit"):
             raise HTTPException(400, detail="Unknown import workflow")
@@ -558,7 +561,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             try:
                 if engine.is_cancelled(job_id):
                     return
-                result = engine.prepare_shoot(folder, body.get("name"), job_id, preset, workflow)
+                result = engine.prepare_shoot(folder, body.get("name"), job_id, preset, workflow, include_pairs=include_pairs)
                 engine.finish_job(job_id, result)
                 if not result.get("skipped"):
                     active_imports.pop(job_id, None)
@@ -606,8 +609,10 @@ def create_app(root: Path | None = None) -> FastAPI:
         return row
 
     @app.get("/shoots/{shoot_id}/frames")
-    def frames(shoot_id: str, include_embeddings: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+    def frames(shoot_id: str, review: bool = False, include_embeddings: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
+        if review and not include_embeddings:
+            return JSONResponse({"frames": engine.review_frames(shoot_id)})
         return {"frames": engine.list_frames(shoot_id, include_embeddings=include_embeddings)}
 
     @app.post("/shoots/{shoot_id}/frames/{frame_id}/swap-alternate")

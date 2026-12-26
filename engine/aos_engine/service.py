@@ -26,7 +26,7 @@ from aos_engine.exporting import export_image
 from aos_engine.export_presets import BUILTIN, TEMPLATES, apply_watermark, export_stem, limit_long_edge, preset_by_id, sharpen_screen
 from aos_engine.auto_geometry import detect_straighten, recipe_with_crop, recipe_with_straighten, smart_crop
 from aos_engine.geometry import apply_geometry, crop_fractions, empty_recipe, is_identity, normalize_recipe, tiff_orientation
-from aos_engine.import_scan import inspect_folder, scan_folder
+from aos_engine.import_scan import inspect_folder, inventory, scan_folder
 from aos_engine.intensity import apply_intensity_rows, parse_intensity
 from aos_engine.face_light import balance_faces
 from aos_engine.local_masks import apply_local_adjustments, normalize_local
@@ -387,6 +387,24 @@ class Engine:
         }
         return row
 
+    def review_frames(self, shoot_id: str) -> list[dict]:
+        """Project only the fields consumed by the shared Cull and Develop Frame type."""
+        rows = self.db.query(
+            """SELECT id, shoot_id, filename, path, camera, lens, iso, shutter, aperture,
+                      focal, captured_at, width, height, bit_depth, compressed, preview_only,
+                      group_id, scene_id, eyes, open_eye_alternate_id, blink_faces_json,
+                      patchable, focus, blur, exposure_badge, misfire, duplicate_of, cull_score, rating,
+                      pick, label, reasons, locked_manual, user_pick, user_rating, as_shot_temp,
+                      parent_photo_id, is_retouched_copy, retouch_recipe_json
+               FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename""", (shoot_id,),
+        )
+        for row in rows:
+            self._decode_frame(row)
+            row.pop("blink_faces_json")
+        self._attach_faces(rows)
+        self._attach_blink_patches(rows)
+        return rows
+
     def list_frames(self, shoot_id: str, *, include_embeddings: bool = True) -> list[dict]:
         # Keep model vectors out of the interactive list, including SQLite
         # materialization and JSON decoding. Internal model callers keep them.
@@ -429,7 +447,11 @@ class Engine:
         if not rows:
             return
         shoot_id = rows[0].get("shoot_id")
-        stored = self.db.query("SELECT * FROM faces WHERE shoot_id=?", (shoot_id,)) if shoot_id else []
+        if len(rows) == 1 and shoot_id:
+            stored = self.db.query("SELECT * FROM faces WHERE shoot_id=? AND frame_id=? ORDER BY id",
+                                   (shoot_id, rows[0]["id"]))
+        else:
+            stored = self.db.query("SELECT * FROM faces WHERE shoot_id=? ORDER BY id", (shoot_id,)) if shoot_id else []
         grouped: dict[str, list] = {}
         for face in stored:
             bbox = face.get("bbox_json")
@@ -459,14 +481,12 @@ class Engine:
         if not rows:
             return
         shoot_id = rows[0].get("shoot_id")
-        patches = (
-            self.db.query(
-                "SELECT * FROM blink_patches WHERE shoot_id=? AND undone_at IS NULL ORDER BY created_at",
-                (shoot_id,),
-            )
-            if shoot_id
-            else []
-        )
+        query = "SELECT * FROM blink_patches WHERE shoot_id=? AND undone_at IS NULL"
+        args = (shoot_id,)
+        if len(rows) == 1:
+            query += " AND hero_frame_id=?"
+            args += (rows[0]["id"],)
+        patches = self.db.query(query + " ORDER BY created_at, id", args) if shoot_id else []
         by_hero: dict[str, dict] = {}
         for patch in patches:
             params = patch.get("mask_params_json")
@@ -491,14 +511,14 @@ class Engine:
     def inspect_folder(self, folder: str, previews: bool = False) -> dict:
         return inspect_folder(Path(folder).expanduser(), previews)
 
-    def prepare_shoot(self, folder, name, job_id, preset_id, workflow):
+    def prepare_shoot(self, folder, name, job_id, preset_id, workflow, include_pairs=False):
         """Keep all stages on one job so navigation cannot interrupt processing."""
         develop = workflow == "edit"
         ingest_end = 0.35 if develop else 0.65
         try:
             self._progress_ranges[job_id] = (0, ingest_end if workflow != "import" else 1)
             self.update_job(job_id, step="scan", message="Checking folder")
-            result = self.import_folder(folder, name, job_id, preset_id)
+            result = self.import_folder(folder, name, job_id, preset_id, include_pairs=include_pairs)
             sid = result["shoot_id"]
             if self.is_cancelled(job_id):
                 return result
@@ -519,11 +539,15 @@ class Engine:
         finally:
             self._progress_ranges.pop(job_id, None)
 
-    def import_folder(self, folder: str, name: str | None, job_id: str, preset_id: str | None = None) -> dict:
+    def import_folder(self, folder: str, name: str | None, job_id: str, preset_id: str | None = None, *, include_pairs: bool = False) -> dict:
         root = Path(folder).expanduser()
         if not root.is_dir():
             raise FileNotFoundError(folder)
-        files, skipped, _ = scan_folder(root)
+        report = inventory(root, include_pairs)
+        files = report.files
+        reasons = report.reasons
+        skipped = sorted(reasons)
+        paired = set(report.companions)
         shoot_id = _id("sht")
         shoot_name = name or root.name
         chosen = self.presets.get(preset_id or "ey") or self.presets.get("ey")
@@ -540,20 +564,25 @@ class Engine:
         preview_only = 0
         for index, path in enumerate(files):
             if self.is_cancelled(job_id):
-                return {"cancelled": True, "shoot_id": shoot_id, "imported": imported, "skipped": skipped}
+                break
             self.update_job(job_id, progress=(index / max(1, len(files))), step="import", message=f"Importing… {index} of {len(files)} files")
+            relative = str(path.relative_to(root))
+            frame_id = None
             try:
                 if path.stat().st_size <= 0:
-                    skipped.append(str(path.relative_to(root)))
+                    reasons[relative] = "Empty file"
+                    skipped.append(relative)
                     continue
                 before = path.stat().st_mtime_ns
                 info = decode_metadata(path)
                 if path.stat().st_mtime_ns != before or path.stat().st_size != info.file_size:
-                    skipped.append(str(path.relative_to(root)))
+                    reasons[relative] = "Changed during import"
+                    skipped.append(relative)
                     continue
                 if info.decode_error and info.decode_error != "preview-only format":
                     self.log(f"import skipped {path.name}: {info.decode_error}")
-                    skipped.append(str(path.relative_to(root)))
+                    reasons[relative] = "Unsupported or damaged"
+                    skipped.append(relative)
                     continue
                 frame_id = _id("frm")
                 preview = self.root / "previews" / shoot_id / f"{frame_id}.jpg"
@@ -597,8 +626,6 @@ class Engine:
                     blur = int(measured.get("blur") or 0)
                     eyes = measured.get("eyes") or "cant_tell"
                     finalize_preview(preview, 1 if jpeg else info.orientation, 1024)
-                if info.preview_only:
-                    preview_only += 1
                 self.db.execute(
                     """INSERT INTO frames (
                         id, shoot_id, filename, path, file_hash, file_size, camera, lens, iso, shutter, aperture, focal,
@@ -627,9 +654,8 @@ class Engine:
                 if updates:
                     update_args.append(frame_id)
                     self.db.execute(f"UPDATE frames SET {', '.join(updates)} WHERE id=?", tuple(update_args))
-                if features is not None:
-                    feature_rows.append({"frame_id": frame_id, "shoot_id": shoot_id, **{FEATURE_NAMES[i]: float(features[i]) for i in range(len(FEATURE_NAMES))}})
-                sidecar = find_sidecar(path)
+                # A paired XMP belongs to the RAW. Never apply its recipe to a JPEG too.
+                sidecar = None if relative in paired else find_sidecar(path)
                 if sidecar is not None:
                     parsed = read_lightroom_sidecar(sidecar)
                     if parsed:
@@ -640,10 +666,17 @@ class Engine:
                         except Exception:
                             pass
                         self._store_inbound(frame_id, parsed)
+                if features is not None:
+                    feature_rows.append({"frame_id": frame_id, "shoot_id": shoot_id, **{FEATURE_NAMES[i]: float(features[i]) for i in range(len(FEATURE_NAMES))}})
+                preview_only += int(bool(info.preview_only))
                 imported += 1
             except Exception as exc:
+                if frame_id is not None:
+                    self.db.execute("DELETE FROM frames WHERE id=? AND shoot_id=?", (frame_id, shoot_id))
+                    preview.unlink(missing_ok=True)
                 self.log(f"import skipped {path.name}: {exc}")
-                skipped.append(str(path.relative_to(root)))
+                reasons[relative] = "Could not read photo"
+                skipped.append(relative)
                 continue
         if feature_rows:
             table = pa.Table.from_pylist(feature_rows)
@@ -663,11 +696,14 @@ class Engine:
             "shoot_id": shoot_id,
             "imported": imported,
             "skipped": skipped,
+            "skip_reasons": reasons,
             "preview_only": preview_only,
             "preset": preset_ref,
             "error": "E-ING-02" if skipped else None,
             "sidecars": self._inbound_count(shoot_id),
         }
+        if self.is_cancelled(job_id):
+            result["cancelled"] = True
         self.log(f"imported {imported} into {shoot_id} from {root}")
         return result
 
@@ -1113,21 +1149,25 @@ class Engine:
 
     def screen_preview(self, frame_id: str) -> str | None:
         """Grid thumbnail. After an edit this is the developed, cropped frame."""
+        # An unedited grid tile needs only its existing JPEG. Avoid loading the
+        # entire shoot or scheduling RAW decodes while scrolling a contact sheet.
+        tile = self.db.query_one(
+            """SELECT f.preview_path, p.frame_id AS edited FROM frames f
+               LEFT JOIN predictions p ON f.id = p.frame_id WHERE f.id=?""", (frame_id,),
+        )
+        if not tile:
+            return None
+        screen = tile["preview_path"]
+        if not tile["edited"] and screen and Path(screen).is_file():
+            return screen
         frame = self.get_frame(frame_id)
         if not frame:
             return None
-        pred = self.prediction(frame_id)
-        if pred:
+        if tile["edited"]:
             edited = self._developed_preview(frame, long_side=1024, quality=88)
             if edited:
                 return edited
-        screen = frame.get("preview_path")
-        path = screen if screen and Path(screen).exists() else None
-        if not path:
-            path = self._ensure_screen_preview(frame)
-        if path:
-            self.prefetch_neighbors(frame_id)
-        return path
+        return screen if screen and Path(screen).is_file() else self._ensure_screen_preview(frame)
 
     def _render_import_preview(self, raw: Path, dest: Path, camera: str | None) -> bool:
         """Build a grid JPEG when the raw has no embedded preview. The raw is never written."""
@@ -1153,28 +1193,6 @@ class Engine:
             self.db.execute("UPDATE frames SET preview_path=? WHERE id=?", (str(dest), frame["id"]))
             return str(dest)
         return None
-
-    def prefetch_neighbors(self, frame_id: str) -> None:
-        """Decode the previous and next frames into the linear cache."""
-        frame = self.get_frame(frame_id)
-        if not frame or not frame.get("shoot_id"):
-            return
-        frames = self.list_frames(frame["shoot_id"])
-        ids = [row["id"] for row in frames]
-        try:
-            index = ids.index(frame_id)
-        except ValueError:
-            return
-        neighbors = [frames[i] for i in (index - 1, index + 1) if 0 <= i < len(frames)]
-
-        def _warm():
-            for neighbor in neighbors:
-                try:
-                    self._linear(neighbor)
-                except Exception as exc:
-                    self.log(f"prefetch failed {neighbor.get('filename')}: {exc}")
-
-        threading.Thread(target=_warm, name="aos-prefetch", daemon=True).start()
 
     def full_preview(self, frame_id: str) -> str | None:
         """2048px developed JPEG. Falls back to the screen preview."""

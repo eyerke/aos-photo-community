@@ -6,21 +6,33 @@ import base64
 import io
 import json
 import os
+import stat
 import subprocess
 from collections import Counter
 from pathlib import Path
+from dataclasses import dataclass
 
 from PIL import Image
 
-from aos_engine.raw_decode import JPEG_SUFFIXES, is_frame_file, orient_image, to_srgb_image
+from aos_engine.raw_decode import JPEG_SUFFIXES, RAW_SUFFIXES, orient_image, to_srgb_image
 
 
-def scan_folder(root: Path) -> tuple[list[Path], list[str], int]:
-    raws, jpegs, excluded = [], [], []
+@dataclass
+class Inventory:
+    files: list[Path]
+    reasons: dict[str, str]
+    companions: list[str]
+
+
+def inventory(root: Path, include_pairs: bool = False) -> Inventory:
+    """Only unambiguous same-folder, same-stem names are suggested pairs."""
+    raws, jpegs = [], []
+    reasons = {}
 
     def check_root(error):
-        if error.filename == str(root):
+        if not error.filename or Path(error.filename) == root:
             raise error
+        reasons[str(Path(error.filename).relative_to(root))] = "Folder unavailable"
 
     for directory, children, names in os.walk(root, onerror=check_root):
         children[:] = [name for name in children if not name.startswith(".")]
@@ -29,16 +41,46 @@ def scan_folder(root: Path) -> tuple[list[Path], list[str], int]:
             if name.startswith("."):
                 continue
             path = parent / name
-            if is_frame_file(path):
+            ext = path.suffix.lower()
+            relative = str(path.relative_to(root))
+            if ext not in RAW_SUFFIXES and ext not in JPEG_SUFFIXES:
+                reasons[relative] = "Sidecar" if ext == ".xmp" else "Other file"
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                reasons[relative] = "File unavailable"
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                reasons[relative] = "Other file"
+            elif not info.st_size:
+                reasons[relative] = "Empty file"
+            elif ext in RAW_SUFFIXES:
                 raws.append(path)
-            elif path.is_file():
-                if path.suffix.lower() in JPEG_SUFFIXES:
-                    jpegs.append(path)
-                else:
-                    excluded.append(str(path.relative_to(root)))
-    if raws:
-        excluded.extend(str(path.relative_to(root)) for path in jpegs)
-    return sorted(raws or jpegs), sorted(excluded), len(jpegs) if raws else 0
+            else:
+                jpegs.append(path)
+
+    def key(path):
+        return path.parent, path.stem.casefold()
+
+    raw_counts = Counter(map(key, raws))
+    jpeg_counts = Counter(map(key, jpegs))
+    companions = []
+    files = list(raws)
+    for path in jpegs:
+        if raw_counts[key(path)] == jpeg_counts[key(path)] == 1:
+            relative = str(path.relative_to(root))
+            companions.append(relative)
+            if not include_pairs:
+                reasons[relative] = "Paired JPEG"
+                continue
+        files.append(path)
+    return Inventory(sorted(files), reasons, sorted(companions))
+
+
+def scan_folder(root: Path) -> tuple[list[Path], list[str], int]:
+    report = inventory(root)
+    return report.files, sorted(report.reasons), len(report.companions)
 
 
 def _metadata(paths: list[Path]) -> dict:
@@ -86,7 +128,8 @@ def _thumbnail(path: Path, orientation: int) -> str | None:
 def inspect_folder(root: Path, previews: bool = False) -> dict:
     if not root.is_dir():
         raise FileNotFoundError(str(root))
-    files, skipped, companion_count = scan_folder(root)
+    report = inventory(root)
+    files = report.files
     sample = [files[i] for i in sorted({0, len(files) // 2, len(files) - 1})] if files and previews else []
     tags = _metadata(list(dict.fromkeys(files[:12] + sample)))
     cameras = list(dict.fromkeys(str(row["Model"]) for row in tags.values() if row.get("Model")))
@@ -99,5 +142,8 @@ def inspect_folder(root: Path, previews: bool = False) -> dict:
     return {
         "count": len(files), "suffix": files[0].suffix[1:].upper() if files else "RAW",
         "formats": dict(formats), "cameras": cameras, "previews": pictures,
-        "excluded": len(skipped), "excluded_jpegs": companion_count,
+        "excluded": len(report.reasons), "excluded_jpegs": len(report.companions),
+        "pair_examples": report.companions[:5],
+        "unavailable": sum(reason in ("Folder unavailable", "File unavailable", "Empty file")
+                           for reason in report.reasons.values()),
     }

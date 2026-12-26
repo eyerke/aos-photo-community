@@ -31,7 +31,7 @@ test("filtered review keeps its place, keyboard navigation and density", async (
   })).toBe(true)
   await page.getByRole("button", {name:"Fit",exact:true}).click()
   let reloads=0
-  page.on("request",req=>{if(req.url().endsWith(path+"/frames"))reloads++})
+  page.on("request",req=>{if(new URL(req.url()).pathname.endsWith(path+"/frames"))reloads++})
   await page.keyboard.press("ArrowRight")
   await expect(t("loupe-filename")).toHaveText(frames[2].filename)
   expect(reloads).toEqual(0)
@@ -49,7 +49,7 @@ test("large filmstrips mount a window and let reviewers reach the last photo", a
   const path = "/shoots/"+shoots[0].id
   const {frames} = await (await page.request.get("/engine"+path+"/frames")).json()
   const many = Array.from({length:2000},(_,i)=>({...frames[0],id:"sample-"+i,filename:i+".jpg"}))
-  await page.route("**/engine"+path+"/frames",route=>route.fulfill({json:{frames:many}}))
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames:many}}))
   await page.route("**/engine/frames/sample-*/**",route=>route.continue({url:route.request().url().replace(/sample-\d+/,frames[0].id)}))
   await page.goto(path+"/loupe/sample-1500")
   const strip = page.getByTestId("filmstrip")
@@ -71,7 +71,7 @@ test("jump searches a large Loupe queue without moving the active photo on cance
   const path="/shoots/"+shoots[0].id
   const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
   const many=Array.from({length:5000},(_,i)=>({...frames[0],id:"jump-"+i,filename:"Beach_"+i+".jpg",rating:i===4444?5:2}))
-  await page.route("**/engine"+path+"/frames",r=>r.fulfill({json:{frames:many}}))
+  await page.route("**/engine"+path+"/frames?review=true",r=>r.fulfill({json:{frames:many}}))
   await page.route("**/engine/frames/jump-*/**",r=>r.continue({url:r.request().url().replace(/jump-\d+/,frames[0].id)}))
   const t=(id:string)=>page.getByTestId(id)
   await page.goto(path+"/loupe/jump-2450")

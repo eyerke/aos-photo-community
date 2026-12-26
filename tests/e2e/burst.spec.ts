@@ -58,7 +58,7 @@ test("survey links pixel inspection and hands just the focused frame to Develop"
   frames[1].blink_faces=[]
   frames[0].faces=[{bbox:[.25,.2,.15,.2]},{bbox:[.65,.2,.1,.1]}]
   frames[1].faces=[]
-  await page.route("**/engine"+path+"/frames",route=>route.fulfill({json:{frames}}))
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
   await page.goto(path+"/cull")
   await t("survey-toggle").click()
   await expect(t("pick-best-reject")).toBeEnabled()

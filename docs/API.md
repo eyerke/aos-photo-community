@@ -58,7 +58,7 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | POST | `/inventory` | `{catalog}`. Read-only copy, checksum, lock-file refusal. |
 | GET | `/shoots` | Dashboard rows, including a sample update notice when the preset carries one. |
 | GET | `/shoots/{id}` | One shoot. |
-| GET | `/shoots/{id}/frames` | Frames, cull fields, `faces`, `blink_faces`, `open_eye_alternate_id`, `patchable`, and an active `blink_patch`. Add `?include_embeddings=true` to include `embedding_json` for each frame. |
+| GET | `/shoots/{id}/frames` | Frames, cull fields, `faces`, `blink_faces`, `open_eye_alternate_id`, `patchable`, and an active `blink_patch`. Cull and Develop use `?review=true` for a smaller response without feature vectors, inbound settings or cache paths. Add `?include_embeddings=true` to include `embedding_json` for each frame. |
 | POST | `/shoots/{id}/frames/{fid}/swap-alternate` | Swap pick and rating with the open-eye alternate. Writes `overrides` and `audit`. |
 | POST | `/shoots/{id}/frames/{fid}/blinkfix` | Job. Grafts open eyes from the burst donor in linear RGB when `blinkfix_enabled` is on. 409 when it is off. A failed quality gate returns `ok: false` and keeps the original. |
 | DELETE | `/blink-patches/{pid}` | Undo. Sets `undone_at`. The RAW stays. |
@@ -110,3 +110,10 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | POST | `/shoots/{id}/retouch/batch` | `{frame_ids?, starred?, recipe?, face?, format?}`. Applies one Touch-Up recipe to the selected photos, or to starred photos when `starred` is true. |
 
 Jobs are asynchronous. Poll `GET /jobs/{id}` until `status` is `done` or `error`. `result` is present when done.
+
+
+### Mixed folder imports
+
+GET `/import/inspect?path=…&previews=true` returns the default photo count and format mix. The count excludes empty files, inaccessible entries and suggested JPEG companions. The response includes `excluded_jpegs`, up to five relative paths in `pair_examples` and an `unavailable` count. A scan does not validate every image decode.
+
+POST `/shoots` accepts a boolean `include_pairs` (default false). Pairing requires exactly one RAW and one JPEG with a matching case-insensitive stem in the same directory. Ambiguous names stay separate. The import result maps skipped relative paths to reasons in `skip_reasons`. An XMP shared by a recognized pair is read for the RAW only. Files are referenced in place. This operation does not create a backup.

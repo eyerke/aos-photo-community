@@ -22,7 +22,7 @@ def test_is_frame_file_skips_appledouble_and_hidden_names(tmp_path):
     assert not is_frame_file(tmp_path)
 
 
-def test_inspect_folder_counts_only_real_raws(data_root, tmp_path):
+def test_inspect_folder_counts_unpaired_jpegs_alongside_raws(data_root, tmp_path):
     folder = tmp_path / "card"
     folder.mkdir()
     (folder / "IMG_0001.ARW").write_bytes(b"raw")
@@ -33,7 +33,7 @@ def test_inspect_folder_counts_only_real_raws(data_root, tmp_path):
 
     report = Engine(data_root).inspect_folder(str(folder))
 
-    assert report["count"] == 1
+    assert report["count"] == 2
     assert report["suffix"] == "ARW"
 
 
@@ -66,9 +66,9 @@ def test_inspection_previews_follow_import_policy_and_strip_metadata(tmp_path):
     (card / "second" / "image.NEF").write_bytes(b"raw")
     (card / "image.ARW").write_bytes(b"raw")
     report = inspect_folder(card, previews=True)
-    assert report["count"] == 2 and report["formats"] == {"NEF": 1, "ARW": 1}
-    assert report["excluded_jpegs"] == 7 and report["excluded"] == 8
-    assert not report["previews"]
+    assert report["count"] == 9 and report["formats"] == {"NEF": 1, "ARW": 1, "JPEG": 7}
+    assert report["excluded_jpegs"] == 0 and report["excluded"] == 1
+    assert report["previews"]
     assert len(scan_folder(card)[1]) == report["excluded"]
 
 
@@ -84,3 +84,71 @@ def test_authenticated_preview_is_opt_in(client, tmp_path):
     assert client.get(url, params=params).status_code == 401
     response = client.get(url, headers=headers, params=params)
     assert response.json()["previews"][0]["name"] == "one.jpg"
+
+
+def test_pairing_requires_unique_names_in_the_same_directory(tmp_path):
+    from aos_engine.import_scan import inventory
+
+    (tmp_path / "B").mkdir()
+    for name in ("A.NEF", "a.JpEg", "B/a.JPG", "C.ARW", "C.JPG", "C.jpeg", "D.NEF", "D.CR2", "D.jpg"):
+        (tmp_path / name).write_bytes(b"stub")
+    report = inventory(tmp_path)
+    assert report.reasons == {"a.JpEg": "Paired JPEG"}
+    assert len(report.files) == 8
+    assert len(inventory(tmp_path, True).files) == 9
+
+
+def test_mixed_import_receipt_and_review_projection(client, tmp_path):
+    import shutil
+    from pathlib import Path
+    from PIL import Image
+
+    token = {"Authorization": "Bearer test-token"}
+    root = tmp_path / "card"
+    root.mkdir()
+    (root / "B").mkdir()
+    sample = Path(__file__).resolve().parents[2] / "tests/fixtures/raws/sample-shoot/a7iii-dsc0009.ARW"
+    shutil.copyfile(sample, root / "hero.ARW")
+    for name in ("hero.JPG", "B/hero.jpg", "candid.jpeg"):
+        Image.new("RGB", (500, 350), "orange").save(root / name)
+    (root / "empty.jpg").touch()
+    (root / "notes.txt").write_text("notes")
+    (root / "hero.xmp").write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>')
+    originals = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+    engine = client.app.state.engine
+    report = engine.inspect_folder(str(root))
+    assert report["count"] == 3 and report["unavailable"] == 1 and report["pair_examples"] == ["hero.JPG"]
+    assert client.post("/shoots", headers=token, json={"path": str(root), "include_pairs": "false"}).status_code == 400
+    for both in (False, True):
+        result = engine.import_folder(str(root), None, engine.create_job("import")["id"], include_pairs=both)
+        assert result["imported"] == 3 + int(both)
+        assert result["skip_reasons"]["empty.jpg"] == "Empty file"
+        assert set(result["skip_reasons"]) == set(result["skipped"])
+        assert ("hero.JPG" in result["skipped"]) != both
+        url = f"/shoots/{result['shoot_id']}/frames"
+        full = client.get(url, headers=token).json()["frames"]
+        compact = client.get(url + "?review=true", headers=token).json()["frames"]
+        assert len(compact) == len(full) == result["imported"]
+        assert all(row == {k: old[k] for k in row} for row, old in zip(compact, full))
+        assert all("features_json" not in row and "inbound_json" not in row for row in compact)
+        assert [row["filename"] for row in compact if row["rating"] == 4] == ["hero.ARW"]
+    assert originals == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+
+
+def test_cached_grid_thumbnail_never_loads_a_shoot_or_decodes_neighbors(data_root, tmp_path, monkeypatch):
+    from PIL import Image
+
+    folder = tmp_path / "grid"
+    folder.mkdir()
+    Image.new("RGB", (360, 240), "green").save(folder / "shot.jpg")
+    engine = Engine(data_root)
+    result = engine.import_folder(str(folder), None, engine.create_job("import")["id"])
+    frame = engine.list_frames(result["shoot_id"])[0]
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("browsing should only read the cached JPEG")
+
+    for method in ("get_frame", "list_frames", "_linear", "_developed_preview"):
+        monkeypatch.setattr(engine, method, unexpected)
+    assert engine.screen_preview(frame["id"]) == frame["preview_path"]
+    assert engine.screen_preview("missing") is None

@@ -54,3 +54,34 @@ test("preview, import and reconnect without creating a second shoot", async ({pa
   await expect(t("cull-tile")).toHaveCount(3,{timeout:90000})
   expect(starts).toBe(1)
 })
+
+test("paired JPEG choice changes totals, stays local to one folder and reaches import",async({page})=>{
+  const t=(id:string)=>page.getByTestId(id)
+  await page.route("**/import/inspect?**",route=>route.fulfill({json:{
+    count:3,formats:{ARW:2,JPEG:1},cameras:[],excluded:2,excluded_jpegs:1,
+    pair_examples:["Ceremony/001.jpg"],previews:[],
+  }}))
+  await page.route("**/engine/shoots",r=>r.request().method()==="POST" ?
+    r.fulfill({json:{job_id:"mixed-test"}}):r.continue())
+  await page.route("**/engine/jobs/mixed-test",r=>r.fulfill({json:{
+    status:"done",result:{shoot_id:"demo",imported:3,skipped:["notes.txt","empty.jpg"],
+      skip_reasons:{"notes.txt":"Other file","empty.jpg":"Empty file"}},
+  }}))
+  await page.goto("/import")
+  await t("import-path").fill("/one")
+  const include=page.getByRole("checkbox",{name:"Include 1 paired JPEG"})
+  await include.check()
+  await expect(t("folder-feedback")).toContainText("4 photos found")
+  await expect(t("folder-feedback")).toContainText("2 ARW · 2 JPEG")
+  await t("import-path").fill("/two")
+  await expect(include).not.toBeChecked()
+  await expect(t("folder-feedback")).toContainText("3 photos found")
+  await include.check()
+  const started=page.waitForRequest(r=>r.method()==="POST"&&r.url().endsWith("/engine/shoots"))
+  await t("start-import").click()
+  expect((await started).postDataJSON().include_pairs).toBe(true)
+  await page.getByText("2 files skipped").click()
+  await page.getByLabel("Find skipped files").fill("empty file")
+  await expect(page.locator(".import-skipped li")).toHaveCount(1)
+  await expect(page.locator(".import-skipped li")).toContainText("empty.jpg")
+})

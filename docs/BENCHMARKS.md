@@ -108,3 +108,17 @@ The replay uses AOS at 960 px for both the personal preset and Imagen True Tone 
 Luma uses encoded RGB weighted by 0.2126, 0.7152 and 0.0722. Face regions use the central 68% of each main face box detected on the source. Take the median within each region and then the median across main faces. Near-endpoint counts cannot establish recovered texture. Higher face luma alone cannot establish preferred exposure.
 
 For a release comparison, use independent RAW shoots, include near-duplicate bursts and mixed lighting, and collect blinded photographer ratings of native renders and keeper decisions. Keep this tuning set separate.
+
+## Review response benchmark
+
+Run `engine/.venv/bin/python scripts/benchmark-review.py` from the repository root. This creates a temporary library, imports the three public sample RAWs and repeats their metadata with synthetic filenames, decisions and face records. Both routes use the same database. The harness checks order and every returned review field against the general route. It warms each endpoint once, then alternates the order for three measured requests per endpoint. The numbers include database reads and response serialization in the local test client. They exclude browser, disk image decode and network transfer.
+
+One Apple M5 Pro run with 64 GiB of memory and OMP_NUM_THREADS=1 produced these medians. Other tests were running on the machine.
+
+| Rows | General response | Review response | General bytes | Review bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 10.6 ms | 3.2 ms | 179,361 | 97,939 |
+| 3,000 | 253.4 ms | 47.7 ms | 5,400,852 | 2,952,962 |
+| 10,000 | 871.3 ms | 169.5 ms | 18,035,011 | 9,872,789 |
+
+The grid still requests an entire projected list. A separate local WebKit smoke test used the production UI, packaged engine and repeated thumbnails from the same three source images. At 1440 × 900, nine tiles intersected the initial viewport. On eight new pages per size the nine previews were ready after 270–424 ms for 100 rows, 222–3,188 ms for 3,000 rows and 288–606 ms for 10,000 rows. Two 3,000-row trials exceeded three seconds. Investigate startup variance before setting a latency guarantee. This does not measure a card of unique RAWs.
