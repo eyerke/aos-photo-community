@@ -206,6 +206,16 @@ Open `new-output/Review/index.html` locally. Keep the key separate. Choose A, B,
 
 Run `python scripts/verify-mac-relink.py` on macOS with the public RAW samples. The script creates two 320 MiB sparse images, mounts each in a temporary folder and ejects its own images. The three originals are copies of the repository fixtures. The drill paused at the start of copy and before verification of each destination, then verified all six copies. Detaching the exFAT destination after the folder check blocked catalog changes. After remount, all six copies were reused and the same shoot reconnected to exFAT with its rating, IDs and original hashes intact. The checksum inventory excludes macOS AppleDouble metadata. Both images used one physical SSD.
 
+### Checking saved backup receipts
+
+December 25, 2026 · 3d4a94f. The [Mac volume drill](../scripts/verify-mac-relink.py) also saved a receipt, detached the exFAT image and mounted it at a new path. With the original source path absent, the engine verified three public RAW files on each volume against the earlier receipt. A separate local test replaced the first copy while publishing the second. Keeping the original verification stamp through the final check caught the replacement.
+
+The [backup tests](../engine/tests/test_verified_backup.py) cover unrelated files, changed bytes with the same file size, missing files, symbolic links and a hard link masquerading as a second copy. The history test inserts another receipt between page requests and checks for missing or repeated results. The [browser test](../tests/e2e/backup.spec.ts) selects an older receipt, relocates the second folder, checks failure and recovery, and opens the primary only after both copies match.
+
+In a separate restart test, the packaged Apple Silicon engine saved six records for three public RAWs, closed and reopened the same local library after both the source and second destination were moved. The original receipt remained in History. The audit read the two backup folders and marked all six records as existing. A separate SHA-256 comparison against the moved originals confirmed all six matches. A 96 MiB exFAT disk image also rejected a write when full. After releasing the test allocation, all eight copies of four generated files verified and a remount reused all eight.
+
+These checks exercise local folders and mounted disk images. A cable pull, controller failure or power loss on independent physical devices can still behave differently.
+
 ### Public JPEG interaction timings
 
 Apple M5 Pro, internal SSD, frozen engine, production UI in local WebKit. Each run used the same 48 previously evaluated public photographs. At 1440 × 900, navigation through the first animation frame with 24 loaded thumbnails, including a change to a denser grid, took 2,527 ms before the change, 569 ms after, and 435 ms on a fresh import after the change. The default grid mounts fewer than 24 thumbnails. Results include the layout change. The edited grid now reads the existing editor JPEG where available.

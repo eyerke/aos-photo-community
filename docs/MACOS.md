@@ -36,6 +36,17 @@ The Apple Silicon package builds the Objective-C bridge in `src-tauri/packaging/
 
 Select **Share** on a completed export receipt to open the [macOS share picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker). The app loads the job from the local engine and checks paths, sizes, device IDs, inodes and modification times before opening the picker. Only the JPEG and TIFF files listed on that receipt are eligible. Metadata can still be present. Cancel with Escape. The app never picks a recipient. A changed or older receipt may require a new export.
 
+### Check backups after removing a card
+
+Open **Backup**. If you see the folder form, choose **Latest backup**. Use **History** to open a previous receipt. Each entry shows the shoot, time and both destinations. Receipts are local to this library. A timestamp records when a check succeeded. It cannot guarantee the current contents of a disconnected disk.
+
+1. Choose **Check without card** on a verified backup or an earlier receipt. For a previous card-free check, choose **Check again**.
+2. If a location changed, select each parent folder containing the shoot. For example, for `Archive/Wedding`, select `Archive`. Keep the shoot folder name and relative file paths intact.
+3. Choose **Verify both copies**. The engine reads each listed photo and XMP on both destinations and compares its size and SHA-256 digest with the saved receipt. It also checks for extra supported media. It only writes status and receipts to the local library.
+4. After success, **Use primary copy** opens the checked shoot for import. If verification pauses, check the paths and mismatches before retrying. The original receipt remains in History. An XMP edited since backup will fail the comparison even if the photo still matches. Keep both versions until you understand the change.
+
+The check never repairs a missing copy. With the original card available, use **Check with card** on the original backup or start **New backup** to copy missing files. AOS leaves conflicting files in place. Two folders on the same physical device remain vulnerable to one device failure, even on different volumes.
+
 ### Storage limits
 
 On volumes that reject exclusive rename, including the tested exFAT image, Backup creates the destination exclusively and copies from the verified temporary file. This needs additional free space for one file and may expose a partially written filename until copying finishes. The app reads the destination again before reporting verification. Wait for the verified receipt before removing media. After a hard disconnect, compare any conflicting file with the original and move the incomplete copy aside before retrying. Never delete the only copy.
