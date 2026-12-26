@@ -16,7 +16,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).digest()
 
 
-def verify(resources, root):
+def verify(resources, root, adobe=None):
     port, token = free_port(), secrets.token_urlsafe(32)
     samples = root / "photos"
     originals = {p: digest(p) for p in working_set(3, samples)}
@@ -40,7 +40,10 @@ def verify(resources, root):
             body.update(action="apply", tokens={i["id"]: i["token"] for i in preview["items"]})
         return request(base + "/write-iptc", body)
 
-    exif("-o", side, "-XMP:Rating=4", "-XMP-crs:Exposure2012=0.73", "-XMP:Title=Prior", next(iter(originals)))
+    exif("-o", side, next(iter(originals)))
+    exif("-overwrite_original", "-XMP:Rating=4", "-XMP-crs:Exposure2012=0.73", "-XMP:Title=Prior", side)
+    if exif("-s3", "-XMP-xmp:Rating", side).strip() != "4":
+        raise RuntimeError("Initial rating was not set")
     with (root / "log").open("w") as log:
         process = subprocess.Popen([resources / "engine/aos-engine"], cwd=root, env=env,
                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -54,7 +57,10 @@ def verify(resources, root):
         preview = metadata()
         if len(preview["items"]) != 3 or list(samples.glob("*.xmp")) != [side] or digest(side) != before:
             raise RuntimeError(f"Invalid preview: {preview}")
-        exif("-overwrite_original", "-XMP:Rating=5", side)
+        if adobe:
+            side.write_bytes(subprocess.check_output([adobe, side]))
+        else:
+            exif("-overwrite_original", "-XMP:Rating=5", side)
         foreign = digest(side)
         result = metadata(preview)
         if len(result["failures"]) != 1 or len(result["items"]) != 2 or digest(side) != foreign:
@@ -101,6 +107,12 @@ def verify(resources, root):
             raise RuntimeError("Unexpected descriptive fields or changed original")
         subprocess.run(["xcrun", "swift", Path(__file__).with_name("verify-mac-metadata.swift"),
                         photo, side, raw_sidecar], check=True)
+        if adobe:
+            embedded = root / "embedded.xmp"
+            with Image.open(photo) as jpeg:
+                embedded.write_bytes(jpeg.info["xmp"])
+            subprocess.run([adobe, embedded, side, raw_sidecar], check=True)
+            print("Adobe XMPCore verified translated fields, city, title, caption, keywords, exposure and rating.")
         print("Verified three embedded translations and one new city without changing the JPEG.")
     finally:
         if process.poll() is None:
@@ -110,5 +122,7 @@ def verify(resources, root):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("resources", type=Path, help="Mac app Contents/Resources folder")
+    parser.add_argument("--adobe", type=Path, help="Local test binary built by build-xmp-check.sh")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-iptc-") as tmp:
-        verify(parser.parse_args().resources.resolve(), Path(tmp))
+        verify(args.resources.resolve(), Path(tmp), args.adobe.resolve() if args.adobe else None)

@@ -39,6 +39,18 @@ jobs:
         run: bash scripts/package-release-assets.sh
       - name: Verify disk image and checksums
         run: bash scripts/verify-release-dmg.sh dist-release/AOS-Photo-macOS-arm64.dmg --checksums dist-release/SHA256SUMS.txt
+      - name: Get public Adobe XMP Toolkit for metadata verification
+        uses: actions/checkout@v4
+        with:
+          repository: adobe/XMP-Toolkit-SDK
+          ref: 7093513bd3caaad29da01db0f275d88a39d6bcc2
+          path: xmp-check-sdk
+          persist-credentials: false
+      - name: Verify packaged metadata conflict recovery with Adobe XMPCore and Apple ImageIO
+        run: |
+          bash scripts/build-xmp-check.sh xmp-check-sdk "$RUNNER_TEMP/xmp-check"
+          app="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/aarch64-apple-darwin/release/bundle/macos/AOS Photo.app"
+          src-tauri/.packaging-venv/bin/python scripts/verify-mac-iptc.py "$app/Contents/Resources" --adobe "$RUNNER_TEMP/xmp-check"
       - uses: actions/upload-artifact@v4
         with:
           name: aos-photo-macos-aarch64-unsigned
