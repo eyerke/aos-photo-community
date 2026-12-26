@@ -1,5 +1,7 @@
 """Build a local masked JPEG review. Keep the answer key outside the reviewer folder."""
 import argparse
+import hashlib
+import tempfile
 import json
 import math
 from pathlib import Path
@@ -51,8 +53,24 @@ def display_image(path):
 
 
 def build(a, b, output, cohort=None, faces=None, shoots=None):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        staged = Path(tmp) / "kit"
+        _build(a, b, staged, cohort, faces, shoots)
+        staged.rename(output)
+
+
+def render_bytes(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular JPEG file")
+    raw = path.read_bytes()
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
+def _build(a, b, output, cohort, faces, shoots):
     # The frozen cohort keeps failed renders in the denominator even if both sides failed.
-    expected = set(cohort) if cohort is not None else {p.name for p in a.glob("*.jpg")}
+    expected = set(cohort) if cohort is not None else {p.name for folder in (a, b) for p in folder.glob("*.jpg")}
     if cohort is not None and (not isinstance(cohort, list) or len(expected) != len(cohort)):
         raise ValueError("Expected a list of unique filenames")
     if not expected or any(Path(n).name != n or not n.endswith(".jpg") for n in expected):
@@ -71,9 +89,11 @@ def build(a, b, output, cohort=None, faces=None, shoots=None):
         strata["visible_faces"] = str(len(people)) if "faces" in source else "unknown"
         annotations[name] = dict(strata=strata, face_tones=[tone for _, tone in people])
         sizes = {}
+        digests = annotations[name]["render_sha256"] = {}
         for label, folder in (("candidate", a), ("reference", b)):
             try:
-                with display_image(folder / name) as image:
+                raw, digests[label] = render_bytes(folder / name)
+                with display_image(io.BytesIO(raw)) as image:
                     sizes[label] = image.size
             except (ValueError, OSError, ImageCms.PyCMSError):
                 pass
@@ -98,7 +118,11 @@ def build(a, b, output, cohort=None, faces=None, shoots=None):
     key = []
     for index, (name, side) in enumerate(zip(names, sides), start=1):
         for letter in ("A", "B"):
-            with display_image((a if side == letter else b) / name) as image:
+            folder, label = (a, "candidate") if side == letter else (b, "reference")
+            raw, digest = render_bytes(folder / name)
+            if digest != annotations[name]["render_sha256"][label]:
+                raise ValueError(f"Render changed while masking {name}")
+            with display_image(io.BytesIO(raw)) as image:
                 image.save(review / f"{index}-{letter}.png", icc_profile=profile, compress_level=2)
         key.append(dict(pair=index, file=name, candidate=side, face_count=len(targets[name]),
                         **annotations[name]))

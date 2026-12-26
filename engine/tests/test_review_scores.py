@@ -244,3 +244,44 @@ def test_group_faces_and_failed_renders_keep_their_own_buckets(tmp_path):
     key["pairs"][0]["face_tones"].pop()
     with pytest.raises(ValueError, match="tone label"):
         edit(key, ballot)
+
+
+def test_review_rejects_one_sided_or_swapped_files_and_cleans_up(tmp_path, monkeypatch):
+    import hashlib
+
+    a, b, out = (tmp_path / n for n in "abc")
+    for folder in (a, b):
+        folder.mkdir()
+        Image.new("RGB", (20, 20)).save(folder / "photo.jpg")
+    extra = b / "extra.jpg"
+    extra.write_bytes((b / "photo.jpg").read_bytes())
+    with pytest.raises(ValueError, match="extra.jpg"):
+        build(a, b, out)
+    extra.unlink()
+    (b / "link.jpg").write_bytes((b / "photo.jpg").read_bytes())
+    (a / "link.jpg").symlink_to(b / "photo.jpg")
+    with pytest.raises(ValueError, match="link.jpg"):
+        build(a, b, out)
+    (a / "link.jpg").unlink()
+    (b / "link.jpg").unlink()
+
+    original = build.__globals__["render_bytes"]
+    calls = 0
+
+    def replace_during_masking(path):
+        nonlocal calls
+        calls += 1
+        if calls == 4:
+            Image.new("RGB", (20, 20), "blue").save(path)
+        return original(path)
+
+    monkeypatch.setitem(build.__globals__, "render_bytes", replace_during_masking)
+    with pytest.raises(ValueError, match="Render changed"):
+        build(a, b, out)
+    assert set(tmp_path.iterdir()) == {a, b}
+    build(a, b, out)
+    key = json.loads((out / "key.json").read_text())
+    assert key["pairs"][0]["render_sha256"] == {
+        label: hashlib.sha256((folder / "photo.jpg").read_bytes()).hexdigest()
+        for label, folder in (("candidate", a), ("reference", b))
+    }
