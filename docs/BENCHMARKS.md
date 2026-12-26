@@ -869,3 +869,17 @@ A WebKit pass on `9829ab6` stopped on a three-face wedding photo with only two f
 Build `59174c7` added corner marks. On another WebKit pass all 521 displayed statuses agreed with the expected score bands, and the visible center of each saved face fell inside the active marker. The four edge cases were included. This checks rendering and ordering against detector output, without assigning human labels.
 
 Run `engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/AOS Photo.app" shortlist.spec.ts` for the isolated browser regression. It includes a face crossing the right edge, checks the visible center after zoom and verifies reverse cycling, focus restoration and a 320-pixel viewport.
+
+## Large delivery receipts
+
+December 26, 2026 · The saved preview now checks the requested image using a single receipt snapshot. Both native handoffs still check all images. The Shortcuts helper validates recorded lists without accessing the photos. It cannot establish whether a file has changed since export.
+
+For an isolated filesystem timing, create 3,000 separate 300 × 240 sRGB JPEGs from the same generated color patch. Record each file’s device, inode, modification time in nanoseconds and size. Supply the same in-memory job to `_saved_preview` for indices 0, 1499, 2999, 10, 902, 2026 and 2200. Check for PNG bytes on every call. Median time on this Mac was 126.77 ms before and 0.42 ms after. This isolates filesystem work and a small decode. It excludes catalog reads, HTTP, browser rendering and full-size file decoding.
+
+The browser regression in `tests/e2e/delivery.spec.ts` uses 3,000 simulated rows, three image and sidecar extensions, 320 to 1,280 pixel windows, a page boundary, a preset search and keyboard focus restoration. The paired RAW export test separately decodes an actual saved TIFF.
+
+The replacement tests in `engine/tests/test_wave14_export.py` swap a JPEG for another file with the same byte count and modification time immediately after linking or during gallery creation. The previous build accepted both. The new build rejects both and preserves the replacement. The packaged restart drill additionally substitutes identical bytes on a different inode after export, then checks refusal of that preview and both native handoffs while another preview stays accessible.
+
+**Packaged public run.** Build `5eb3bee` imported 54 hash-checked Commons JPEGs from the existing 80-photo set. During a web and print export, a test process replaced the first saved JPEG with a different inode of the same size and modification time. The job failed. Preview, Share and Photos receipt requests each returned HTTP 409. A new export wrote 108 new files and kept the replacement untouched. Both handoff lists contained 108 paths. All 54 source hashes matched. No files were sent to Photos.
+
+WebKit reopened that job using a staged session recovery key and filtered the receipt to the print folder. All 54 previews decoded in the expected order. Escape returned focus to the final file on page two. Time from navigation to browser decode was 67 ms median and 84 ms at the 95th percentile on this run, including automation overhead. No new Imagen comparisons or independent quality scores were collected.
