@@ -106,13 +106,13 @@ def verify(resources, root, adobe=None):
         if result["failures"] or row != {"City":"Lyon"} or digest(photo) != baseline:
             raise RuntimeError("Unexpected descriptive fields or changed original")
         subprocess.run(["xcrun", "swift", Path(__file__).with_name("verify-mac-metadata.swift"),
-                        photo, side, raw_sidecar], check=True)
+                        photo, side, raw_sidecar, *(["--adobe"] if adobe else [])], check=True)
         if adobe:
             embedded = root / "embedded.xmp"
             with Image.open(photo) as jpeg:
                 embedded.write_bytes(jpeg.info["xmp"])
             subprocess.run([adobe, embedded, side, raw_sidecar], check=True)
-            print("Adobe XMPCore verified translated fields, city, title, caption, keywords, exposure and rating.")
+            print("Adobe XMPCore verified translated fields, city, title, caption, keywords, exposure, rating, crop, blue hue, curve and nested local exposure.")
         print("Verified three embedded translations and one new city without changing the JPEG.")
     finally:
         if process.poll() is None:

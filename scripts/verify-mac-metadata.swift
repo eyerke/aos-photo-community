@@ -24,7 +24,7 @@ func packet(_ path: String) throws -> CGImageMetadata {
 
 do {
     let args = CommandLine.arguments
-    guard args.count == 4,
+    guard args.count == 4 || (args.count == 5 && args[4] == "--adobe"),
           let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil),
           let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else {
         throw VerificationError.unreadable("embedded JPEG")
@@ -33,7 +33,19 @@ do {
     print("Apple ImageIO read the embedded JPEG translations.")
     try verify(packet(args[2]), ["photoshop:City": "Lyon"])
     print("Apple ImageIO read the city sidecar.")
-    try verify(packet(args[3]), ["dc:title": "Prior", "dc:description": "Café & Niños", "xmp:Rating": "5"])
+    let raw = try packet(args[3])
+    try verify(raw, ["dc:title": "Prior", "dc:description": "Café & Niños", "xmp:Rating": "5"])
+    if args.count == 5 {
+        try verify(raw, [
+            "crs:Exposure2012": "0.73", "crs:HasCrop": "True", "crs:CropLeft": "0.125",
+            "crs:CropRight": "1", "crs:CropTop": "0", "crs:CropBottom": "1",
+            "crs:CropAngle": "-2", "crs:HueAdjustmentBlue": "-15",
+            "crs:ToneCurvePV2012Blue[0]": "0, 0", "crs:ToneCurvePV2012Blue[1]": "128, 134",
+            "crs:ToneCurvePV2012Blue[2]": "255, 255",
+            "crs:MaskGroupBasedCorrections[0].LocalExposure2012": "0.25"
+        ])
+        print("Apple ImageIO verified Adobe exposure, crop, blue hue, curve and nested local exposure.")
+    }
     print("Apple ImageIO verified the original JPEG and both XMP packets.")
 } catch {
     FileHandle.standardError.write(Data("ImageIO metadata check failed for \(error)\n".utf8))

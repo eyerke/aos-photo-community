@@ -34,6 +34,22 @@ static void verify(int argc, char **argv) {
         auto meta = packet(argv[1]);
         require(meta.GetProperty(kXMP_NS_XMP, "Rating", &value, nullptr) && value == "4", "initial rating");
         meta.SetProperty_Int(kXMP_NS_XMP, "Rating", 5);
+        // Simulate an external develop edit between IPTC preview and confirmation.
+        meta.SetProperty(kXMP_NS_CameraRaw, "HasCrop", "True");
+        meta.SetProperty(kXMP_NS_CameraRaw, "CropTop", "0");
+        meta.SetProperty(kXMP_NS_CameraRaw, "CropLeft", "0.125");
+        meta.SetProperty(kXMP_NS_CameraRaw, "CropRight", "1");
+        meta.SetProperty(kXMP_NS_CameraRaw, "CropBottom", "1");
+        meta.SetProperty(kXMP_NS_CameraRaw, "CropAngle", "-2");
+        meta.SetProperty(kXMP_NS_CameraRaw, "HueAdjustmentBlue", "-15");
+        meta.DeleteProperty(kXMP_NS_CameraRaw, "ToneCurvePV2012Blue");
+        for (auto point : {"0, 0", "128, 134", "255, 255"})
+            meta.AppendArrayItem(kXMP_NS_CameraRaw, "ToneCurvePV2012Blue", kXMP_PropArrayIsOrdered, point);
+        meta.DeleteProperty(kXMP_NS_CameraRaw, "MaskGroupBasedCorrections");
+        meta.AppendArrayItem(kXMP_NS_CameraRaw, "MaskGroupBasedCorrections", kXMP_PropArrayIsOrdered,
+                             static_cast<XMP_StringPtr>(nullptr), kXMP_PropValueIsStruct);
+        meta.SetStructField(kXMP_NS_CameraRaw, "MaskGroupBasedCorrections[1]",
+                            kXMP_NS_CameraRaw, "LocalExposure2012", "0.25");
         meta.SerializeToBuffer(&value);
         std::cout << value;
         return;
@@ -53,6 +69,25 @@ static void verify(int argc, char **argv) {
     require(raw.GetProperty(kXMP_NS_XMP, "Rating", &value, nullptr) && value == "5", "rating");
     require(raw.GetProperty(kXMP_NS_CameraRaw, "Exposure2012", &value, nullptr)
             && std::stod(value) == 0.73, "exposure");
+    auto field = [&](const char *key, const char *expected) {
+        require(raw.GetProperty(kXMP_NS_CameraRaw, key, &value, nullptr) && value == expected, key);
+    };
+    field("HasCrop", "True");
+    field("CropTop", "0");
+    field("CropLeft", "0.125");
+    field("CropRight", "1");
+    field("CropBottom", "1");
+    field("CropAngle", "-2");
+    field("HueAdjustmentBlue", "-15");
+    require(raw.CountArrayItems(kXMP_NS_CameraRaw, "ToneCurvePV2012Blue") == 3, "blue curve count");
+    int index = 0;
+    for (auto point : {"0, 0", "128, 134", "255, 255"})
+        require(raw.GetArrayItem(kXMP_NS_CameraRaw, "ToneCurvePV2012Blue", ++index, &value, nullptr)
+                && value == point, "blue curve point");
+    require(raw.CountArrayItems(kXMP_NS_CameraRaw, "MaskGroupBasedCorrections") == 1, "mask count");
+    require(raw.GetStructField(kXMP_NS_CameraRaw, "MaskGroupBasedCorrections[1]",
+                               kXMP_NS_CameraRaw, "LocalExposure2012", &value, nullptr)
+            && value == "0.25", "local exposure");
     require(raw.CountArrayItems(kXMP_NS_DC, "subject") == 2, "keyword count");
     for (int i = 1; i <= 2; ++i)
         require(raw.GetArrayItem(kXMP_NS_DC, "subject", i, &value, nullptr)
