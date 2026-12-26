@@ -1,0 +1,189 @@
+from hashlib import sha256
+from pathlib import Path
+import threading
+import time
+
+import pytest
+from aos_photo import backup
+
+AUTH = {"Authorization": "Bearer test-token"}
+
+
+@pytest.fixture
+def card(tmp_path):
+    source, a, b = [tmp_path / p for p in ("Wedding", "A", "B")]
+    for folder in (source, a, b, source / "Second"):
+        folder.mkdir()
+    for name in ("frame.ARW", "frame.jpg", "frame.XMP", "Second/frame.jpg", ".secret.jpg", "readme.txt"):
+        (source / name).write_bytes(name.encode())
+    return source, a, b
+
+
+def run(card, cancel=None, progress=lambda *_: None):
+    source, a, b = card
+    args = backup.plan(str(source), [str(a), str(b)])
+    return backup.execute(*args, cancel or threading.Event(), progress)
+
+
+def test_backup_integrity_and_resume(card):
+    source, a, b = card
+    rows = run(card)
+    assert len(rows) == 8 and all(row["copied"] for row in rows)
+    for row in rows:
+        data = (source / row["name"]).read_bytes()
+        assert row["sha256"] == sha256(data).hexdigest()
+        assert (a / source.name / row["name"]).read_bytes() == (b / source.name / row["name"]).read_bytes() == data
+    assert not any(row["copied"] for row in run(card))
+    assert not (a / source.name / ".secret.jpg").exists()
+    assert not (b / source.name / "readme.txt").exists()
+    (a / source.name / "frame.jpg").unlink()
+    assert sum(r["copied"] for r in run(card)) == 1
+
+
+def test_reject_conflict_beyond_first_megabyte(card):
+    source, a, _ = card
+    data = b"x" * (2**20 + 20)
+    (source / "frame.ARW").write_bytes(data)
+    run(card)
+    other = a / source.name / "frame.ARW"
+    other.write_bytes(data[:-1] + b"y")
+    with pytest.raises(backup.BackupError, match="Different contents"):
+        run(card)
+    assert other.read_bytes()[-1:] == b"y"
+    assert (source / "frame.ARW").read_bytes() == data
+
+
+def test_pause_mid_file_and_recheck(card):
+    cancel = threading.Event()
+    def pause(n, name, i):
+        if n == 2 and i == 1:
+            cancel.set()
+    with pytest.raises(backup.Paused):
+        run(card, cancel, pause)
+    assert not list(card[2].rglob("*.partial"))
+    assert sum(row["copied"] for row in run(card)) == 6
+
+
+def test_never_overwrite_a_racing_file(card, monkeypatch):
+    original = backup._publish
+    def race(temp, target):
+        target.write_bytes(b"someone else")
+        original(temp, target)
+    monkeypatch.setattr(backup, "_publish", race)
+    with pytest.raises(FileExistsError) as error:
+        run(card)
+    assert Path(error.value.filename).exists() or error.value.filename2
+    assert (card[1] / "Wedding/frame.ARW").read_bytes() == b"someone else"
+    assert not list(card[1].rglob("*.partial"))
+
+
+def test_overlapping_linked_and_unavailable_destinations(card, tmp_path):
+    source, a, b = card
+    for invalid in (a, source, source/"Second", tmp_path):
+        with pytest.raises(backup.BackupError):
+            run((source, a, invalid))
+    (b / "Wedding").symlink_to(a, target_is_directory=True)
+    with pytest.raises(backup.BackupError):
+        run(card)
+    assert not list(a.iterdir())
+    (b / "Wedding").unlink()
+    (source / "link.jpg").symlink_to(source / "frame.jpg")
+    with pytest.raises(backup.BackupError):
+        run(card)
+
+
+def test_space_is_aggregated_for_same_volume(card, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda p: SimpleNamespace(free=50))
+    with pytest.raises(backup.BackupError, match="free space"):
+        run(card)
+    assert not list(card[1].iterdir())
+
+
+def test_final_check_fails_if_an_earlier_file_changes(card):
+    def change(n, *_):
+        if n == 4:
+            (card[1] / "Wedding/frame.ARW").write_bytes(b"changed")
+    with pytest.raises(backup.BackupError, match="Destination changed"):
+        run(card, progress=change)
+
+
+def test_backup_routes_and_stale_plan(client, card):
+    source, a, b = card
+    payload = {"source": str(source), "destinations": [str(a), str(b)]}
+    assert client.get("/backups/latest").status_code == 401
+    assert client.post("/backups/plan", json=payload).status_code == 401
+    assert client.post("/backups", json=payload).status_code == 401
+    plan = client.post("/backups/plan", headers=AUTH, json=payload).json()
+    assert plan["count"] == 4 and plan["ignored"] == 1 and plan["same_volume"]
+    (source / "new.jpg").write_bytes(b"new")
+    assert client.post("/backups", headers=AUTH, json=plan).status_code == 409
+    assert not list(a.iterdir())
+    plan = client.post("/backups/plan", headers=AUTH, json=payload).json()
+    job = client.post("/backups", headers=AUTH, json=plan).json()["id"]
+    for _ in range(100):
+        current = client.get("/backups/latest", headers=AUTH).json()["run"]
+        if current["state"] != "running":
+            break
+        time.sleep(.05)
+    assert current["state"] == "verified" and current["completed"] == 10
+    assert client.get(f"/backups/{job}/receipt").status_code == 401
+    assert client.get(f"/backups/{job}/receipt", headers=AUTH).json()["total"] == 10
+
+
+def test_reject_unrelated_photos_before_and_during_backup(card):
+    source, a, b = card
+    other = a / source.name / "other.jpg"
+    other.parent.mkdir()
+    other.write_bytes(b"another shoot")
+    with pytest.raises(backup.BackupError, match="Unrelated file"):
+        run(card)
+    assert not list(b.iterdir())
+    other.unlink()
+    with pytest.raises(backup.BackupError, match="Unrelated file"):
+        run(card, progress=lambda *_: other.write_bytes(b"another shoot"))
+    assert other.read_bytes() == b"another shoot"
+
+
+def test_pause_api_and_reject_concurrent_job(client, card, monkeypatch):
+    source, a, b = card
+    payload = {"source": str(source), "destinations": [str(a), str(b)]}
+    plan = client.post("/backups/plan", headers=AUTH, json=payload).json()
+    started = threading.Event()
+
+    def wait_for_pause(path, cancel, writers=()):
+        started.set()
+        assert cancel.wait(5)
+        raise backup.Paused
+
+    monkeypatch.setattr(backup, "_digest", wait_for_pause)
+    job = client.post("/backups", headers=AUTH, json=plan).json()["id"]
+    assert started.wait(3)
+    assert client.post("/backups", headers=AUTH, json=plan).status_code == 409
+    assert client.post(f"/backups/{job}/pause").status_code == 401
+    client.post(f"/backups/{job}/pause", headers=AUTH)
+    for _ in range(100):
+        current = client.get("/backups/latest", headers=AUTH).json()["run"]
+        if current["state"] != "running":
+            break
+        time.sleep(.05)
+    assert current["state"] == "paused"
+    assert not list(a.rglob("*.partial"))
+    assert client.get(f"/backups/{job}/receipt", headers=AUTH).status_code == 404
+
+
+def test_restart_recovers_incomplete_run(client, card):
+    import json
+    source, a, b = card
+    engine = client.app.state.engine
+    summary = backup.plan(str(source), [str(a), str(b)])[0]
+    engine.db.execute("INSERT INTO backup_runs(id,state,summary) VALUES (?,'running',?)",
+                      ("abandoned", json.dumps(summary)))
+    manager = backup.BackupManager(engine)
+    assert manager.latest()["state"] == "paused"
+    assert manager.latest()["summary"] == summary
+    manager.start(summary)
+    assert manager.lock.acquire(timeout=5)
+    manager.lock.release()
+    assert manager.latest()["state"] == "verified"
+    assert manager.latest()["id"] != "abandoned"

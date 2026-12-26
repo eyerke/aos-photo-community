@@ -115,6 +115,18 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 Jobs are asynchronous. Poll `GET /jobs/{id}` until `status` is `done` or `error`. `result` is present when done.
 
 
+### Verified local backups
+
+All routes require engine authentication. One job can run at a time. Paths are local to the engine.
+
+| Method | Path | Contract |
+| --- | --- | --- |
+| POST | `/backups/plan` | Send `{source, destinations: [primary, second]}` with three separate existing folders. Returns a source inventory token, output paths, file counts, bytes, free space and a shared volume warning. No writes. |
+| POST | `/backups` | Send the reviewed plan including its token. Returns `{id}`. A changed source inventory, changed roots, invalid plan or busy worker yields HTTP 409. |
+| GET | `/backups/latest` | Returns `{run}` or `{run:null}`. States are `running`, `paused` and `verified`. Progress counts destination files out of twice the source file count. |
+| POST | `/backups/{id}/pause` | Requests a cooperative pause. Poll latest until settled. To resume, review the same folders and submit the new plan. Existing files are verified again. |
+| GET | `/backups/{id}/receipt?search=&offset=0` | Verified runs only. Returns total and up to 50 items with relative name, destination index (0 primary, 1 second), size, SHA-256 and copied flag. Search matches a case-insensitive filename substring. |
+
 ### Mixed folder imports
 
 GET `/import/inspect?path=…&previews=true` returns the default photo count and format mix. The count excludes empty files, inaccessible entries and suggested JPEG companions. The response includes `excluded_jpegs`, up to five relative paths in `pair_examples` and an `unavailable` count. A scan does not validate every image decode.

@@ -605,3 +605,22 @@ test("sync searches a large selection without dropping hidden destinations",asyn
   await t("selective-confirm").click()
   expect((await request).postDataJSON().frame_ids).toEqual(extras.filter((_,i)=>i!==4 && i!==23).map(f=>f.id))
 })
+
+test("pin review before the filmstrip finishes loading", async ({page}) => {
+  const {path,frames:[first]} = await sample(page)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/engine"+path+"/frames?review=true", async route => {
+    await gate
+    await route.continue()
+  })
+  await page.goto(path+"/edit/"+first.id)
+  try {
+    await page.getByTestId("open-export").waitFor()
+    await expect(page.getByTestId("edit-review")).toHaveCount(0)
+    await page.keyboard.press("Shift+r")
+  } finally {
+    release()
+  }
+  await expect(page.getByTestId("review-filename")).toHaveText(first.filename, {timeout:4000})
+})

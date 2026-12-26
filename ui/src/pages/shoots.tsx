@@ -1,3 +1,4 @@
+import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { readPins, readPlace, readPreference, storePreference } from "../lib/library.ts"
@@ -126,6 +127,7 @@ export function ShootsPage() {
               <Icon/>
             </button>)}
         </div>}
+        <Backup/>
         <Button variant="primary" data-testid="import-button" onClick={() => navigate("/import")}>
           <Plus size={15} /> Import
         </Button>

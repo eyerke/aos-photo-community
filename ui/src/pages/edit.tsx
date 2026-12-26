@@ -1179,7 +1179,7 @@ function EditWorkspace() {
       }
       if (typingTarget(event.target)) return
       const current = frames?.[activeIndex]
-      if(event.shiftKey && event.key.toLowerCase()==="r" && current && !event.isComposing) {
+      if(event.shiftKey && event.key.toLowerCase()==="r" && activeId && !event.isComposing) {
         event.preventDefault()
         if(!event.repeat) togglePin()
         return

@@ -1,6 +1,7 @@
+import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
 import { FolderOpen, CircleCheck, LoaderCircle, RotateCw, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { Button } from "../components/ui/button.tsx"
 import { copy } from "../copy.ts"
@@ -67,7 +68,8 @@ async function followImport(id: string, signal: AbortSignal, update: (job: Job) 
 export function ImportPage() {
   const navigate = useNavigate()
   const { setText } = useStatusBar()
-  const [path, setPath] = useState("")
+  const location = useLocation()
+  const [path, setPath] = useState<string>(() => typeof location.state?.backupPath === "string" ? location.state.backupPath : "")
   const [name, setName] = useState("")
   const [preset, setPreset] = useState("ey")
   const [looks, setLooks] = useState<PresetInfo[]>([])
@@ -274,8 +276,17 @@ export function ImportPage() {
   return (
     <div className="studio-import">
       <div className="import-heading">
-        <h1>Import photos</h1>
-        <p>Choose a folder of RAWs, JPEGs or both. Originals stay in place.</p>
+        <div className="backup-heading">
+          <h1>Import photos</h1>
+          <Backup folder={folderPath} onUsePrimary={value => {
+            cancelSample()
+            setIncludePairs(false)
+            setInspection(null)
+            setPath(value)
+            setRetry(n => n + 1)
+          }}/>
+        </div>
+        <p>Import RAWs and JPEGs in place or back up to two folders first.</p>
       </div>
       <fieldset disabled={choose} className="space-y-5">
         <div>

@@ -66,6 +66,14 @@ cd aos-photo-community
 4. **Portrait Touch-Up.** On Edit, open **Touch Up**. The five controls are Acne Removal, Smooth Skin, Whiten Teeth, Eye Pop, and Hair Flyaways. Hold `\` or Space to compare. **Save Retouched Copy** writes a new file next to the original. The original is not overwritten. With no API key the touch-up runs locally.
 5. **Export finals.** On Edit, write XMP sidecars for Lightroom, or export JPEG or TIFF.
 
+### Back up before importing
+
+From **Import photos**, choose **Backup** and select a source and two existing destination folders. Use separate physical drives. The app warns about shared volumes but cannot tell whether different volumes share the same hardware.
+
+**Review backup** shows the final folders and space required. **Copy and verify** preserves the source folder name and subfolders, including supported RAWs, paired and standalone JPEGs, and XMP sidecars. Hidden items, empty directories, videos and other formats are outside this backup. Keep your originals.
+
+You can close the dialog while copying. Leave the app running and reopen **Backup** from Shoots or Import. After a pause or restart, choose **Review and resume**. AOS checks existing copies again and only writes missing files. Conflicts stop the run without replacing existing files. After verification, search **View receipt** by filename or choose **Use primary copy** to inspect that folder for import. A receipt records the last verification. Use **Recheck** if files may have changed.
+
 ### Importing multiple cameras
 
 Choose a folder with RAW files, JPEGs or both. A JPEG from another folder stays in the shoot even if it has the same name as a RAW. For one RAW and one JPEG with a matching name in the same folder, select **Include paired JPEGs** to bring in both. Search the import receipt by filename or reason to check skipped items. Keep a separate backup of the originals.

@@ -1,0 +1,32 @@
+.backup-heading,.backup-field>div,.backup-overview,.backup-dest,.backup-warning,.backup-controls,.backup-footer {
+  display:flex;align-items:center;gap:10px;
+}
+.backup-heading,.backup-controls {justify-content:space-between;flex-wrap:wrap}
+.backup-content,.backup-receipt {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;overflow-wrap:anywhere}
+.backup-content strong,.backup-field label,.backup-receipt summary {color:var(--ink);font-weight:500}
+.backup-field label {display:block;margin-bottom:5px}
+.backup-content input {min-width:0;width:100%;flex:1;height:35px;color:var(--ink);background:var(--panel);padding:0 10px;border:1px solid var(--line-strong);border-radius:7px}
+.backup-content input:focus-visible {outline:1px solid var(--accent-tint);outline-offset:-1px}
+.backup-overview,.backup-warning {padding:12px;border-radius:9px;background:var(--panel);border:1px solid var(--line)}
+.backup-overview svg,.backup-launch svg {color:var(--accent-tint)}
+.backup-content svg {flex:none}
+.backup-dest,.backup-warning {align-items:flex-start}
+.backup-dest svg,.backup-warning svg {margin-top:2px}
+.backup-content small,.backup-warning,.backup-live,.backup-receipt {font-size:12px}
+.backup-warning,.backup-content [role=alert],.backup-footer [role=alert] {color:var(--warn)}
+.backup-live progress {width:100%;height:7px;accent-color:var(--accent-tint)}
+.backup-footer {justify-content:flex-end;flex-wrap:wrap;gap:7px}
+.backup-footer [role=alert] {width:100%;overflow-wrap:anywhere;font-size:13px;max-height:14vh;overflow:auto}
+.backup-receipt {gap:8px}
+.backup-receipt details {border-top:1px solid var(--line);padding:7px 0}
+.backup-receipt summary {cursor:pointer}
+.backup-receipt code {user-select:text;font-size:11px}
+@container (max-width:620px) {
+  .library-toolbar .backup-launch {padding-inline:7px;flex:none}
+  .library-toolbar .backup-launch span {display:none}
+}
+@media(max-width:480px),(max-height:540px) {
+  [data-testid=backup-dialog] {padding:14px;width:min(440px,96vw);max-height:96dvh}
+  .backup-footer button {padding-inline:9px}
+  .backup-content {gap:10px}
+}
