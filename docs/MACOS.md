@@ -56,6 +56,18 @@ Use **Reconnect originals** on the library card or list row. Choose the new root
 
 New imports record full checksums, which adds a sequential read of each original. For an older catalog, connect the original drive first. Check its current folder and choose **Save verification** before moving the files. An older partial fingerprint cannot establish the identity of an offline file. Preserve the folder structure and filenames. A changed file, unavailable original, symbolic link or incomplete match stops the move. Check again if a photo or sidecar changes after review.
 
+### Export matching JPEG or TIFF sidecars
+
+Select one image preset. Open **Save as a preset**, choose **Include a matching XMP for each photo**, give it a new name and save. The new preset replaces the current selection and preserves the image format, aspect, quality, size, upscaling and sharpening. Watermark, gallery and naming choices remain specific to the current export.
+
+If either name is taken, the pair moves to the next available stem. Once the image is saved, AOS never renames its companion separately. An occupied XMP path or a change to the expected edits can stop that item. Resolve the filename conflict before retrying. If the edits changed, start a new paired export. Prior files remain in place.
+
+### Working storage
+
+AOS limits new intermediate working files to 2 GiB per local library and retains 8 GiB of free space before adding one. Existing files are left in place. JPEG working files store the original 8-bit display pixels after color conversion and preview sizing, before expansion to linear floats. RAW working files retain float precision. Thumbnails, rendered previews, backups and exports have separate storage needs.
+
+Under **Local storage**, clear working files to reclaim the older cache. Reconnect originals to regenerate these files. Existing preview images remain available unless you also clear previews.
+
 ### Write IPTC metadata
 
 In **Write to Lightroom**, review the selected photos and open **IPTC metadata**. Fill in any combination of creator, copyright, title, city, caption and comma-separated keywords. Choose **Staging folder** to inspect the result first. Each write includes the selected AOS edits and culling decisions. Ratings and labels can change. Save pending Lightroom changes to XMP before review.
