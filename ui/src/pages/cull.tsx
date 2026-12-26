@@ -249,6 +249,8 @@ export function CullPage() {
     return () => shareFocus(null)
   }, [editTarget,shareFocus,editReview])
   const focused = visible.find((frame) => frame.id === activeId) || null
+  const eyeSwap = useEyeSwap(shootId, focused, frames, decisionBusy || job?.status === "running", setBlinkNote,
+    (before, after) => setFrames(current=>current && mergeSwap(current, before, after)))
   const focusedGroup = focused ? groupLookup.get(focused.group_id || focused.id) || [focused] : []
   const focusedV2 = focused ? frameV2Meta(focused, focusedGroup, infantMode) : null
 
@@ -302,7 +304,7 @@ export function CullPage() {
       }
       if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
         event.preventDefault()
-        if (focused) void swapOpenEye(shootId, focused, (frame, alternate) => setFrames((current) => mergeSwap(current, frame, alternate)))
+        if (!event.repeat) void eyeSwap.swap()
         return
       }
       if (!event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
@@ -832,7 +834,7 @@ export function CullPage() {
       {frames && (
         <>
         {blinkNote && (
-          <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="blink-note">
+          <p className="px-4 py-1 text-[12px] text-[var(--ink)]" role="status" data-testid="blink-note">
             {blinkNote}
           </p>
         )}
@@ -840,7 +842,7 @@ export function CullPage() {
           {focused && (
             <BlinkControls
               frame={focused}
-              frames={frames || []}
+              eyeSwap={eyeSwap}
               shootId={shootId}
               enabled={blinkfixOn}
               onFrames={(next) => setFrames(next)}
@@ -1070,54 +1072,78 @@ function eyeLabel(eyes: string | null): string {
   return "Can't tell"
 }
 
-function mergeSwap(current: Frame[] | null, frame: Frame, alternate: Frame) {
-  if (!current) return current
-  return current.map((item) => {
-    if (item.id === frame.id) return { ...item, ...frame }
-    if (item.id === alternate.id) return { ...item, ...alternate }
-    return item
+function useEyeSwap(shootId: string, frame: Frame | undefined | null, frames: Frame[] | null,
+  blocked: boolean, note: (value: string | null) => void, apply: (before: Frame[], after: Frame[]) => void) {
+  const running = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const alternate = frame?.open_eye_alternate_id ? frames?.find(f=>f.id===frame.open_eye_alternate_id) : undefined
+  const eligible = alternate && alternate.id !== frame?.id && alternate.eyes === "open" &&
+    alternate.group_id && alternate.group_id === frame?.group_id && !alternate.misfire &&
+    !alternate.blur && !alternate.duplicate_of && !(alternate.locked_manual && alternate.pick !== 1)
+  const swap = async () => {
+    if (!frame || !eligible || !alternate || running.current || blocked) return
+    running.current = true
+    setBusy(true)
+    note(null)
+    const before = [frame, alternate]
+    const expected = Object.fromEntries(before.map(f=>[f.id, [f.pick, f.rating, f.locked_manual]]))
+    try {
+      const result = await api<{frame: Frame; alternate: Frame}>(
+        `/shoots/${shootId}/frames/${frame.id}/swap-alternate`,
+        {method: "POST", body: JSON.stringify(expected)})
+      apply(before, [result.frame, result.alternate])
+      note(`Swapped flags and ratings for ${frame.filename} and ${alternate.filename}.`)
+    } catch (error) {
+      note(error instanceof ApiError ? error.message : "Couldn’t swap photos. Reload the burst and try again.")
+    } finally {
+      running.current = false
+      setBusy(false)
+    }
+  }
+  return {swap, busy, blocked, alternate: eligible ? alternate : undefined}
+}
+
+function mergeSwap(current: Frame[], before: Frame[], after: Frame[]) {
+  return current.map(item => {
+    const index = before.findIndex(f=>f.id===item.id)
+    if (index < 0) return item
+    // A newer manual decision may have arrived while the request was in flight.
+    const prior = before[index]
+    if (item.pick !== prior.pick || item.rating !== prior.rating || item.locked_manual !== prior.locked_manual) return item
+    const {pick, rating, locked_manual, user_pick, user_rating} = after[index]
+    return {...item, pick, rating, locked_manual, user_pick, user_rating}
   })
-}
-
-async function swapOpenEye(shootId: string, frame: Frame, apply: (frame: Frame, alternate: Frame) => void) {
-  if (!frame.open_eye_alternate_id) return
-  const payload = await api<{ frame: Frame; alternate: Frame }>(`/shoots/${shootId}/frames/${frame.id}/swap-alternate`, { method: "POST" })
-  apply(payload.frame, payload.alternate)
-}
-
-function alternateLabel(frame: Frame, frames: Frame[]) {
-  const group = frames.filter((item) => item.group_id && item.group_id === frame.group_id)
-  const index = group.findIndex((item) => item.id === frame.open_eye_alternate_id)
-  return `Swap Open-Eye #${index >= 0 ? index + 1 : 2}`
 }
 
 function BlinkControls({
   frame,
-  frames,
+  eyeSwap,
   shootId,
   enabled,
   onFrames,
   onNote,
 }: {
   frame: Frame
-  frames: Frame[]
+  eyeSwap: ReturnType<typeof useEyeSwap>
   shootId: string
   enabled: boolean
   onFrames: (frames: Frame[]) => void
   onNote: (note: string | null) => void
 }) {
-  const showSwap = Boolean(frame.open_eye_alternate_id)
+  const showSwap = eyeSwap.alternate
   const showFix = Boolean(frame.patchable)
-  if (!showSwap && !showFix) return null
+  if (!showSwap && !showFix && !frame.blink_patch) return null
   return (
     <div className="flex flex-wrap items-center gap-2">
       {showSwap && (
         <Button
           data-testid="swap-open-eye"
           size="sm"
-          onClick={() => void swapOpenEye(shootId, frame, (updated, alternate) => onFrames(mergeSwap(frames, updated, alternate) || frames))}
+          disabled={eyeSwap.busy || eyeSwap.blocked}
+          title={`Swap flags and ratings with ${showSwap.filename} (Shift+S)`}
+          onClick={() => void eyeSwap.swap()}
         >
-          {alternateLabel(frame, frames)}
+          {eyeSwap.busy ? "Swapping…" : "Swap with open eyes"}
         </Button>
       )}
       {showFix && (
@@ -1155,14 +1181,14 @@ async function fixBlink(shootId: string, frame: Frame, enabled: boolean, onFrame
     const job = await waitJob(started.job_id)
     const result = (job.result || {}) as { ok?: boolean; message?: string }
     if (!result.ok) {
-      onNote(result.message || "Couldn't fix cleanly — use Swap Open-Eye")
+      onNote(result.message || "Couldn’t fix the blink. Review the burst.")
       return
     }
     const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`)
     onFrames(payload.frames)
     onNote(null)
   } catch (error) {
-    onNote(error instanceof ApiError ? error.message : "Couldn't fix cleanly — use Swap Open-Eye")
+    onNote(error instanceof ApiError ? error.message : "Couldn’t fix the blink. Review the burst.")
   }
 }
 
@@ -1267,6 +1293,8 @@ function ReviewSession() {
 
   const index = frameId ? frames.findIndex(frame => frame.id === frameId) : 0
   const frame = frames[index]
+  const eyeSwap = useEyeSwap(shootId, frame, allFrames, decision.pending > 0, setBlinkNote,
+    (before, after) => setFrames(current=>mergeSwap(current, before, after)))
   const libraryIndex = queue ? allFrames.indexOf(frame) : index
   const resumeReview = useMemo(() => review && {...review, autoAdvance}, [review, autoAdvance])
   useLibraryPlace(shootId, frame?.id === frameId ? frameId : undefined, "loupe", libraryIndex, resumeReview)
@@ -1311,7 +1339,7 @@ function ReviewSession() {
       }
       if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && (event.key === "S" || event.key === "s")) {
         event.preventDefault()
-        void swapOpenEye(shootId, frame, (updated, alternate) => setFrames((current) => mergeSwap(current, updated, alternate) || current))
+        if (!event.repeat) void eyeSwap.swap()
         return
       }
       if (event.code === "Space" && frame.blink_patch && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -1502,7 +1530,7 @@ function ReviewSession() {
         </div>
       </header>
       {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}
-      <BlinkControls frame={frame} frames={frames} shootId={shootId} enabled={blinkfixOn} onFrames={setFrames} onNote={setBlinkNote}/>
+      <BlinkControls frame={frame} eyeSwap={eyeSwap} shootId={shootId} enabled={blinkfixOn} onFrames={setFrames} onNote={setBlinkNote}/>
       {compareNote && (
         <p className="px-4 py-1 text-[12px]" data-testid="compare-note">
           {compareNote}
@@ -1514,7 +1542,7 @@ function ReviewSession() {
         </p>
       )}
       {blinkNote && (
-        <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="blink-note">
+        <p className="px-4 py-1 text-[12px] text-[var(--ink)]" role="status" data-testid="blink-note">
           {blinkNote}
         </p>
       )}

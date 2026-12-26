@@ -94,3 +94,46 @@ test("jump searches a large Loupe queue without moving the active photo on cance
   await expect(t("loupe-filename")).toHaveText("Beach_4444.jpg")
   await expect(t("filmstrip").getByLabel("Beach_4444.jpg")).toBeInViewport()
 })
+
+test("eye swaps guard both ratings and recover from a stale decision", async ({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Use an isolated sample library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const path="/shoots/"+shoots.find((s:{frame_count:number})=>s.frame_count>=3).id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  const [hero,alt]=frames
+  Object.assign(hero,{group_id:"pair",eyes:"closed",open_eye_alternate_id:alt.id,locked_manual:0,pick:1,rating:5})
+  Object.assign(alt,{group_id:"pair",eyes:"closed",locked_manual:0,pick:-1,rating:2,blur:0,misfire:0,duplicate_of:null})
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
+  const button=page.getByTestId("swap-open-eye")
+  const note=page.getByTestId("blink-note")
+  const calls:unknown[]=[]
+  let release!:()=>void
+  const hold=new Promise<void>(resolve=>{release=resolve})
+  await page.route("**/swap-alternate",async route=>{
+    calls.push(route.request().postDataJSON())
+    if(calls.length===1){
+      await hold
+      await route.fulfill({status:400,json:{detail:{message:"A decision changed."}}})
+    }else{
+      await route.fulfill({json:{frame:{...hero,pick:-1,rating:2,locked_manual:1},
+        alternate:{...alt,pick:1,rating:5,locked_manual:1}}})
+    }
+  })
+  await page.goto(path+"/loupe/"+hero.id)
+  await expect(page.getByTestId("loupe-filename")).toHaveText(hero.filename)
+  await expect(button).toHaveCount(0)
+  await page.keyboard.press("Shift+s")
+  expect(calls).toHaveLength(0)
+  alt.eyes="open"
+  await page.reload()
+  await expect(button).toBeVisible()
+  await page.keyboard.press("Shift+s")
+  await expect(button).toBeDisabled()
+  await page.keyboard.press("Shift+s")
+  release()
+  await expect(note).toHaveText("A decision changed.")
+  expect(calls).toEqual([{[hero.id]:[1,5,0],[alt.id]:[-1,2,0]}])
+  await button.click()
+  await expect(note).toContainText(alt.filename)
+  expect(calls).toHaveLength(2)
+})
