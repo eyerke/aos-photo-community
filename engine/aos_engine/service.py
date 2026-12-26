@@ -68,6 +68,7 @@ from aos_engine.style_offset import KAPPA, shrunk_residual_mean
 from aos_engine.train import signals_from_frame
 from aos_engine.xmp import (
     destination_revision,
+    staging_revision,
     fill_iptc,
     apply_develop as apply_xmp_develop,
     clamp_to_ranges,
@@ -2636,12 +2637,19 @@ class Engine:
             folder, shared = paths[frame["id"]]
             existing = find_sidecar(raw)
             adjacent = existing or raw.with_suffix(".xmp")
+            staged = folder / sidecar_name(raw)
+            revision = stage_token = None
+            digest = ""
             try:
-                revision = destination_revision(raw) if raw.is_file() else None
+                source = destination_revision(raw, allow_offline=True)
+                if raw.is_file():
+                    revision = source
+                stage_token, digest = staging_revision(staged, source)
             except OSError:
-                revision = None
+                pass  # Unavailable targets are disabled individually in the plan.
             items.append({"id": frame["id"], "filename": raw.name,
-                          "staged": str(folder / sidecar_name(raw)), "beside": str(adjacent),
+                          "staged": str(staged), "beside": str(adjacent),
+                          "staged_revision": stage_token, "staged_existing": bool(digest),
                           "revision": revision, "existing": bool(existing), "conflict": shared, "offline": revision is None})
             sliders = {row["name"]: row["value"] for row in pred["sliders"]}
             bad = validate_ranges(sliders)
@@ -2745,8 +2753,12 @@ class Engine:
             try:
                 if beside and shared:
                     raise OSError("Multiple originals share this sidecar. Use the staging folder.")
-                revision = destination_revision(raw) if beside else None
-                if revisions is not None and revisions.get(frame["id"]) != revision:
+                revision = token = digest = None
+                if delivery_frame is None:
+                    revision = token = destination_revision(raw, allow_offline=not beside)
+                    if not beside:
+                        token, digest = staging_revision(folder / sidecar_name(raw), revision)
+                if revisions is not None and revisions.get(frame["id"]) != token:
                     raise OSError("Original or XMP changed. Refresh the write plan.")
                 text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], folder)
                 if delivery_frame is not None:
@@ -2756,7 +2768,8 @@ class Engine:
                         text, fields, words = fill_iptc(text, metadata)
                     except ValueError as exc:
                         raise OSError(str(exc)) from exc
-                path = write_sidecar(raw, text, beside=beside, staging_dir=folder, backup_dir=backup, revision=revision)
+                path = write_sidecar(raw, text, beside=beside, staging_dir=folder, backup_dir=backup, revision=revision,
+                                     staged_digest=digest)
                 if metadata:
                     fields_added += fields
                     keywords_added += words
@@ -2803,6 +2816,8 @@ class Engine:
         """Merge onto an existing sidecar when one is present. Otherwise write a new one."""
         candidates = [find_sidecar(raw), staging / sidecar_name(raw)]
         for candidate in candidates:
+            if candidate is not None and Path(candidate).is_symlink():
+                raise OSError("Linked XMP file. Check the sidecar location.")
             if candidate is None or not Path(candidate).is_file():
                 continue
             try:

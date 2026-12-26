@@ -99,3 +99,63 @@ def test_change_during_xmp_flush_is_not_overwritten(monkeypatch, tmp_path):
                       backup_dir=tmp_path/"backups", revision=destination_revision(raw))
     assert sidecar.read_text() == "external"
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_staged_review_detects_file_and_source_changes_and_late_writes(client, tmp_path, monkeypatch):
+    from aos_engine import xmp
+
+    engine = client.app.state.engine
+    raw = tmp_path / "one.ARW"
+    raw.write_bytes(b"original")
+    frame = {"id": "a", "filename": raw.name, "path": str(raw)}
+    monkeypatch.setattr(engine, "list_frames", lambda _: [frame])
+    monkeypatch.setattr(engine, "predictions_for", lambda _: {"a": {"prediction_id": "p", "sliders": []}})
+    monkeypatch.setattr(engine, "get_shoot", lambda _: {"id": "check"})
+    monkeypatch.setattr(engine, "_advance", lambda *_: None)
+    base = "/shoots/check/"
+
+    def plan():
+        return client.post(base+"write-plan", headers=TOKEN).json()["items"][0]
+
+    def send(item):
+        return client.post(base+"write-xmp", headers=TOKEN, json={
+            "frame_ids": ["a"], "beside": False, "revisions": {"a": item["staged_revision"]},
+        }).json()
+
+    empty = plan()
+    assert not empty["staged_existing"]
+    assert send(empty)["files_updated"] == 1
+    staged = Path(empty["staged"])
+    existing = plan()
+    assert existing["staged_existing"] and existing["staged_revision"] != empty["staged_revision"]
+    assert "changed" in send(empty)["failures"][0]["error"]
+    original = staged.read_bytes()
+    staged.write_bytes(original + b" ")
+    assert "changed" in send(existing)["failures"][0]["error"]
+    current = plan()
+    raw.with_suffix(".xmp").write_bytes(original)
+    assert "changed" in send(current)["failures"][0]["error"]
+    assert staged.read_bytes() == original + b" "
+    fresh = plan()
+    sync = xmp.os.fsync
+
+    def edit_before_replace(fd):
+        sync(fd)
+        staged.write_bytes(original + b"  ")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(xmp.os, "fsync", edit_before_replace)
+        assert "changed" in send(fresh)["failures"][0]["error"]
+    assert staged.read_bytes() == original + b"  "
+    assert not list(staged.parent.glob("*.tmp"))
+    assert send(plan())["files_updated"] == 1
+    assert any(p.read_bytes() == original + b"  " for p in (engine.root / "backups/xmp/check").iterdir())
+    assert raw.read_bytes() == b"original" and raw.with_suffix(".xmp").read_bytes() == original
+    raw.unlink()
+    offline = plan()
+    assert offline["offline"] and offline["staged_revision"]
+    assert send(offline)["files_updated"] == 1
+    staged.unlink()
+    staged.symlink_to(raw.with_suffix(".xmp"))
+    assert plan()["staged_revision"] is None
+    assert send(offline)["files_updated"] == 0

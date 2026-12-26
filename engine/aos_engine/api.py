@@ -113,7 +113,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                 raise HTTPException(409, detail="The selection changed. Reload the write plan.")
         try:
             if revisions is not None:
-                if (not beside or not isinstance(revisions, dict) or set(revisions) != selected
+                if (not isinstance(revisions, dict) or set(revisions) != selected
                         or not all(isinstance(value, str) and value for value in revisions.values())):
                     raise HTTPException(400, detail="Refresh the write plan and check the selected originals.")
             from aos_engine.xmp import validate_iptc

@@ -92,7 +92,10 @@ def main():
                 path = Path(target[key])
                 if not path.resolve().is_relative_to(root.resolve()):
                     raise RuntimeError("XMP destination outside test library")
-                output = request(f"/shoots/{sid}/write-xmp", {"frame_ids": [target["id"]], "beside": beside})
+                revision = target["revision" if beside else "staged_revision"]
+                payload = {"frame_ids": [target["id"]], "beside": beside,
+                           "revisions": {target["id"]: revision}}
+                output = request(f"/shoots/{sid}/write-xmp", payload)
                 if output["failures"] or output["files"] != [str(path)]:
                     raise RuntimeError("Incorrect XMP selection")
                 ET.parse(path)
@@ -100,6 +103,19 @@ def main():
                     raise RuntimeError("Missing exposure in XMP")
                 if any(Path(item[key]).exists() for item in items if item != target):
                     raise RuntimeError("Unexpected XMP output for an unselected photo")
+                if not beside:
+                    staged = path.read_bytes()
+                    current = request(f"/shoots/{sid}/write-plan", {})
+                    review = next(row for row in current["items"] if row["id"] == target["id"])
+                    if not review["staged_existing"]:
+                        raise RuntimeError("Staged replacement absent from plan")
+                    payload["revisions"][target["id"]] = review["staged_revision"]
+                    external = staged + b"<!-- outside edit -->"
+                    path.write_bytes(external)
+                    refused = request(f"/shoots/{sid}/write-xmp", payload)
+                    if refused["files"] or len(refused["failures"]) != 1 or path.read_bytes() != external:
+                        raise RuntimeError("An unreviewed staged modification was overwritten")
+                    print("Verified changed staged XMP was preserved", flush=True)
             print("Verified selected XMP in staging and beside the original", flush=True)
             checked = set()
             for fmt, selected in (("jpeg", frames), ("tiff", frames[:1])):

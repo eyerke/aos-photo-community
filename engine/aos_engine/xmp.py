@@ -649,15 +649,30 @@ def sidecar_name(raw_path: Path) -> str:
     return raw_path.stem + ".xmp"
 
 
-def destination_revision(raw: Path) -> str:
+def destination_revision(raw: Path, *, allow_offline: bool = False) -> str:
     """Compare the original and adjacent metadata without reading the RAW again."""
     def stamp(path):
         info = path.lstat()
         return str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
     existing = find_sidecar(raw)
-    state = [stamp(raw), stamp(existing) if existing else None]
+    try:
+        source = stamp(raw)
+    except FileNotFoundError:
+        if not allow_offline:
+            raise
+        source = (str(raw), None)
+    state = [source, stamp(existing) if existing else None]
     return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def staging_revision(dest: Path, source: str) -> tuple[str, str]:
+    """Bind approval to this staging path, its contents and adjacent merge inputs."""
+    if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+        raise OSError("Check the staging folder. A regular XMP file is required.")
+    digest = hashlib.sha256(dest.read_bytes()).hexdigest() if dest.is_file() else ""
+    state = [str(dest), source, digest]
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest(), digest
 
 
 def write_sidecar(
@@ -678,7 +693,7 @@ def write_sidecar(
     else:
         staging_dir.mkdir(parents=True, exist_ok=True)
         dest = staging_dir / sidecar_name(raw_path)
-    if revision is not None and destination_revision(raw_path) != revision:
+    if revision is not None and destination_revision(raw_path, allow_offline=not beside) != revision:
         raise OSError("Original or XMP changed. Refresh the write plan.")
     if dest.is_symlink() or dest.resolve() == raw_path.resolve():
         raise OSError("This sidecar path is unsafe. Check the original folder.")
@@ -705,7 +720,7 @@ def write_sidecar(
             handle.write(xmp_text)
             handle.flush()
             os.fsync(handle.fileno())
-        if revision is not None and destination_revision(raw_path) != revision:
+        if revision is not None and destination_revision(raw_path, allow_offline=not beside) != revision:
             raise OSError("Original or XMP changed while saving. Refresh the write plan.")
         check_staged()
         os.replace(temp, dest)
