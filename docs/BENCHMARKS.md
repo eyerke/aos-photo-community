@@ -331,6 +331,28 @@ The table uses nearest-rank percentiles. The last run used a fresh browser and c
 
 ### Wide-gamut TIFF delivery
 
+#### Shared RAW rendering
+
+December 26, 2026 · Build `8c1c484` keeps the camera curve, white balance, local masks and color adjustments in the same working space as the sRGB reference. The decoder retains signed camera components for wide output. The renderer also retains negative channel values produced by the adjustments. It uses the larger of the two relative contributions, scales by remaining color contrast and limits the extension to the Display P3 boundary. It fades the extension out across the first 8-bit level to respect raised blacks. A separate color layer follows crop, rotation and spot repair using the same donor coordinates as the image.
+
+Two packaged engines processed independent copies of the same three public RAWs using the edit workflow, original names, archive and wide-gamut print presets. Each exported six TIFFs without skips. The hashes of all original files stayed unchanged. SHA-256 of the decoded sRGB TIFF pixels matched between builds on all three frames. Across 93,716,472 pixels, 24,213,077 exceeded the two-level tolerance on the previous build and zero did on the new one. All differences below are worst-channel magnitudes on a 0–255 scale.
+
+| Public Sony frame | 16-bit maximum before (9218783) | 16-bit maximum after (8c1c484) | 8-bit ImageCms maximum before → after | P3 pixels outside sRGB after |
+| --- | ---: | ---: | ---: | ---: |
+| A7 III 0009 | 180.347 | 0.225 | 180 → 11 | 717 |
+| A7 III 0010 | 124.467 | 0.169 | 125 → 9 | 717 |
+| A7R II 12-bit | 91.159 | 0.852 | 91 → 3 | 17 |
+
+For the separate 8-bit comparison, Pillow ImageCms converted the tagged wide image to the engine sRGB profile in RGB mode. The 95th percentile was one level for each frame. Two pixels exceeded ten levels on the first frame. The previous build's larger out-of-gamut counts included many pixels that were inside sRGB after camera conversion. In the first frame, only 279 of 17,387 previously out-of-gamut pixels had a negative camera-derived sRGB component. The test measures consistency between outputs, not agreement with a physical scene.
+
+The packaged delivery test in a separate temporary library produced maxima of 0.2531, 0.2546 and 0.8833. All three P3 files contained colors outside sRGB (642, 646 and 26 pixels). The ColorSync swatch checks stayed within one level in both directions. Applying the new test to the prior build failed on the first pair. Seven additional unit cases exercise camera and edited colors, lifted blacks, gray output, healing, grades, geometry and white balance.
+
+This is a rendering choice. The Sony camera curves were fitted to sRGB. Applying the same curve to different primaries independently produced different colors even when the original camera values were inside sRGB. A smaller out-of-gamut count alone cannot establish better or worse fidelity. Tagged JPEGs keep their existing direct conversion. Uncalibrated displays, other camera models, the experimental Core Image backend, resized delivery and physical prints need separate checks.
+
+To reproduce the digital check, run `scripts/verify-mac-delivery.py` with the app path and the default three public RAWs. Its paired TIFF step calls `scripts/verify-mac-color.py --delivery FOLDER --raw-check`. The check reads 16-bit values, converts linear P3 through the inverse ICC primary matrix, clips to sRGB, then encodes and compares every channel with the archive. It fails if any pixel differs by more than two levels on a 0–255 scale or if any of the three P3 files has no color beyond sRGB by the 0.002 linear tolerance. This gate is specific to these Sony samples. The separate 8-bit ImageCms check includes intermediate quantization.
+
+#### Earlier separate rendering
+
 December 25, 2026 · e72a80f. The Mac engine converts camera RGB to linear Display P3 before clipping negative sRGB components. Tagged JPEGs go directly to the output space. Existing sRGB exports use their original pipeline. The mixed-delivery test checks a saturated JPEG against its decoded pixels in a P3 TIFF, an sRGB TIFF and a second P3 TIFF with a paired XMP. This catches profile swaps and inappropriate reuse of the first render.
 
 The frozen engine exported six full-resolution TIFFs from three public Sony RAWs in 21.24 seconds after import and editing, with no skips. The three source hashes were unchanged. The output pairs had matching dimensions, 16-bit channels and the requested profiles. The P3 files contained 17,387 and 17,025 pixels outside sRGB among 24,240,576 each, and 5,448 among 45,235,320 in the larger frame. This checks actual output gamut, not aesthetic quality. The count uses a tolerance of 0.002 beyond either limit in linear sRGB.
