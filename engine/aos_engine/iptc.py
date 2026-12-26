@@ -23,8 +23,13 @@ _EMBEDDED = {
 }
 
 
+# ExifTool's exact tag selector returns only x-default for language alternatives.
+_LOCALIZED = {"XMP-dc:Title", "XMP-dc:Description", "XMP-dc:Rights"}
+
+
 def _read_tags(paths):
-    tags = ["-" + tag for group in _EMBEDDED.values() for tag in group]
+    tags = ["-" + tag + ("*" if tag in _LOCALIZED else "")
+            for group in _EMBEDDED.values() for tag in group]
     for offset in range(0, len(paths), 40):
         batch = paths[offset:offset+40]
         try:
@@ -42,6 +47,10 @@ def _read_tags(paths):
 
 def _values(tags, field):
     for tag in _EMBEDDED[field]:
+        if tag in _LOCALIZED:
+            for key, text in tags.items():
+                if key.startswith(tag + "-") and text is not None and str(text).strip():
+                    yield str(text).strip()
         value = tags.get(tag)
         for item in value if isinstance(value, list) else [value]:
             if item is not None and str(item).strip():

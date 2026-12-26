@@ -168,3 +168,30 @@ def test_iptc_staging_never_adds_a_recipe_or_replaces_changed_metadata(client, t
     assert staged.read_text() == "changed externally"
     raw.with_suffix(".xmp").write_text("broken")
     assert request()["failures"]
+
+
+def test_iptc_respects_embedded_translations_without_default_text(client, tmp_path, monkeypatch):
+    from PIL import Image
+    engine = client.app.state.engine
+    raw = tmp_path / "Wedding.jpg"
+    Image.new("RGB", (64, 64)).save(raw)
+    subprocess.run(["exiftool", "-overwrite_original", "-XMP-dc:Title-fr=Les mariés",
+                    "-XMP-dc:Description-es-MX=Familia", "-XMP-dc:Rights-de=Urheber", raw], check=True)
+    original = raw.read_bytes()
+    monkeypatch.setattr(engine, "list_frames", lambda _: [{"id":"one", "path":str(raw)}])
+
+    def send(action, tokens=None):
+        result = client.post("/shoots/sample/write-iptc", headers={"Authorization":"Bearer test-token"},
+                             json=dict(frame_ids=["one"], beside=True, action=action, tokens=tokens,
+                                       metadata=dict(title="New", rights="New", caption="New", city="Lyon")))
+        assert result.status_code == 200
+        assert not result.json()["failures"]
+        return result.json()["items"][0]
+
+    preview = send("preview")
+    assert set(preview["kept"]) == {"title", "caption", "rights"}
+    assert preview["fields"] == 1
+    assert send("apply", {"one":preview["token"]})["changed"]
+    side = raw.with_suffix(".xmp")
+    assert "Lyon" in side.read_text() and "New" not in side.read_text()
+    assert raw.read_bytes() == original
