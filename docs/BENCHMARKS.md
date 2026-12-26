@@ -395,3 +395,45 @@ Times are individual local HTTP calls, excluding UI debounce. Variety recalculat
 In a copy of the same library, the packaged engine was forcibly terminated after applying 100 picks. On restart the IDs matched. A later four-star decision locked one set-aside frame. Undo restored 129 flags and skipped that photo. A second forced exit preserved the result and the engine refused reuse of the consumed undo token. See [selection tests](../engine/tests/test_shortlist.py) and [browser checks](../tests/e2e/shortlist.spec.ts).
 
 The warnings come from the existing detector. This test measures selection behavior and recovery on a reused set. It cannot establish blink precision, essential-moment recall or a competitive win.
+
+### Develop controls and luminance verification
+
+December 26, 2026 · Mac17,8, M5 Pro, 64 GiB, internal Apple SSD AP1024Z. WebKit at 1440 × 900 with the production UI, packaged 4cab3cc engine on loopback and 64 hash-checked public JPEGs. The [same capture procedure](#sequential-develop-navigation-and-screenshot-timing) ran three times on each UI. Exposure reset to the prediction before every run. Each row includes 24 measured forward transitions and 20 measured slider steps. Times are milliseconds through screenshot return, including PNG encoding. Calibration measures a screenshot of the unchanged control and is not subtracted.
+
+| UI | 24 thumbnails | Next photo p95 | Calibration p95 | Exposure p95 | Settled p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4cab3cc | 924 | 69 | 29 | 47 | 212 |
+| 4cab3cc | 676 | 73 | 37 | 50 | 243 |
+| 4cab3cc | 658 | 82 | 34 | 51 | 224 |
+| c127265 | 794 | 63 | 27 | 45 | 209 |
+| c127265 | 648 | 66 | 28 | 45 | 224 |
+| c127265 | 824 | 68 | 28 | 49 | 239 |
+
+The final Mac build 486c84e used the same UI with its rebuilt engine and the same test library. Three more runs produced the following results.
+
+| Run | 24 thumbnails | Next photo p95 | Calibration p95 | Exposure p95 | Settled p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 641 | 70 | 30 | 45 | 208 |
+| 2 | 639 | 59 | 29 | 46 | 207 |
+| 3 | 634 | 67 | 27 | 46 | 209 |
+
+The new controls skip unrelated renders when the save state changes. All six updated runs met the four targets, with zero intermediate navigation captures. The calibration varied too, so these runs do not isolate how much time the component change saved. This measures painted browser pixels in the denser grid. Physical scanout, default grid density and sustained RAW navigation remain separate questions.
+
+The previous histogram used fractional indices for brightness. For a solid red preview, luminance 54.213 was absent from the plotted array. A [pixel test](../tests/e2e/inspection.spec.ts) failed before the fix and passed afterward in Chromium and WebKit. It checks the light line at bin 13 of 64 and the accessible low-range percentage. The chart samples a reduced preview. It cannot assess RAW clipping.
+
+### Cold Mac catalog search
+
+Run `python scripts/benchmark-finder.py --cold-mac` on macOS. The test takes a SQLite backup of a generated 100,000-row catalog and writes each trial to a new file with F_NOCACHE. It checks page residency with mincore before startup, immediately before search and after the response. No system cache purge is needed. It fails if any pages are initially resident, startup warms at least 5% of pages, or the response has the wrong total, offset or ordered 48 photo IDs.
+
+On the same Mac, each of 40 trials started at zero resident pages. Opening the app loaded five of 2,080 pages. The response left 2,052 resident. Times cover the authenticated local API through JSON decoding. Startup is timed separately. The warm comparison used the default benchmark on another synthetic catalog of the same size.
+
+| Query | Matches | Startup median | Cold median | Cold p95 | Warm p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Family formals | 50,000 | 32.9 ms | 253.2 ms | 260.0 ms | 83.3 ms |
+| Portrait 85mm at offset 96,000 | 100,000 | 33.0 ms | 256.6 ms | 265.0 ms | 92.6 ms |
+
+These are cold file-cache reads on the internal SSD. The controller cache, browser thumbnails and catalog changes during import are outside the measurement.
+
+### Multilingual metadata on Mac
+
+The previous packaged reader missed French title, Mexican Spanish description and German rights when the embedded XMP lacked default-language values. The fill preview proposed replacements. The revised reader checks language alternatives. The [packaged test](../scripts/verify-mac-iptc.py) requires ExifTool in the bundle and Xcode command line tools on the test Mac. On 486c84e, it kept all three fields, wrote only the missing city to the JPEG sidecar and verified the original hash. [Apple ImageIO](../scripts/verify-mac-metadata.swift) separately read the translations, the city and the title, accented caption and updated rating in a public RAW sidecar. Bridge and Lightroom round trips remain open.

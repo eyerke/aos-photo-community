@@ -94,7 +94,7 @@ Under **Local storage**, clear working files to reclaim the older cache. Reconne
 In **Write to Lightroom**, select edited photos. Save pending Lightroom changes to XMP first. AOS cannot see changes held only in the catalog. Keep a separate backup.
 
 - **Edits + ratings** writes the AOS recipe and culling decisions. Ratings and labels can change. Optional IPTC fields fill gaps in adjacent XMP or, if absent, a previous staged sidecar. This mode does not check embedded IPTC.
-- **IPTC only** checks the original and adjacent XMP for existing descriptive fields. No AOS recipe, label or rating is applied. Enter a creator, copyright, title, city, caption or comma-separated keywords, then choose **Preview changes**. Review each photo for preserved text and new keyword counts. Private library tags remain separate.
+- **IPTC only** checks the original and adjacent XMP for existing descriptive fields. A translated title, caption or rights notice counts as existing text even when there is no default translation. No AOS recipe, label or rating is applied. Enter a creator, copyright, title, city, caption or comma-separated keywords, then choose **Preview changes**. Review each photo for preserved text and new keyword counts. Private library tags remain separate.
 
 **Staging folder** keeps the results separate. Metadata-only staging rebuilds a snapshot in the `metadata-only` subfolder from the original and adjacent XMP each time. It backs up any staged file it replaces. Move staged sidecars only after comparing them against the latest adjacent files. **Beside originals** changes the adjacent sidecars directly. Neither mode modifies the photo.
 
