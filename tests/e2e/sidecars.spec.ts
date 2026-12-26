@@ -236,15 +236,20 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   const t=(id:string)=>page.getByTestId(id)
   const checks:string[][]=[]
   let written:string[]=[]
+  let generation=0
   await page.route("**/shoots/*/write-plan",async route=>{
     const plan=await (await route.fetch()).json()
-    plan.items.forEach((item:{existing:boolean})=>{item.existing=true})
+    plan.items.forEach((item:{existing:boolean;revision:string})=>{
+      item.existing=true
+      item.revision="xmp-"+generation
+    })
     await route.fulfill({json:plan})
   })
   await page.route("**/shoots/*/check-catalog",async route=>{
     const body=route.request().postDataJSON()
     expect(body.path).toBe("/tmp/Mock catalog.lrcat")
     const ids=Object.keys(body.revisions)
+    expect(Object.values(body.revisions)).toEqual(ids.map(()=>"xmp-"+generation))
     checks.push(ids)
     await route.fulfill({json:{revision:"review-"+checks.length,issues:Object.fromEntries(
       ids.map((id,i)=>[id,i===1?["Rating","Exposure"]:[]]))}})
@@ -269,6 +274,7 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   await t("write-xmp").click()
   await expect(t("write-error")).toContainText("catalog changed")
   expect(written).toEqual([checks[0][0],checks[0][2]])
+  generation++
   await expect(t("write-xmp")).toBeDisabled()
   await page.getByRole("button",{name:"Check selected photos"}).click()
   await expect(t("xmp-files")).toContainText("Rating, Exposure")

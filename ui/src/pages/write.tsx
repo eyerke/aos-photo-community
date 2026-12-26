@@ -107,7 +107,15 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
     setCatalogReview(undefined)
     invalidate()
     try{
-      const revisions=Object.fromEntries(chosen.map(i=>[i.id,i.revision]))
+      // Lightroom may have just saved a new sidecar. Check those bytes while
+      // retaining the user's selection, draft and destination.
+      const latest=await api<Plan>(base+"/write-plan",{method:"POST"})
+      const scope=latest.items.filter(i=>selected.has(i.id))
+      setPlan(latest)
+      setSelected(new Set(scope.map(i=>i.id)))
+      if(scope.length!==chosen.length || scope.some(i=>!i.revision || i.conflict || i.offline))
+        throw new Error("Some originals are unavailable. Review the refreshed selection.")
+      const revisions=Object.fromEntries(scope.map(i=>[i.id,i.revision]))
       const response=await api<CatalogReview>(base+"/check-catalog",{
         method:"POST",body:JSON.stringify({path:catalog.trim(),revisions}),
       })
@@ -329,16 +337,16 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
               onChange={()=>{setBeside(adjacent);invalidate()}}/>
           </label>)}</div>
           {beside && !only && <details className="xmp-iptc">
-            <summary>Lightroom catalog <span>{!guarding?"Optional":unchecked?"Check needed":flagged.length?flagged.length+" flagged":"Checked"}</span></summary>
+            <summary>Lightroom catalog <span>{!guarding?"Optional":!chosen.length?"Select photos":unchecked?"Check needed":flagged.length?flagged.length+" flagged":"Checked"}</span></summary>
             <p>Close Lightroom first. Compare ratings, picks and ten basic adjustments with adjacent XMP. Masks, crops and other settings still need manual review.</p>
             <fieldset disabled={busy}>
               <label>Catalog path<input autoComplete="off" placeholder="Path to a .lrcat file" value={catalog}
                 onChange={e=>{setCatalog(e.target.value);setCatalogReview(undefined);invalidate()}}/></label>
-              <button type="button" disabled={!guarding || !chosen.length || chosen.some(problemFor)}
+              <button type="button" disabled={!guarding || !chosen.length}
                 onClick={()=>void checkCatalog()}>{checking?"Checking…":catalogReview?"Check again":"Check selected photos"}</button>
             </fieldset>
             {catalogReview && <p role="status">{flagged.length
-              ? "Save changes to XMP in Lightroom and refresh the plan, or use staging."
+              ? "Save changes to XMP, close Lightroom and check again, or use staging."
               : unchecked?"Check the added photos before writing.":"No differences found in the fields checked."}</p>}
             {flagged.length>0 && flagged.length<chosen.length && <button type="button" disabled={busy}
               onClick={()=>update(new Set(chosen.filter(item=>catalogIssues?.[item.id]?.length===0).map(item=>item.id)))}>
