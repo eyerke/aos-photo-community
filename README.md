@@ -4,6 +4,8 @@
 
 **Free, open-source photo culling and editing for Apple Silicon.** Sort a shoot, learn a style from Lightroom edits and deliver JPEGs, TIFFs or XMP sidecars. The local workflow runs offline without an account, subscription, API key or per-photo charge.
 
+> **Upgrading an existing library?** [Update before using Undo cull](docs/MACOS.md#undo-automatic-culling) on edited shoots. Older builds could discard saved edits.
+
 [Progress and release plan](docs/PROGRESS.md) · [Benchmarks](docs/BENCHMARKS.md) · [Mac integrations](docs/MACOS.md)
 
 On Mac, open **Import photos** and drop one folder from Finder to preview it. Confirm the workflow before starting. You can also browse or paste a folder path.

@@ -482,3 +482,35 @@ The script verifies an initial four-star rating after creating a sidecar from a 
 The test exposed an empty TIFF ImageDescription containing spaces. Adobe serialized that field as a nested default-language caption. The original fill operation counted it as existing text and left the spaces in place. The fix recognizes blank standard values and that nested form. Any populated translation, unknown qualifier or unfamiliar structure still prevents replacement. The test reads back the caption, original title, rating, exposure and two keywords. A second check reads French, Mexican Spanish and German text from a JPEG and the newly added city from its separate XMP packet. Apple ImageIO and ExifTool provide additional checks.
 
 Reading the JPEG packet and sidecar separately does not establish which values an Adobe application displays when both exist. Verify import, display, external edits, save and a second import in isolated Bridge and Lightroom Classic sessions before closing the application compatibility check.
+
+## Native folder handoff on Mac
+
+On December 26, 2026, started the packaged Apple Silicon app with an isolated data directory and copies of the three public ARW fixtures in a path containing spaces.
+
+- **e12bf46** opened native panels from Import, backup source, primary backup, second backup, personal profile training and Reconnect. Cancel or Escape returned to the original view at all six entry points. Reopening Import and canceling preserved the selected three-photo folder. Reconnect kept its original path. The temporary bookmark list remained empty.
+- **Import and reveal** completed one organize-only import. Reconnect verified all three files and saved the verification. The Finder window selected the exact original displayed in Loupe. Each RAW still matched its source byte for byte.
+- **3082247** reopened that catalog on the same Mac. From Shoots, pasting a local path and a percent-encoded file URL each opened Import and showed the three RAWs and both camera models. The import field also accepted the encoded URL. The first plain paste attempt produced no visible change. The repeat succeeded with the library focused. After cancellation the catalog still contained exactly one import job, one verification job, one shoot and three frames.
+- **Automated checks** exercised the Tauri drag events in both Chromium and WebKit, including a stale scan, multiple paths, invalid folders and a modal. Clipboard checks covered accented names, spaces, encoded number signs, remote URLs, malformed escapes, traversal and multiple paths.
+
+These observations cover the local panel, clipboard, catalog and Finder selection. A physical cross-window drag, reconnecting an external drive, VoiceOver narration and a clean install and upgrade on another Mac still require separate verification.
+
+## Undo cull after editing
+
+On December 26, 2026, the community build at `2456412` ran against disposable copies of the three public Sony RAWs. Chromium and WebKit each passed 12 folder and shoot checks. The Undo cull test compared all three rendered previews byte for byte and checked saved settings, a manual four-star rating, a pick and a blue label. Shoot names in these tests are workflow labels. These three photos provide no independent wedding quality or competitor evidence.
+
+The packaged engine delivered three JPEGs and a TIFF per run, first from the RAWs and then from three derived JPEGs. Both runs checked original hashes and verified the edited settings, manual decision and stage after Undo cull. A separate restart drill stopped two exports and verified six completed files without duplicates. Reproduce the RAW check with `src-tauri/.packaging-venv/bin/python scripts/verify-mac-delivery.py "/path/to/AOS Photo.app"`.
+
+The SQLite tests in `engine/tests/test_shortlist.py` compare stored recipes, overrides, curves and crops, reject queued or running work and check stale histories. A trigger aborts the final shoot update after history and frame writes. The test inspects both shoots before retrying, then confirms only the requested shoot changed.
+
+### Repeat the isolated browser checks
+
+With the engine development environment installed, run these commands from the repository root on Mac. Linux CI installs the Playwright system dependencies as well.
+
+```sh
+npm ci
+npm ci --prefix ui
+npx playwright install chromium webkit
+engine/.venv/bin/python scripts/verify-studio.py
+```
+
+The script copies the public sample shoot into a temporary directory, starts a fresh engine with a random local token and launches its own Vite instance. It runs both browsers serially, then stops the engine and removes the temporary library. Failure screenshots go to `test-results/studio`. Keep the sample directory limited to the three bundled public RAWs.

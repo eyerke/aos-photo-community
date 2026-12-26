@@ -4,6 +4,12 @@ The product is a Mac app on Apple Silicon. Packaging, signing, and the GitHub Re
 
 End users download **AOS-Photo-macOS-arm64.dmg** from [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/latest). That app bundles the engine. Python and Node are not required.
 
+## Preview a folder from Finder
+
+Select one folder in Finder and use **Option–Command–C** to copy its path. In AOS Photo, open **Shoots**, click outside any search field and press **Command–V**. You can also drop a folder on Shoots or Import, or choose **Import → Browse**. An explicit paste accepts a local path or a local file URL. No background clipboard polling is needed.
+
+Check the preview, camera models and photo count before choosing an import workflow. Previewing never starts a shoot. Cancel returns to the library. During an import or while a dialog is open, finish that action before dropping a folder.
+
 ## Local development
 
 A checkout can still run the engine and the browser UI:
@@ -120,3 +126,11 @@ In **Cull**, open **Shortlist** after the first cull. **Variety** spreads picks 
 - Open a preview, then use the left and right arrows. **Pin to shortlist** reserves one slot, including for a flagged photo. **Leave out** excludes the photo from this proposal. **All** includes eligible photos that were outside both selections. Search by filename in groups larger than 12.
 - Pins and exclusions apply to this shortlist only. Locked decisions and existing unscored picks stay protected. **Keep** updates pick flags, leaving ratings, originals and edits unchanged. Refresh if the shoot changes while the sheet is open.
 - **Undo shortlist** restores the latest changed flags, including after reopening the app through **Shortlist → Undo last shortlist**. Later manual decisions are skipped. Another shortlist that changes flags replaces this undo record. A new cull or resetting to ingest clears it.
+
+## Undo automatic culling
+
+**Update before using Undo cull on an edited shoot.** Older builds could discard saved edits when clearing cull results. Use a build containing both the [engine fix](https://github.com/eyerke/aos-photo-community/commit/2caafe5) and the [updated confirmation](https://github.com/eyerke/aos-photo-community/commit/2456412). Updating cannot reconstruct edits already lost.
+
+Wait for the shoot's current task to finish. Undo cull clears automatic scores, groups, reasons and suggested decisions. It also clears the undo history for review, bursts and shortlists on that shoot. Locked manual decisions, Develop settings, crops and previous exports stay in place. A shoot that has only been culled returns to ingested. Edited, written and delivered shoots retain their stage.
+
+If the app reports a failure, check the shoot before retrying. The updated interface uses a dedicated action so it cannot accidentally trigger the older engine's destructive reset.
