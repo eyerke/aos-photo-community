@@ -1,9 +1,11 @@
 """Exercise card-free recovery using a packaged Mac engine and three disposable volumes."""
 from contextlib import contextmanager
+import errno
 import hashlib
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,7 +40,8 @@ def volume(root, name, fs, mount):
             raise RuntimeError("Expected a disposable 320 MiB volume.")
         yield path
     finally:
-        detach(path)
+        if os.path.ismount(path):
+            detach(path)
 
 
 def finish(request, job, state="verified"):
@@ -58,7 +61,74 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def run(app, root):
+def fill_during_write(request, child, plan, card, primary, archive):
+    """Exhaust only the small disposable archive after a RAW write begins."""
+    assert os.path.ismount(archive) and shutil.disk_usage(archive).total <= 350 * 1024**2
+    first = min(card.iterdir())
+    target = archive / card.name
+    job = request("/backups", plan)
+    until = time.monotonic() + 5
+    with tempfile.TemporaryFile(dir=archive, buffering=0) as filler:
+        try:
+            while time.monotonic() < until:
+                partial = next(target.glob(".aos-copy-*.partial"), None)
+                if partial and partial.stat().st_size:
+                    child.send_signal(signal.SIGSTOP)
+                    break
+                time.sleep(.001)
+            else:
+                raise TimeoutError("No active archive write observed")
+            written = partial.stat().st_size
+            assert 0 < written < first.stat().st_size, written
+            block = bytes(1024**2)
+            try:
+                for _ in range(351):
+                    filler.write(block)
+                raise AssertionError("Archive did not fill")
+            except OSError as exc:
+                if exc.errno != errno.ENOSPC:
+                    raise
+        finally:
+            child.send_signal(signal.SIGCONT)
+        failure = finish(request, job, "paused")
+        assert "No space" in failure["message"] or "Errno 28" in failure["message"], failure
+        assert not request("/backups/history")["items"]
+        for folder in (primary / card.name, target):
+            assert not list(folder.iterdir())
+        print(f"Archive filled during RAW write after {written} bytes. No published files or partials.")
+
+
+def disconnect_during_audit(request, child, receipt, a, b):
+    """Stop only this test engine while macOS removes our idle second image."""
+    history = request("/backups/history")
+    job = request(f"/backups/{receipt}/audit", dict(destinations=[str(a), str(b)]))
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        status = request("/backups/latest")["run"]
+        assert status["id"] == job["id"] and status["state"] == "running", status
+        if (status["message"] or "").startswith("Checking primary"):
+            break
+    else:
+        raise TimeoutError("No primary read observed")
+    try:
+        child.send_signal(signal.SIGSTOP)
+        detach(b)
+        assert not os.path.ismount(b)
+    finally:
+        child.send_signal(signal.SIGCONT)
+    failed = finish(request, job, "paused")
+    assert "Reconnect" in failed["message"] or "Destination changed" in failed["message"], failed
+    assert request("/backups/history") == history
+    try:
+        request(f"/backups/{job['id']}/receipt")
+    except RuntimeError as exc:
+        assert "404" in str(exc)
+    else:
+        raise AssertionError("Interrupted verification produced a receipt.")
+    print("ExFAT detached during a running audit. The worker paused and retained verified history.")
+
+
+def run(app, root, *, disconnect=False):
     from benchmark import SAMPLE_SHOOT
     from mac_camera_check import engine
 
@@ -75,7 +145,11 @@ def run(app, root):
         with volume(root, "Primary", "APFS", "First") as primary, volume(root, "Archive", "ExFAT", "Second") as archive:
             plan = request("/backups/plan", dict(source=str(card), destinations=[str(primary), str(archive)]))
             assert not plan["same_volume"]
+            if disconnect:
+                fill_during_write(request, children[0], plan, card, primary, archive)
+                plan = request("/backups/plan", dict(source=str(card), destinations=[str(primary), str(archive)]))
             initial = finish(request, request("/backups", plan))["id"]
+            assert request(f"/backups/{initial}/primary", {})["path"] == str(primary / card.name)
             receipt = request(f"/backups/{initial}/receipt")
             assert receipt["total"] == 8
         card.rename(root / "Offline")
@@ -115,20 +189,32 @@ def run(app, root):
                 assert "Interrupted" in finish(restarted, interrupted, "paused")["message"]
                 assert [r["id"] for r in restarted("/backups/history")["items"]] == [initial]
                 rebuilt = finish(restarted, restarted(route, restarted(route + "/plan", locations)))["id"]
+                assert restarted(f"/backups/{rebuilt}/primary", {})["path"] == str(source / card.name)
                 assert existing.stat().st_mtime_ns == stamp
                 rows = restarted(f"/backups/{rebuilt}/receipt")["items"]
                 assert len(rows) == 8 and sum(r["copied"] for r in rows) == 3
                 assert restarted(f"/backups/{initial}/receipt") == receipt
                 print("Restart recovered. Three RAWs restored and matching XMP kept.")
     with volume(root, "Primary", "APFS", "CheckA") as a, volume(root, "Spare", "ExFAT", "CheckB") as b:
-        with engine(app, root) as request:
-            finish(request, request(f"/backups/{rebuilt}/audit", dict(destinations=[str(a), str(b)])))
-            for path in (a, b):
-                for name, sha in expected.items():
-                    assert digest(path / card.name / name) == sha
-            print("All eight hashes matched independently after both drives remounted.")
+        with engine(app, root, on_start=children.append) as request:
+            if disconnect:
+                disconnect_during_audit(request, children[-1], rebuilt, a, b)
+                with volume(root, "Spare", "ExFAT", "Reconnected") as returned:
+                    check_restored(request, rebuilt, a, returned, card, expected)
+            else:
+                check_restored(request, rebuilt, a, b, card, expected)
+
+
+def check_restored(request, rebuilt, a, b, card, expected):
+    job = request(f"/backups/{rebuilt}/audit", dict(destinations=[str(a), str(b)]))
+    checked = finish(request, job)["id"]
+    assert request(f"/backups/{checked}/primary", {})["path"] == str(a / card.name)
+    for path in (a, b):
+        for name, sha in expected.items():
+            assert digest(path / card.name / name) == sha
+    print("All eight hashes matched independently after both drives remounted.")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="aos-rebuild-") as temp:
-        run(Path(sys.argv[1]), Path(temp).resolve())
+        run(Path(sys.argv[1]), Path(temp).resolve(), disconnect="--disconnect" in sys.argv[2:])
