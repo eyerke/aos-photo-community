@@ -58,6 +58,7 @@ from aos_engine.raw_decode import (
     JPEG_SUFFIXES,
     jpeg_display_pixels,
     jpeg_linear,
+    normalize_raf,
     render_camera as _render_camera,
     load_display_image,
     render_full,
@@ -611,7 +612,7 @@ class Engine:
                 else:
                     got_preview = extract_preview(path, preview)
                 if not got_preview and not info.preview_only:
-                    got_preview = self._render_import_preview(path, preview, info.camera)
+                    got_preview = self._render_import_preview(path, preview, info.camera, info.raf_ev)
                 temp, tint = (5500., 0.) if jpeg else as_shot_temp_tint(info.wb_rggb)
                 meta = {
                     "aperture": info.aperture,
@@ -660,6 +661,9 @@ class Engine:
                 )
                 updates: list[str] = []
                 update_args: list = []
+                if info.raf_ev:
+                    updates.append("raf_ev=?")
+                    update_args.append(info.raf_ev)
                 if focus is not None:
                     updates += ["focus=?", "blur=?"]
                     update_args += [focus, blur]
@@ -1177,7 +1181,7 @@ class Engine:
         path = Path(frame.get("path") or "")
         if path.is_file() and not frame.get("preview_only"):
             try:
-                return render_full(path)
+                return normalize_raf(render_full(path), frame.get("raf_ev"))
             except Exception as exc:
                 self.log(f"blinkfix decode failed {frame.get('filename')}: {exc}")
         preview = frame.get("preview_path")
@@ -1272,10 +1276,10 @@ class Engine:
                 return edited
         return screen if screen and Path(screen).is_file() else self._ensure_screen_preview(frame)
 
-    def _render_import_preview(self, raw: Path, dest: Path, camera: str | None) -> bool:
+    def _render_import_preview(self, raw: Path, dest: Path, camera: str | None, raf_ev: int | None = None) -> bool:
         """Build a grid JPEG when the raw has no embedded preview. The raw is never written."""
         try:
-            linear = render_linear(raw, long_side=1024)
+            linear = normalize_raf(render_linear(raw, long_side=1024), raf_ev)
             encoded = apply_base_render(linear, camera)
             dest.parent.mkdir(parents=True, exist_ok=True)
             save_jpeg(encoded, dest, quality=88)
@@ -1292,7 +1296,7 @@ class Engine:
         dest = self.root / "previews" / (frame.get("shoot_id") or "loose") / f"{frame['id']}.jpg"
         if dest.is_file() and dest.stat().st_size > 32:
             return str(dest)
-        if self._render_import_preview(raw, dest, _render_camera(frame)):
+        if self._render_import_preview(raw, dest, _render_camera(frame), frame.get("raf_ev")):
             self.db.execute("UPDATE frames SET preview_path=? WHERE id=?", (str(dest), frame["id"]))
             return str(dest)
         return None
@@ -1329,13 +1333,13 @@ class Engine:
             if raw.is_file() and not frame.get("preview_only"):
                 if long_side <= 1400:
                     cached = self._linear(frame)
-                    linear = cached if cached is not None else render_linear(raw, long_side=long_side)
+                    linear = cached if cached is not None else normalize_raf(render_linear(raw, long_side=long_side), frame.get("raf_ev"))
                     if linear is not None and max(linear.shape[:2]) > long_side:
                         from aos_engine.raw_decode import _resize_linear
 
                         linear = _resize_linear(linear, long_side)
                 else:
-                    linear = render_linear(raw, long_side=long_side)
+                    linear = normalize_raf(render_linear(raw, long_side=long_side), frame.get("raf_ev"))
             else:
                 preview = frame.get("preview_path")
                 if not preview or not Path(preview).is_file():
@@ -1610,7 +1614,7 @@ class Engine:
                     pixels = jpeg_display_pixels(Path(frame["path"]), long_side=1400)
                     linear = jpeg_linear(pixels)
                 else:
-                    linear = render_linear(frame["path"], long_side=1400)
+                    linear = normalize_raf(render_linear(frame["path"], long_side=1400), frame.get("raf_ev"))
                     pixels = linear.astype(np.float32, copy=False)
             except Exception as exc:
                 self.log(f"render failed {frame['filename']}: {exc}")
@@ -2543,7 +2547,7 @@ class Engine:
                 continue
             if linear is None:
                 try:
-                    linear = render_full(Path(frame["path"]))
+                    linear = normalize_raf(render_full(Path(frame["path"])), frame.get("raf_ev"))
                 except Exception as exc:
                     self.log(f"export decode failed {frame['filename']}: {exc}")
                     skipped.append({"frame_id": frame["id"], "error": "could not decode"})

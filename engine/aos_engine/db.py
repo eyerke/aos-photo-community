@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS frames (
   patchable INTEGER DEFAULT 0,
   parent_photo_id TEXT,
   is_retouched_copy INTEGER DEFAULT 0,
-  retouch_recipe_json TEXT
+  retouch_recipe_json TEXT,
+  raf_ev INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS faces (
@@ -266,6 +267,8 @@ class DB:
                 conn.execute("ALTER TABLE frames ADD COLUMN is_retouched_copy INTEGER DEFAULT 0")
             if "retouch_recipe_json" not in columns:
                 conn.execute("ALTER TABLE frames ADD COLUMN retouch_recipe_json TEXT")
+            if "raf_ev" not in columns:
+                conn.execute("ALTER TABLE frames ADD COLUMN raf_ev INTEGER NOT NULL DEFAULT 0")
             pred_columns = {row[1] for row in conn.execute("PRAGMA table_info(predictions)")}
             if "local_json" not in pred_columns:
                 conn.execute("ALTER TABLE predictions ADD COLUMN local_json TEXT")

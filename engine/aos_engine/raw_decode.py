@@ -99,6 +99,7 @@ class RawInfo:
     sensor_width: int | None = None
     sensor_height: int | None = None
     aspect_ratio: float | None = None
+    raf_ev: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -529,6 +530,27 @@ def _edge_risk(raw_image: np.ndarray) -> float:
     return risky / total
 
 
+def raf_exposure_offset(path: Path, tags: dict) -> int:
+    """Whole-stop deviations from the common -0.72 EV RAF sensor bias.
+
+    Only accept the two measured numeric RAF tags. ExposureCompensation
+    describes the photographer's intent and must never enter this decision.
+    """
+    if path.suffix.lower() != ".raf":
+        return 0
+    bias = tags.get("RAF:RawExposureBias")
+    if type(bias) not in (int, float):
+        return 0
+    return {-1.72: 1, 0.28: -1}.get(bias, 0)
+
+
+def normalize_raf(linear: np.ndarray, offset: int | None) -> np.ndarray:
+    """Scale a newly decoded buffer once, before caching or applying edits."""
+    if offset in (-1, 1):
+        linear *= np.float32(2.0 ** offset)
+    return linear
+
+
 def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
     """ExifTool metadata plus a LibRaw unpack for levels, bit depth, and clip stats.
 
@@ -553,6 +575,7 @@ def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
     clip_point = (white - 64) if white >= 1000 else white
     wb = _numbers(_pick(tags, "WB_RGGBLevels", prefer="SR2"))
     info = RawInfo(
+        raf_ev=raf_exposure_offset(path, tags),
         path=str(path),
         filename=path.name,
         file_size=size,

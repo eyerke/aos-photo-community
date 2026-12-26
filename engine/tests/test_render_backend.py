@@ -151,3 +151,18 @@ def test_mac_bitmap_orientation(monkeypatch):
     assert np.isfinite(actual).all()
     assert np.corrcoef(actual.ravel(), expected.ravel())[0, 1] > 0.6
     assert np.corrcoef(actual[::-1].ravel(), expected.ravel())[0, 1] < 0.4
+
+
+def test_raf_sensor_bias_is_scoped_and_preserves_signed_gamut():
+    from aos_engine.raw_decode import normalize_raf, raf_exposure_offset
+
+    pixels = np.array([[[-0.02, .22, .8]]], dtype=np.float32)
+    for bias, ev in [(-1.72, 1), (.28, -1), (-.72, 0), (-.82, 0), (None, 0),
+                     (float("nan"), 0), ("-1.72", 0), (-3.72, 0)]:
+        tags = {"RAF:RawExposureBias": bias, "ExifIFD:ExposureCompensation": 2}
+        assert raf_exposure_offset(Path("photo.RaF"), tags) == ev
+        assert raf_exposure_offset(Path("photo.ARW"), tags) == 0
+        np.testing.assert_array_equal(normalize_raf(pixels.copy(), ev), pixels * 2.0 ** ev)
+    assert raf_exposure_offset(Path("photo.RAF"), {"XMP:RawExposureBias": .28}) == 0
+    for legacy in (0, None, 999):
+        np.testing.assert_array_equal(normalize_raf(pixels.copy(), legacy), pixels)

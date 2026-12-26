@@ -29,7 +29,7 @@ from aos_engine.export_presets import composite_stamp
 from aos_engine.geometry import apply_geometry, apply_geometry_pair, is_identity, normalize_recipe
 from aos_engine.framing import social_frame
 from aos_engine.pipeline import _atomic_image_path, apply_develop
-from aos_engine.raw_decode import JPEG_SUFFIXES, render_camera, render_full
+from aos_engine.raw_decode import JPEG_SUFFIXES, normalize_raf, render_camera, render_full
 
 BUILTIN = [
     {
@@ -549,6 +549,7 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
             excess = linear
         else:
             linear = display_p3.render_jpeg(raw_path) if wide else render_full(raw_path)
+        normalize_raf(linear, frame.get("raf_ev"))
     values = engine._develop_values(frame["id"], pred)
     rendered = apply_develop(
         linear,
