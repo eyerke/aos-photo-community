@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -41,8 +42,9 @@ def main():
                    HOME=tmp, OMP_NUM_THREADS="1", PATH=f"{resources}/exiftool:/opt/homebrew/bin:/usr/bin:/bin")
 
         def shortcut(expected):
-            helper = Path(__file__).with_name("shortcut-status.sh")
-            result = json.loads(subprocess.check_output(["/bin/sh", helper], env={"AOS_DATA_DIR": str(library)}))
+            helper = Path(__file__).with_name("photo-status.py")
+            result = json.loads(subprocess.check_output([sys.executable, helper], timeout=6,
+                                                        env={"AOS_DATA_DIR": str(library)}))
             if (set(result) != {"task", "status", "percent", "age_seconds"}
                     or result["task"] != "export" or result["status"] != expected):
                 raise RuntimeError(f"Shortcuts helper did not report {expected} with only the four public fields")

@@ -255,4 +255,20 @@ To build a local status shortcut, review the [shell action](../scripts/shortcut-
 engine/.venv/bin/python scripts/build-status-shortcut.py "AOS Photo Status.shortcut"
 ```
 
-In an authorized test account, import the file, inspect its single Run Shell Script action and run `shortcuts run "AOS Photo Status" -o status.json`. Compare the returned task, status and percent with the latest export. Check interrupted and completed exports and confirm no filenames appear. Import can sync through iCloud. The helper requires permission to run shell scripts.
+Import the file in an authorized account and inspect the single Run Shell Script action. Import can sync through iCloud. The action needs permission to run scripts. Run the action once in Shortcuts and respond to any permission prompt before scheduling it.
+
+For an unattended status read on macOS, use the local command below. It waits up to three seconds for the read-only helper and works without installing a Shortcut. The Python file and `shortcut-status.sh` must stay together.
+
+```bash
+python3 scripts/photo-status.py
+```
+
+To test an installed action, find its identifier with `shortcuts list --show-identifiers`. Verify the action and the local command point to the same library. A variable set in Terminal does not redirect the installed action. Use only the UUID of the trusted status workflow. The following check runs that workflow once and then reads the current local result.
+
+```bash
+python3 scripts/photo-status.py --check-installed "$STATUS_SHORTCUT_UUID" --timeout 5
+```
+
+Standard output always contains the local JSON. Diagnostics go to standard error. Exit 0 means the local query succeeded and any requested comparison matched. Check the JSON status separately for job completion. Exit 1 means local status is unavailable. Exit 2 means the installed check timed out, failed, returned invalid data or disagreed with the local record. The default five-second limit applies to the native command only. Stop a pending run in Shortcuts before retrying. A job that changed between reads may require another check after it settles.
+
+For acceptance, verify a completed export, an interruption and the recovered export. Compare the task, status, percentage and age. Reject extra fields, including paths. A local result alone cannot pass the installed Shortcut check.
