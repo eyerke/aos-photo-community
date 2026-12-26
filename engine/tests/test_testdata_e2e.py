@@ -6,7 +6,6 @@ sample_family has no catalog. The other three do. Raws are not modified.
 
 import json
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -33,18 +32,38 @@ def _wait(client, job_id: str, timeout: float = 900) -> dict:
     raise AssertionError(f"job timed out: {last}")
 
 
+def _output_dir(tmp_path):
+    keep = os.environ.get("AOS_E2E_DATA")
+    if not keep:
+        return tmp_path
+    data = Path(keep)
+    try:
+        data.mkdir(parents=True, mode=0o700, exist_ok=False)
+    except FileExistsError as exc:
+        raise FileExistsError("Choose a new, unused AOS_E2E_DATA path") from exc
+    return data
+
+
+def test_persistent_output_never_replaces_existing_data(tmp_path, monkeypatch):
+    monkeypatch.delenv("AOS_E2E_DATA", raising=False)
+    assert _output_dir(tmp_path) == tmp_path
+    output = tmp_path / "runs" / "review"
+    monkeypatch.setenv("AOS_E2E_DATA", str(output))
+    assert _output_dir(tmp_path) == output
+    original = output / "original.raw"
+    original.write_bytes(b"untouched")
+    with pytest.raises(FileExistsError, match="AOS_E2E_DATA"):
+        _output_dir(tmp_path)
+    assert original.read_bytes() == b"untouched"
+
+
 @pytest.fixture()
 def live(tmp_path, monkeypatch):
     if not available():
         pytest.skip("testdata store is not mounted")
     if not (BRAIN / "manifest.json").exists():
         pytest.skip("real brain has not been fit")
-    keep = os.environ.get("AOS_E2E_DATA")
-    data = Path(keep) if keep else tmp_path
-    if keep:
-        if data.exists():
-            shutil.rmtree(data)
-        data.mkdir(parents=True)
+    data = _output_dir(tmp_path)
     monkeypatch.setenv("AOS_BRAIN_DIR", str(BRAIN))
     monkeypatch.setenv("AOS_ENGINE_TOKEN", "test-token")
     monkeypatch.setenv("AOS_DATA_DIR", str(data))
