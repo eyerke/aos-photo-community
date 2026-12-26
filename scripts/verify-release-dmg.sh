@@ -40,7 +40,7 @@ Verify an AOS Photo Apple Silicon disk image.
 
 On macOS the script mounts the image read-only, checks AOS Photo.app,
 CFBundleShortVersionString 1.0.0, the frozen aos-engine sidecar, DINOv2
-and YuNet, then reports codesign and spctl. The image is always detached.
+and YuNet. Requires arm64 binaries and a valid code signature. Reports spctl.
 On Linux, or with --self-test, only the syntax and checksum self-test run.
 EOF
 }
@@ -66,20 +66,19 @@ expected_hash_from_sums() {
   local dmg="$2"
   local base
   base="$(basename "$dmg")"
-  python3 - "$sums" "$base" "$DMG_NAME" <<'PY'
+  python3 - "$sums" "$base" <<'PY'
 import sys
 from pathlib import Path
 
 sums = Path(sys.argv[1])
-wanted = {sys.argv[2], sys.argv[3]}
+wanted = sys.argv[2]
 text = sums.read_text(encoding="utf-8")
-fallback = None
 matches = []
 for raw in text.splitlines():
     line = raw.strip()
     if not line or line.startswith("#"):
         continue
-    parts = line.split()
+    parts = line.split(maxsplit=1)
     if len(parts) < 2:
         continue
     digest = parts[0].lower()
@@ -87,18 +86,11 @@ for raw in text.splitlines():
     name = Path(name).name
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         continue
-    if fallback is None:
-        fallback = digest
-    if name in wanted:
+    if name == wanted:
         matches.append(digest)
-if len(matches) == 1:
-    print(matches[0])
-elif len(matches) > 1 and len(set(matches)) == 1:
-    print(matches[0])
-elif fallback and len([ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]) == 1:
-    print(fallback)
-else:
-    raise SystemExit(f"no SHA-256 line for {sys.argv[2]} in {sums}")
+if len(matches) != 1:
+    raise SystemExit(f"expected one SHA-256 line for {wanted} in {sums}")
+print(matches[0])
 PY
 }
 
@@ -122,7 +114,7 @@ cleanup() {
       hdiutil detach "$MOUNT_POINT" -quiet >/dev/null 2>&1 || \
         hdiutil detach "$MOUNT_POINT" -force -quiet >/dev/null 2>&1 || true
     fi
-    rmdir "$MOUNT_POINT" >/dev/null 2>&1 || rm -rf "$MOUNT_POINT"
+    rmdir "$MOUNT_POINT" 2>/dev/null || fail "Check disk image mount at $MOUNT_POINT"
     MOUNT_POINT=""
   fi
   if [[ -n "${WORKDIR}" ]]; then
@@ -135,24 +127,6 @@ plist_value() {
   local plist="$1"
   local key="$2"
   /usr/libexec/PlistBuddy -c "Print :${key}" "$plist"
-}
-
-find_bundled_file() {
-  local app="$1"
-  local relative="$2"
-  local fallback_name="$3"
-  local candidate="$app/$relative"
-  if [[ -e "$candidate" ]]; then
-    printf '%s\n' "$candidate"
-    return 0
-  fi
-  local found
-  found="$(find "$app" -name "$fallback_name" -print | head -1 || true)"
-  if [[ -n "$found" ]]; then
-    printf '%s\n' "$found"
-    return 0
-  fi
-  return 1
 }
 
 report_tool() {
@@ -171,7 +145,7 @@ report_tool() {
   if [[ -n "$output" ]]; then
     printf '%s\n' "$output"
   fi
-  return 0
+  return "$status"
 }
 
 verify_macos_dmg() {
@@ -197,20 +171,28 @@ verify_macos_dmg() {
   [[ "$bundle_id" == "$EXPECTED_BUNDLE_ID" ]] || fail "CFBundleIdentifier is ${bundle_id}, expected ${EXPECTED_BUNDLE_ID}"
   echo "bundle: $APP_NAME $version ($bundle_id)"
 
-  local engine dino yunet
-  engine="$(find_bundled_file "$app" "$ENGINE_REL" "aos-engine")" || fail "frozen engine sidecar aos-engine is missing"
+  local engine dino yunet host
+  engine="$app/$ENGINE_REL"
   [[ -f "$engine" ]] || fail "frozen engine sidecar is not a file: $engine"
   [[ -x "$engine" ]] || fail "frozen engine sidecar is not executable: $engine"
-  echo "sidecar: $engine"
+  host="$app/Contents/MacOS/$(plist_value "$plist" CFBundleExecutable)"
+  [[ -f "$host" && -x "$host" ]] || fail "Mac executable missing"
+  for binary in "$host" "$engine"; do
+    lipo -verify_arch arm64 "$binary" || fail "Missing arm64 architecture: $binary"
+  done
+  echo "arm64 host and engine verified"
 
-  dino="$(find_bundled_file "$app" "$DINO_REL" "dinov2_vits14.onnx")" || fail "DINOv2 model dinov2_vits14.onnx is missing"
-  yunet="$(find_bundled_file "$app" "$YUNET_REL" "face_detection_yunet_2023mar.onnx")" || fail "YuNet model face_detection_yunet_2023mar.onnx is missing"
+  dino="$app/$DINO_REL"
+  yunet="$app/$YUNET_REL"
   [[ -f "$dino" ]] || fail "DINOv2 model is not a file: $dino"
   [[ -f "$yunet" ]] || fail "YuNet model is not a file: $yunet"
-  echo "models: DINOv2 and YuNet present"
+  [[ -s "$dino" && -s "$yunet" ]] || fail "Missing model content"
+  [[ -s "$app/Contents/Resources/ui/index.html" ]] || fail "Missing desktop UI"
+  [[ -x "$app/Contents/Resources/exiftool/exiftool" ]] || fail "Missing ExifTool"
+  echo "models, UI and ExifTool present"
 
-  report_tool "codesign --verify --deep --strict" codesign --verify --deep --strict --verbose=2 "$app"
-  report_tool "spctl --assess" spctl --assess --type execute --verbose=4 "$app"
+  report_tool "codesign --verify --deep --strict" codesign --verify --deep --strict --verbose=2 "$app" || fail "Bundle signature verification failed"
+  report_tool "spctl --assess" spctl --assess --type execute --verbose=4 "$app" || echo "Gatekeeper assessment is advisory for local ad hoc builds."
 
   echo "macOS disk image checks finished"
 }
@@ -230,6 +212,17 @@ run_self_test() {
   printf '%s  %s\n' "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" "$DMG_NAME" > "$sums"
   if (verify_checksum "$payload" "$sums") >/dev/null 2>&1; then
     fail "self-test expected a SHA-256 mismatch to fail"
+  fi
+  printf '%s  other.dmg\n' "$digest" > "$sums"
+  if (verify_checksum "$payload" "$sums") >/dev/null 2>&1; then
+    fail "self-test accepted another filename"
+  fi
+  printf '%s  %s\n' "$digest" "$DMG_NAME" "$digest" "$DMG_NAME" > "$sums"
+  if (verify_checksum "$payload" "$sums") >/dev/null 2>&1; then
+    fail "self-test accepted duplicate entries"
+  fi
+  if report_tool "signature status test" false >/dev/null; then
+    fail "self-test swallowed a failed verification"
   fi
   echo "self-test passed"
 }
