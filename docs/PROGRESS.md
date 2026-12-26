@@ -6,6 +6,21 @@
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
+## December 26 acceptance review
+
+All eight checks below remain open. Measurements use public fixtures or synthetic records. No new Imagen order was placed. The application binary is unchanged at `fbab43a`. The workflow, scoring and optional Shortcuts helper changes ship separately in the source.
+
+| Check | Evidence from this pass | Still needed |
+| --- | --- | --- |
+| Backup | exFAT filled 2 MiB into a RAW write. No partial file or false receipt remained. Detaching the second image during verification paused the job. All eight hashes matched after retry. | Repeat with two physical drives and a real cable disconnect. |
+| Mac release | [CI](https://github.com/eyerke/aos-photo-community/actions/runs/51944373396) and [desktop](https://github.com/eyerke/aos-photo-community/actions/runs/51944373429) passed on `9ffe2a7`. The [preceding failure](https://github.com/eyerke/aos-photo-community/actions/runs/51943437649) never acquired a Mac runner. The local read-only image passed SHA-256 before and after exercise. | [Current workflow results](https://github.com/eyerke/aos-photo-community/actions), physical Finder drag and second-Mac install and upgrade. Notarization deferred. |
+| Culling | [Per-shoot thresholds](BENCHMARKS.md#compare-multiple-shoots) expose an event with zero recall despite 99% pooled recall in a synthetic test. Missing moment labels stay unmeasured. | Independent photographer selections and moment labels from new weddings. |
+| Editing | Replayed 540 simulated decisions on 80 scenes and 100 faces. All 100 disagreements remained visible. Partial face votes now suppress confidence intervals. | Unseen matched renders and blind human ballots. The replay measures scoring only. |
+| Regressions | Reserved HT21 head boxes reproduced 28,596 correct links, 170 wrong and 508 missed opportunities out of 29,104 possible links. The packaged app reproduced 2,952 correct links, 12 apparent wrong links, nine missed opportunities and 159 unscored links across 286 public frames. | Independent wedding bursts, skin, dress detail, cast and blink labels. |
+| Metadata | Mounted build detected 28 catalog differences and then a match. Apple ImageIO read all 28 values independently. | Bridge and Lightroom application checks on real versioned catalogs. No live user catalog was modified. |
+| Native handoff | Two forced stops reported interrupted, then six verified JPEGs reported done. A substituted file was blocked from Photos and Share. Updated helper rejects duplicate file identities and incomplete counters. | Installed Shortcut, isolated Photos permissions and actual import counts. |
+| Print and accessibility | Two 4,913-swatch ColorSync comparisons stayed within one 8-bit level. Eleven of twelve reserved RAWs received camera-tone suggestions. All eleven improved the camera reference metric and passed pixel-exact undo. | Separate RAF scenes, new portrait samples, calibrated paper proofs and native VoiceOver checks. |
+
 ## What works today
 
 Each row describes implemented behavior. The last column keeps its remaining limits visible.
@@ -157,6 +172,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 
 | Date | Community revision | Change |
 | --- | --- | --- |
+| Dec 26, 2026 | [3ab550e](https://github.com/eyerke/aos-photo-community/commit/3ab550e) · [b5098b6](https://github.com/eyerke/aos-photo-community/commit/b5098b6) | Report per-shoot thresholds, withhold incomplete confidence intervals, migrate checkout, setup and artifact upload actions to Node 24, and check work counters and repeated identities in Shortcuts. 65 focused tests passed. |
 | Dec 26, 2026 | [0271773](https://github.com/eyerke/aos-photo-community/commit/0271773) · [fbab43a](https://github.com/eyerke/aos-photo-community/commit/fbab43a) · [19c4249](https://github.com/eyerke/aos-photo-community/commit/19c4249) | Check the primary inventory before opening Import, reuse the preview index across saved images and test drive removal and storage exhaustion during active jobs. |
 | Dec 26, 2026 | [95a07e1](https://github.com/eyerke/aos-photo-community/commit/95a07e1) | Compare grading, primary calibration, vignette and grain before writing beside originals. Flag removed mixer edits. Expand longer tables without changing the selection. |
 | Dec 26, 2026 | [5eb3bee](https://github.com/eyerke/aos-photo-community/commit/5eb3bee) | Save output identities before publication. Check them before success and after gallery creation. Search large receipts by filename or folder. Navigate matching images with arrow keys and return to the same row with Escape. Sharing still checks every image. |

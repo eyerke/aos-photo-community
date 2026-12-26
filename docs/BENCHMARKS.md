@@ -324,6 +324,10 @@ Freeze a unique filename for every photo before creating the review. For culling
 
 For editing, add `--shoots shoots.json` alongside `--cohort` when building the masked review. Map each filename, including failed renders, to a private shoot ID. This mapping stays in the key. The ordinary share still weights every decisive scene. The additional `by_shoot` result gives one vote to the side with more scene wins in each shoot. Equal win counts are ties unless every scene was unusable. Face votes stay separate. A missing scene vote or failed render marks that shoot incomplete and suppresses the overall interval. With complete grouped ballots the Wilson interval applies only to decisive shoots. Sampling must still justify treating those shoots as independent.
 
+The culling report gives the candidate minus reference count in `false_keep_delta`. A positive value means more rejected deliveries. Check `recall_at_least_99_percent` and `zero_missed_moments` for each shoot as well as the total. Null means there were no must-keeps or no required moments to measure, respectively. A regression test with 99 must-keeps in one shoot and one in another reaches 99% overall while missing the entire smaller shoot.
+
+The editing report withholds intervals until every expected scene and face has a vote and every render succeeded. Use top-level `complete` for all ballots. The nested `by_shoot.complete` describes scene coverage only. With shoot IDs, `shoot_thresholds` checks the 60% decisive shoot share and whether the lower Wilson bound exceeds 50%. Both fields are null without complete data or decisive shoots. These numerical checks cannot establish that the sample is independent, the voters are photographers or the two renderers are comparable.
+
 In a synthetic regression case a six-photo burst favored one system and two separate shoots favored the other. The first system won six of eight photos and one of three shoots. This checks the scoring method only.
 
 ### Label a culling set
