@@ -152,10 +152,12 @@ function MacImageActions({job,index}:{job:string;index:number}) {
     }finally{setOpening(null)}
   }
   return <div role="group" aria-label="Selected image" className="mt-2 flex flex-wrap items-center gap-1 text-xs">
-    <Button size="sm" variant="ghost" disabled={!!opening} onClick={()=>void openImage("preview")}>
+    <Button size="sm" variant="ghost" aria-disabled={!!opening} className="aria-disabled:opacity-50"
+      onClick={e=>{e.currentTarget.focus({preventScroll:true});void openImage("preview")}}>
       <ScanEye size={14} aria-hidden/>{opening==="preview"?"Opening…":"Open in Preview"}
     </Button>
-    <Button size="sm" variant="ghost" disabled={!!opening} onClick={()=>void openImage("finder")}>
+    <Button size="sm" variant="ghost" aria-disabled={!!opening} className="aria-disabled:opacity-50"
+      onClick={e=>{e.currentTarget.focus({preventScroll:true});void openImage("finder")}}>
       <FolderOpen size={14} aria-hidden/>{opening==="finder"?"Revealing…":"Reveal in Finder"}
     </Button>
     {error && <p className="w-full text-[var(--warn)]" role="alert">{error}</p>}
