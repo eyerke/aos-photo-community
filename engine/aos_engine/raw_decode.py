@@ -756,11 +756,11 @@ def render_full(path: Path) -> np.ndarray:
     return render_scene_linear(path, full_resolution=True, long_side=None)
 
 
-def _render_rawpy(path: Path, *, half_size: bool, output_matrix: np.ndarray | None = None) -> np.ndarray:
-    """LibRaw with as-shot white balance and an optional linear output transform.
+def _render_rawpy(path: Path, *, half_size: bool, retain_negative: bool = False) -> np.ndarray:
+    """LibRaw with as-shot white balance in the fitted linear sRGB basis.
 
-    Compose with the camera matrix before clipping negative sRGB components.
-    Converting a clipped sRGB render cannot recover wide-gamut camera colors.
+    Wide-gamut RAW delivery retains signed camera components separately from
+    the nonnegative samples consumed by the fitted development pipeline.
 
     White point is ``user_sat=15360`` and black is 512, the levels the fitted
     base curve was built on. ``user_flip=0`` keeps the sensor raster, then
@@ -788,10 +788,8 @@ def _render_rawpy(path: Path, *, half_size: bool, output_matrix: np.ndarray | No
             common["user_sat"] = sat
         if black is not None:
             common["user_black"] = black
-        if output_matrix is not None:
-            if matrix is None:
-                raise ValueError("Wide-gamut export requires a usable camera color matrix.")
-            matrix = output_matrix @ matrix
+        if retain_negative and matrix is None:
+            raise ValueError("Wide-gamut export requires a usable camera color matrix.")
         if matrix is None:
             rgb = raw.postprocess(use_camera_wb=True, output_color=rawpy.ColorSpace.sRGB, **common)
             linear = np.ascontiguousarray(rgb.astype(np.float32) / 65535.0)
@@ -806,7 +804,8 @@ def _render_rawpy(path: Path, *, half_size: bool, output_matrix: np.ndarray | No
             linear = np.ascontiguousarray(rgb.astype(np.float32) / 65535.0)
             linear = np.maximum(linear * gains.reshape(1, 1, 3), 0)
             linear = np.tensordot(linear, matrix, axes=([2], [1])).astype(np.float32)
-            linear = np.maximum(linear, 0)
+            if not retain_negative:
+                linear = np.maximum(linear, 0)
     oriented = apply_libraw_flip(linear, flip)
     if flip in (0, 1) and oriented is linear:
         try:

@@ -26,10 +26,10 @@ from aos_engine import display_p3
 from aos_engine.activity import activity
 from aos_engine.exporting import export_image, publish_unique
 from aos_engine.export_presets import composite_stamp
-from aos_engine.geometry import apply_geometry, is_identity, normalize_recipe
+from aos_engine.geometry import apply_geometry, apply_geometry_pair, is_identity, normalize_recipe
 from aos_engine.framing import social_frame
 from aos_engine.pipeline import _atomic_image_path, apply_develop
-from aos_engine.raw_decode import render_camera, render_full
+from aos_engine.raw_decode import JPEG_SUFFIXES, render_camera, render_full
 
 BUILTIN = [
     {
@@ -526,6 +526,8 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
     raw_path = Path(frame["path"])
     _open_raw_readonly(raw_path)
     linear = None
+    wide_raw = wide and raw_path.suffix.lower() not in JPEG_SUFFIXES
+    excess = None
     patch = engine.db.query_one(
         "SELECT out_path FROM blink_patches WHERE hero_frame_id=? AND undone_at IS NULL ORDER BY created_at DESC LIMIT 1",
         (frame["id"],),
@@ -535,14 +537,18 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
             from aos_engine.blinkfix import read_linear_tiff
 
             linear = read_linear_tiff(patch["out_path"])
-            if wide:
+            if wide and not wide_raw:
                 linear = linear @ display_p3.from_srgb().T
         except OSError:
             linear = None
     if linear is None and frame.get("preview_only"):
         return None
     if linear is None:
-        linear = display_p3.render_full(raw_path) if wide else render_full(raw_path)
+        if wide_raw:
+            linear = display_p3.raw_source(raw_path)
+            excess = linear
+        else:
+            linear = display_p3.render_jpeg(raw_path) if wide else render_full(raw_path)
     values = engine._develop_values(frame["id"], pred)
     rendered = apply_develop(
         linear,
@@ -550,12 +556,20 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
         frame.get("as_shot_temp") or 5500,
         frame.get("as_shot_tint") or 0,
         camera=render_camera(frame),
+        retain_negative=excess is not None,
     )
     recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
-    rendered = engine._apply_local(rendered, pred, frame)
-    rendered = apply_geometry(rendered, recipe)
+    if excess is not None:
+        display_p3.raw_chroma(excess, rendered, values, frame.get("as_shot_temp") or 5500,
+                              frame.get("as_shot_tint") or 0)
     del linear
-    return engine._grade(frame, rendered)
+    rendered = engine._apply_local(rendered, pred, frame)
+    if excess is not None and not is_identity(recipe):
+        rendered, excess = apply_geometry_pair(rendered, excess, recipe)
+    else:
+        rendered = apply_geometry(rendered, recipe)
+    graded = engine._grade(frame, rendered)
+    return display_p3.finish_raw(graded, excess) if wide_raw else graded
 
 
 def _preset_resize(preset: dict, override: dict | None) -> dict:

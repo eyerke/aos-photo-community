@@ -57,7 +57,29 @@ def verify(root):
             raise ValueError("sRGB to P3 diverged from ColorSync")
 
 
-def check_delivery(folder):
+def compare_raw_pair(standard, wide, inverse):
+    """Compare at 16-bit precision before the 8-bit display conversion."""
+    worst = 0.
+    outside = over_two = 0
+    for top in range(0, len(wide), 128):
+        tile = slice(top, top+128)
+        band = wide[tile].astype(np.float32) / 65535
+        rgb = srgb_to_linear(band) @ inverse.T
+        outside += int(((rgb < -.002) | (rgb > 1.002)).any(axis=2).sum())
+        projected = apply_base_render(np.clip(rgb, 0, 1), "JPEG")
+        diff = np.abs(projected - standard[tile].astype(np.float32)/65535) * 255
+        worst = max(worst, float(diff.max()))
+        over_two += int((diff.max(axis=2) > 2).sum())
+    total = wide.size // 3
+    print("16-bit projected max in 8-bit levels", round(worst, 4), "over two", over_two,
+          "outside sRGB", outside, "of", total, flush=True)
+    # Public Sony fixtures only. Reject both visible divergence and collapsing
+    # the wider TIFF to an sRGB image in a P3 container.
+    if not outside or over_two:
+        raise ValueError("Wide RAW delivery lost gamut or diverged from the archive")
+
+
+def check_delivery(folder, *, raw=False):
     """Check a fresh, full-resolution archive + display-p3 delivery with matching stems."""
     profiles = {"archive": "srgb", "display-p3": "display p3"}
     normal, wide = [sorted((folder / preset).glob("*.tif")) for preset in profiles]
@@ -75,10 +97,16 @@ def check_delivery(folder):
                         or page.shape[2] != 3 or (shape is not None and page.shape != shape)):
                     raise ValueError(f"Pair {i} has the wrong profile, bit depth or dimensions")
                 shape = page.shape
+                if raw and preset == "archive":
+                    standard = page.asarray()
                 if preset == "display-p3":
                     if icc != display_p3.profile_bytes():
                         raise ValueError(f"Pair {i} differs from the installed Display P3 profile")
                     pixels = page.asarray()
+                    if raw:
+                        compare_raw_pair(standard, pixels, inverse)
+                        del standard, pixels
+                        continue
                     outside = 0
                     for top in range(0, len(pixels), 128):
                         band = pixels[top:top+128].astype(np.float32) / 65535
@@ -91,8 +119,11 @@ def check_delivery(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--delivery", type=Path, help="Check matching sRGB and Display P3 TIFFs")
+    parser.add_argument("--raw-check", action="store_true", help="Enforce public Sony RAW projection and gamut checks")
     args = parser.parse_args()
+    if args.raw_check and not args.delivery:
+        parser.error("--raw-check needs --delivery")
     with tempfile.TemporaryDirectory(prefix="aos-colorsync-") as tmp:
         verify(Path(tmp))
     if args.delivery:
-        check_delivery(args.delivery)
+        check_delivery(args.delivery, raw=args.raw_check)

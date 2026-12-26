@@ -7,6 +7,7 @@ import hashlib
 import shutil
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -182,6 +183,17 @@ def main():
                                 raise RuntimeError("Invalid TIFF bit depth")
                         checked.add(path)
             exported = time.monotonic()
+            if not args.jpeg_folder and args.frames == 3:
+                pair_job = request(f"/shoots/{sid}/export/delivery", {
+                    "preset_ids": ["archive", "display-p3"], "template": "{original}",
+                    "frame_ids": [f["id"] for f in frames],
+                })
+                pair = wait_job(port, token, pair_job["job_id"], 1200)["result"]
+                if pair.get("skipped") or len(set(pair["files"])) != 6:
+                    raise RuntimeError("Incomplete RAW color delivery")
+                subprocess.run([sys.executable, Path(__file__).with_name("verify-mac-color.py"),
+                                "--delivery", pair["output_folder"], "--raw-check"], check=True)
+                print("Verified six additional 16-bit archive and Display P3 TIFFs", flush=True)
             # Only the disposable sample shoot is reset. Compare the recipe and
             # override history after the last export, when the shoot has advanced.
             base = f"/shoots/{sid}"

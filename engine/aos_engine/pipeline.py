@@ -558,9 +558,12 @@ def apply_develop(
     as_shot_temp: float = 5500.0,
     as_shot_tint: float = 0.0,
     camera: str | None = None,
+    *,
+    retain_negative: bool = False,
 ) -> np.ndarray:
     """Apply review sliders. Returns sRGB-encoded RGB in 0..1.
 
+    Wide-gamut delivery can retain negative channels until gamut mapping.
     ``linear_to_uint8`` quantizes that encoding. The array is not scene-linear.
     Order:
 
@@ -577,7 +580,7 @@ def apply_develop(
     h, w = linear.shape[:2]
     radius = max(2, int(round(max(h, w) / 80)))
     if h * w < 3_000_000:
-        return _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius)
+        return _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius, retain_negative)
 
     # Both spatial filters need neighboring rows. The tone radius must be
     # computed from the entire photograph, even for portrait-oriented images.
@@ -588,7 +591,7 @@ def apply_develop(
     def process(start):
         end = min(h, start + rows)
         lo, hi = max(0, start - overlap), min(h, end + overlap)
-        strip = _develop_strip(linear[lo:hi], sliders, as_shot_temp, as_shot_tint, camera, radius)
+        strip = _develop_strip(linear[lo:hi], sliders, as_shot_temp, as_shot_tint, camera, radius, retain_negative)
         result[start:end] = strip[start-lo:end-lo]
 
     for _ in _RENDER_POOL.map(process, range(0, h, rows)):
@@ -596,7 +599,7 @@ def apply_develop(
     return result
 
 
-def _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius):
+def _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius, retain_negative=False):
     x = np.maximum(linear.astype(np.float32), 0)
     temp = _finite_slider(sliders, "Temperature", as_shot_temp)
     tint = _finite_slider(sliders, "Tint", as_shot_tint)
@@ -647,12 +650,21 @@ def _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius):
 
     if camera != "JPEG":
         y = _highlight_shoulder(y)
-    y = np.clip(y, 0, 1).astype(np.float32)
+    if retain_negative:
+        y = np.minimum(y, 1).astype(np.float32)
+    else:
+        y = np.clip(y, 0, 1).astype(np.float32)
     curve_keys = ("ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue")
     if any(key in sliders for key in curve_keys):
         from aos_photo.curves import apply_tone_curves
 
-        y = apply_tone_curves(y, sliders)
+        if retain_negative:
+            # Curves operate on display values. Do not restore a negative
+            # channel when the user has deliberately lifted its black point.
+            mapped = apply_tone_curves(np.maximum(y, 0), sliders)
+            y = np.where((mapped == 0) & (y < 0), y, mapped)
+        else:
+            y = apply_tone_curves(y, sliders)
     return y
 
 

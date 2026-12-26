@@ -301,7 +301,7 @@ def suggest_source(image: np.ndarray, x: float, y: float, radius: float) -> tupl
     return best
 
 
-def _blend_spot(image: np.ndarray, spot: dict) -> None:
+def _blend_spot(image: np.ndarray, spot: dict, companion: np.ndarray | None = None) -> None:
     h, w = image.shape[:2]
     long_side = float(max(h, w))
     radius = max(1.5, float(spot["r"]) * long_side)
@@ -327,8 +327,10 @@ def _blend_spot(image: np.ndarray, spot: dict) -> None:
     alpha = (edge * edge * (3 - 2 * edge))[..., None].astype(np.float32)
     src_y = np.clip(np.rint(sy + (yy - cy)).astype(int), 0, h - 1)
     src_x = np.clip(np.rint(sx + (xx - cx)).astype(int), 0, w - 1)
-    borrowed = image[src_y, src_x]
-    image[y0:y1, x0:x1] = image[y0:y1, x0:x1] * (1 - alpha) + borrowed * alpha
+    for layer in (image, companion):
+        if layer is not None:
+            borrowed = layer[src_y, src_x]
+            layer[y0:y1, x0:x1] = layer[y0:y1, x0:x1] * (1 - alpha) + borrowed * alpha
 
 
 def apply_geometry(image: np.ndarray, recipe: dict | None) -> np.ndarray:
@@ -356,3 +358,16 @@ def apply_geometry(image: np.ndarray, recipe: dict | None) -> np.ndarray:
     for spot in recipe["spots"]:
         _blend_spot(work, spot)
     return work
+
+
+def apply_geometry_pair(image: np.ndarray, companion: np.ndarray, recipe: dict | None):
+    """Keep an auxiliary color layer aligned, including automatic heal sources."""
+    if image.shape != companion.shape:
+        raise ValueError("Color layers must have matching dimensions.")
+    normalized = normalize_recipe(recipe)
+    spots = normalized.pop("spots")
+    work = apply_geometry(image, normalized)
+    layer = apply_geometry(companion, normalized)
+    for spot in spots:
+        _blend_spot(work, spot, layer)
+    return work, layer
