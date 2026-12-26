@@ -91,11 +91,14 @@ Under **Local storage**, clear working files to reclaim the older cache. Reconne
 
 ### Write IPTC metadata
 
-In **Write to Lightroom**, review the selected photos and open **IPTC metadata**. Fill in any combination of creator, copyright, title, city, caption and comma-separated keywords. Choose **Staging folder** to inspect the result first. Each write includes the selected AOS edits and culling decisions. Ratings and labels can change. Save pending Lightroom changes to XMP before review.
+In **Write to Lightroom**, select edited photos. Save pending Lightroom changes to XMP first. AOS cannot see changes held only in the catalog. Keep a separate backup.
 
-AOS uses an adjacent XMP first, then an existing staged copy if no adjacent file exists. It fills absent text properties and appends new flat keywords. Existing text, including translated captions, takes precedence. Keywords from this form are separate from private library tags. The receipt totals additions across successful files. Retrying failures reuses the same fields. A new write plan clears them.
+- **Edits + ratings** writes the AOS recipe and culling decisions. Ratings and labels can change. Optional IPTC fields fill gaps in adjacent XMP or, if absent, a previous staged sidecar. This mode does not check embedded IPTC.
+- **IPTC only** checks the original and adjacent XMP for existing descriptive fields. No AOS recipe, label or rating is applied. Enter a creator, copyright, title, city, caption or comma-separated keywords, then choose **Preview changes**. Review each photo for preserved text and new keyword counts. Private library tags remain separate.
 
-The merge reads sidecars, so embedded IPTC and unsaved Lightroom catalog changes are outside this check. Keep an independent backup. If a packet cannot be merged, inspect it in the originating app and retry after repairing the file.
+**Staging folder** keeps the results separate. Metadata-only staging rebuilds a snapshot in the `metadata-only` subfolder from the original and adjacent XMP each time. It backs up any staged file it replaces. Move staged sidecars only after comparing them against the latest adjacent files. **Beside originals** changes the adjacent sidecars directly. Neither mode modifies the photo.
+
+**Apply** checks for changes since preview, skips unchanged photos and reports failures individually. If another program changed a file, review a fresh plan before trying again. A new plan clears the form. Save any text you need to reuse.
 
 ### Check progress from Shortcuts
 

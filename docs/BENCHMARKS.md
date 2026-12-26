@@ -311,3 +311,13 @@ engine/.venv/bin/python scripts/verify-mac-color.py --delivery /path/to/export
 The script also checks 4,913 swatches in each direction against ColorSync. The maximum channel error measured in 8-bit levels was 0.763 for sRGB to Display P3 and 1 for Display P3 to sRGB. Those checks cover conversion, separate from the effect of developing RAWs with different primaries.
 
 On the three RAW pairs, converting the P3 output back to sRGB through Pillow ImageCms at 8-bit precision gave per-frame p95 absolute differences of 3, 3 and 4 levels in the worst channel versus the sRGB export. Maxima reached 180, 125 and 91 in isolated highlights. About 0.17% to 0.42% of pixels per frame differed by over ten levels. Use the saved-file preview and check print-critical colors separately. A measured paper proof and independent portrait review remain open.
+
+### IPTC conflict recovery
+
+December 25, 2026 · 14cbce0. Run `engine/.venv/bin/python scripts/verify-mac-iptc.py "/path/to/AOS Photo.app/Contents/Resources"` from the repository. The test starts the packaged engine in a temporary library with the bundled ExifTool and three disposable public Sony RAW copies.
+
+1. Previewing preserved the original sidecar bytes and created no files beside the other two photos.
+2. ExifTool changed a rating from four to five after preview. Apply rejected that file, preserved the external revision and wrote the other two.
+3. A new preview and apply updated one file and skipped two. ExifTool read back the existing title, five stars, +0.73 exposure, accented caption and two separate keywords. The two new XMP files contained no rating or exposure. All three RAW hashes matched.
+
+The engine tests separately cover embedded JPEG credits, copyright, multilingual text, a keyword with a comma, malformed sidecars and a changed staging file. Chromium and WebKit verified that editing the template or selection requires another preview. The tests exercised widths of 320, 390 and 1100 CSS pixels. This verifies the on-disk and browser behavior. Catalog-only changes and Adobe application imports still require independent checks.
