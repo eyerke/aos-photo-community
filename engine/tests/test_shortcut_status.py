@@ -35,3 +35,20 @@ def test_shortcut_keeps_filenames_private_and_reports_incomplete_work(client):
     assert engine.get_job(jid)["status"] == "cancelled"
     engine.create_job("private")
     assert status(engine.root)["status"] == "interrupted"
+
+
+@pytest.mark.parametrize("result,expected", [
+    ({"skipped": [{"filename": "private.jpg"}]}, "incomplete"),
+    ({"low_space": True}, "incomplete"),
+    ({"cancelled": True}, "cancelled"),
+    ({"remaining": [["private", "print", None]], "low_space": True}, "unfinished"),
+    ({"files": ["private.jpg"], "skipped": [], "remaining": []}, "done"),
+    (None, "unknown"),
+])
+def test_shortcut_export_completion(client, result, expected):
+    engine = client.app.state.engine
+    jid = engine.create_job("export")["id"]
+    engine.finish_job(jid, result)
+    assert status(engine.root)["status"] == expected
+    engine.update_job(jid, result_json="invalid private data")
+    assert status(engine.root)["status"] == "unknown"

@@ -23,8 +23,14 @@ SELECT COALESCE((SELECT json_object(
   'task',kind,
   'status',CASE
     WHEN step='recovered' AND status='cancelled' THEN 'interrupted'
-    WHEN kind='export' AND status='done' AND json_valid(result_json) AND
-         json_array_length(result_json,'$.remaining')>0 THEN 'unfinished'
+    WHEN kind='export' AND status='done' THEN CASE
+      WHEN coalesce(json_valid(result_json),0)=0 THEN 'unknown'
+      WHEN json_type(result_json)!='object' THEN 'unknown'
+      WHEN json_array_length(result_json,'$.remaining')>0 THEN 'unfinished'
+      WHEN json_extract(result_json,'$.cancelled')=1 THEN 'cancelled'
+      WHEN json_array_length(result_json,'$.skipped')>0 OR
+           json_extract(result_json,'$.low_space')=1 THEN 'incomplete'
+      ELSE 'done' END
     WHEN status IN ('running','error','cancelled','done') THEN status
     ELSE 'unknown' END,
   'percent',max(0,min(100,CAST(round(100*coalesce(progress,0)) AS INTEGER))),
