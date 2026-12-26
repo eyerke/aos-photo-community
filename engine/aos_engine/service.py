@@ -2162,14 +2162,14 @@ class Engine:
         pred = self.prediction(frame_id) or {}
         return {"frame_id": frame_id, "shoot_id": shoot_id, "local": recipe, "after_path": pred.get("after_path")}
 
-    def _rerender(self, frame_id: str) -> None:
+    def _rerender(self, frame_id: str) -> bool:
         frame = self.get_frame(frame_id)
         pred = self.prediction(frame_id)
         if not frame or not pred:
-            return
+            return False
         linear = self._linear(frame)
         if linear is None:
-            return
+            return False
         values = self._develop_values(frame_id, pred)
         after = apply_develop(
             linear,
@@ -2187,6 +2187,7 @@ class Engine:
         save_jpeg(after, after_path)
         self.db.execute("UPDATE predictions SET after_path=? WHERE frame_id=?", (str(after_path), frame_id))
         self._invalidate_preview_cache(frame_id, frame.get("shoot_id"))
+        return True
 
     def reset_overrides(self, frame_id: str) -> dict:
         pred = self.prediction(frame_id)
@@ -2571,12 +2572,12 @@ class Engine:
         }
 
     def write_xmp(self, shoot_id: str, beside: bool = False, frame_ids: set[str] | None = None,
-                  *, delivery_frame: dict | None = None) -> dict:
+                  *, delivery_frame: dict | None = None, preserve_recipe: bool = False) -> dict:
         with self._sidecar_lock:
-            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame)
+            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame, preserve_recipe=preserve_recipe)
 
     def _write_xmp(self, shoot_id: str, beside: bool, frame_ids: set[str] | None,
-                   *, delivery_frame: dict | None) -> dict:
+                   *, delivery_frame: dict | None, preserve_recipe: bool = False) -> dict:
         if delivery_frame is not None:
             if delivery_frame.get("shoot_id") != shoot_id:
                 raise ValueError("That photo does not belong to this shoot.")
@@ -2637,7 +2638,7 @@ class Engine:
                 if orient != 1:
                     sliders["Orientation"] = orient
             sliders, hits = clamp_to_ranges(sliders)
-            if hits:
+            if hits and not preserve_recipe:
                 limited = {item["field"]: item["clamped"] for item in hits}
                 for row in pred["sliders"]:
                     if row["name"] in limited:

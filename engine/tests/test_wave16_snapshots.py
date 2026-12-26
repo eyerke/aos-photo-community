@@ -282,3 +282,108 @@ def test_http_snapshot_and_audit_routes(data_root, tmp_path, monkeypatch):
         assert gone.json()["snapshots"] == []
 
     assert raw_path.is_file()
+
+
+def test_transfer_atomic_restart_partial_undo_redo(data_root, tmp_path):
+    engine, sid, frames, _ = _ready(data_root, tmp_path, sorted(p.name for p in FIXTURES.glob("*.ARW")))
+    a, b, c = [frame["id"] for frame in frames]
+    url = f"/shoots/{sid}/transfer-history"
+    sync = f"/shoots/{sid}/selective-sync"
+    groups = dict(exposure_tone=True, tone_curve=True, crop_straighten=True, local_masks=True, heal=True)
+    from aos_photo.routes_pro import load_curves, save_curves
+    from aos_photo.curves import preset_curves
+
+    save_curves(engine, a, preset_curves("medium-contrast"))
+    engine.db.execute("UPDATE predictions SET crop_json=?,local_json=? WHERE frame_id=?",
+                      (json.dumps({"angle": 2}), json.dumps({"enabled": False}), a))
+    def state(fid):
+        pred = engine.prediction(fid)
+        return pred["sliders"], pred.get("crop"), pred.get("local"), load_curves(engine, fid)
+
+    before, source = state(b), state(a)
+    with TestClient(create_app(data_root)) as client:
+        assert client.get(url).status_code == 401
+        assert client.post(url, json={}).status_code == 401
+        request = dict(source_id=a, frame_ids=[b, "gone"], groups=groups)
+        assert client.post(sync, headers=TOKEN, json=request).status_code == 409
+        assert state(b) == before
+        assert client.get(url, headers=TOKEN).json()["history"] is None
+        request["frame_ids"] = [a, b, c, b]
+        result = client.post(sync, headers=TOKEN, json=request).json()
+        assert result["applied"] == [b, c] and not result["refresh_failed"]
+        assert len(result["xmp_files"]) == 2
+        after = state(b)
+        assert after != before and after[3] == source[3]
+        review = client.get(url, headers=TOKEN).json()["history"]
+    with TestClient(create_app(data_root)) as client:
+        def reverse(plan):
+            return client.post(url, headers=TOKEN, json={"token": plan["token"], "eligible": plan["eligible"]})
+
+        assert review == client.get(url, headers=TOKEN).json()["history"]
+        engine.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", ('{"angle": 4}', c))
+        engine.db.execute("UPDATE frames SET rating=5 WHERE id=?", (b,))
+        later = state(c)
+        assert reverse(review).status_code == 409
+        assert state(b) == after
+        plan = client.get(url, headers=TOKEN).json()["history"]
+        assert plan["eligible"] == [b] and plan["skipped"] == [c]
+        undone = reverse(plan).json()
+        assert undone["applied"] == [b] and not undone["refresh_failed"]
+        assert state(b) == before and state(c) == later and engine.get_frame(b)["rating"] == 5
+        assert reverse(plan).status_code == 409
+        redo = client.get(url, headers=TOKEN).json()["history"]
+        assert redo["action"] == "redo" and redo["eligible"] == [b]
+        assert reverse(redo).json()["applied"] == [b]
+        assert state(b) == after and state(c) == later and state(a) == source
+
+
+def test_offline_transfer_reports_stale_preview_and_can_reverse(data_root, tmp_path, monkeypatch):
+    engine, sid, frames, _ = _ready(data_root, tmp_path)
+    a, b = [frame["id"] for frame in frames]
+    original = engine.prediction(b)["sliders"]
+    with TestClient(create_app(data_root)) as client:
+        monkeypatch.setattr(client.app.state.engine, "_linear", lambda frame: None)
+        result = client.post(f"/shoots/{sid}/selective-sync", headers=TOKEN, json={
+            "source_id": a, "frame_ids": [b], "groups": {"exposure_tone": True},
+        }).json()
+        assert result["refresh_failed"] == [b] and result["applied"] == [b]
+        assert engine.prediction(b)["sliders"] != original
+        undo = client.post(f"/shoots/{sid}/transfer-history", headers=TOKEN, json={
+            "token": result["history"]["token"], "eligible": [b],
+        }).json()
+        assert undo["refresh_failed"] == [b]
+        assert engine.prediction(b)["sliders"] == original
+
+
+def test_transfer_legacy_curve_noop_and_all_protected(data_root, tmp_path):
+    from aos_photo.routes_pro import load_curves, save_curves
+    from aos_photo.curves import preset_curves
+
+    engine, sid, frames, _ = _ready(data_root, tmp_path)
+    a, b = [frame["id"] for frame in frames]
+    folder = data_root / "curves"
+    folder.mkdir(exist_ok=True)
+    legacy = folder / f"{b}.json"
+    previous = preset_curves("strong-contrast")
+    legacy.write_text(json.dumps(previous))
+    assert load_curves(engine, b) == previous
+    url = f"/shoots/{sid}/transfer-history"
+    with TestClient(create_app(data_root)) as client:
+        def paste():
+            return client.post(f"/shoots/{sid}/selective-sync", headers=TOKEN, json={
+                "source_id": a, "frame_ids": [b], "groups": {"tone_curve": True},
+            }).json()
+        def restore(plan):
+            return client.post(url, headers=TOKEN, json={"token": plan["token"], "eligible": plan["eligible"]})
+        first = paste()
+        assert first["applied"] == [b]
+        assert paste()["applied"] == []
+        plan = client.get(url, headers=TOKEN).json()["history"]
+        assert plan["token"] == first["history"]["token"]
+        assert restore(plan).status_code == 200
+        assert load_curves(engine, b) == previous
+        save_curves(engine, b, preset_curves("medium-contrast"))
+        blocked = client.get(url, headers=TOKEN).json()["history"]
+        assert blocked["eligible"] == [] and blocked["skipped"] == [b]
+        assert restore(blocked).status_code == 409
+        assert json.loads(legacy.read_text()) == previous

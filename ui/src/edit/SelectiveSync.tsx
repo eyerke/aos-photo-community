@@ -86,7 +86,7 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
         </div>
         {(groups.heal || groups.crop_straighten || groups.local_masks) &&
           <p className="transfer-caution">Check framing before applying crops, masks or healing to other photos.</p>}
-        {!copying && <p className="transfer-note">Sync and paste replace the selected settings and clear slider undo history on affected photos.</p>}
+        {!copying && <p className="transfer-note">This replaces slider history on affected photos. Undo the latest paste or sync from Photo actions, even after reopening.</p>}
       </section>
       {!copying && <section className="transfer-targets">
         <div className="sync-choices">

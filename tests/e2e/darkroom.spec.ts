@@ -47,6 +47,7 @@ test("paste copies the source into the chosen destination only",async({page})=>{
   const t=(id:string)=>page.getByTestId(id)
   const sliders=async(id:string)=>(await(await page.request.get("/engine/frames/"+id)).json()).prediction.sliders
   const before=await sliders(c.id)
+  const original=await sliders(b.id)
   await page.goto(path+"/edit/"+a.id)
   await expect(t("open-export")).toBeEnabled()
   await page.getByLabel("More edit actions").click()
@@ -66,6 +67,20 @@ test("paste copies the source into the chosen destination only",async({page})=>{
   expect(await sliders(c.id)).toEqual(before)
   await page.getByLabel("Clear copied settings").click()
   await expect(t("quick-paste")).toHaveCount(0)
+  const pasted=await sliders(b.id)
+  await page.reload()
+  await expect(t("open-export")).toBeEnabled()
+  await page.getByLabel("More edit actions").click()
+  await t("review-batch").click()
+  await expect(t("restore-batch")).toHaveText("Undo for 1 photo")
+  await t("restore-batch").click()
+  await expect(t("edit-notice")).toContainText("Restored 1 photo")
+  expect(await sliders(b.id)).toEqual(original)
+  await t("edit-notice").getByRole("button",{name:"Redo"}).click()
+  await t("restore-batch").click()
+  await expect(t("edit-notice")).toContainText("Reapplied settings to 1 photo")
+  expect(await sliders(b.id)).toEqual(pasted)
+  expect(await sliders(c.id)).toEqual(before)
 })
 
 test("grid decisions can be reversed without leaving the filtered grid",async({page})=>{

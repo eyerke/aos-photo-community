@@ -32,6 +32,7 @@ import { ExportDialog } from "./export-dialog.tsx"
 import { GeometryPanel, StageImage } from "./geometry-tools.tsx"
 import { emptyRecipe, recipeFrom, type CropRecipe } from "../edit/recipe.ts"
 import { standardGroups } from "../edit/groups.ts"
+import { TransferHistory, type TransferResult } from "../edit/TransferHistory.tsx"
 import { PasteBar, SelectiveSyncModal, type Groups, type Transfer } from "../edit/SelectiveSync.tsx"
 import { ToneCurveEditor } from "../edit/ToneCurveEditor.tsx"
 
@@ -138,6 +139,8 @@ function EditWorkspace() {
   const [applying, setApplying] = useState(false)
   const [styleNote, setStyleNote] = useState<string | null>(null)
   const [source,setSource] = useState<{id:string;groups:Groups}>()
+  const [historyOpen,setHistoryOpen] = useState(false)
+  const [batchNotice,setBatchNotice] = useState<{text:string;action:string}>()
   const [transfer,setTransfer] = useState<Transfer>()
   const [transferError,setTransferError] = useState("")
   const [autoSync, setAutoSync] = useState(false)
@@ -703,26 +706,50 @@ function EditWorkspace() {
     }
   }
 
+  async function refreshTransfer(result:TransferResult, message:string) {
+    const {applied,history,refresh_failed}=result
+    forgetSteps(applied)
+    if(applied.length) setLocalRevisions(previous=>{
+      const next={...previous}
+      for(const id of applied) next[id]=(next[id]??0)+1
+      return next
+    })
+    setBatchNotice(history ? {text:message,action:history.action==="undo"?"Undo":"Redo"} : undefined)
+    setNotice(message)
+    if(refresh_failed?.length) setError(`Settings saved. Preview or XMP refresh failed for ${refresh_failed.length} photos.`)
+    if(liveId.current && applied.includes(liveId.current)) {
+      await loadPrediction(liveId.current).catch(()=>setError("Settings saved. Reopen this photo to refresh the preview."))
+    }
+  }
+
+  async function restoreTransfer(plan:{token:string;eligible:string[];action:string}) {
+    if(savingGrade || editing) return
+    setSyncing(true)
+    setError(null)
+    try {
+      const result=await api<TransferResult>(`/shoots/${shootId}/transfer-history`,{
+        method:"POST",body:JSON.stringify({token:plan.token,eligible:plan.eligible})
+      })
+      setHistoryOpen(false)
+      const count=result.applied.length
+      const protectedCount=result.skipped?.length ?? 0
+      await refreshTransfer(result,(plan.action==="undo"?"Restored ":"Reapplied settings to ")+count+
+        (count===1?" photo":" photos")+(protectedCount?` · ${protectedCount} protected`:""))
+    } finally {setSyncing(false)}
+  }
+
   async function applySettings(origin:Frame,groups:Groups,ids:string[],mode:"paste"|"sync") {
     if(savingGrade || editing || !ids.length) return
     setSyncing(true)
     setTransferError("")
     setError(null)
     try {
-      const {applied} = await api<{applied:string[]}>(`/shoots/${shootId}/selective-sync`,{
+      const result = await api<TransferResult>(`/shoots/${shootId}/selective-sync`,{
         method:"POST",body:JSON.stringify({source_id:origin.id,frame_ids:ids,groups})
       })
       setTransfer(undefined)
-      forgetSteps(applied)
-      if(applied.length) setLocalRevisions(previous=>{
-        const next={...previous}
-        for(const id of applied) next[id]=(next[id]??0)+1
-        return next
-      })
-      setNotice(applied.length ? `${mode==="paste"?"Applied settings":"Synced"} from ${origin.filename} to ${applied.length} of ${ids.length}.` : "No matching adjustments were applied.")
-      if(liveId.current && applied.includes(liveId.current)) {
-        await loadPrediction(liveId.current).catch(()=>setError("Settings saved. Reopen this photo to refresh the preview."))
-      }
+      const count=result.applied.length
+      await refreshTransfer(result,count ? `${mode==="paste"?"Applied settings":"Synced"} from ${origin.filename} to ${count} of ${ids.length}.` : "No matching adjustments were applied.")
     } catch(err) {
       const message=err instanceof Error ? err.message : copy["E-EDT-01"]
       if(transfer) setTransferError(message)
@@ -1211,6 +1238,8 @@ function EditWorkspace() {
             <button data-testid="open-copy" disabled={!prediction} onClick={()=>openSelective("copy")}>Copy adjustments</button>
             <button data-testid="paste-edits" disabled={!prediction || syncing || savingGrade || editing || !sourceFrame || !destinations.length} onClick={()=>void pasteEdits()}>
               {sourceFrame ? `Paste from ${sourceFrame.filename} · ${destinations.length} selected` : "Paste adjustments"}</button>
+            <button data-testid="review-batch" disabled={savingGrade || editing || !frames}
+              onClick={()=>setHistoryOpen(true)}>Undo or redo last paste or sync…</button>
             <button data-testid="export-jpeg" disabled={!prediction} onClick={()=>void exportStill("jpeg")}>Quick export JPEG</button>
             <button data-testid="export-tiff" disabled={!prediction} onClick={()=>void exportStill("tiff")}>Quick export TIFF</button>
             <button data-testid="lightroom-review" disabled={!prediction || savingGrade || editing}
@@ -1239,6 +1268,8 @@ function EditWorkspace() {
         {notice && (
           <p className="edit-feedback" role="status" data-testid="edit-notice">
             {notice}
+            {batchNotice?.text===notice && <button className="batch-action" disabled={savingGrade || editing}
+              onClick={()=>{setNotice(null);setHistoryOpen(true)}}>{batchNotice.action}</button>}
           </p>
         )}
         {exported && !exportOpen && (
@@ -1327,7 +1358,7 @@ function EditWorkspace() {
         </div>
         {tool === "touchup" && <TouchUpPanel state={touch} onSave={() => void saveRetouch()} />}
         {tool === "curves" && activeId && prediction && (
-          <ToneCurveEditor
+          <ToneCurveEditor key={localRevisions[activeId] ?? 0}
             frameId={activeId}
             onChanged={() => {
               setRev((value) => value + 1)
@@ -1623,6 +1654,8 @@ function EditWorkspace() {
           </Button>
         </div>
       </Modal>
+      {historyOpen && <TransferHistory shootId={shootId} frames={frames ?? []} busy={savingGrade || editing}
+        close={()=>setHistoryOpen(false)} restore={restoreTransfer}/>}
       {transfer && <SelectiveSyncModal plan={transfer} busy={savingGrade || editing} error={transferError}
         srcFor={stripSource} close={()=>setTransfer(undefined)} confirm={confirmSelective}/>}
       {proofOpen && !!frames?.length && <ProofSheet draft={proofDraft} saveDraft={saveProofDraft} shootId={shootId} scope={filtered ? queue : undefined} explicit={!!batch || scope==="selection"} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}

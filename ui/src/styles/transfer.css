@@ -65,3 +65,8 @@
  .paste-bar button {padding-inline:6px}
  .transfer-footer button {padding-inline:10px}
 }
+.edit-feedback .batch-action {pointer-events:auto;margin-left:12px;color:var(--accent-tint);font-weight:600;padding:5px 8px;background:var(--accent-soft);border-radius:6px}
+.edit-feedback:has(.batch-action) {overflow-wrap:anywhere}
+.restore-photos {margin-top:12px}
+.restore-photos .transfer-row {cursor:default}
+.restore-photos .transfer-row small {margin-left:auto;color:var(--accent-tint)}

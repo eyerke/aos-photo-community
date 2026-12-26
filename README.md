@@ -70,6 +70,12 @@ cd aos-photo-community
 
 Choose a folder with RAW files, JPEGs or both. A JPEG from another folder stays in the shoot even if it has the same name as a RAW. For one RAW and one JPEG with a matching name in the same folder, select **Include paired JPEGs** to bring in both. Search the import receipt by filename or reason to check skipped items. Keep a separate backup of the originals.
 
+### Recover a paste or sync
+
+In Edit, choose **More edit actions → Undo or redo last paste or sync**. Check which photos will change and confirm the count. A photo with newer settings or missing data is marked **Protected** and skipped. Redo affects only the photos you restored.
+
+Each shoot remembers one selective paste or sync across restarts. The next transfer that changes settings replaces that record. Individual slider undo steps reset for changed photos. Ratings and selections stay intact. The app refreshes previews and staged XMP. Previously delivered files and sidecars beside originals stay unchanged.
+
 ## Review and deliver from the current source
 
 Open **Edit → Proof sheet** to check the selection. Use **Check eyes** to see only selected photos with an eye warning. **Review large** supports left and right arrows. Inclusion changes affect the export selection and leave your cull decisions intact.

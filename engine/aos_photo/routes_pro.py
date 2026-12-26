@@ -26,6 +26,7 @@ from aos_photo.curves import (
     normalize_curves,
     preset_curves,
 )
+from aos_photo.transfer import apply_transfer, history
 from aos_photo.xmp import attach_curves, read_curves
 
 router = APIRouter()
@@ -75,6 +76,9 @@ def _curves_path(engine, frame_id: str) -> Path:
 
 
 def load_curves(engine, frame_id: str) -> dict:
+    stored = engine.db.query_one("SELECT curves_json FROM edit_curves WHERE frame_id=?", (frame_id,))
+    if stored:
+        return normalize_curves(json.loads(stored["curves_json"]))
     path = _curves_path(engine, frame_id)
     if path.is_file():
         try:
@@ -100,8 +104,7 @@ def load_curves(engine, frame_id: str) -> dict:
 
 def save_curves(engine, frame_id: str, curves: dict) -> dict:
     normalized = normalize_curves(curves)
-    path = _curves_path(engine, frame_id)
-    path.write_text(json.dumps(normalized), encoding="utf-8")
+    engine.db.execute("INSERT OR REPLACE INTO edit_curves VALUES (?,?)", (frame_id, json.dumps(normalized)))
     pred = engine.prediction(frame_id)
     if pred:
         engine._rerender(frame_id)
@@ -566,59 +569,30 @@ def selective_sync(
     frame_ids = list(dict.fromkeys(fid for fid in targets if fid != source_id))
     if not source_id or not frame_ids:
         raise HTTPException(400, detail="Choose a source and at least one other photo.")
-    for fid in [source_id, *frame_ids]:
-        frame = engine.get_frame(fid)
-        if not frame or frame["shoot_id"] != shoot_id:
-            raise HTTPException(409, detail="Selection changed. Choose photos from this shoot.")
-        if not engine.prediction(fid):
-            raise HTTPException(409, detail="Run AI edit on all selected photos before syncing.")
-    source_pred = engine.prediction(source_id)
-    if not source_pred:
-        raise HTTPException(400, detail={"code": "E-EDT-01", "message": "Run edit first. Sync reads that frame's sliders."})
-    slider_names: list[str] = []
-    for key, names in SYNC_GROUPS.items():
-        if groups.get(key):
-            slider_names.extend(names)
-    applied = []
-    if slider_names:
-        try:
-            result = engine.sync_edits(shoot_id, source_id, frame_ids, slider_names, write_xmp=False)
-            applied = list(result.get("applied") or [])
-        except RuntimeError as exc:
-            raise HTTPException(409, detail=str(exc)) from exc
-    source_frame = engine.get_frame(source_id) or {}
-    source_curves = load_curves(engine, source_id)
-    source_recipe = source_pred.get("crop") if isinstance(source_pred.get("crop"), dict) else None
-    source_local = source_pred.get("local") if isinstance(source_pred.get("local"), dict) else None
-    for frame_id in frame_ids:
-        changed = frame_id in applied
-        if groups.get("tone_curve"):
-            save_curves(engine, frame_id, source_curves)
-            changed = True
-        pred = engine.prediction(frame_id)
-        if pred and source_recipe is not None and (groups.get("crop_straighten") or groups.get("heal")):
-            current = pred.get("crop") if isinstance(pred.get("crop"), dict) else {}
-            recipe = dict(source_recipe if groups.get("crop_straighten") else current)
-            spots = source_recipe if groups.get("heal") else current
-            recipe["spots"] = list(spots.get("spots") or [])
-            engine.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
-            changed = True
-        if pred and groups.get("local_masks") and source_local is not None:
-            engine.db.execute("UPDATE predictions SET local_json=? WHERE frame_id=?", (json.dumps(source_local), frame_id))
-            changed = True
-        if changed:
-            engine._rerender(frame_id)
-            if frame_id not in applied:
-                applied.append(frame_id)
-    xmp = engine.write_xmp(shoot_id, beside=False, frame_ids=set(applied)) if applied else None
-    return {
-        "shoot_id": shoot_id,
-        "source_id": source_id,
-        "applied": applied,
-        "groups": {key: bool(groups.get(key)) for key in ("exposure_tone", "white_balance", "presence", "tone_curve", "hsl", "crop_straighten", "local_masks", "heal")},
-        "xmp_files": (xmp or {}).get("files") or [],
-        "source_filename": source_frame.get("filename"),
-    }
+    names = [name for key, sliders in SYNC_GROUPS.items() if groups.get(key) for name in sliders]
+    source = engine.get_frame(source_id)
+    if not source or source["shoot_id"] != shoot_id:
+        raise HTTPException(409, detail="Select a source from this shoot.")
+    curves = load_curves(engine, source_id) if groups.get("tone_curve") else None
+    result = apply_transfer(engine, shoot_id, source_id, frame_ids, groups, names, curves)
+    return {**result, "shoot_id": shoot_id, "source_id": source_id,
+            "groups": {key: bool(groups.get(key)) for key in allowed}}
+
+
+@router.get("/shoots/{shoot_id}/transfer-history")
+def transfer_review(shoot_id: str, request: Request, authorization: str | None = Header(default=None),
+                    access_token: str | None = Query(default=None)):
+    return history(_guard(request, authorization, access_token), shoot_id)
+
+
+@router.post("/shoots/{shoot_id}/transfer-history")
+def reverse_transfer(shoot_id: str, request: Request, body: dict, authorization: str | None = Header(default=None),
+                     access_token: str | None = Query(default=None)):
+    engine = _guard(request, authorization, access_token)
+    token = body.get("token")
+    if not isinstance(token, str) or not token:
+        raise HTTPException(400, detail="Review the latest batch before continuing.")
+    return history(engine, shoot_id, token, body.get("eligible"))
 
 
 def sidecar_sliders_with_curves(engine, frame_id: str, sliders: dict) -> dict:

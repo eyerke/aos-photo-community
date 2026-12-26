@@ -129,6 +129,19 @@ CREATE TABLE IF NOT EXISTS blink_patches (
   undone_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS edit_curves (
+  frame_id TEXT PRIMARY KEY,
+  curves_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transfer_history (
+  shoot_id TEXT PRIMARY KEY,
+  token TEXT NOT NULL,
+  source TEXT NOT NULL,
+  action TEXT NOT NULL,
+  changes_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS predictions (
   frame_id TEXT PRIMARY KEY,
   shoot_id TEXT,

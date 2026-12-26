@@ -69,6 +69,9 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | POST | `/shoots/{id}/style-offset` | Shift photos that are still on the prediction by the shrunk residual of photos you have edited. `kappa` is 5. No edited photo returns 400 `E-STY-01`. |
 | GET/PUT | `/shoots/{id}/constraints` | Pre-pass locks, base, seed ids. |
 | POST | `/shoots/{id}/overrides` | `{frame_id, slider, value, scope}`. `scope` is `frame` or `scene`. |
+| POST | `/shoots/{id}/selective-sync` | Send `{source_id, frame_ids, groups}`. Returns changed IDs in `applied`, a history summary, staged XMP paths and any `refresh_failed` IDs. A no-op keeps the previous record. |
+| GET | `/shoots/{id}/transfer-history` | Returns `history` as null or the latest transfer with source filename, action, token, count, eligible IDs and skipped IDs. |
+| POST | `/shoots/{id}/transfer-history` | Send the reviewed `{token, eligible}`. The server rechecks the eligible set and rotates the token. On 409, review again. Only restored photos participate in the reverse operation. |
 | POST | `/shoots/{id}/sync-edits` | `{source_id, frame_ids, sliders, mode?, values?, write_xmp?}`. Copies the primary frame, or an explicit `values` map, onto the other frames. `mode` is `absolute` or `delta`. Stages XMP for the frames that changed. A partial write does not mark the shoot written. |
 | POST | `/shoots/{id}/write-plan` | Dry-run counts. Out-of-range values stay in `to_write` and are listed in `out_of_range_clamped`. |
 | POST | `/shoots/{id}/write-xmp` | `{beside: bool}`. Same clamp-and-write behavior as `POST /write_xmp`. |
@@ -117,3 +120,8 @@ Jobs are asynchronous. Poll `GET /jobs/{id}` until `status` is `done` or `error`
 GET `/import/inspect?path=…&previews=true` returns the default photo count and format mix. The count excludes empty files, inaccessible entries and suggested JPEG companions. The response includes `excluded_jpegs`, up to five relative paths in `pair_examples` and an `unavailable` count. A scan does not validate every image decode.
 
 POST `/shoots` accepts a boolean `include_pairs` (default false). Pairing requires exactly one RAW and one JPEG with a matching case-insensitive stem in the same directory. Ambiguous names stay separate. The import result maps skipped relative paths to reasons in `skip_reasons`. An XMP shared by a recognized pair is read for the RAW only. Files are referenced in place. This operation does not create a backup.
+
+
+### Transfer persistence
+
+The local SQLite catalog stores new tone curves and the latest reversible selective transfer per shoot. Existing curve files remain readable as a fallback. An older build cannot see the newer database curves. The settings and history record commit together. Preview rendering and XMP staging run afterward. A refresh failure leaves the committed settings recoverable. Compare current settings before reversing a transfer. Later slider, crop, healing, local mask or curve changes protect the whole photo. Separate color grading and ratings are left alone. The legacy slider-only sync endpoint does not create transfer history.
