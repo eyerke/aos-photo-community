@@ -158,6 +158,31 @@ The updated interrupted drill writes paired JPEG and XMP files. After three forc
 
 The app checks device, inode, size and modification time before reuse. The test scripts additionally compare hashes. Recovery currently targets POSIX process termination and the latest export for a matching selection. A stop during staging can leave hidden temporary files. These checks do not test power loss, external-drive failure or independent edit quality.
 
+### Public two-camera event recovery
+
+Use the M1 folder from N.H. Wanigasingha’s [VolliQ v2](https://www.kaggle.com/datasets/nhwanigasingha/volliq-multiangle-volleyball-dataset) for this local evaluation. The [dataset paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC13832540/) describes synchronized angles. These are video-derived JPEGs from one volleyball match. The camera identity comes from the angle directory. The dataset metadata lists [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The repository includes no match media or rendered derivatives.
+
+```sh
+python scripts/event-drill.py --interrupt --volliq /path/to/volliq/M1 --receipt event.json
+```
+
+The brief uses 15 blocks of 100 consecutive frames per angle. [The script](../scripts/event-drill.py) pins the starting indices and checks the SHA-256 digest of the relative paths, individual file hashes and ordered selection before import. Each of the 1,500 filenames appears once in AN01 and once in AN02. Review alternates cameras at positions 0 and 7 in each group of 15 timestamps across the combined timeline, for 200 photos per camera. Export numbering follows catalog order. Run against an extracted dataset and choose an unused receipt filename outside the source. The script stages copies in a temporary directory and never opens the source for writing.
+
+The receipt contains relative names, original and output hashes, review order, sync targets and prediction IDs. Replaying each source through the same development pipeline outside the delivery queue checks routing and pixel identity. It cannot establish visual quality. CI exercises a smaller generated version with `--interrupt --paired-names --frames 24 --picks 12` and needs no dataset.
+
+On December 26, 2026 the local Mac ran seven engine processes on 3,000 distinct 1920 × 1080 JPEGs. The combined manifest digest was `180b8e3f26a94875ad350af87d719d619a68410d0f9f63d7c36d6af276856497`. Phase times below are rounded to whole seconds and include test overhead. Other local tests ran concurrently.
+
+| Phase | Seconds | Result |
+| --- | ---: | --- |
+| Import and first forced exit | 461 | 3,000 imported, 200 ratings committed |
+| Reopen review | 1 | 200 recovered, 400 total selections, 2,600 untouched |
+| Develop | 106 | Predictions for exactly the 400 selected photos |
+| Interrupt sync and retry | 1 + 3 | All ten prior settings records restored, no stray undo entry, ten sidecars at +0.35 EV after retry |
+| Interrupt delivery | 79 | 200 JPEGs published, 199 companions saved |
+| Recover and verify | 158 | All 399 files retained their hashes, inodes and modification times. All 400 pairs completed. |
+
+The helper reported interruption at 50% and completion at 100%. All 400 numbered sidecars matched their prediction IDs, ratings and picks. All 400 JPEGs matched the individually replayed pixels. ExifTool independently confirmed sRGB profiles, dimensions, ratings, picks and the ten synced exposure values. Both the staged and source hashes matched for every frame. This verifies process recovery on one computer. It does not measure wedding shot selection, an external drive failure or power loss.
+
 ### Import and interactive search
 
 Three timed runs over the same 24 generated JPEGs returned identical metadata. Median time for separate ExifTool calls was 1.105 seconds versus 0.062 seconds in one batch. This isolates metadata extraction. Model inference and image decoding still take time.
@@ -248,6 +273,14 @@ On build 23b4131, rerunning culling, editing and paired delivery on the imported
 AOS saved 867,966,079 bytes of JPEG intermediate files versus 3,471,775,996 before. Across the two frozen engine runs all 230 reconstructed float-array hashes and every decoded output JPEG matched. A separate Python-environment decode differed from the frozen engine by two channel samples on one photo. Comparing the old and new cache algorithms inside that same environment gave identical arrays for every file. Cache savings exclude photos, exports, thumbnails and rendered previews.
 
 The portrait regression screen sampled two normalized cheek ellipses per main face, centered at 30.5% and 69.5% across and 61.5% down each face box, with radii 10.5% and 8.7% of box width and height. It required at least ten pixels. In 400 usable face samples from 207 photos including 73 groups, the average share with any channel at or above 254 went from 1.87% in source to 0.46% in output. Eight samples across five photos increased by more than two percentage points. Review those cases for lost color detail. This is a diagnostic threshold and cannot establish skin accuracy, preferred brightness or lost texture by itself.
+
+### Compare multiple shoots
+
+Freeze a unique filename for every photo before creating the review. For culling, include a private `shoot` string on every manifest entry. The decoder gets it from the key. The scorer requires equal, positive delivery counts **within each shoot**. Two weddings can each use the label “rings” without one covering the other. The report lists missed moments, recall and false keeps by shoot.
+
+For editing, add `--shoots shoots.json` alongside `--cohort` when building the masked review. Map each filename, including failed renders, to a private shoot ID. This mapping stays in the key. The ordinary share still weights every decisive scene. The additional `by_shoot` result gives one vote to the side with more scene wins in each shoot. Equal win counts are ties unless every scene was unusable. Face votes stay separate. A missing scene vote or failed render marks that shoot incomplete and suppresses the overall interval. With complete grouped ballots the Wilson interval applies only to decisive shoots. Sampling must still justify treating those shoots as independent.
+
+In a synthetic regression case a six-photo burst favored one system and two separate shoots favored the other. The first system won six of eight photos and one of three shoots. This checks the scoring method only.
 
 ### Label a culling set
 
