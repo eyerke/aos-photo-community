@@ -465,3 +465,20 @@ labels="/path/labels"
 ./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --jpeg
 ./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --app "/path/AOS Photo.app"
 ```
+
+## Adobe XMPCore round trip
+
+The metadata test uses the [public Adobe XMP Toolkit](https://github.com/adobe/XMP-Toolkit-SDK/tree/7093513bd3caaad29da01db0f275d88a39d6bcc2) and the system Expat library to build a separate Mac test executable. It never opens an Adobe catalog. Run it against a built app from the checkout root.
+
+```bash
+work=$(mktemp -d)
+git clone --filter=blob:none --no-checkout https://github.com/adobe/XMP-Toolkit-SDK.git "$work/sdk"
+bash scripts/build-xmp-check.sh "$work/sdk" "$work/xmp-check"
+./engine/.venv/bin/python scripts/verify-mac-iptc.py "/path/AOS Photo.app/Contents/Resources" --adobe "$work/xmp-check"
+```
+
+The script verifies an initial four-star rating after creating a sidecar from a public RAW. The camera's original rating could override the requested rating during extraction, so the test now sets and reads back four stars in a separate operation. After the AOS preview, Adobe XMPCore changes the rating to five and serializes the packet. AOS must isolate this conflict while updating the other two files. A second preview and retry should update only the conflicted file.
+
+The test exposed an empty TIFF ImageDescription containing spaces. Adobe serialized that field as a nested default-language caption. The original fill operation counted it as existing text and left the spaces in place. The fix recognizes blank standard values and that nested form. Any populated translation, unknown qualifier or unfamiliar structure still prevents replacement. The test reads back the caption, original title, rating, exposure and two keywords. A second check reads French, Mexican Spanish and German text from a JPEG and the newly added city from its separate XMP packet. Apple ImageIO and ExifTool provide additional checks.
+
+Reading the JPEG packet and sidecar separately does not establish which values an Adobe application displays when both exist. Verify import, display, external edits, save and a second import in isolated Bridge and Lightroom Classic sessions before closing the application compatibility check.
