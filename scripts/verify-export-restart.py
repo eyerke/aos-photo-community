@@ -1,0 +1,99 @@
+"""Kill only disposable child engines mid-export and verify recovered RAW deliveries."""
+import hashlib
+import secrets
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from argparse import ArgumentParser
+
+from PIL import Image
+
+from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job, working_set
+
+
+def stamp(path):
+    info = path.stat()
+    return info.st_ino, info.st_mtime_ns, hashlib.sha256(path.read_bytes()).digest()
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("resources", type=Path, help="Mac app Contents/Resources folder")
+    resources = parser.parse_args().resources.resolve()
+    token = secrets.token_urlsafe(32)
+    port = free_port()
+
+    def request(route, body=None, expected=200):
+        status, result = http_call(port, "GET" if body is None else "POST", route, token, body)
+        if status != expected:
+            raise RuntimeError(f"{route} returned {status}, expected {expected}: {result}")
+        return result
+
+    with tempfile.TemporaryDirectory(prefix="aos-restart-") as tmp:
+        root = Path(tmp)
+        library = root / "library"
+        samples = root / "photos"
+        originals = {p: stamp(p) for p in working_set(3, samples)}
+        env = dict(AOS_DATA_DIR=str(library), AOS_ENGINE_PORT=str(port), AOS_ENGINE_TOKEN=token,
+                   HOME=tmp, OMP_NUM_THREADS="1", PATH=f"{resources}/exiftool:/opt/homebrew/bin:/usr/bin:/bin")
+        saved = {}
+        for attempt in range(3):
+            with (root / "log").open("a") as log:
+                proc = subprocess.Popen([resources / "engine/aos-engine"], cwd=root, env=env,
+                                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                wait_healthy(port, proc, 90)
+                if not attempt:
+                    job = request("/shoots", {"path": str(samples), "workflow": "edit"})
+                    sid = wait_job(port, token, job["job_id"], 600)["shoot_id"]
+                    prefix = f"/shoots/{sid}/export"
+                    plan = {"preset_ids": ["web", "print"], "template": "Proof-{seq:04d}"}
+                else:
+                    state = request(prefix + "/unfinished")
+                    if not state.get("interrupted") or state["saved"] != len(saved) or state["remaining"] != 6-len(saved):
+                        raise RuntimeError(f"Invalid restart state: {state}")
+                    plan = {"resume_job": state["job_id"]}
+                job_id = request(prefix + "/delivery", plan)["job_id"]
+                if attempt:
+                    request(prefix + "/delivery", plan, expected=409)
+                deadline = time.monotonic() + 180
+                folder = library / "exports" / sid
+                route = "/export/delivery/jobs/" + job_id
+                while time.monotonic() < deadline:
+                    if attempt < 2 and len(list(folder.rglob("Proof-*.jpg"))) > len(saved):
+                        proc.kill()
+                        proc.wait(timeout=10)
+                        break
+                    if attempt == 2:
+                        job = request(route)
+                        if job["status"] == "done":
+                            break
+                        if job["status"] != "running":
+                            raise RuntimeError(job["message"])
+                    time.sleep(.025 if attempt < 2 else .2)
+                else:
+                    raise RuntimeError("No export progress")
+                if any(stamp(p) != value for p, value in saved.items()):
+                    raise RuntimeError("A completed output changed")
+                saved = {p: stamp(p) for p in folder.rglob("*.jpg") if not p.name.startswith(".")}
+                print(f"Pass {attempt+1}: {len(saved)} JPEGs", flush=True)
+                if attempt == 2:
+                    shared = request(route + "/share-files")
+                    expected = {folder / preset / f"Proof-{i:04d}.jpg"
+                                for preset in ("web", "print") for i in range(1, 4)}
+                    if set(saved) != expected or set(map(Path, shared)) != expected or job["file_count"] != 6:
+                        raise RuntimeError(f"Output mismatch: {list(saved)}")
+                    for photo in saved:
+                        with Image.open(photo) as image:
+                            image.load()
+                    if any(stamp(p) != value for p, value in originals.items()):
+                        raise RuntimeError("An original changed")
+                    print("Verified two forced stops, duplicate rejection, exact share list and unchanged originals.")
+            finally:
+                if proc.poll() is None:
+                    stop_engine(proc)
+
+
+if __name__ == "__main__":
+    main()

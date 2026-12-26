@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from aos_photo.delivery_recovery import validate_saved
 from aos_photo.gallery import write_gallery
 from aos_engine.activity import activity
 from aos_engine.exporting import export_image, publish_unique
@@ -537,7 +538,7 @@ def _preset_resize(preset: dict, override: dict | None) -> dict:
     }
 
 
-def _copy_xmp(engine, shoot_id: str, frame: dict, dest_dir: Path, stem: str) -> Path | None:
+def _copy_xmp(engine, shoot_id: str, frame: dict, dest_dir: Path, stem: str, before_link=None) -> Path | None:
     text = engine.write_xmp(shoot_id, delivery_frame=frame).get("text")
     if not text:
         return None
@@ -546,7 +547,7 @@ def _copy_xmp(engine, shoot_id: str, frame: dict, dest_dir: Path, stem: str) -> 
     tmp = _atomic_image_path(dest)
     try:
         tmp.write_text(text, encoding="utf-8")
-        return publish_unique(tmp, dest)
+        return publish_unique(tmp, dest, before_link)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -571,7 +572,7 @@ def _check_space(root: Path, staging_bytes: int = 0) -> None:
 
 
 @activity("AOS Photo - Delivering photos")
-def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -> dict:
+def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *, journal=None) -> dict:
     """Export one or more presets. Each preset writes to its own folder."""
     previous = {}
     if body.get("resume_job"):
@@ -582,6 +583,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
         previous = previous.get("result") or {}
         if not previous.get("remaining") or "plan" not in previous:
             raise ValueError("No unfinished files to export.")
+        validate_saved(previous)
         body = previous["plan"]
     store = PresetStore(engine.root)
     custom = store.load_custom()
@@ -650,6 +652,12 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
     cancelled = False
     low_space = False
 
+    if journal:
+        journal.start(dict(plan=body, settings=presets, order=order, total=total,
+                           output_folder=str(export_root), files=written,
+                           sizes=previous.get("sizes", []), identities=previous.get("identities", []),
+                           remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()]))
+
     def tick(filename: str, preset_name: str) -> None:
         message = f"{completed} / {total} · {filename} · {preset_name}"
         payload = {
@@ -714,7 +722,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
                 folder.mkdir(parents=True, exist_ok=True)
                 if preset.get("format") == "xmp" or pending[key]:
                     stem = pending[key] or stem
-                    path = _copy_xmp(engine, shoot_id, frame, folder, stem)
+                    path = _copy_xmp(engine, shoot_id, frame, folder, stem, journal.before_link(key) if journal else None)
                     if path is None:
                         skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
                     else:
@@ -754,11 +762,12 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None) -
                         # copy created during metadata transfer as well.
                         if fmt == "tiff":
                             _check_space(engine.root, rendered.size * 4)
-                        path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality, preserve_existing=True)
+                        path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality, preserve_existing=True,
+                                            before_link=journal.before_link(key, bool(preset.get("xmp"))) if journal else None)
                         written.append(str(path))
                         if preset.get("xmp"):
                             pending[key] = path.stem
-                            extra = _copy_xmp(engine, shoot_id, frame, folder, path.stem)
+                            extra = _copy_xmp(engine, shoot_id, frame, folder, path.stem, journal.before_link(key) if journal else None)
                             if not extra:
                                 raise OSError("Could not stage the XMP sidecar")
                             written.append(str(extra))

@@ -117,3 +117,43 @@ test("Mac Share sends the completed job and image count only, and recovers on fa
   await expect(t("export-share")).toBeEnabled()
   await expect(t("export-reveal")).toBeEnabled()
 })
+
+test("interrupted exports require matching photos and an explicit resume", async ({page}) => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const sample = shoots.find((s: {frame_count:number; status:string}) => s.status==="edited" && s.frame_count > 2)
+  const {frames} = await (await page.request.get("/engine/shoots/" + sample.id + "/proof")).json()
+  const t = (id: string) => page.getByTestId(id)
+  let matching = false
+  const posts: unknown[] = []
+  await page.route("**/export/unfinished", route => route.fulfill({json: {
+    job_id: "saved", remaining: 1, saved: 1, interrupted: true, presets: ["Print", "Web"],
+    frame_ids: [frames[matching ? 0 : 1].id], output_folder: "/exports/" + "Wedding".repeat(20)
+  }}))
+  await page.route("**/export/delivery", route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({status: 409, json: {detail:{message:"A newer export exists."}}})
+  })
+  await page.goto("/shoots/" + sample.id + "/edit/" + frames[0].id)
+  await t("open-export").click()
+  await expect(t("export-confirm")).toBeEnabled()
+  await expect(t("export-restore")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  matching = true
+  await t("open-export").click()
+  await expect(t("delivery-recovery")).toContainText("1 file saved · 1 remaining")
+  await expect(t("export-confirm")).toHaveCount(0)
+  await page.getByText("Destination folder", {exact:true}).click()
+  for (const [width,height] of [[320,568],[1440,900]]) {
+    await page.setViewportSize({width,height})
+    await expect(t("export-restore")).toBeInViewport({ratio:1})
+    expect(await t("export-dialog").evaluate(el => Array.from(el.children).every(c => c.scrollWidth <= c.clientWidth + 1))).toBe(true)
+  }
+  await page.getByText("Start a new export").click()
+  await expect(t("export-confirm")).toBeEnabled()
+  await page.keyboard.press("Escape")
+  await t("open-export").click()
+  expect(posts).toEqual([])
+  await t("export-restore").click()
+  await expect.poll(() => posts).toEqual([{resume_job:"saved"}])
+})

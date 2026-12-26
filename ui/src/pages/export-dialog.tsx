@@ -50,8 +50,19 @@ type DeliveryJob = {
     identities?: unknown[]
     skipped?: { filename?: string; frame_id: string; preset: string; error: string }[]
     remaining?: [string, string, string | null][]
+    interrupted?: boolean
     cancelled?: boolean
   }
+}
+
+type PreviousDelivery = {
+  job_id: string
+  remaining: number
+  frame_ids: string[]
+  saved: number
+  interrupted?: boolean
+  presets?: string[]
+  output_folder?: string
 }
 
 const PLACEMENTS = ["Bottom Right", "Bottom Left", "Bottom Center", "Center"] as const
@@ -212,23 +223,29 @@ export function ExportDialog({
     date: shoot?.shot_at?.slice(0, 10).replace(/-/g, "") || "undated",
     rating: photos[0]?.rating ?? 0,
   }
-  const [previous, setPrevious] = useState<{job_id: string; remaining: number} | null>(null)
+  const [previous, setPrevious] = useState<PreviousDelivery | null>(null)
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  const [checking, setChecking] = useState(true)
   const [stopping, setStopping] = useState(false)
   const invalidSize = resizeMode !== "none" && (!Number.isFinite(Number(resizeValue)) ||
     Number(resizeValue) <= 0 || (resizeMode !== "percent" && !Number.isInteger(Number(resizeValue))))
 
   useEffect(() => {
+    setPrevious(null)
     if (!open || disconnected || busy || job) return
+    setChecking(true)
     let active = true
     const ids = new Set(frameKey.split(","))
-    void api<{job_id: string; remaining: number; frame_ids: string[]}>(`/shoots/${shootId}/export/unfinished`)
+    void api<PreviousDelivery>(`/shoots/${shootId}/export/unfinished`, {signal: AbortSignal.timeout(8000)})
       .then(last => {
-        if (active && last.remaining && last.frame_ids.length === ids.size && last.frame_ids.every(id => ids.has(id))) {
+        if (active && last.job_id !== dismissed && last.remaining && last.frame_ids.length === ids.size && last.frame_ids.every(id => ids.has(id))) {
           setPrevious(last)
         }
-      }).catch(() => undefined)
+      }).catch(() => {
+        if (active) setLoadError("Couldn’t check for unfinished exports. Check the destination before starting another copy.")
+      }).finally(() => { if (active) setChecking(false) })
     return () => { active = false }
-  }, [open, shootId, frameKey, disconnected, busy, job])
+  }, [open, shootId, frameKey, disconnected, busy, job, dismissed])
 
   useEffect(() => {
     if (!open) return
@@ -339,7 +356,7 @@ export function ExportDialog({
     try {
       const done = await poll(id)
       remember(null)
-      if (done.result?.low_space) return
+      if (done.result?.low_space || done.result?.interrupted && done.result.remaining?.length) return
       if (done.status === "cancelled") {
         setLoadError(`Cancelled. ${done.file_count} ${done.file_count === 1 ? "file" : "files"} written before stopping.`)
         return
@@ -430,6 +447,7 @@ export function ExportDialog({
     }
   }
 
+  const recovered = !busy && !disconnected && !job && previous?.interrupted ? previous : null
   const remaining = job?.result?.remaining?.length ?? 0
   const paused = !busy && job?.result?.low_space
   const finished = !busy && !remaining && job?.status === "done" && job.file_count > 0 && !job.result?.skipped?.length
@@ -442,8 +460,8 @@ export function ExportDialog({
     <Modal
       open={open}
       onOpenChange={value => { if (!busy && !sharing) onOpenChange(value) }}
-      title={disconnected ? "Check export status" : paused ? "Export paused" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
-      xl={!finished}
+      title={recovered || job?.result?.interrupted && remaining ? "Interrupted export" : disconnected ? "Check export status" : paused ? "Export paused" : finished ? job.result?.gallery_error ? "JPEGs saved" : "Export complete" : busy ? "Exporting photos" : "Export"}
+      xl={!finished && !recovered}
       wide={finished}
       testId="export-dialog"
       footer={
@@ -472,9 +490,12 @@ export function ExportDialog({
                 {stopping ? "Stopping…" : "Cancel"}
               </Button>
             ) : (
-              <Button disabled={sharing} onClick={() => onOpenChange(false)}>{job ? "Close" : "Cancel"}</Button>
+              <Button disabled={sharing} onClick={() => onOpenChange(false)}>{job || recovered ? "Close" : "Cancel"}</Button>
             )}
             {disconnected ? <Button variant="primary" onClick={() => void track(disconnected)}>Check status</Button>
+            : recovered ? <Button variant="primary" data-testid="export-restore" onClick={() => void confirm(recovered.job_id)}>
+              Resume export
+            </Button>
             : !busy && job && remaining > 0 ? (
               <Button variant="primary" data-testid="export-resume" onClick={() => void confirm(job.job_id)}>
                 {paused || job.status === "cancelled" ? "Resume" : "Retry"} {remaining}
@@ -497,14 +518,14 @@ export function ExportDialog({
                 void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })
                   .catch(() => setLoadError("Finder couldn't open this folder. Check the folder location below."))
               }}><FolderOpen size={16} aria-hidden />Open in Finder</Button>}
-            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
+            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || checking || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
               {busy ? "Exporting…" : chosen.length > 1 ? `Export ${fileCount} files` : `Export ${frameIds.length}`}
             </Button>}
           </div>
         </div>
       }
     >
-      {!disconnected && !busy && !job && previous && <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-[var(--hover)] p-3 text-xs">
+      {!disconnected && !busy && !job && previous && !recovered && <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-[var(--hover)] p-3 text-xs">
         <span>{previous.remaining} unfinished from your last export</span>
         <Button size="sm" data-testid="export-restore" onClick={() => void confirm(previous.job_id)}>Resume previous export</Button>
       </div>}
@@ -514,15 +535,25 @@ export function ExportDialog({
         <ul className="max-h-28 overflow-y-auto">{job.result.skipped.map((skip, index) =>
           <li key={index}>{skip.filename || skip.frame_id} · {skip.preset} · {skip.error}</li>)}</ul>
       </details>}
-      {disconnected ? <p role="alert" className="py-4">Your export may still be running. Check its progress without starting another copy.</p>
+      {recovered ? <section className="delivery-recovery" data-testid="delivery-recovery">
+        <div className="delivery-strip">{frameIds.slice(0, 5).map(id =>
+          <PhotoThumb key={id} src={previewUrl(id)} className="h-full min-w-0 flex-1" />
+        )}</div>
+        <h3>{recovered.saved} {recovered.saved === 1 ? "file" : "files"} saved · {recovered.remaining} remaining</h3>
+        <p>{recovered.presets?.join(" · ")}</p>
+        <p>Resume with the original settings and numbering. Saved files stay in place.</p>
+        <details><summary>Destination folder</summary><p className="select-all break-all">{recovered.output_folder}</p></details>
+        <Button size="sm" variant="ghost" onClick={() => setPrevious(null)}>Start a new export</Button>
+      </section> : disconnected ? <p role="alert" className="py-4">Your export may still be running. Check its progress without starting another copy.</p>
         : !busy && job && remaining > 0 ? <div className="py-4 text-sm text-[var(--muted)]">
+        {job.result?.interrupted && <p className="mb-3">{job.file_count} saved · {remaining} remaining after restart</p>}
         {paused && <div role="alert" className="mb-3 text-[var(--warn)]">
           <strong>Free up space on the export drive.</strong>
           <p>{job.file_count} {job.file_count === 1 ? "file" : "files"} saved · {remaining} remaining. Keep at least 1 GiB free in addition to room for the next file.</p>
         </div>}
         <p>Continue with the same settings and numbering. Completed files stay in place.</p>
         <p className="mt-2 select-all break-all text-xs">{job.output_folder}</p>
-        <Button className="mt-4" size="sm" onClick={() => { setJob(null); setLoadError(null) }}>Start a new export</Button>
+        <Button className="mt-4" size="sm" onClick={() => { setDismissed(job.job_id); setJob(null); setLoadError(null) }}>Start a new export</Button>
       </div> : finished ? <DeliveryReceipt job={job} frames={frameIds} shoot={sample.shoot} /> : busy ? (
         <div className="delivery-running" role="status">
           <div className="delivery-strip">{frameIds.slice(0, 5).map(id =>

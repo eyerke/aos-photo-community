@@ -315,7 +315,7 @@ class Engine:
         }
 
     # ----- jobs -----
-    def create_job(self, kind: str, shoot_id: str | None = None) -> dict:
+    def create_job(self, kind: str, shoot_id: str | None = None, *, connection=None) -> dict:
         job = {
             "id": _id("job"),
             "kind": kind,
@@ -329,7 +329,7 @@ class Engine:
             "created_at": _now(),
             "updated_at": _now(),
         }
-        self.db.execute(
+        (connection if connection is not None else self.db).execute(
             """INSERT INTO jobs (id, kind, shoot_id, status, progress, step, message, error, result_json, created_at, updated_at)
                VALUES (:id, :kind, :shoot_id, :status, :progress, :step, :message, :error, :result_json, :created_at, :updated_at)""",
             job,

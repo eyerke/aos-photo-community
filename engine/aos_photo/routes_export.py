@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 
+from aos_photo.delivery_recovery import Journal, validate_saved
 from aos_photo.export_presets import PresetStore, clear_progress, delivery_storage, get_progress, preview_name, run_delivery, set_progress
 
 router = APIRouter(tags=["export-delivery"])
@@ -119,7 +120,10 @@ def unfinished_delivery(
     result = (job or {}).get("result") or {}
     if not job or job["status"] not in {"done", "cancelled"} or not result.get("remaining"):
         return {}
-    return {"job_id": job["id"], "frame_ids": result["order"], "remaining": len(result["remaining"])}
+    return {"job_id": job["id"], "frame_ids": result["order"], "remaining": len(result["remaining"]),
+            "interrupted": bool(result.get("interrupted")), "saved": result.get("file_count", 0),
+            "output_folder": result.get("output_folder", ""),
+            "presets": [preset["name"] for preset in result.get("settings", [])]}
 
 
 @router.post("/shoots/{shoot_id}/export/delivery")
@@ -135,13 +139,31 @@ def start_delivery(
     if not engine.get_shoot(shoot_id):
         raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
     payload = body or {}
-    job = engine.create_job("export", shoot_id)
+    resume = payload.get("resume_job")
+    if resume:
+        last = engine.get_job(str(resume)) or {}
+        result = last.get("result") or {}
+        if (last.get("shoot_id") != shoot_id or last.get("kind") != "export"
+                or last.get("status") not in {"cancelled", "done"} or not result.get("remaining")):
+            raise HTTPException(409, detail={"code": "E-EXP", "message": "This export cannot be resumed."})
+        try:
+            validate_saved(result)
+        except ValueError as exc:
+            raise HTTPException(409, detail={"code": "E-EXP", "message": str(exc)}) from exc
+    with engine.db.transaction() as conn:
+        if resume:
+            latest = conn.execute("SELECT id FROM jobs WHERE kind='export' AND shoot_id=? ORDER BY rowid DESC LIMIT 1",
+                                  (shoot_id,)).fetchone()
+            if not latest or latest["id"] != resume:
+                raise HTTPException(409, detail={"code": "E-EXP", "message": "A newer export exists. Check its status."})
+        job = engine.create_job("export", shoot_id, connection=conn)
+        journal = Journal(engine.db, job["id"], conn, result if resume else None)
 
     set_progress(job["id"], status="running")
 
     def work():
         try:
-            result = run_delivery(engine, shoot_id, payload, job_id=job["id"])
+            result = run_delivery(engine, shoot_id, payload, job_id=job["id"], journal=journal)
             if result.get("cancelled") or engine.is_cancelled(job["id"]):
                 return
             engine.finish_job(job["id"], result)
@@ -153,6 +175,7 @@ def start_delivery(
 
         finally:
             clear_progress(job["id"])
+            journal.close()
 
     _POOL.submit(work)
     return {"job_id": job["id"]}

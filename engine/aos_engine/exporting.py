@@ -70,11 +70,17 @@ def render_export_jpeg(
         del linear, developed
 
 
-def publish_unique(tmp: Path, dest: Path) -> Path:
+def publish_unique(tmp: Path, dest: Path, before_link=None) -> Path:
     """Publish a completed sibling file without replacing any existing name."""
     candidate = dest
     index = 1
     while True:
+        if before_link is not None:
+            if os.path.lexists(candidate):
+                index += 1
+                candidate = dest.with_name(f"{dest.stem}-{index}{dest.suffix}")
+                continue
+            before_link(tmp, candidate)
         try:
             os.link(tmp, candidate)
             return candidate
@@ -91,6 +97,7 @@ def export_image(
     *,
     quality: int = 92,
     preserve_existing: bool = False,
+    before_link=None,
 ) -> Path:
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +117,7 @@ def export_image(
         writer(tmp)
         _copy_metadata(Path(raw_path), tmp)
         if preserve_existing:
-            return publish_unique(tmp, dest)
+            return publish_unique(tmp, dest, before_link)
         os.replace(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)

@@ -309,3 +309,11 @@
   .delivery-receipt-actions button {width:100%;padding-inline:4px;font-size:11px}
   .delivery-receipt-actions button:nth-last-child(1):nth-child(2) {grid-column:span 2}
 }
+
+.delivery-recovery {display:grid;justify-items:center;gap:10px;text-align:center;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.delivery-recovery h3 {font-size:18px;color:var(--ink);margin-top:6px;font-variant-numeric:tabular-nums}
+.delivery-recovery .delivery-strip {width:100%;height:clamp(72px,16vh,145px)}
+.delivery-recovery details {font-size:12px;max-width:100%}
+.delivery-recovery summary {cursor:pointer;padding:4px}
+.delivery-recovery details p {margin-top:6px;text-align:left}
+[data-testid="export-dialog"]:has(.delivery-recovery) {width:min(520px,94vw)}
