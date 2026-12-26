@@ -460,6 +460,49 @@ These are cold file-cache reads on the internal SSD. The controller cache, brows
 
 The previous packaged reader missed French title, Mexican Spanish description and German rights when the embedded XMP lacked default-language values. The fill preview proposed replacements. The revised reader checks language alternatives. The [packaged test](../scripts/verify-mac-iptc.py) requires ExifTool in the bundle and Xcode command line tools on the test Mac. On 486c84e, it kept all three fields, wrote only the missing city to the JPEG sidecar and verified the original hash. [Apple ImageIO](../scripts/verify-mac-metadata.swift) separately read the translations, the city and the title, accented caption and updated rating in a public RAW sidecar. Bridge and Lightroom round trips remain open.
 
+## Burst tracking under motion
+
+We used the public [Head Tracking 21](https://motchallenge.net/data/Head_Tracking_21/) training sequences for two checks. These are internal splits. They do not establish wedding accuracy, blink precision or repair quality. The two checks share sequences and their scores should stay separate.
+
+### Association with known boxes
+
+Download [HT21Labels.zip](https://motchallenge.net/data/HT21Labels.zip). Use the same script with each engine checkout, comparing 4a3482c with 36f0c88. Develop on sequence 01 and freeze the matcher before scoring 02 through 04.
+
+```sh
+engine/.venv/bin/python scripts/benchmark-tracks.py /path/HT21Labels.zip --split development
+engine/.venv/bin/python scripts/benchmark-tracks.py /path/HT21Labels.zip --split evaluation
+```
+
+Sample every fifth frame in independent bursts of ten. Keep up to 32 of the largest marked class 1 heads in spatial order. The matcher never sees the identities. A possible link is a person present in both adjacent frames of a burst. A wrong link connects different people. A miss is a possible link without a correct match. One mistake can count in both columns.
+
+| Sequence | Possible | Correct before → after | Wrong before → after | Missed before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 01 development | 2,357 | 2,160 → 2,188 | 228 → 61 | 197 → 169 |
+| 02 | 18,348 | 18,223 → 18,247 | 141 → 25 | 125 → 101 |
+| 03 | 5,227 | 4,588 → 4,892 | 669 → 128 | 639 → 335 |
+| 04 | 5,529 | 5,421 → 5,457 | 114 → 17 | 108 → 72 |
+| Evaluation only | 29,104 | 28,232 → 28,596 | 924 → 170 | 872 → 508 |
+
+On evaluation sequences, 159 of 5,250 tracks mixed identities, down from 614 of 4,860. The new matcher creates more separate tracks when uncertain.
+
+### Packaged Mac cull
+
+With ffmpeg installed, download the original [01](https://motchallenge.net/sequenceVideos/HT21-01-raw.mp4) and [04](https://motchallenge.net/sequenceVideos/HT21-04-raw.mp4) clips. Run once per clip and build. The script checks input hashes, creates temporary JPEGs at five frames per second and assigns capture times 200 ms apart.
+
+```sh
+engine/.venv/bin/python scripts/benchmark-mac-tracks.py "/path/AOS Photo.app" /path/HT21Labels.zip /path/HT21-04-raw.mp4
+```
+
+Across 286 frames, 3,997 of 4,197 detections could be assigned to labeled heads. A face center must land inside exactly one marked head and be unique for that head. A link with an unmatched endpoint stays unscored. This geometric proxy can misidentify a person.
+
+| Clip | Possible | Correct 931866f → a79f34c | Apparent wrong | Missed | Unscored |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 01 | 179 | 179 → 175 | 11 → 1 | 0 → 4 | 4 → 2 |
+| 04 | 2,782 | 2,736 → 2,777 | 208 → 11 | 46 → 5 | 181 → 157 |
+| Total | 2,961 | 2,915 → 2,952 | 219 → 12 | 46 → 9 | 185 → 159 |
+
+Clip 01 lost four correct links. Inspect short tracks in moving groups manually. The people in these clips were too small to validate eye repairs.
+
 ## Group portrait inspection
 
 December 26, 2026 · The previous Mac build `c15c2e2` displayed an open-eye badge on 29 unmeasured faces and two partial warnings in the 80-photo public set. Detector order changed on a second pass, so 25 crop indices differed from the saved face indices. The new engine in `877e522` uses the same thresholds as culling and restores saved indices for complete one-to-one box matches. A repeat cull on disposable copies checked every box and eye assessment in both builds 877e522 and 931866f. Source hashes were unchanged.

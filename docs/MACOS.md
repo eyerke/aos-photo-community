@@ -157,9 +157,15 @@ Press **F** on a photo in Grid to open Loupe at a detected face. Use **F** and *
 
 Review starts with closed eyes, then partial, uncertain and open eyes. Faces with the same warning appear from left to right. **Uncertain** means the detector could not assess the eyes. A side profile or a small background face can produce this result. A frame can contain both a warning and an uncertain face.
 
-In Compare, **Burst match** follows a unique position track within the active burst. The track is an estimate based on location. Check the person visually, especially if people cross or move quickly. **No match · Fit** keeps the whole photo visible when the track is missing or ambiguous.
+In Compare, **Burst match** follows a unique position track within the active burst. New culls estimate the next position from motion and face size. When two matches look equally plausible, the app starts a new track. Existing culls keep their saved tracks. Check the person visually, especially if people cross or move quickly. **No match · Fit** keeps the whole photo visible when the track is missing or ambiguous.
 
 Choose **Refine photos → Uncertain eyes** to include unassessed people, even when the main subjects have open eyes. The same filter in Shortlist counts proposed picks only. Neither filter changes decisions.
+
+#### Repair closed eyes
+
+Turn on **Fix Blink from burst** in Settings. When **Fix Blink** appears, check that the alternate shows the same person with a compatible pose. A match can still be wrong, especially in a moving group. The repair writes a separate proof and leaves the original intact.
+
+In Loupe, move focus off the buttons and hold **Space** to see the original. Release to see the repair. Press **M** to toggle the repair outline when available. Check both eyelids and surrounding skin before delivery. Undo removes the active repair and leaves any previously written TIFF on disk. Trying again creates a separate file.
 
 ### Review a shortlist
 

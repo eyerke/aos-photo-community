@@ -60,7 +60,7 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | GET | `/shoots/{id}` | One shoot. |
 | GET | `/shoots/{id}/frames` | Frames, cull fields, `faces`, `blink_faces`, `open_eye_alternate_id`, `patchable`, and an active `blink_patch`. Cull and Develop use `?review=true` for a smaller response without feature vectors, inbound settings or cache paths. Add `?include_embeddings=true` to include `embedding_json` for each frame. |
 | POST | `/shoots/{id}/frames/{fid}/swap-alternate` | Swap pick and rating with the open-eye alternate. Writes `overrides` and `audit`. |
-| POST | `/shoots/{id}/frames/{fid}/blinkfix` | Job. Grafts open eyes from the burst donor in linear RGB when `blinkfix_enabled` is on. 409 when it is off. A failed quality gate returns `ok: false` and keeps the original. |
+| POST | `/shoots/{id}/frames/{fid}/blinkfix` | Job. Grafts open eyes from the burst donor in linear RGB when `blinkfix_enabled` is on. 409 when it is off. Only one repair can be active. Missing, ambiguous, changed or rejected donors can block a repair. A failed quality gate returns `ok: false` and keeps the original. Each successful attempt has its own output directory. Set `AOS_RECEIPT_ROOT` to opt into diagnostic repair receipts. |
 | DELETE | `/blink-patches/{pid}` | Undo. Sets `undone_at`. The RAW stays. |
 | GET | `/blink-patches/{pid}/proof` | Proof JPEG for a patch that has not been undone. |
 | POST | `/shoots/{id}/undo` | Per-shoot undo back to the last ingest. Locked manual picks stay. |
