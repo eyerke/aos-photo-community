@@ -278,3 +278,26 @@
   padding:5px 12px;color:var(--muted);font-size:12px
 }
 .blink-actions [role=status] {color:var(--accent-tint)}
+
+.darkroom-filters [data-testid=v2-state-filters] {gap:2px}
+.darkroom-filters [data-testid=v2-state-filters] button {height:30px;display:inline-flex;align-items:center;gap:6px;
+  border-radius:7px;font-variant-numeric:tabular-nums;box-shadow:none}
+.darkroom-filters [data-testid=v2-state-filters] button:hover {background:var(--hover);color:var(--ink)}
+.darkroom-filters [data-testid=v2-state-filters] button[aria-pressed=true] {background:var(--raised);color:var(--ink)}
+.darkroom-filters [data-testid=v2-state-filters] button .num {color:var(--muted)}
+.five-star-filter {color:var(--muted)}
+.five-star-filter svg {color:var(--warn)}
+.darkroom-filters .grid-refine .clear-review {display:grid;place-items:center;padding:0;width:28px;height:30px;flex:none;color:var(--muted)}
+.darkroom-filters .grid-refine .clear-review:hover {color:var(--ink);background:var(--hover)}
+.review-refine {gap:6px 14px}
+.review-refine .filter-rating select {width:86px}
+.review-refine .filter-issues button {padding-inline:7px}
+.review-refine .filter-total button:last-child {margin-left:0;color:var(--muted);padding:0 6px}
+@media(min-width:1024px){
+ .review-refine .filter-colors,.review-refine .filter-issues {border-left:1px solid var(--line);padding-left:10px}
+}
+@media(min-width:1024px) and (max-width:1170px){
+ .review-refine {gap:4px 8px;padding-inline:8px}
+ .review-refine .filter-colors button,.review-refine .filter-rating button[data-lit] {width:26px}
+ .review-refine .filter-issues button {padding-inline:5px}
+}

@@ -7,7 +7,7 @@ import {ReviewDock} from "../cull/PhotoDecision.tsx"
 import {usePhotoDecision, useAutoAdvance} from "../cull/usePhotoDecision.tsx"
 import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex,unpickedBursts} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
-import { SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { Star, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router-dom"
@@ -97,6 +97,7 @@ export function CullPage() {
   const [refine,setRefine] = useState<Refinement>(review?.refine ?? {})
   const [filtersOpen,setFiltersOpen] = useState(false)
   const summary = filterSummary(refine)
+  const refineButton=useRef<HTMLButtonElement>(null)
   function changeRefinement(next:Refinement) {
     if (next.noBurstPick && !refine.noBurstPick) {
       if (filter==="keepers") setFilter("all")
@@ -196,7 +197,7 @@ export function CullPage() {
       const st = frameV2Meta(frame, g, infantMode).state
       v2[st] += 1
     }
-    return { keep, v2, eyes: pool.filter(checkEyes).length }
+    return { keep, v2, five:pool.filter(frame=>frame.rating===5).length, eyes: pool.filter(checkEyes).length }
   }, [frames, pool, groupLookup, infantMode])
 
   const cameras = useMemo(() => {
@@ -703,7 +704,7 @@ export function CullPage() {
           </div>
           {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>}
           {focused && <Button size="sm" variant={culled?"primary":"outline"} data-testid="develop-current"
-            title={view==="survey" ? "Edit only "+focused.filename : undefined} onClick={editSelection}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight size={14}/></Button>}
+            title={view==="survey" ? "Edit only "+focused.filename : undefined} onClick={editSelection}>{view==="survey" ? "Edit photo" : frames && filtered.length<frames.length ? "Edit "+filtered.length : "Edit"} <ArrowRight size={14}/></Button>}
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>}
       </div>
@@ -805,6 +806,11 @@ export function CullPage() {
                 </button>
               )
             })}
+            {(counts.five>0 || filter==="heroes") && <button className="five-star-filter"
+              title="Five stars in this catalog, including AI ratings" aria-label="Show five-star photos"
+              aria-pressed={filter==="heroes"} onClick={()=>changeFlag(filter==="heroes" ? "all" : "heroes")}>
+              <Star size={13} fill="currentColor"/> Five stars <span className="num">{counts.five}</span>
+            </button>}
           </div>
         )}
         {culled && (counts.eyes > 0 || filter === "eyes") && (
@@ -825,12 +831,15 @@ export function CullPage() {
           {view==="grid" && <button className="refine-toggle select-toggle" data-testid="select-photos" aria-label="Select photos"
             title="Select photos to edit together" aria-pressed={selecting} data-active={selecting}
             onClick={()=>setSelectionMode(!selectionMode)}><SquareCheck size={15}/><span>Select</span></button>}
-          <button className="refine-toggle" aria-label="Refine photos" aria-controls="review-refine"
+          <button ref={refineButton} className="refine-toggle" aria-label="Refine photos" aria-controls="review-refine"
             title={summary || "Filter by rating, color, warning or burst"} aria-expanded={filtersOpen} data-active={!!summary}
             onClick={()=>setFiltersOpen(open=>!open)}>
             <ListFilter size={15}/><span>{summary || "Filters"}</span>
             {summary && <b>{filtered.length}</b>}
           </button>
+          {!filtersOpen && (summary || query.trim() || filter!=="all" || v2Filter!=="all") &&
+            <button className="clear-review" title="Clear all filters" aria-label="Clear all filters"
+              onClick={()=>{clearFilters();refineButton.current?.focus()}}><X size={14}/></button>}
           {view === "grid" && <label className="grid-scale" title="Thumbnail size">
             <LayoutGrid size={12}/><input aria-label="Thumbnail size" type="range" min={2} max={12} value={14-columns} onChange={e=>setColumns(14-Number(e.target.value))}/><LayoutGrid size={17}/>
           </label>}
@@ -841,6 +850,7 @@ export function CullPage() {
         </select>}
       </div>
       {frames && filtersOpen && <ReviewFilters missingBursts={missingBursts.size} value={refine} change={changeRefinement} clear={clearFilters}
+        close={()=>{setFiltersOpen(false);refineButton.current?.focus()}}
         count={filtered.length} total={frames.length}/>}
       {infantMode && (
         <div

@@ -4,14 +4,15 @@ import { LABEL_COLOR, filterSummary, type Refinement } from "./review.ts"
 const colors = [...Object.keys(LABEL_COLOR), "None"]
 const issues = ["Soft focus", "Check eyes", "Uncertain eyes", "Bright", "Dark"]
 
-export function ReviewFilters({value,change,clear,count,total,missingBursts}:{
-  value:Refinement; change:(value:Refinement)=>void; clear:()=>void; count:number; total:number; missingBursts:number
+export function ReviewFilters({value,change,clear,close,count,total,missingBursts}:{
+  value:Refinement; change:(value:Refinement)=>void; clear:()=>void; close:()=>void; count:number; total:number; missingBursts:number
 }) {
   function toggle(key:"colors"|"issues", item:string) {
     const current = value[key] ?? []
     change({...value,[key]:current.includes(item) ? current.filter(v=>v!==item) : [...current,item]})
   }
-  return <section className="review-refine" id="review-refine" aria-label="Photo filters">
+  return <section className="review-refine" id="review-refine" aria-label="Photo filters"
+    onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();event.preventDefault();close()}}}>
     <div role="group" aria-label="Filter by rating" className="filter-rating">
       <button aria-pressed={value.rating===0} onClick={()=>change({...value,rating:value.rating===0 ? undefined : 0})}>Unrated</button>
       {[1,2,3,4,5].map(n=><button key={n} aria-label={`Filter by ${n} stars`} title={`${n} stars`}
@@ -40,7 +41,8 @@ export function ReviewFilters({value,change,clear,count,total,missingBursts}:{
     )}
     <div className="filter-total">
       <output title={filterSummary(value)}>{count.toLocaleString()} of {total.toLocaleString()}</output>
-      <button onClick={clear} aria-label="Clear all filters"><X size={13}/>Reset</button>
+      <button onClick={clear} aria-label="Clear all filters">Reset</button>
+      <button onClick={close} title="Close filters (Esc)" aria-label="Close filters"><X size={15}/></button>
     </div>
   </section>
 }

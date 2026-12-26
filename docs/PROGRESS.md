@@ -8,6 +8,14 @@
 
 ## December 26 acceptance review
 
+### December 26 · Five-star review, compact delivery and camera clocks
+
+- **Cull and Edit.** Five stars includes all catalog ratings, including AI ratings. A direct focus change could send a rating to the previous tile. The regression moves focus, changes the second photo, checks the filtered count through AI Edit, and verifies filter dismissal and focus return. All six Tone controls and the grouped Photo actions fit at 1100 × 720. Also checked at 1560 × 990.
+- **File size optimization.** Smaller JPEGs uses the web encoder at quality 85 with a 1600 px long-edge ceiling and no upscaling. The same three public RAWs delivered 1,935,372 bytes combined versus 59,891,491 bytes for full-resolution print JPEGs. Verified long edges of 1600 px versus 6024, 6024 and 8130 px. The reduction trades away resolution. A per-file byte target and a quality floor remain open.
+- **Batch rename.** Export previews source names and proposed output names, with date or number patterns and a sequence preview. Verified a three-file numbered delivery. Existing files can cause suffixes. Originals stay untouched. In-place renaming with paired sidecars, collision checks, catalog relinking and undo remains open.
+- **AI camera time sync.** Source prototype only. It uses mutual DINOv2 matches from separate camera groups and asks for three distinct moments before suggesting a constant correction. Eight synthetic tests cover offset direction, midnight, outliers and abstention. Still needed are reliable body identification, real synchronized multi-camera validation, clock drift handling, review of matched pairs and reversible catalog application. No timestamps changed.
+- **Local verification.** Lint, build, 15 UI tests, 36 engine tests and deep signature verification passed. The packaged UI and engine passed 11 Chromium and 11 WebKit cases on isolated catalogs. The clock proposal is separate from that bundle. Acceptance remains 2 of 10. No notarization.
+
 ### December 26 · Rapid batch commands
 
 The [Chromium failure](https://github.com/eyerke/aos-photo-community/actions/runs/51975884982) showed six selected photos without a Sync dialog. Sending Select All and Sync together reproduced the missing dialog on the prior local build. Edit now commits selection changes before the next command can act on the earlier set. The regression verifies five destinations from a six-photo selection, then repeats with keyboard shortcuts and checks that retry preserves the chosen destination. All four repeated runs passed across Chromium and WebKit. The updated local bundle passed deep signature verification and ten keyboard cases. Lint, build and 15 UI tests passed. The test uses public fixtures with simulated scene IDs. Hosted results remain separate from local results. Acceptance remains 2 of 10.

@@ -1297,23 +1297,40 @@ function EditWorkspace() {
             disabled={savingGrade || editing || !frames || !exportIds.length} onClick={event=>{event.currentTarget.focus({preventScroll:true});setDelivery(exportIds);setExportOpen(true)}}><Download size={14}/>Export{selected.length>1 && <span className="export-size">{selected.length}</span>}</Button>}
         </div>
         {reviewFrame && <PhotoCritique key={reviewFrame} id={reviewFrame} close={() => setReviewFrame("")} />}
-        <Modal open={actionsOpen} onOpenChange={setActionsOpen} title="Photo actions">
-          <div className="tool-list" onClick={e=>{if ((e.target as Element).closest("button")) setActionsOpen(false)}}>
-            <button data-testid="open-critique" disabled={!prediction || !activeId || editing || savingGrade}
-              onClick={() => activeId && setReviewFrame(activeId)}>Photo critique · OpenAI BYOK</button>
-            <button data-testid="open-copy" disabled={!prediction} onClick={()=>openSelective("copy")}>Copy adjustments</button>
-            <button data-testid="paste-edits" disabled={!prediction || syncing || savingGrade || editing || !sourceFrame || !destinations.length} onClick={()=>void pasteEdits()}>
-              {sourceFrame ? `Paste from ${sourceFrame.filename} · ${destinations.length} selected` : "Paste adjustments"}</button>
-            <button data-testid="review-batch" disabled={savingGrade || editing || !frames}
-              onClick={()=>setHistoryOpen(true)}>Undo or redo last paste or sync…</button>
-            <button data-testid="export-jpeg" disabled={!prediction} onClick={()=>void exportStill("jpeg")}>Quick export JPEG</button>
-            <button data-testid="export-tiff" disabled={!prediction} onClick={()=>void exportStill("tiff")}>Quick export TIFF</button>
-            <button data-testid="lightroom-review" disabled={!prediction || savingGrade || editing}
-              onClick={()=>navigate(`/shoots/${shootId}/write`,{state:{selection:selected,activeId}})}>Review Lightroom sidecars…</button>
-            <button data-testid="export-xmp" disabled={!prediction || savingGrade || editing} onClick={()=>void exportXmp()}>Quick stage XMP · All edited photos</button>
-            <button data-testid="read-xmp" disabled={!frames?.length} onClick={()=>void readSidecars()}>Read XMP</button>
+        <Modal open={actionsOpen} onOpenChange={setActionsOpen} title="Photo actions" testId="photo-actions" wide>
+          <div className="photo-action-groups" onClick={e=>{if ((e.target as Element).closest("button")) setActionsOpen(false)}}>
+            <section aria-label="Adjustments">
+              <h3>Adjustments</h3>
+              <button data-testid="open-copy" disabled={!prediction} onClick={()=>openSelective("copy")}>Copy adjustments <kbd>⇧⌘C</kbd></button>
+              <button data-testid="paste-edits" disabled={!prediction || syncing || savingGrade || editing || !sourceFrame || !destinations.length} onClick={()=>void pasteEdits()}>
+                {sourceFrame ? `Paste from ${sourceFrame.filename} · ${destinations.length} selected` : "Paste adjustments"} <kbd>⇧⌘V</kbd></button>
+              <button data-testid="review-batch" disabled={savingGrade || editing || !frames}
+                onClick={()=>setHistoryOpen(true)}>Paste and sync history…</button>
+              <button disabled={!prediction || savingGrade || editing || syncing || selected.length<2} onClick={()=>openSelective("sync")}>
+                Sync adjustments <span>{selected.length>1 ? selected.length+" selected" : "Select 2+ photos"}</span>
+              </button>
+            </section>
+            <section aria-label="Delivery">
+              <h3>Delivery</h3>
+              <button data-testid="export-jpeg" disabled={!prediction} onClick={()=>void exportStill("jpeg")}>Quick export JPEG</button>
+              <button data-testid="export-tiff" disabled={!prediction} onClick={()=>void exportStill("tiff")}>Quick export TIFF</button>
+            </section>
+            <section aria-label="Sidecars">
+              <h3>Sidecars</h3>
+              <button data-testid="lightroom-review" disabled={!prediction || savingGrade || editing}
+                onClick={()=>navigate(`/shoots/${shootId}/write`,{state:{selection:selected,activeId}})}>Review Lightroom sidecars… <kbd>⇧⌘W</kbd></button>
+              <button data-testid="export-xmp" disabled={!prediction || savingGrade || editing} onClick={()=>void exportXmp()}>Quick stage XMP · All edited photos</button>
+              <button data-testid="read-xmp" disabled={!frames?.length} onClick={()=>void readSidecars()}>Read XMP</button>
+            </section>
+            <section aria-label="Current photo">
+              <h3>Current photo</h3>
+              <button data-testid="open-critique" disabled={!prediction || !activeId || editing || savingGrade}
+                onClick={() => activeId && setReviewFrame(activeId)}>Photo critique · OpenAI BYOK</button>
+              <button disabled={!prediction || editing || savingGrade} data-testid="reset-ai" onClick={()=>void resetAi()}>Reset to AI</button>
+              <button disabled={!prediction || editing || savingGrade} data-testid="reset-raw" onClick={()=>void resetRaw()}>Reset to original</button>
+            </section>
           </div>
-          {prediction?.model_version && <p className="mt-4 text-xs" data-testid="model-version">{prediction.model_version}</p>}
+          {prediction?.model_version && <p className="mt-4 text-xs" data-testid="model-version">Editing model · {prediction.model_version}</p>}
         </Modal>
         {job && job.status === "running" && (
           <div className="mb-2">
@@ -1402,7 +1419,7 @@ function EditWorkspace() {
       </section>
       <aside ref={inspector} inert={detailPending} aria-busy={detailPending && !detailFailed} id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
         {showStage && activeId && <Histogram key={previewAttempt + ":" + histogramSrc} src={histogramSrc} />}
-        <div className="studio-tools" aria-label="Editing tools">
+        <div className="studio-tools" data-adjusting={tool==="adjust" && !!prediction} aria-label="Editing tools">
           {([
             ["adjust","Adjust",SlidersHorizontal],["crop","Crop",Crop],["heal","Heal",Bandage],
             ["touchup","Portrait",ScanFace],["curves","Curves",ChartSpline],["color","Color",Palette],
@@ -1412,22 +1429,7 @@ function EditWorkspace() {
             <Icon size={17} strokeWidth={1.6}/>{label}
           </button>)}
         </div>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          {tool==="adjust" && prediction ? <button className="look-jump" title="Go to AI look and batch settings"
-            onClick={()=>stylePanel.current?.scrollIntoView({block:"start"})}>
-            <Sparkles size={14}/>AI look<ChevronDown size={13}/>
-          </button> : (<h2 className="text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>)}
-          {activeId && prediction && tool === "adjust" && (
-            <div className="flex gap-3">
-              <button className="text-[12px] text-[var(--muted)]" disabled={savingGrade} data-testid="reset-ai" onClick={() => void resetAi()}>
-                Reset to AI
-              </button>
-              <button className="text-[12px] text-[var(--muted)]" disabled={savingGrade} title="Reset to original" aria-label="Reset to original" data-testid="reset-raw" onClick={() => void resetRaw()}>
-                Reset original
-              </button>
-            </div>
-          )}
-        </div>
+        {(tool!=="adjust" || !prediction) && <h2 className="mb-2 text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>}
         {tool === "touchup" && <TouchUpPanel state={touch} onSave={() => void saveRetouch()} />}
         {tool === "curves" && activeId && prediction && (
           <ToneCurveEditor key={activeId + ":" + (localRevisions[activeId] ?? 0)}
@@ -1463,9 +1465,13 @@ function EditWorkspace() {
         )}
         {tool === "adjust" && prediction && <div className="adjustment-groups">
           <div className="adjustment-toolbar">
-            <button type="button" aria-pressed={modifiedOnly} onClick={() => setModifiedOnly(!modifiedOnly)}
+            <button className="look-jump" title="Go to AI look and batch settings"
+              onClick={()=>stylePanel.current?.scrollIntoView({block:"start"})}>
+              <Sparkles size={14}/>AI look<ChevronDown size={13}/>
+            </button>
+            <button className="changed-only" type="button" aria-pressed={modifiedOnly} onClick={() => setModifiedOnly(!modifiedOnly)}
               title="Show only adjustments that differ from AI">Changed <span>{changed.size}</span></button>
-            <span role="status">{pendingWrites > 0 ? "Saving…" : ""}</span>
+            <span role="status" className="save-progress">{pendingWrites > 0 ? "Saving…" : ""}</span>
             <button aria-label="Recent adjustments" title="Recent adjustments for this photo" aria-expanded={showSteps}
               aria-controls="recent-adjustments" onClick={() => setShowSteps(open => !open)}><History size={15}/></button>
             <button aria-label="Undo adjustment" title={adjustmentTitle("Undo", previous)} disabled={editing || savingGrade || !previous} onClick={() => void undoEdit()}><Undo2 size={15}/></button>

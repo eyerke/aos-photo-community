@@ -397,17 +397,36 @@ export function ExportDialog({
   const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
   const includeGallery = canGallery && gallery
   const invalidWidth = Array.from(template.matchAll(/\{seq:(\d+)d\}/g)).some(m => Number(m[1]) > 12)
-  const examples = chosen.map(item => {
+  const [quickSize,setQuickSize] = useState(false)
+  const compact = quickSize && source?.id==="web" && resizeMode==="long_edge" && resizeValue==="1600" && !allowUpscale
+  const canCompact = (source?.id==="print" || source?.id==="web") && resizeMode==="none" && builtin.some(p=>p.id==="web")
+  function compactDelivery(enabled:boolean) {
+    setQuickSize(enabled)
+    setSelected([enabled ? "web" : "print"])
+    setResizeMode(enabled ? "long_edge" : "none")
+    setResizeValue(enabled ? "1600" : "2048")
+    setAllowUpscale(false)
+    setPairSidecar(undefined)
+    setPresetMessage("")
+  }
+  function exampleName(item:ExportPreset, index:number) {
     const preset = item.id
     const ext = item.format === "tiff" ? ".tif" : item.format === "xmp" ? ".xmp" : ".jpg"
     const folder = chosen.length > 1 ? safeToken(preset) + "/" : ""
     const suffix = !includeGallery && chosen.length === 1 && !template.includes("{preset}") ? "_" + safeToken(preset) : ""
-    const name = previewFilename(template, { ...sample, seq: 1, preset }) + suffix
+    const photo = photos[index]
+    const name = previewFilename(template, {...sample, original:photo?.filename ?? "", rating:photo?.rating ?? 0, seq:index+1, preset}) + suffix
     return folder + name + ext + (item.xmp && ext !== ".xmp" ? " + XMP" : "")
-  })
+  }
+  const examples = chosen.map(item=>exampleName(item,0))
   const fileCount = photos.length * chosen.reduce((n, item) => n + (item.xmp && item.format !== "xmp" ? 2 : 1), 0)
 
   function togglePreset(id: string) {
+    setQuickSize(false)
+    if (compact) {
+      setResizeMode("none")
+      setResizeValue("2048")
+    }
     setPairSidecar(undefined)
     setPresetMessage("")
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
@@ -440,6 +459,7 @@ export function ExportDialog({
         }),
       })
       setCustom((rows) => [...rows.filter((row) => row.id !== saved.id), saved])
+      setQuickSize(false)
       setSelected([saved.id])
       setPairSidecar(undefined)
       setCustomName("")
@@ -729,7 +749,13 @@ export function ExportDialog({
       {photos.length !== frameIds.length && <p role="alert">Some photos are unavailable. Reopen the shoot and check your selection.</p>}
       <div className="delivery-layout mt-4 grid gap-6 md:grid-cols-2">
         <section>
-          <h3 className="text-[12px] font-medium text-[var(--ink)]">Presets</h3>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <h3 className="text-[12px] font-medium text-[var(--ink)]">Presets</h3>
+            {(canCompact || compact) && <button type="button" disabled={savingPreset} className="text-xs text-[var(--accent-tint)] py-1"
+              data-testid="compact-delivery" onClick={()=>compactDelivery(!compact)}>
+              {compact ? "Switch to full resolution" : "Smaller JPEGs · 1600 px"}
+            </button>}
+          </div>
           <div className="mt-1.5 grid gap-1.5">
             {builtin.map((item) => (
               <label
@@ -745,8 +771,8 @@ export function ExportDialog({
                   onChange={() => togglePreset(item.id)}
                 />
                 <span>
-                  <span className="font-medium text-[var(--ink)]">{item.name}</span>
-                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">{describePreset(item)}</span>
+                  <span className="font-medium text-[var(--ink)]">{compact && item.id==="web" ? "Compact JPEG" : item.name}</span>
+                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">{compact && item.id==="web" ? "JPEG 85 · sRGB · 1600 px max · No upscaling" : describePreset(item)}</span>
                 </span>
               </label>
             ))}
@@ -804,11 +830,13 @@ export function ExportDialog({
           </label>
           <div className="delivery-naming">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="delivery-name">File name</label>
+              <label htmlFor="delivery-name">{photos.length>1 ? "Batch rename" : "File name"}</label>
               <select aria-label="Naming pattern" value="" onChange={e => setTemplate(e.target.value)}>
                 <option value="" disabled>Patterns</option>
                 <option value="{original}">Original name</option>
                 <option value="{shoot}_{seq:04d}">Shoot + number</option>
+                <option value="{date}_{seq:04d}">Date + number</option>
+                <option value="{seq:04d}">Number only</option>
                 <option value="{date}_{original}">Date + original</option>
                 <option value="{original}_{rating}">Original + rating</option>
                 <option value="{shoot}_{seq:04d}_{preset}">Shoot + number + preset</option>
@@ -819,6 +847,16 @@ export function ExportDialog({
               <div data-testid="export-filename-preview">
                 {!shoot ? "Loading…" : !examples.length ? "Choose a preset" : examples.map((example, i) =>
                   <div key={chosen[i].id} title={example}>{example}</div>)}
+                {shoot && photos.length>1 && chosen.length>0 && <details className="mt-1 text-[var(--muted)]">
+                  <summary className="cursor-pointer py-1">Preview names · {photos.length} photos</summary>
+                  <p className="mb-1">Export copies only. Existing names may get a numbered suffix.</p>
+                  {(photos.length>4 ? [0,1,photos.length-1] : photos.map((_,i)=>i)).map(index=>
+                    <div key={index} className="py-1">
+                      {index>1 && photos.length>4 && <div>…</div>}
+                      {photos[index].filename}
+                      {chosen.map(item=><div key={item.id} className="text-[var(--ink)]">→ {exampleName(item,index)}</div>)}
+                    </div>)}
+                </details>}
               </div>}
           </div>
           <details className="studio-disclosure"><summary>Size & sharpening{resizeMode !== "none" || sharpen !== "Preset" ? " · Custom" : ""}</summary>
@@ -833,6 +871,7 @@ export function ExportDialog({
                   const mode = event.target.value
                   if (mode === "percent") setResizeValue("100")
                   else if (resizeMode === "percent") setResizeValue("2048")
+                  setQuickSize(false)
                   setResizeMode(mode)
                 }}
               >
@@ -845,12 +884,12 @@ export function ExportDialog({
             </label>
             <label className="block text-[12px] text-[var(--faint)]">
               {resizeMode === "percent" ? "Size (%)" : "Size (px)"}
-              <Input aria-invalid={invalidSize} inputMode="decimal" data-testid="export-resize-value" className="mt-1 h-8" value={resizeValue} disabled={resizeMode === "none"} onChange={(event) => setResizeValue(event.target.value)} />
+              <Input aria-invalid={invalidSize} inputMode="decimal" data-testid="export-resize-value" className="mt-1 h-8" value={resizeValue} disabled={resizeMode === "none"} onChange={(event) => {setQuickSize(false);setResizeValue(event.target.value)}} />
             </label>
           </div>
           {invalidSize && <p role="alert" className="text-xs text-[var(--warn)]">{resizeMode === "percent" ? "Enter a positive percentage." : "Enter a whole number of pixels above zero."}</p>}
           <label className="flex items-center gap-2 text-[12px] text-[var(--muted)]">
-            <input data-testid="export-allow-upscale" type="checkbox" checked={allowUpscale} onChange={(event) => setAllowUpscale(event.target.checked)} />
+            <input data-testid="export-allow-upscale" type="checkbox" checked={allowUpscale} onChange={(event) => {setQuickSize(false);setAllowUpscale(event.target.checked)}} />
             Allow upscale
           </label>
           <div>

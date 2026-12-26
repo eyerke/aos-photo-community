@@ -46,3 +46,40 @@
 .slider-steps button svg {color:var(--accent-tint)}
 .slider-steps button:enabled:hover {background:var(--hover)}
 .slider-steps button:disabled svg {visibility:hidden}
+
+/* Keep the primary tools and adjustment history within a single reach. */
+.studio-inspector .studio-tools[data-adjusting=true] {margin-bottom:0}
+.studio-inspector .adjustment-toolbar {border-top:none;gap:2px;position:relative;flex-wrap:wrap}
+.adjustment-toolbar .look-jump {color:var(--accent-tint);gap:5px}
+.adjustment-toolbar .changed-only {gap:5px;padding-inline:7px}
+.adjustment-toolbar .changed-only span {font-variant-numeric:tabular-nums;color:var(--accent-tint)}
+.adjustment-toolbar .save-progress:not(:empty) {position:absolute;right:0;top:100%;z-index:2;
+  border-radius:6px;background:var(--panel);padding:3px 7px;pointer-events:none}
+.adjustment-toolbar .changed-only {margin-right:auto}
+.studio-inspector .adjustment-section {font-size:13px;padding-block:10px}
+.studio-inspector .adjustment-section span {font-variant-numeric:tabular-nums;color:var(--accent-tint)}
+.studio-inspector .studio-slider .adjustment-value {background:var(--raised);color:var(--ink);width:78px}
+.studio-inspector .studio-slider[data-changed=true] .adjustment-value {background:var(--accent-soft);color:var(--accent-tint)}
+.studio-inspector .studio-slider .adjustment-value:focus {background:var(--base);border-color:var(--accent-tint)}
+.studio-inspector .studio-slider .slider-thumb {border:1px solid #1115;box-shadow:0 1px 4px #0007}
+@media(min-width:1024px) and (max-height:800px) and (pointer:fine){
+  .studio-inspector .studio-slider {margin-bottom:3px}
+  .studio-inspector .studio-slider>span:nth-child(2) {height:18px}
+  .studio-inspector .adjustment-section {padding-block:8px}
+  .studio-inspector [data-testid=histogram] canvas {height:54px}
+}
+.photo-action-groups {display:grid;gap:16px}
+.photo-action-groups section {display:grid;gap:2px}
+.photo-action-groups section+section {padding-top:12px;border-top:1px solid var(--line)}
+.photo-action-groups h3 {margin:0 9px 4px;font-size:12px;font-weight:550;color:var(--accent-tint)}
+.photo-action-groups button {color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:6px;
+  text-align:left;padding:7px 9px;min-height:32px;border-radius:7px;font-size:13px;overflow-wrap:anywhere}
+.photo-action-groups button span {font-size:11px;color:var(--muted)}
+.photo-action-groups button:enabled:hover {background:var(--hover)}
+.photo-action-groups button:disabled {opacity:.5}
+@media(min-width:720px){
+  .photo-action-groups {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 22px}
+  .photo-action-groups section {align-content:start}
+  .photo-action-groups section:nth-child(2) {padding-top:0;border-top:none}
+}
+.photo-action-groups kbd {font:inherit;font-size:11px;color:var(--muted);white-space:nowrap}

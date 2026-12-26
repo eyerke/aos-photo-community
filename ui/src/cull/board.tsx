@@ -453,6 +453,10 @@ export function CullGrid({
                   <button
                     type="button"
                     data-testid="cull-tile"
+                    onFocus={event=>{
+                      // Assistive navigation can focus a tile without firing a click or arrow key.
+                      if (!focused && !selecting && event.currentTarget.matches(":focus-visible")) onSelectFocus?.(frame.id)
+                    }}
                     aria-pressed={selecting?picked:undefined}
                     aria-keyshortcuts={selecting?undefined:"F2"}
                     tabIndex={focused ? 0 : -1}

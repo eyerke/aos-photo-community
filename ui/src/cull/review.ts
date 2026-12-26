@@ -11,7 +11,7 @@ export const FILTERS = [
   { label: "All", id: "all" },
   { label: "Keeper", id: "keepers" },
   { label: "Maybe", id: "maybe" },
-  { label: "Hero", id: "heroes" },
+  { label: "Five stars", id: "heroes" },
   { label: "Reject", id: "rejects" },
   { label: "Check eyes", id: "eyes" },
   { label: "Needs review", id: "review" },
