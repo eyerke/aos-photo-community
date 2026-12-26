@@ -7,7 +7,7 @@ const baseURL = "http://127.0.0.1:" + process.env.AOS_UI_PORT
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: ["delivery.spec.ts", "folders.spec.ts", "keyboard.spec.ts", "shoots.spec.ts", "sidecars.spec.ts"],
+  testMatch: ["delivery.spec.ts", "folders.spec.ts", "keyboard.spec.ts", "shoots.spec.ts", "shortlist.spec.ts", "sidecars.spec.ts"],
   outputDir: "./test-results/studio",
   workers: 1,
   timeout: 150_000,

@@ -72,3 +72,43 @@ test("review photos, override one pick, reload and undo the shortlist",async({pa
   await expect(sheet).toHaveCount(0)
   expect(await flags()).toEqual(before)
 })
+
+test("shortlist separates uncertain eyes from blink warnings and no-face photos",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires a disposable library")
+  const t=(id:string)=>page.getByTestId(id)
+  await page.goto("/import?sample=1")
+  await t("start-import").click()
+  await expect(t("cull-tile")).toHaveCount(3,{timeout:60000})
+  const path=new URL(page.url()).pathname.replace(/\/cull$/,"")
+  const {frames}=await (await page.request.get("/engine"+path+"/frames?review=true")).json()
+  const eyes=["cant_tell","partial","no_faces"]
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({
+    json:{frames:frames.map((f:{id:string},i:number)=>({...f,eyes:eyes[i]}))}
+  }))
+  await page.route("**/engine"+path+"/select-top",route=>{
+    const {avoid_blinks,preview}=route.request().postDataJSON()
+    expect(preview).toBe(true)
+    const ids=frames.map((f:{id:string})=>f.id)
+    const selected=avoid_blinks?[ids[0],ids[2]]:ids
+    return route.fulfill({json:{
+      selected:selected.length,scenes:1,missing_scenes:0,added:0,removed:0,locked:0,
+      available_ids:ids,selected_ids:selected,added_ids:[],removed_ids:[],
+      warning_ids:avoid_blinks?[]:[ids[1]],locked_ids:[],revision:String(avoid_blinks),
+    }})
+  })
+  await page.reload()
+  await t("select-top-n").click()
+  const sheet=t("cull-targets-sheet")
+  const filter=sheet.getByRole("button",{name:"Uncertain eyes 1"})
+  await filter.click()
+  const photos=t("shortlist-photos").getByRole("button")
+  await expect(photos).toHaveCount(1)
+  await expect(photos).toHaveAccessibleName(/Eye state uncertain/)
+  await photos.click()
+  await expect(sheet.getByText(/Eye state uncertain/)).toBeVisible()
+  await sheet.getByLabel("Skip closed or partial eye warnings").check()
+  await expect(sheet.getByRole("button",{name:"Check eyes 0"})).toBeVisible()
+  await filter.click()
+  await expect(photos).toHaveCount(1)
+  await expect(photos).toContainText(frames[0].filename)
+})

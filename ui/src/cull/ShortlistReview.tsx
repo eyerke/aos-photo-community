@@ -34,9 +34,10 @@ export function ShortlistReview({plan,frames,overrides,change}:{
   const selected=new Set(plan.selected_ids)
   const covered=new Set(frames.filter(f=>selected.has(f.id)).map(f=>f.scene_id||"S0001"))
   const uncovered=frames.filter(f=>!covered.has(f.scene_id||"S0001")).map(f=>f.id)
+  const uncertain=frames.filter(f=>selected.has(f.id)&&f.eyes==="cant_tell").map(f=>f.id)
   const categories=[
     ["Picks",plan.selected_ids],["Added",plan.added_ids],["Set aside",plan.removed_ids],
-    ["Check eyes",plan.warning_ids],["Locked",plan.locked_ids],["Uncovered",uncovered],["All",frames.map(f=>f.id)],
+    ["Check eyes",plan.warning_ids],["Uncertain eyes",uncertain],["Locked",plan.locked_ids],["Uncovered",uncovered],["All",frames.map(f=>f.id)],
   ] as const
   const ids=new Set(categories.find(([name])=>name===filter)?.[1])
   const term=search.trim().toLowerCase()
@@ -57,12 +58,13 @@ export function ShortlistReview({plan,frames,overrides,change}:{
     return [overrides[f.id]==="pin"?"Pinned":overrides[f.id]==="exclude"?"Left out":
       locked.has(f.id)?"Locked pick":added.has(f.id)?"Added":removed.has(f.id)?"Set aside":
       selected.has(f.id)?"Pick":"Outside shortlist",
-      f.eyes==="closed"?"Closed-eye warning":f.eyes==="partial"?"Partial-eye warning":null,
+      f.eyes==="closed"?"Closed-eye warning":f.eyes==="partial"?"Partial-eye warning":
+      f.eyes==="cant_tell"?"Eye state uncertain":null,
       f.blur?"Soft focus":null].filter(Boolean).join(" · ")
   }
   return <section aria-label="Preview shortlist" className="short-review">
     <div role="group" aria-label="Review proposed changes">
-      {categories.map(([name,items])=><button type="button" key={name} aria-pressed={name===filter}
+      {categories.filter(([name,items])=>name!=="Uncertain eyes" || items.length).map(([name,items])=><button type="button" key={name} aria-pressed={name===filter}
         onClick={()=>{setFilter(name);inspect("");setLimit(24);find("")}}>{name} <span>{items.length}</span></button>)}
     </div>
     {current?<div className="short-detail" onKeyDown={event=>{
@@ -87,6 +89,7 @@ export function ShortlistReview({plan,frames,overrides,change}:{
         <button type="button" aria-label="Next preview" disabled={index===photos.length-1} onClick={()=>move(1)}><ChevronRight size={16}/></button>
       </div>
     </div>:<>
+      {filter==="Uncertain eyes"&&<p className="mb-2">Eye position was unclear in these picks. Check them at full size before delivery.</p>}
       {filter==="Uncovered"&&<p className="mb-2">Photos from scenes without a pick. Pin one to include its scene.</p>}
       {ids.size>12&&<input type="search" className="short-search" aria-label="Find a shortlist photo" placeholder="Find a filename in this group" value={search}
         onChange={e=>{find(e.target.value);setLimit(24)}}/>}
