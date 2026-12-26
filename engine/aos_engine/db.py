@@ -149,6 +149,14 @@ CREATE TABLE IF NOT EXISTS transfer_history (
   changes_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS style_corrections (
+  version TEXT NOT NULL,
+  identity TEXT NOT NULL,
+  camera TEXT NOT NULL,
+  deltas TEXT NOT NULL,
+  PRIMARY KEY(version, identity)
+);
+
 CREATE TABLE IF NOT EXISTS style_favorites (
   frame_id TEXT PRIMARY KEY,
   token TEXT NOT NULL,

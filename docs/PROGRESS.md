@@ -8,6 +8,14 @@
 
 ## December 26 acceptance review
 
+### December 26 · Learning from delivered edits (local build only)
+
+Added [training from final Lightroom JPEGs and automatic learning](MACOS.md#train-from-finished-lightroom-jpegs). Training pairs verified originals with final export metadata, aligns overlapping image regions and fits a bounded color correction per camera model. Saved predictions retain their color settings when the active profile changes.
+
+The Mac test used an isolated catalog. Three individual +0.20 EV edits taught a +0.075 EV adjustment on a fourth RAW after restart. Repeated delivery kept three examples. Pause restored the baseline and reset cleared the examples. The four style workflows passed in both WebKit and Chromium.
+
+The local trial covers one shoot. Validate across independent shoots, especially bright beach scenes and other cameras, before making general quality claims. No release or hosted checks in this pass.
+
 ### December 26 · Faster skin adjustments
 
 **Both hosted workflows passed on [8cc587c](https://github.com/eyerke/aos-photo-community/commit/8cc587c).** [All five CI jobs](https://github.com/eyerke/aos-photo-community/actions/runs/52014415671) passed. Chromium and WebKit each recorded 50 passes, three skips and zero failures. The [Mac disk image and Linux packaging checks](https://github.com/eyerke/aos-photo-community/actions/runs/52014415723) passed after GitHub cancelled the first Mac attempt for lack of runner capacity. These are source checks. The latest notarized download remains 1.1.1.

@@ -178,7 +178,7 @@ def _keep_shipped_cull(dest: Path, manifest: dict) -> dict:
     return manifest
 
 
-def train_personal(folder: Path, dest: Path | None = None, *, revision=None, holdout=None, progress=None, version=VERSION, favorite_rows=None) -> dict:
+def train_personal(folder: Path, dest: Path | None = None, *, revision=None, holdout=None, progress=None, version=VERSION, favorite_rows=None, finished=False) -> dict:
     import json
     import tempfile
     from . import catalog_style
@@ -197,7 +197,10 @@ def train_personal(folder: Path, dest: Path | None = None, *, revision=None, hol
         stage = Path(scratch) / "profile"
         preview = Path(scratch) / "previews"
         validation = []
-        if favorite_rows is not None:
+        if finished:
+            from .finished_edits import build
+            rows, skipped = build(folder, preview, progress)
+        elif favorite_rows is not None:
             rows, skipped = favorite_rows, 0
         elif revision:
             rows, validation, skipped = catalog_style.build(folder, preview, revision, holdout, progress)
@@ -209,10 +212,17 @@ def train_personal(folder: Path, dest: Path | None = None, *, revision=None, hol
             raise RuntimeError(f"Found {len(rows)} usable edits. Need at least {MIN_FRAMES} for training. Skipped {skipped}.")
         if progress:
             progress(.82, "Training on "+str(len(rows))+" photos")
+        source = "personal-catalog" if revision else DATA_SOURCE
+        if finished:
+            source = "personal-finished"
         manifest = train_models(stage, rows, version=version,
-                                data_source="personal-favorites" if favorite_rows is not None else ("personal-catalog" if revision else DATA_SOURCE),
+                                data_source="personal-favorites" if favorite_rows is not None else source,
                                 relative_wb=False, note="Personal slider fit.", rounds=40)
         manifest = _keep_shipped_cull(stage, manifest)
+        if finished:
+            from .finish_color import fit
+            manifest["finish_color"] = fit(rows)
+            manifest["note"] = "Local RAW and Lightroom JPEG pairs. Culling is unchanged."
         if revision:
             manifest["note"] = "Local Lightroom master edits. The shipped cull model is unchanged."
         manifest["validation"] = {"count":len(validation), "errors":catalog_style.score(stage, validation)}

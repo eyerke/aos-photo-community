@@ -25,8 +25,8 @@ def main() -> None:
         fail("identifier must stay app.aos.photo")
     if config.get("productName") != "AOS Photo":
         fail("productName must stay AOS Photo")
-    if config.get("version") != "1.1.1":
-        fail("version must stay 1.1.1")
+    if config.get("version") != "1.2.0":
+        fail("version must stay 1.2.0")
     targets = config.get("bundle", {}).get("targets")
     if targets != ["app", "dmg"]:
         fail(f"bundle targets must be app and dmg, got {targets}")

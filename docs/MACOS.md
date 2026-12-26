@@ -20,6 +20,18 @@ In **Edit → Adjust**, drag Exposure or another adjustment to watch the edited 
 
 The interactive preview works from the displayed image. It estimates color, detail and the edges of local adjustments. Release the slider to save once and replace the preview with the engine render. Check recovered highlights and skin edges at 100% after release. Only saved edits go into exports.
 
+## Train from finished Lightroom JPEGs
+
+Open **Presets → Create a style → RAW + final JPEG**. Choose a folder containing at least eight unique RAWs and their finished Lightroom JPEGs. Separate subfolders are fine. Keep the same filename stem and export with all metadata. AOS checks the original filename, camera, capture time and ten Camera Raw controls. Ambiguous pairs and missing settings are skipped. This mode uses the finished export even if an older XMP is nearby.
+
+Choose **Train on this Mac**. Expand the profile to check how many photos trained the sliders and how many aligned for color. A camera needs eight aligned examples for color calibration. Try the profile on other photos before making it the default. The model learns global tone and color. It does not copy masks, crops or retouching.
+
+### Learn from my exports
+
+Turn on **Learn from my exports** in the same panel. Use your personal profile at 100% on a RAW, adjust an individual slider and complete a new JPEG or TIFF delivery. After three distinct corrections to that slider on the same camera model, future AI edits get a small adjustment. Re-exporting the same RAW updates its example. Batch changes, imported edits, locked controls, interrupted or resumed deliveries and XMP-only exports do not teach the profile.
+
+Corrections stay in the local catalog. Each profile version uses up to its 500 most recent examples. Turning the switch off pauses both collection and application. **Reset learning** clears export corrections across versions and keeps the trained profiles. Neither action rewrites saved photos.
+
 ## Train from favorite edits
 
 In **Edit**, finish the sliders on a photograph, then press **H** or click the heart. A filled heart means this photo has a saved example. It does not change a pick, a rating, a color label or the delivery list. You can still reject a frame whose edit you like.

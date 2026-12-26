@@ -52,6 +52,10 @@ function ProfileMetrics({validation}: {validation?:ProfileValidation}) {
 }
 
 type PersonalStyle = {
+  training_source?:string
+  finished_pairs?:number
+  skipped?:number
+  learning?:{enabled:boolean;examples:number;minimum:number}
   favorites?:number
   trained_rows?:number
   validation?:ProfileValidation
@@ -146,6 +150,8 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
   const [compare,setCompare] = useState(false)
   const [reviewFavorites,setReviewFavorites]=useState(false)
   const [profileRevision,setProfileRevision]=useState(0)
+  const [finals,setFinals] = useState(false)
+  const [confirmClear,setConfirmClear] = useState(false)
   const [replaceFolder,setReplaceFolder]=useState(false)
   const [training,setTraining] = useState(()=>sessionStorage.getItem(trainingKey))
   const [progress,setProgress] = useState<Job>()
@@ -278,7 +284,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     setError(null)
     setMessage(null)
     try {
-      const created = await api<{ job_id: string }>("/personal-style/train", { method: "POST", body: JSON.stringify(source ?? { path: folder.trim() }) })
+      const created = await api<{ job_id: string }>("/personal-style/train", { method: "POST", body: JSON.stringify(source ?? { path: folder.trim(), source: finals ? "finished" : undefined }) })
       sessionStorage.setItem(trainingKey,created.job_id)
       setReplaceFolder(false)
       setTraining(created.job_id)
@@ -302,6 +308,21 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     } finally {setBusy(false)}
   }
 
+  async function changeLearning(enabled:boolean, reset=false) {
+    setError(null)
+    setBusy(true)
+    setConfirmClear(false)
+    try {
+      const next = await api<PersonalStyle>("/personal-style/learning", {
+        method:"POST", body:JSON.stringify({enabled,reset})
+      })
+      setProfile(next)
+      setMessage(reset ? "Cleared learned corrections. Trained profiles are unchanged."
+        : enabled ? "Learning from future exports on this Mac." : "Learning paused. Saved corrections are off.")
+    } catch {setError("Couldn’t change learning. Try again.")}
+    finally {setBusy(false)}
+  }
+  const learning=profile?.learning
   const profileSummary = <>
     <div className="profile-line">
       <p data-testid="personal-profile-status"><span>Active profile</span>
@@ -319,6 +340,8 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
         return <div className="profile-version" key={source}>
           <details className="profile-validation">
             <summary>{label} · {latest ? profile.trained_rows : profile.previous?.rows} training photos</summary>
+            {latest && profile.training_source==="personal-finished" &&
+              <p>Lightroom JPEGs · {profile.finished_pairs} color matches · {profile.skipped} skipped</p>}
             <ProfileMetrics validation={latest ? profile.validation : profile.previous?.validation}/>
           </details>
           {profile.active!==source && <Button data-testid={latest?"use-personal-profile":"use-previous-profile"}
@@ -336,8 +359,14 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
   const profilePanel = <>
       {!setup && profileSummary}
       <section className="mt-3" data-testid="personal-ai-profile">
-        <h2 className="text-[15px] font-medium"><FolderOpen size={17}/>RAW + XMP</h2>
-        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">Choose a folder of RAWs with matching XMP files containing exposure or temperature edits.</p>
+        <h2><FolderOpen size={17}/>Edited photos</h2>
+        <div className="training-format" role="group" aria-label="Training files">
+          <button disabled={busy||!!training} aria-pressed={!finals} onClick={()=>{setFinals(false);setReplaceFolder(false)}}>RAW + XMP</button>
+          <button disabled={busy||!!training} aria-pressed={finals} onClick={()=>{setFinals(true);setReplaceFolder(false)}}>RAW + final JPEG</button>
+        </div>
+        <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">{finals
+          ? "Choose a folder containing RAWs and matching Lightroom JPEGs. Keep the same filenames and include all metadata. Subfolders are fine."
+          : "Choose a folder of RAWs with matching XMP files containing exposure or temperature edits."}</p>
         <div className="setup-folder">
         <Input aria-label="Training folder" disabled={busy || !!training} data-testid="personal-style-path" value={folder} placeholder="Folder path" onChange={(event) => {setReplaceFolder(false);setFolder(event.target.value)}} />
         <Button disabled={busy || !!training} onClick={()=>void chooseFolder()}><FolderOpen size={15}/>Choose folder</Button>
@@ -362,6 +391,23 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     {profileSummary}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status" data-testid="preset-page-message">{message}</p>}
+    {profile?.personal_ready && learning && <section className="delivery-learning" aria-label="Automatic learning">
+      <div>
+        <label htmlFor="learn-on-delivery">Learn from my exports</label>
+        <p id="learning-detail">After {learning.minimum} individual corrections to the same slider, future personal edits adapt for that camera. RAWs only, at 100% style. Stays on this Mac.</p>
+      </div>
+      <input id="learn-on-delivery" type="checkbox" role="switch" checked={learning.enabled}
+        disabled={busy || !!training} aria-describedby="learning-detail"
+        onChange={e=>void changeLearning(e.target.checked)}/>
+      <div className="learning-summary">
+        <span>{learning.examples} corrected {learning.examples===1?"photo":"photos"} · {profile.active==="previous"?"previous":"latest"} profile</span>
+        {confirmClear ? <>
+          <span>Clear corrections for all profiles?</span>
+          <Button size="sm" disabled={busy} onClick={()=>void changeLearning(learning.enabled,true)}>Clear all</Button>
+          <Button size="sm" onClick={()=>setConfirmClear(false)}>Cancel</Button>
+        </> : <button disabled={busy||!!training} onClick={()=>setConfirmClear(true)}>Reset learning</button>}
+      </div>
+    </section>}
     <section className="style-favorites" aria-label="Favorite edits">
       <Heart size={17} aria-hidden="true" fill={profile?.favorites?"currentColor":"none"}/>
       <div>
@@ -581,7 +627,7 @@ export function StyleDetailPage() {
             <Input className="mt-1" value={dupName} onChange={(event) => setDupName(event.target.value)} />
           </label>
           <p className="mt-2 text-[12px] text-[var(--muted)]">Parent {preset.name} {preset.version}</p>
-          <p className="text-[12px] text-[var(--muted)]">Version 1.1.1</p>
+          <p className="text-[12px] text-[var(--muted)]">Version 1.2.0</p>
           <Button
             className="mt-3"
             variant="primary"

@@ -463,3 +463,47 @@ test("favorite edits save local examples without changing delivery choices",asyn
   expect((await profile()).trained_rows).toBe(8)
   expect((await profile()).active).toBe("shipped")
 })
+
+test("finished JPEG training and automatic learning stay under local control",async({page})=>{
+  const t=(id:string)=>page.getByTestId(id)
+  const profile={active:"personal",personal_ready:true,personal_version:"personal-test",min_frames:8,
+    trained_rows:16,finished_pairs:15,training_source:"personal-finished",skipped:1,
+    learning:{enabled:false,examples:4,minimum:3}}
+  await page.route("**/engine/personal-style",r=>r.fulfill({json:profile}))
+  await page.route("**/personal-style/learning",r=>{
+    const {enabled,reset}=r.request().postDataJSON()
+    profile.learning.enabled=enabled
+    if(reset)profile.learning.examples=0
+    return r.fulfill({json:profile})
+  })
+  await page.route("**/personal-style/train",r=>r.fulfill({json:{job_id:"finished-check"}}))
+  await page.route("**/jobs/finished-check",r=>r.fulfill({json:{status:"done"}}))
+  await page.goto("/onboarding")
+  const toggle=page.getByRole("switch",{name:"Learn from my exports"})
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await page.reload()
+  await expect(toggle).toBeChecked()
+  await page.getByText("Personal profile · 16 training photos").click()
+  await expect(page.getByText(/15 color matches/)).toBeVisible()
+  for(const width of [390,1100]){
+    await page.setViewportSize({width,height:820})
+    expect(await t("onboarding").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+  }
+  await page.screenshot({path:test.info().outputPath("automatic.png")})
+  await page.getByRole("button",{name:"Reset learning"}).click()
+  await page.getByRole("button",{name:"Cancel",exact:true}).click()
+  await expect(page.getByText(/4 corrected photos/)).toBeVisible()
+  await page.getByRole("button",{name:"Reset learning"}).click()
+  await page.getByRole("button",{name:"Clear all"}).click()
+  await expect(page.getByText(/0 corrected photos/)).toBeVisible()
+  await page.getByRole("button",{name:"RAW + final JPEG"}).click()
+  await page.getByLabel("Training folder").fill("local shoot")
+  await expect(t("train-personal-profile")).toBeDisabled()
+  await page.getByRole("checkbox",{name:/Train a new version/}).check()
+  const request=page.waitForRequest("**/personal-style/train")
+  await t("train-personal-profile").click()
+  expect((await request).postDataJSON()).toEqual({path:"local shoot",source:"finished"})
+  await expect(t("preset-page-message")).toHaveText("Personal profile trained on this Mac.")
+})

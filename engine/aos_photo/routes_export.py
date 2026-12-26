@@ -14,6 +14,7 @@ from typing import Literal
 
 from fastapi import Response, APIRouter, Header, HTTPException, Query, Request
 
+from aos_engine import learning
 from aos_photo.delivery_recovery import Journal, validate_saved
 from aos_photo.export_presets import PresetStore, clear_progress, delivery_storage, get_progress, preview_name, run_delivery, set_progress
 
@@ -166,10 +167,20 @@ def start_delivery(
 
     def work():
         try:
+            try:
+                capture = learning.begin(engine.db, shoot_id, payload)
+            except Exception:
+                engine.log("Style learning unavailable for this export.")
+                capture = None
             result = run_delivery(engine, shoot_id, payload, job_id=job["id"], journal=journal)
             if result.get("cancelled") or engine.is_cancelled(job["id"]):
                 return
             engine.finish_job(job["id"], result)
+            if capture:
+                try:
+                    learning.complete(engine.db, shoot_id, capture, result)
+                except Exception:
+                    engine.log("Delivered photos. Could not save style corrections.")
         except Exception as exc:
             if engine.is_cancelled(job["id"]):
                 set_progress(job["id"], status="cancelled")

@@ -1488,6 +1488,8 @@ class Engine:
             if any(frame["id"] in done for frame in frames):
                 raise RuntimeError("A photo has been edited since this list opened. Reload before retrying.")
         brain = self._edit_brain(profile_version)
+        from .learning import adjustments
+        learned = adjustments(self.db, brain.version) if preset["id"] == "ey" else {}
         locks = self._locks(shoot_id)
         look = parse_intensity(intensity)
         catalog = (self.get_shoot(shoot_id) or {}).get("name") or ""
@@ -1585,7 +1587,11 @@ class Engine:
                 self._restore_predictions(snapshot)
                 return {"cancelled": True, "shoot_id": shoot_id}
             self.update_job(job_id, progress=0.45 + 0.5 * index / len(frames), step="render", message=f"Rendering {index + 1} of {len(frames)}")
-            guarded, notes = apply_guardrails(row["anchored"], meta, preset)
+            anchored = row["anchored"]
+            shifts = learned.get(meta["camera"], {}) if not frame.get("inbound_json") else {}
+            if shifts:
+                anchored = {k: v + (0 if k in locks else shifts.get(k, 0)) for k, v in anchored.items()}
+            guarded, notes = apply_guardrails(anchored, meta, preset)
             straighten = {"angle": 0.0, "confidence": 0.0, "apply": False}
             linear = self._linear(frame)
             if linear is not None:
@@ -1605,6 +1611,19 @@ class Engine:
                     guarded["CropAngle"] = straighten["angle"]
                     notes.append("straighten")
             rows = slider_rows(guarded, row["anchor_values"], preset, row["band_clamped"], notes, locks)
+            if shifts:
+                for item in rows:
+                    name = item["name"]
+                    if name in shifts and name not in locks:
+                        item["learned"] = round(shifts[name], 4)
+            # Freeze the camera calibration with the frame. Re-rendering an old
+            # edit must not depend on whichever profile is currently active.
+            if preset["id"] == "ey" and rows and not frame.get("inbound_json"):
+                from .finish_color import freeze
+                color = freeze(getattr(brain, "manifest", {}) or {}, meta["camera"],
+                               guarded["Temperature"], meta["as_shot_temp"] or 5500)
+                if color:
+                    rows[0]["finish_color"] = color
             self._keep_manual_sliders(frame["id"], rows)
             pre = frame.get("pre_sliders_json") or {}
             if isinstance(pre, str):
@@ -1643,7 +1662,7 @@ class Engine:
                 camera = _render_camera(frame)
                 before = apply_develop(linear, {"Exposure2012": 0, "Contrast2012": 0, "Temperature": as_shot, "Tint": as_tint}, as_shot, as_tint, camera=camera)
                 after = apply_develop(linear, {**{item["name"]: item["value"] for item in rows}, **(self._curve_token(frame["id"]) or {})}, as_shot, as_tint, camera=camera)
-                after = self._apply_local(after, {"local": previous_local, "intensity": look}, frame)
+                after = self._apply_local(after, {"local": previous_local, "intensity": look, "sliders": rows}, frame)
                 before_path = self.root / "renders" / shoot_id / f"{frame['id']}-before.jpg"
                 after_path = self.root / "renders" / shoot_id / f"{frame['id']}-after.jpg"
                 save_jpeg(before, before_path)
@@ -1953,6 +1972,7 @@ class Engine:
         from aos_engine.brains import _manifest_of, shipped_brain_dir
         from aos_engine.personal_style import MIN_FRAMES
         from aos_engine.favorites import count
+        from .learning import status as learning_status
 
         with self._profile_lock:
             state = profile_store.read(self.root)
@@ -1973,15 +1993,19 @@ class Engine:
                          "version": previous.get("version")} if previous else None,
             "min_frames": MIN_FRAMES,
             "favorites": count(self.db),
+            "learning": learning_status(self.db, (previous if active == "previous" else latest).get("version")),
             "xmp_required": True,  # folder training
             "catalog_training": True,
             "validation": latest.get("validation"),
+            "finished_pairs": sum(m["pairs"] for m in latest.get("finish_color", {}).values()),
+            "training_source": latest.get("data_source"),
+            "skipped": latest.get("skipped", 0),
             "trained_rows": latest.get("rows_used_for_sliders"),
             "local_only": True,
-            "note": "Train on local RAWs using a closed Lightroom catalog or matching XMP files. Nothing is uploaded.",
+            "note": "Train locally from a closed Lightroom catalog, favorite edits, or RAWs with matching XMP files or Lightroom JPEGs.",
         }
 
-    def train_personal_style(self, folder: str, job_id: str | None = None, *, revision=None, holdout=None, favorites=False) -> dict:
+    def train_personal_style(self, folder: str, job_id: str | None = None, *, revision=None, holdout=None, favorites=False, finished=False) -> dict:
         from aos_engine.personal_style import train_personal
 
         path = Path(folder or "")
@@ -1992,7 +2016,7 @@ class Engine:
                 if self.is_cancelled(job_id):
                     raise RuntimeError("Training cancelled.")
                 self.update_job(job_id, progress=value, step="train", message=message)
-        progress(.05, "Reading favorite edits" if favorites else "Checking catalog edits" if revision else "Checking RAW and XMP pairs")
+        progress(.05, "Reading favorite edits" if favorites else "Checking catalog edits" if revision else "Checking final edits" if finished else "Checking RAW and XMP pairs")
         if not self._training_lock.acquire(blocking=False):
             raise RuntimeError("Profile training is already in progress.")
         try:
@@ -2003,7 +2027,7 @@ class Engine:
             slot = next(s for s in profile_store.SLOTS if s not in (state["personal"], state["previous"]))
             target = self.root / "models" / slot
             from aos_engine.favorites import training_rows
-            manifest = train_personal(path, target, favorite_rows=training_rows(self.db) if favorites else None, revision=revision, holdout=holdout,
+            manifest = train_personal(path, target, finished=finished, favorite_rows=training_rows(self.db) if favorites else None, revision=revision, holdout=holdout,
                                       progress=progress, version="personal-" + uuid4().hex[:12])
             Brain(self.root, verified_dir=target)
             progress(.95, "Saving verified profile")
@@ -2201,6 +2225,11 @@ class Engine:
         save_jpeg(graded, path, quality=90 if graded is image else 95)
 
     def _apply_local(self, image, pred: dict | None, frame=None):
+        rows = (pred or {}).get("sliders")
+        if (rows and rows[0].get("finish_color") and rows[0].get("source") != "raw"
+                and not any(row.get("source") == "xmp" for row in rows)):
+            from .finish_color import apply
+            image = apply(image, rows[0]["finish_color"], parse_intensity(pred.get("intensity", 1.)))
         local = None
         if isinstance(pred, dict):
             local = pred.get("local") if isinstance(pred.get("local"), dict) else None

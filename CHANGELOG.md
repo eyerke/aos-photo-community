@@ -4,6 +4,13 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.2.0] - 2026-12-26
+
+- Train a personal profile from RAWs and finished Lightroom JPEGs with matching names and all metadata. Learn global sliders and camera-specific color on your Mac.
+- Turn on **Learn from my exports** to adapt future edits to repeated individual corrections after successful JPEG or TIFF deliveries. Pause or clear the corrections without losing the trained profile.
+- Keep the original calibration on saved edits when switching profiles. Imported edits and batch changes stay out of automatic learning.
+- Improve skin adjustment responsiveness and stop the bundled engine after an unexpected desktop exit.
+
 ## [1.1.1] - 2026-12-26
 
 - Download the Agency OS LLC signed app and disk image with Apple notarization tickets. The original installer remains available separately.

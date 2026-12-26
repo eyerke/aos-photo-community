@@ -479,7 +479,20 @@ def create_app(root: Path | None = None) -> FastAPI:
         folder = str(body.get("path") or "")
         if not folder:
             raise HTTPException(400, detail={"code": "E-TRN-01", "message": "Choose a folder of raw files with Lightroom .xmp sidecars."})
+        if body.get("source") == "finished":
+            return _spawn("personal-style", None, lambda job_id: engine.train_personal_style(folder, job_id, finished=True))
         return _spawn("personal-style", None, lambda job_id: engine.train_personal_style(folder, job_id, revision=body.get("revision"), holdout=body.get("holdout")))
+
+    @app.post("/personal-style/learning")
+    def learning_settings(body: dict, authorization: str | None = Header(default=None),
+                          access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from .learning import configure
+        try:
+            configure(engine.db, body.get("enabled"), body.get("reset", False))
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-TRN-01", "message": str(exc)}) from exc
+        return engine.personal_style_status()
 
     @app.post("/personal-style/activate")
     def personal_style_activate(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
