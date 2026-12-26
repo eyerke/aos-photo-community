@@ -179,6 +179,7 @@ class Engine:
         self.presets = PresetRegistry(self.root / "presets")
         self.model = None
         self._training_lock = threading.Lock()
+        self._profile_lock = threading.RLock()
         self._brain: Brain | None = None
         self._cancelled: set[str] = set()
         self._progress_ranges: dict[str, tuple[float, float]] = {}
@@ -194,9 +195,10 @@ class Engine:
             handle.write(line)
 
     def brain(self) -> Brain:
-        if self._brain is None:
-            self._brain = Brain(self.root)
-        return self._brain
+        with self._profile_lock:
+            if self._brain is None:
+                self._brain = Brain(self.root)
+            return self._brain
 
     def is_cancelled(self, job_id: str) -> bool:
         return job_id in self._cancelled
@@ -406,7 +408,8 @@ class Engine:
                       group_id, scene_id, eyes, open_eye_alternate_id, blink_faces_json,
                       patchable, focus, blur, exposure_badge, misfire, duplicate_of, cull_score, rating,
                       pick, label, reasons, locked_manual, user_pick, user_rating, as_shot_temp,
-                      parent_photo_id, is_retouched_copy, retouch_recipe_json
+                      parent_photo_id, is_retouched_copy, retouch_recipe_json,
+                      EXISTS(SELECT 1 FROM predictions p WHERE p.frame_id=frames.id) AS has_edit
                FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename""", (shoot_id,),
         )
         for row in rows:
@@ -423,6 +426,7 @@ class Engine:
         if not include_embeddings:
             schema = self.db.query("PRAGMA table_info(frames)")
             columns = ", ".join('"' + col["name"].replace('"', '""') + '"' for col in schema if col["name"] != "embedding_json")
+            columns += ", EXISTS(SELECT 1 FROM predictions p WHERE p.frame_id=frames.id) AS has_edit"
         rows = self.db.query(f"SELECT {columns} FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename", (shoot_id,))
         for row in rows:
             self._decode_frame(row)
@@ -1385,7 +1389,28 @@ class Engine:
             self._preview_lock.release()
 
     @activity("AOS Photo - Developing photos")
-    def edit(self, shoot_id: str, preset_id: str, version: str | None, job_id: str, intensity: float = 1.0, *, frame_ids: list[str] | None = None) -> dict:
+    def _edit_brain(self, profile_version: str | None) -> Brain:
+        if profile_version is None:
+            return self.brain()
+        from aos_engine import profile_store
+        from aos_engine.brains import _manifest_of, shipped_brain_dir
+
+        # Resolve once for the entire batch, even if the default changes during editing.
+        with self._profile_lock:
+            state = profile_store.read(self.root)
+            choices = [shipped_brain_dir()]
+            for key in ("personal", "previous"):
+                if state[key]:
+                    choices.append(self.root / "models" / state[key])
+            for folder in choices:
+                if profile_version and (_manifest_of(folder) or {}).get("version") == profile_version:
+                    try:
+                        return Brain(self.root, verified_dir=folder)
+                    except Exception as exc:
+                        raise RuntimeError("Could not open this editing profile. Choose another profile.") from exc
+        raise RuntimeError("This profile changed. Reload to choose an available profile.")
+
+    def edit(self, shoot_id: str, preset_id: str, version: str | None, job_id: str, intensity: float = 1.0, *, frame_ids: list[str] | None = None, profile_version: str | None = None, unedited_only: bool = False) -> dict:
         preset = self.presets.get(preset_id, version)
         if preset is None:
             raise KeyError(preset_id)
@@ -1398,7 +1423,11 @@ class Engine:
             if not requested or not requested.issubset({f["id"] for f in frames}):
                 raise ValueError("Choose photos from this shoot.")
             frames = [f for f in frames if f["id"] in requested]
-        brain = self.brain()
+        if unedited_only:
+            done = {r["frame_id"] for r in self.db.query("SELECT frame_id FROM predictions WHERE shoot_id=?", (shoot_id,))}
+            if any(frame["id"] in done for frame in frames):
+                raise RuntimeError("A photo has been edited since this list opened. Reload before retrying.")
+        brain = self._edit_brain(profile_version)
         locks = self._locks(shoot_id)
         look = parse_intensity(intensity)
         catalog = (self.get_shoot(shoot_id) or {}).get("name") or ""
@@ -1860,32 +1889,32 @@ class Engine:
         return {"shoot_id": shoot_id, "restored": restored, "can_undo": bool(stack)}
 
     def personal_style_status(self) -> dict:
-        from aos_engine.brains import _manifest_of, resolve_brain_dir, shipped_brain_dir
+        from aos_engine import profile_store
+        from aos_engine.brains import _manifest_of, shipped_brain_dir
         from aos_engine.personal_style import MIN_FRAMES
 
-        personal = self.root / "models" / "personal-style"
-        shipped = shipped_brain_dir()
-        active_dir = resolve_brain_dir(self.root)
-        personal_ready = _manifest_of(personal) is not None
-        active = "personal" if personal_ready and active_dir.resolve() == personal.resolve() else "shipped"
-        profile_path = self.root / "models" / "active-profile.json"
-        if profile_path.is_file():
-            try:
-                stored = json.loads(profile_path.read_text(encoding="utf-8"))
-                if stored.get("source") in {"personal", "shipped"}:
-                    active = stored["source"] if stored["source"] != "personal" or personal_ready else "shipped"
-            except (OSError, ValueError, json.JSONDecodeError):
-                pass
+        with self._profile_lock:
+            state = profile_store.read(self.root)
+            def details(key):
+                slot = state[key]
+                return (_manifest_of(self.root / "models" / slot) or {}) if slot else {}
+            latest = details("personal")
+            previous = details("previous")
+            source = state["source"]
+            active = source if source in ("personal", "previous") and details(source) else "shipped"
         return {
             "active": active,
-            "shipped_version": (_manifest_of(shipped) or {}).get("version"),
-            "personal_ready": personal_ready,
-            "personal_version": (_manifest_of(personal) or {}).get("version") if personal_ready else None,
+            "shipped_version": (_manifest_of(shipped_brain_dir()) or {}).get("version"),
+            "personal_ready": bool(latest),
+            "personal_version": latest.get("version"),
+            "previous": {"rows": previous.get("rows_used_for_sliders"),
+                         "validation": previous.get("validation"),
+                         "version": previous.get("version")} if previous else None,
             "min_frames": MIN_FRAMES,
             "xmp_required": True,  # folder training
             "catalog_training": True,
-            "validation": (_manifest_of(personal) or {}).get("validation"),
-            "trained_rows": (_manifest_of(personal) or {}).get("rows_used_for_sliders"),
+            "validation": latest.get("validation"),
+            "trained_rows": latest.get("rows_used_for_sliders"),
             "local_only": True,
             "note": "Train on local RAWs using a closed Lightroom catalog or matching XMP files. Nothing is uploaded.",
         }
@@ -1905,24 +1934,50 @@ class Engine:
         if not self._training_lock.acquire(blocking=False):
             raise RuntimeError("Profile training is already in progress.")
         try:
-            manifest = train_personal(path, self.root / "models" / "personal-style", revision=revision, holdout=holdout, progress=progress)
+            from aos_engine import profile_store
+            from uuid import uuid4
+
+            state = profile_store.read(self.root)
+            slot = next(s for s in profile_store.SLOTS if s not in (state["personal"], state["previous"]))
+            target = self.root / "models" / slot
+            manifest = train_personal(path, target, revision=revision, holdout=holdout,
+                                      progress=progress, version="personal-" + uuid4().hex[:12])
+            Brain(self.root, verified_dir=target)
+            progress(.95, "Saving verified profile")
+            with self._profile_lock:
+                pinned = state["source"] == "previous"
+                keep = state["previous"] if pinned else state["personal"]
+                if not keep or not (target.parent / keep / "manifest.json").is_file():
+                    keep = None
+                source = "previous" if keep and state["source"] in ("personal", "previous") else state["source"]
+                profile_store.save(self.root, {"source": source, "personal": slot, "previous": keep})
         finally:
             self._training_lock.release()
-        if job_id:
-            self.update_job(job_id, progress=0.95, step="save", message="Saving the personal profile on this Mac")
-        self._brain = None
         return {"status": "trained", "rows": manifest.get("rows_used_for_sliders"), "version": manifest.get("version"), "local_only": True}
 
     def activate_personal_style(self, source: str) -> dict:
-        wanted = "personal" if source == "personal" else "shipped"
-        status = self.personal_style_status()
-        if wanted == "personal" and not status["personal_ready"]:
-            raise RuntimeError("Train a personal profile before switching to it.")
-        path = self.root / "models" / "active-profile.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"source": wanted}), encoding="utf-8")
-        self._brain = None
-        return self.personal_style_status()
+        from aos_engine import profile_store
+
+        if source not in ("personal", "previous", "shipped"):
+            raise RuntimeError("Choose a saved profile.")
+        if not self._training_lock.acquire(blocking=False):
+            raise RuntimeError("Wait for profile training to finish.")
+        try:
+            with self._profile_lock:
+                state = profile_store.read(self.root)
+                candidate = None
+                if source != "shipped":
+                    if not state[source]:
+                        raise RuntimeError("Train a personal profile before switching to it.")
+                    try:
+                        candidate = Brain(self.root, verified_dir=self.root / "models" / state[source])
+                    except Exception as exc:
+                        raise RuntimeError("Could not load this profile. Your current profile is unchanged.") from exc
+                profile_store.save(self.root, {**state, "source": source})
+                self._brain = candidate
+                return self.personal_style_status()
+        finally:
+            self._training_lock.release()
 
     def override(self, frame_id: str, slider: str, value: float, scope: str = "frame", phase: str = "after", frame_ids: list[str] | None = None) -> dict:
         # A slider update is read-modify-write. Preserve other simultaneous

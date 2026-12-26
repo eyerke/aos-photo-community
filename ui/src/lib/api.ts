@@ -22,6 +22,7 @@ export type Shoot = {
 }
 
 export type Frame = {
+  has_edit?: 0 | 1
   id: string
   filename: string
   path: string

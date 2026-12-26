@@ -838,7 +838,8 @@ def create_app(root: Path | None = None) -> FastAPI:
 
         def run():
             try:
-                result = engine.edit(shoot_id, preset_id, version, job["id"], intensity=intensity, frame_ids=ids)
+                result = engine.edit(shoot_id, preset_id, version, job["id"], intensity=intensity, frame_ids=ids, profile_version=body.get("profile_version"),
+                                     unedited_only=body.get("unedited_only") is True)
                 engine.finish_job(job["id"], result)
             except Exception as exc:
                 engine.fail_job(job["id"], f"{type(exc).__name__}: {exc}")

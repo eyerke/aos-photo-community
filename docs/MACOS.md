@@ -10,6 +10,18 @@ Select one folder in Finder and use **Option–Command–C** to copy its path. I
 
 Check the preview, camera models and photo count before choosing an import workflow. Previewing never starts a shoot. Cancel returns to the library. During an import or while a dialog is open, finish that action before dropping a folder.
 
+## Undo a series of review decisions
+
+In the culling grid, press **Command–Z** repeatedly to step back through up to 50 flag, star and color decisions in the current review session. Each step restores the earlier manual lock as well as the rating, flag and color. Another review session starts a separate history. If a photo has changed since the decision, AOS keeps the newer settings. Automatic culling and shortlist changes have their own undo controls.
+
+## Try a personal profile on one photo
+
+1. In **Presets**, open style setup. Train from a closed Lightroom Classic catalog with accessible originals, or a local folder of RAWs with matching XMP files.
+2. Expand the profile rows to inspect training counts and any validation results. Retraining keeps the active personal style available as **Previous**. Only two personal versions are offered. Training again can replace the inactive version.
+3. In **Edit → AI look**, choose a profile. This sets the scope to **This photo**. Running AI edit changes that photo. The active default for other shoots stays the same.
+4. To finish the rest, select **Unedited**. Check the count before starting. This includes photos without saved AOS edits in the current review list. An imported Lightroom edit alone does not count as a saved AOS prediction.
+5. To change the default for future edits, return to style setup and choose **Use latest**, **Use previous** or **Use AOS default**. Changing the default leaves saved edits in place.
+
 ## Local development
 
 A checkout can still run the engine and the browser UI:

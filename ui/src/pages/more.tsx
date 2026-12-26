@@ -38,9 +38,23 @@ const STARTER_ORDER = ["clean-editorial", "warm-film", "true-to-life-wedding", "
 
 type TrainingSource = {path:string;revision:string;holdout:string}
 type CatalogTraining = {revision:string;eligible:number;skipped:number;folders:{path:string;count:number}[]}
+type ProfileValidation = {count:number;errors:Record<string,{count:number;mae:number}>}
+
+function ProfileMetrics({validation}: {validation?:ProfileValidation}) {
+  if (!validation?.count) return <p>No separate validation folder used.</p>
+  return <>
+    <p>Mean absolute error on {validation.count} held-out {validation.count===1?"photo":"photos"}</p>
+    <dl>{Object.entries(validation.errors).map(([key,item])=><div key={key}>
+      <dt>{key.replace("2012","")} · {item.count} measured</dt>
+      <dd>{item.mae}{key==="Exposure2012"?" EV":key==="Temperature"?" K":""}</dd>
+    </div>)}</dl>
+  </>
+}
+
 type PersonalStyle = {
   trained_rows?:number
-  validation?:{count:number;errors:Record<string,{count:number;mae:number}>}
+  validation?:ProfileValidation
+  previous?:{rows:number;validation?:ProfileValidation}
   active: string
   shipped_version?: string | null
   personal_ready: boolean
@@ -237,14 +251,14 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     }
   }
 
-  async function switchProfile(source: "shipped" | "personal") {
+  async function switchProfile(source: "shipped" | "personal" | "previous") {
     setError(null)
     setMessage(null)
     setBusy(true)
     try {
       const next = await api<PersonalStyle>("/personal-style/activate", { method: "POST", body: JSON.stringify({ source }) })
       setProfile(next)
-      setMessage(source === "personal" ? "Using the personal profile on this Mac." : "Using the shipped profile.")
+      setMessage("Profile saved on this Mac.")
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not switch profiles.")
     } finally {setBusy(false)}
@@ -252,20 +266,31 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
 
   const profileSummary = <>
     <div className="profile-line">
-        <p className="mt-2 text-[12px] text-[var(--muted)]" data-testid="personal-profile-status">
-          <span>Active profile</span> <strong>{!profile ? "Checking…" : profile.active === "personal" ? "Personal" : "AOS default"}</strong>
-        </p>
-          {profile?.active==="personal" ? <Button data-testid="use-shipped-profile" disabled={!!training || busy} onClick={() => void switchProfile("shipped")}>
-            Use shipped profile
-          </Button> : profile?.personal_ready && <Button data-testid="use-personal-profile" disabled={!!training || busy} onClick={() => void switchProfile("personal")}>
-            Use personal profile
-          </Button>}
+      <p data-testid="personal-profile-status"><span>Active profile</span>
+        <strong>{!profile ? "Checking…" : profile.active==="previous" ? "Previous personal" :
+          profile.active==="personal" ? (profile.previous ? "Latest personal" : "Personal") : "AOS default"}</strong>
+      </p>
+      {profile && profile.active!=="shipped" &&
+        <Button data-testid="use-shipped-profile" disabled={!!training || busy} onClick={() => void switchProfile("shipped")}>Use AOS default</Button>}
     </div>
-        {profile?.trained_rows && <details className="profile-validation">
-          <summary>Personal profile · {profile.trained_rows} training photos</summary>
-          {profile.validation?.count ? <><p>Mean absolute error on {profile.validation.count} held-out {profile.validation.count===1?"photo":"photos"}</p>
-            <dl>{Object.entries(profile.validation.errors).map(([key,item])=><div key={key}><dt>{key==="Exposure2012"?"Exposure":key} · {item.count} measured</dt><dd>{item.mae}{key==="Exposure2012"?" EV":key==="Temperature"?" K":""}</dd></div>)}</dl></> : <p>No separate validation folder used.</p>}
-        </details>}
+    {profile?.personal_ready && <div className="profile-versions">
+      {(["personal","previous"] as const).map(source=>{
+        if(source==="previous" && !profile.previous) return null
+        const latest=source==="personal"
+        const label=latest ? (profile.previous?"Latest":"Personal profile") : "Previous"
+        return <div className="profile-version" key={source}>
+          <details className="profile-validation">
+            <summary>{label} · {latest ? profile.trained_rows : profile.previous?.rows} training photos</summary>
+            <ProfileMetrics validation={latest ? profile.validation : profile.previous?.validation}/>
+          </details>
+          {profile.active!==source && <Button data-testid={latest?"use-personal-profile":"use-previous-profile"}
+            disabled={!!training || busy} onClick={()=>void switchProfile(source)}>
+            {profile.previous ? (latest?"Use latest":"Use previous") : "Use personal profile"}
+          </Button>}
+        </div>
+      })}
+      <p>Switching profiles leaves existing edits unchanged.</p>
+    </div>}
       {training && <div className="my-3">{paused ? <p role="alert">Training status unavailable. <Button onClick={()=>setPaused(false)}>Reconnect</Button></p> :
         progress ? <JobProgress job={progress}/> : <p role="status">Checking training progress…</p>}</div>}
 
@@ -280,7 +305,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
         <Button disabled={busy || !!training} onClick={()=>void chooseFolder()}><FolderOpen size={15}/>Choose folder</Button>
         </div>
         {profile?.personal_ready && folder.trim() && <label className="mt-2 flex items-center gap-2 text-xs">
-          <input type="checkbox" checked={replaceFolder} onChange={e=>setReplaceFolder(e.target.checked)}/>Replace my personal profile with this folder.
+          <input type="checkbox" checked={replaceFolder} onChange={e=>setReplaceFolder(e.target.checked)}/>Train a new version from this folder.
         </label>}
         <div className="mt-3 flex flex-wrap gap-2">
           <Button variant="primary" data-testid="train-personal-profile" disabled={busy || !!training || !folder.trim() || !profile || (profile.personal_ready && !replaceFolder)} onClick={() => void trainProfile()}>
@@ -756,7 +781,7 @@ function CatalogCheck({disabled,replace,train}:{disabled:boolean;replace:boolean
       <p>{count} training candidates. At least eight distinct RAWs are required. {holdout?"The validation folder stays out of training.":"Only edited master photos are considered."}</p>
       <details><summary>Review source folders</summary>{options.folders.map(row=><p key={row.path}>{row.path} · {row.count}</p>)}</details>
       {count>=8 && <label className="flex items-center gap-2"><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>setConfirm(e.target.checked)}/>
-        {replace?"Replace my personal profile with these edits.":"Use these photos for local training."}</label>}
+        {replace?"Train a new version from these edits.":"Use these photos for local training."}</label>}
       <Button disabled={busy||count<8||!confirm} variant="primary" onClick={()=>{setConfirm(false);void train({path:catalog.trim(),revision:options.revision,holdout})}}>Train from catalog</Button>
     </div>}
     {error && <p role="alert" data-testid="onboard-error">{error}</p>}

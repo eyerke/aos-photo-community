@@ -353,6 +353,10 @@ def review_decision(
     if not isinstance(fid, str):
         raise HTTPException(400, detail="Choose a photo.")
     token = None
+    next_undo = None
+    session = body.get("review_session")
+    if not isinstance(session, str) or len(session) > 64:
+        session = None
     with engine.db.transaction() as conn:
         before = _review_values(conn, shoot_id, fid)
         if "undo" in body:
@@ -363,7 +367,16 @@ def review_decision(
             if saved["id"] != fid or saved["after"] != before:
                 raise HTTPException(409, detail="This photo has changed. Its newer settings were kept.")
             after = saved["before"]
-            conn.execute("DELETE FROM review_history WHERE shoot_id=?", (shoot_id,))
+            history = saved.get("history", [])
+            if history and session and session == saved.get("session"):
+                top = history.pop()
+                fresh = uuid.uuid4().hex
+                top.update(session=session, history=history)
+                conn.execute("UPDATE review_history SET token=?, snapshot=? WHERE shoot_id=?",
+                             (fresh, json.dumps(top), shoot_id))
+                next_undo = {"id": top["id"], "token": fresh}
+            else:
+                conn.execute("DELETE FROM review_history WHERE shoot_id=?", (shoot_id,))
         else:
             after = before.copy()
             pick, rating, label = body.get("pick"), body.get("rating"), body.get("label")
@@ -377,11 +390,20 @@ def review_decision(
                 raise HTTPException(400, detail="Choose a flag, rating or color.")
             after[4] = 1
             token = uuid.uuid4().hex
-            snapshot = json.dumps({"id": fid, "before": before, "after": after})
+            history = []
+            if session:
+                row = conn.execute("SELECT snapshot FROM review_history WHERE shoot_id=?", (shoot_id,)).fetchone()
+                prior = json.loads(row[0]) if row else {}
+                if prior.get("session") == session:
+                    history = prior.pop("history", [])[-48:]
+                    prior.pop("session")
+                    history.append(prior)
+            snapshot = json.dumps({"id": fid, "before": before, "after": after,
+                                   "session": session, "history": history})
             conn.execute("INSERT OR REPLACE INTO review_history VALUES (?, ?, ?)", (shoot_id, token, snapshot))
         conn.execute("UPDATE frames SET pick=?, user_pick=?, rating=?, user_rating=?, locked_manual=?, label=? WHERE id=?",
                      (*after, fid))
-    return {"frame": engine.get_frame(fid), "token": token}
+    return {"frame": engine.get_frame(fid), "token": token, "next_undo": next_undo}
 
 
 @router.get("/frames/{frame_id}/eye-zoom")

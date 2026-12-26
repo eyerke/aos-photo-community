@@ -6,7 +6,7 @@ import { Keywords } from "../components/Keywords.tsx"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {ReviewFilters} from "../cull/ReviewFilters.tsx"
 import {ReviewDock} from "../cull/PhotoDecision.tsx"
-import {usePhotoDecision, useAutoAdvance} from "../cull/usePhotoDecision.tsx"
+import {usePhotoDecision, useAutoAdvance, useDecisionSession, type DecisionResult} from "../cull/usePhotoDecision.tsx"
 import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex,unpickedBursts} from "../cull/review.ts"
 import { useLibraryPlace } from "../lib/library.ts"
 import { Star, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
@@ -69,6 +69,7 @@ export function CullPage() {
   const [undoBusy, setUndoBusy] = useState(false)
   const [undoError, setUndoError] = useState("")
   const undoPending = useRef(false)
+  const session = useDecisionSession()
   const [lastDecision,setLastDecision] = useState<{id:string;token:string;message:string}>()
   const [decisionBusy,setDecisionBusy] = useState(false)
   const decisions = useRef(Promise.resolve())
@@ -481,14 +482,14 @@ export function CullPage() {
     const onSaved=afterGridDecision(()=>{if(advance) moveFocus(1)})
     const write = decisions.current.then(async()=>{
       try {
-        const {frame,token} = await api<{frame:Frame;token:string|null}>(`/shoots/${shootId}/review-decision`, {
-          method:"POST",body:JSON.stringify({frame_id:id,...body})
+        const {frame,token,next_undo} = await api<DecisionResult>(`/shoots/${shootId}/review-decision`, {
+          method:"POST",body:JSON.stringify({frame_id:id,review_session:session,...body})
         })
         setFrames(current=>current && mergeDecisions(current,[frame]))
         const action = body.undo ? "Restored" : body.pick===1 ? "Picked" : body.pick===-1 ? "Rejected" :
           body.pick===0 ? "Unflagged" : body.rating ? body.rating+" ★" : body.rating===0 ? "Rating cleared" : body.label || "Label cleared"
         const message = success || action+" · "+frame.filename
-        setLastDecision(token ? {id,token,message} : undefined)
+        setLastDecision(token ? {id,token,message} : next_undo ? {...next_undo,message} : undefined)
         setToast(message)
         if(body.undo) setFocusId(id)
         else onSaved()

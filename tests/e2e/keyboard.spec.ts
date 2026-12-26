@@ -405,3 +405,30 @@ test("camera clock review applies and restores the sample timeline",async({page}
   await expect(t("camera-sync")).toBeHidden()
   expect(await timeline()).toEqual(before)
 })
+
+test("sequential cull undo restores two decisions",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Disposable sample")
+  await page.goto("/import?sample=1")
+  await expect(page.getByTestId("import-contact").locator("img")).toHaveCount(3)
+  await page.getByTestId("start-import").click()
+  const tile=page.getByTestId("cull-tile").first()
+  await expect(tile).toBeVisible({timeout:60000})
+  await tile.focus()
+  async function press(key:string){
+    const saved=page.waitForResponse(r=>r.url().endsWith("/review-decision"))
+    await page.keyboard.press(key)
+    const response=await saved
+    expect(response.ok()).toBeTruthy()
+    const result=await response.json()
+    if(result.token || result.next_undo) await expect(page.getByTestId("undo-decision")).toBeEnabled()
+    return result
+  }
+  const a=await press("3")
+  const b=await press("4")
+  const restored=await press("Meta+z")
+  expect(restored.frame.id).toBe(b.frame.id)
+  expect(restored.next_undo.id).toBe(a.frame.id)
+  const end=await press("Meta+z")
+  expect(end.frame.id).toBe(a.frame.id)
+  expect(end.next_undo).toBeNull()
+})

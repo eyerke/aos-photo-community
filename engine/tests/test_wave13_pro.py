@@ -276,6 +276,18 @@ def test_grid_undo_restores_manual_state_and_protects_new_decisions(client):
         for key in ("pick", "rating", "label", "locked_manual", "user_pick", "user_rating"):
             assert restored.get(key) == a.get(key)
         assert save(a, undo=result["token"]).status_code == 409
+    first = save(a, pick=1, review_session="grid").json()
+    second = save(b, rating=3, review_session="grid").json()
+    third = save(a, label="Blue", review_session="grid").json()
+    undo = save(a, undo=third["token"], review_session="grid").json()
+    assert undo["next_undo"]["id"] == b["id"]
+    assert save(b, undo=second["token"]).status_code == 409
+    undo = save(b, undo=undo["next_undo"]["token"], review_session="grid").json()
+    assert undo["next_undo"]["id"] == a["id"]
+    assert save(a, undo=first["token"]).status_code == 409
+    undo = save(a, undo=undo["next_undo"]["token"], review_session="grid").json()
+    assert undo["next_undo"] is None
+    assert undo["frame"]["pick"] == a["pick"]
     old = save(a, pick=1).json()
     new = save(b, pick=-1).json()
     assert save(a, undo=old["token"]).status_code == 409

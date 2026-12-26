@@ -183,3 +183,9 @@
 .profile-validation dd {font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
 @media(max-width:860px){.setup-page .setup-columns {grid-template-columns:1fr}.setup-columns h2+p{min-height:auto}}
 @media(max-width:420px){.setup-columns .setup-folder {flex-wrap:wrap}.setup-columns .setup-folder input {flex-basis:100%}}
+
+.profile-versions {margin:12px 0 18px}
+.profile-version {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;border-top:1px solid var(--line);padding:5px 0}
+.profile-version .profile-validation {flex:1 1 230px;margin:0}
+.profile-version .profile-validation summary {color:var(--ink)}
+.profile-versions>p {color:var(--muted);font-size:12px;line-height:1.5;margin-top:6px}

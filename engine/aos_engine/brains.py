@@ -687,21 +687,17 @@ def resolve_brain_dir(root: Path) -> Path:
     override = os.environ.get("AOS_BRAIN_DIR")
     if override:
         return Path(override)
-    profile_path = Path(root) / "models" / "active-profile.json"
-    if profile_path.is_file():
-        try:
-            profile = json.loads(profile_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            profile = {}
-        source = str((profile or {}).get("source") or "")
-        if source == "personal":
-            personal = Path(root) / "models" / "personal-style"
-            if _manifest_of(personal) is not None:
-                return personal
-        if source == "shipped":
-            shipped = shipped_brain_dir()
-            if _manifest_of(shipped) is not None:
-                return shipped
+    from . import profile_store
+    state = profile_store.read(Path(root))
+    source = state["source"]
+    if source in ("personal", "previous") and state[source]:
+        personal = Path(root) / "models" / state[source]
+        if _manifest_of(personal) is not None:
+            return personal
+    if source:
+        shipped = shipped_brain_dir()
+        if _manifest_of(shipped) is not None:
+            return shipped
     data_brain = Path(root) / "models" / "brains"
     if os.environ.get("AOS_BRAIN_SOURCE") == "fixture":
         return data_brain
@@ -726,9 +722,9 @@ def writable_brain_dir(root: Path) -> Path:
 
 
 class Brain:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, verified_dir: Path | None = None):
         self.root = Path(root)
-        self.dir = resolve_brain_dir(self.root)
+        self.dir = verified_dir or resolve_brain_dir(self.root)
         self.version = BRAIN_VERSION
         self.manifest: dict = {}
         self.regressors = {}
@@ -740,7 +736,12 @@ class Brain:
         self.highlights_baseline = None
         self.tint_baseline = None
         self.ranker = None
-        self.ensure()
+        if verified_dir is None:
+            self.ensure()
+        elif (self.dir / "manifest.json").is_file():
+            self._load()
+        else:
+            raise RuntimeError("The profile is incomplete.")
 
     def ensure(self) -> dict:
         try:

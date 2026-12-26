@@ -61,3 +61,53 @@ def test_catalog_training_isolated(tmp_path, monkeypatch):
     Path(str(catalog)+".lock").touch()
     with pytest.raises(CatalogError):
         scan(catalog)
+
+
+def test_switch_retrain_restart_and_failed_save(tmp_path, monkeypatch):
+    from aos_engine import personal_style, profile_store
+    from aos_engine.service import Engine
+
+    monkeypatch.delenv("AOS_BRAIN_DIR", raising=False)
+    monkeypatch.setattr(personal_style, "_features", lambda *args: ([0.0]*16, {}, 5000, 0, True))
+    catalog = make_catalog(tmp_path)
+    root = tmp_path / "studio"
+    engine = Engine(root)
+
+    def train():
+        return engine.train_personal_style(str(catalog), revision=scan(catalog)[0]["revision"])
+
+    def exposure(service):
+        return service.brain().predict_sliders([0.0]*16, {})["Exposure2012"]
+
+    first = train()
+    engine.activate_personal_style("personal")
+    assert exposure(engine) == pytest.approx(.5, abs=.01)
+    with sqlite3.connect(catalog) as db:
+        db.execute("UPDATE Adobe_imageDevelopSettings SET text=replace(text,'0.5','-0.25')")
+    second = train()
+    assert second["version"] != first["version"]
+    trial = engine._edit_brain(second["version"])
+    assert trial.predict_sliders([0.0]*16, {})["Exposure2012"] == pytest.approx(-.25, abs=.01)
+    assert exposure(engine) == pytest.approx(.5, abs=.01)
+    with pytest.raises(RuntimeError, match="profile changed"):
+        engine._edit_brain("no-longer-available")
+    assert engine.personal_style_status()["active"] == "previous"
+    assert exposure(Engine(root)) == pytest.approx(.5, abs=.01)
+    engine.activate_personal_style("personal")
+    assert exposure(engine) == pytest.approx(-.25, abs=.01)
+    engine.activate_personal_style("previous")
+    train()
+    assert exposure(Engine(root)) == pytest.approx(.5, abs=.01)
+    state = profile_store.read(root)
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise OSError("Disk full")
+        patch.setattr(Path, "replace", fail)
+        with pytest.raises(OSError):
+            engine.activate_personal_style("personal")
+    assert state == profile_store.read(root)
+    assert exposure(engine) == pytest.approx(.5, abs=.01)
+    (root / "models" / state["personal"] / "Temperature.txt").unlink()
+    with pytest.raises(RuntimeError, match="unchanged"):
+        engine.activate_personal_style("personal")
+    assert exposure(Engine(root)) == pytest.approx(.5, abs=.01)

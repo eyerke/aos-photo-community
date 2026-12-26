@@ -8,6 +8,14 @@
 
 ## December 26 acceptance review
 
+### December 26 · Safer profile changes and partial shoots
+
+- **[Try a style in Edit](MACOS.md#try-a-personal-profile-on-one-photo).** Training in the app keeps the active personal version available. Setup shows the latest and previous versions with their separate validation results. A profile must load before activation. The Mac saves the default selection by atomic replacement. Switching inside Edit starts at one photo and leaves the default alone. Running the edit writes to the chosen photo.
+- **Finish a partial shoot.** Unedited targets the current review list and rechecks for existing edits at job start. The filmstrip, jump list and transfer panel choose original or rendered previews per photo. This fixed missing thumbnails after editing only part of a shoot.
+- **[Step back through decisions](MACOS.md#undo-a-series-of-review-decisions).** Up to 50 manual decisions per review session. Every undo checks the current frame state, restores the previous manual lock and renews the next undo token. An old token cannot overwrite a newer decision.
+- **Profile evidence.** Controlled Lightroom-schema fixtures produced +0.50 and −0.25 EV predictions. Tests checked repeated training, restart, failed selection writes and incomplete models. Packaged runs trained two versions using byte-varied public RAW copies, applied the earlier version to one frame, verified three visible thumbnails and edited the other two without replacing the first prediction. These are functional checks. Independent portrait and wedding quality remains open.
+- **Mac and CI.** Studio Review is locally ad hoc signed. Deep signature verification, lint, production UI build, 196 focused engine tests, 15 UI tests and 11 packaged workflows each in WebKit and Chromium passed. The GitHub workflow now enables the disposable catalog and rename fixtures in both browsers. Hosted results are tracked in Actions. No new release tag or notarization.
+
 ### December 26 · Direct catalog training, original names and clock drift
 
 - **Style setup.** One active profile indicator, two source panels and a collapsible validation summary. The Lightroom Classic path reads a closed .lrcat directly, excludes virtual copies, checks file identity and rejects a changed catalog. Review source folders before starting. A held-out folder measures absolute slider error. Full-file duplicate checks keep identical RAWs from appearing on both sides. The older folder and XMP workflow remains available.

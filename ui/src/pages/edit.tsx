@@ -197,6 +197,8 @@ function EditWorkspace() {
   const inspector = useRef<HTMLElement>(null)
   const stylePanel = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
+  const [profileOptions,setProfileOptions]=useState<{version:string;label:string}[]>([])
+  const [profileVersion,setProfileVersion]=useState("")
   const runningEdit = useRef<AbortController | null>(null)
   useEffect(() => () => runningEdit.current?.abort(), [shootId])
   const [shootLook, setShootLook] = useState("ey@1.0.0")
@@ -371,6 +373,20 @@ function EditWorkspace() {
         if (shoot.preset_id) setShootLook(shoot.preset_id + "@" + (shoot.preset_version || "1.0.0"))
       })
       .catch(() => undefined)
+    const request = new AbortController()
+    void api<{personal_version?:string;shipped_version?:string;previous?:{version:string};active:string}>("/personal-style",{signal:request.signal})
+      .then(data=>{
+        const choices = [
+          {key:"shipped",label:"AOS default",version:data.shipped_version},
+          {key:"personal",label:data.previous?"Latest personal":"Personal",version:data.personal_version},
+          {key:"previous",label:"Previous personal",version:data.previous?.version},
+        ]
+        setProfileOptions(choices.flatMap(item=>item.version ? [{
+          version:item.version,label:item.label+(data.active===item.key?" · Active":"")
+        }] : []))
+        setProfileVersion(choices.find(item=>item.key===data.active)?.version ?? "")
+      })
+      .catch(()=>undefined)
     void api<{ presets: PresetInfo[] }>("/presets")
       .then((payload) => {
         const active = payload.presets.filter((preset) => preset.status === "active")
@@ -379,6 +395,7 @@ function EditWorkspace() {
         setLooks([...unique.values()])
       })
       .catch(() => undefined)
+    return ()=>request.abort()
   }, [shootId])
 
   const [shownFrame, setShownFrame] = useState(frameId)
@@ -539,7 +556,8 @@ function EditWorkspace() {
   }
 
   const picks = queue.filter(frame => frame.pick === 1).map(frame => frame.id)
-  const editIds = scope === "review" ? queue.map(f=>f.id) : scope === "picks" ? picks : scope === "selection" ? selected :
+  const unedited = useMemo(()=>queue.filter(frame=>frame.has_edit===0).map(frame=>frame.id),[queue])
+  const editIds = scope === "unedited" ? unedited : scope === "review" ? queue.map(f=>f.id) : scope === "picks" ? picks : scope === "selection" ? selected :
     scope === "photo" ? (activeId ? [activeId] : []) : undefined
   const editCount = editIds?.length ?? frames?.length ?? 0
 
@@ -556,6 +574,8 @@ function EditWorkspace() {
         method: "POST",
         body: JSON.stringify({
           preset: lookId, version: lookVersion, frame_ids: editIds,
+          unedited_only: scope==="unedited" || undefined,
+          profile_version: profileOptions.length>1 ? profileVersion || undefined : undefined,
           intensity: styleIntensity / 100,
         }),
       })
@@ -1230,7 +1250,11 @@ function EditWorkspace() {
   const detailPending = !!activeId && !prediction && loadedDetail?.id !== activeId
   const warm = detailPending && tool==="adjust" && view==="after" && !!warmSrc && warmSrc===afterSrc
   const showStage = !!prediction || warm
-  const stripSource = (frame:Frame) => (prediction || (detailPending && loadedDetail?.edited) || rev > 0 ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", rev))
+  const stripSource = (frame:Frame) => {
+    const edited = frame.id===activeId && !detailPending ? !!prediction :
+      frame.has_edit ?? (prediction || loadedDetail?.edited || rev>0)
+    return edited ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", 0)
+  }
   const selectedSet = new Set(selected)
   const exportIds = selected.length ? selected : activeId ? [activeId] : []
   const exportTarget = exportIds.length===1 ? frames?.find(frame=>frame.id===exportIds[0])?.filename : undefined
@@ -1520,6 +1544,17 @@ function EditWorkspace() {
         {tool === "adjust" && (
           <div ref={stylePanel} className="look-settings mb-4 space-y-3" data-testid="develop-tools">
             <h3><Sparkles size={14}/>AI look</h3>
+            {profileOptions.length>1 && <label className="flex items-center gap-2 text-xs text-[var(--muted)]">
+              Profile
+              <select className="studio-input min-w-0 flex-1" aria-label="Editing profile" disabled={editing}
+                value={profileVersion} onChange={event=>{
+                  setProfileVersion(event.target.value)
+                  setScope("photo")
+                  setNotice("Trying this profile on one photo. Choose a wider scope to edit a batch.")
+                }}>
+                {profileOptions.map(item=><option key={item.version} value={item.version}>{item.label}</option>)}
+              </select>
+            </label>}
             <div className="flex items-end gap-2">
             {looks.length > 0 && (
               <button type="button" data-testid="starter-preset" disabled={editing} aria-haspopup="dialog" onClick={()=>setLooksOpen(true)}
@@ -1548,6 +1583,8 @@ function EditWorkspace() {
                 {filtered && <option value="review">{batch ? "Original selection" : "Filtered"} ({queue.length})</option>}
                 <option value="shoot">Entire shoot ({frames?.length ?? 0})</option>
                 <option value="photo">This photo</option>
+                {(unedited.length>0 || scope==="unedited") &&
+                  <option value="unedited" disabled={!unedited.length}>Unedited ({unedited.length})</option>}
                 <option value="picks" disabled={!picks.length}>Picks ({picks.length})</option>
                 <option value="selection" disabled={!selected.length}>Selection ({selected.length})</option>
               </select>

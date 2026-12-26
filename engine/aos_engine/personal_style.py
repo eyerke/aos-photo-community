@@ -178,7 +178,7 @@ def _keep_shipped_cull(dest: Path, manifest: dict) -> dict:
     return manifest
 
 
-def train_personal(folder: Path, dest: Path | None = None, *, revision=None, holdout=None, progress=None) -> dict:
+def train_personal(folder: Path, dest: Path | None = None, *, revision=None, holdout=None, progress=None, version=VERSION) -> dict:
     import json
     import tempfile
     from . import catalog_style
@@ -207,7 +207,7 @@ def train_personal(folder: Path, dest: Path | None = None, *, revision=None, hol
             raise RuntimeError(f"Found {len(rows)} usable edits. Need at least {MIN_FRAMES} for training. Skipped {skipped}.")
         if progress:
             progress(.82, "Training on "+str(len(rows))+" photos")
-        manifest = train_models(stage, rows, version=VERSION,
+        manifest = train_models(stage, rows, version=version,
                                 data_source="personal-catalog" if revision else DATA_SOURCE,
                                 relative_wb=False, note="Personal slider fit.", rounds=40)
         manifest = _keep_shipped_cull(stage, manifest)

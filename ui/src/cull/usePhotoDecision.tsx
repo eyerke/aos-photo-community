@@ -4,6 +4,13 @@ import { api, ApiError, type Frame } from "../lib/api.ts"
 import { cullCommand } from "./keys.ts"
 
 export type Decision = { pick?:number; rating?:number; label?:string; undo?:string }
+export type DecisionResult = {frame:Frame;token:string|null;next_undo?:{id:string;token:string}|null}
+
+export function useDecisionSession() {
+  const [session]=useState(()=>Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"))
+  return session
+}
+
 type Receipt = { frame: Frame; token:string|null; message:string }
 
 export function reviewKey(event:KeyboardEvent, frame:Frame): Decision | undefined {
@@ -41,6 +48,8 @@ export function useAutoAdvance(activeId:string|null|undefined, enabled:boolean, 
 // The engine issues a single undo token per shoot. Preserve write order even
 // when the photographer navigates before a reply arrives.
 export function usePhotoDecision(shootId:string, update:(frame:Frame)=>void) {
+  const session = useDecisionSession()
+  const history = useRef<Receipt[]>([])
   const writes = useRef(Promise.resolve())
   const [pending,setPending] = useState(0)
   const [last,setLast] = useState<Receipt>()
@@ -56,12 +65,27 @@ export function usePhotoDecision(shootId:string, update:(frame:Frame)=>void) {
     setPending(n=>n+1)
     const task = writes.current.then(async()=>{
       try {
-        const result = await api<{frame:Frame;token:string|null}>(`/shoots/${shootId}/review-decision`, {
-          method:"POST", body:JSON.stringify({frame_id:frame.id,...body})
+        const result = await api<DecisionResult>(`/shoots/${shootId}/review-decision`, {
+          method:"POST", body:JSON.stringify({frame_id:frame.id,review_session:session,...body})
         })
         update(result.frame)
-        setLast({...result,message:describe(body)})
-        setVisible(true)
+        const receipt={...result,message:describe(body)}
+        if (body.undo) {
+          history.current.pop()
+          const prior=history.current.at(-1)
+          if (prior && result.next_undo?.id===prior.frame.id) {
+            setLast({...prior,token:result.next_undo.token})
+            setVisible(false)
+          } else {
+            history.current=[]
+            setLast(receipt)
+            setVisible(true)
+          }
+        } else {
+          history.current=[...history.current.slice(-49),receipt]
+          setLast(receipt)
+          setVisible(true)
+        }
         after?.()
       } catch (error) {
         setIssue(frame.filename + " · " + (error instanceof Error ? error.message : "Couldn’t save. Try again."))

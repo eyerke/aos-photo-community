@@ -31,6 +31,11 @@ def test_rerun_keeps_a_manual_exposure(client):
         json={"frame_id": frame_id, "slider": "Exposure2012", "value": 1.25},
     )
     assert moved.status_code == 200, moved.text
+    review = client.get(f"/shoots/{shoot_id}/frames?review=true", headers=TOKEN).json()["frames"]
+    assert all(f["has_edit"] for f in review)
+    blocked = client.post(f"/shoots/{shoot_id}/edit", headers=TOKEN,
+                          json={"frame_ids": [frame_id], "unedited_only": True})
+    assert _wait(client, blocked.json()["job_id"])["status"] == "error"
     again = _wait(client, client.post(f"/shoots/{shoot_id}/edit", headers=TOKEN, json={"preset": "ey"}).json()["job_id"])
     assert again["status"] == "done", again
     pred = client.get(f"/frames/{frame_id}", headers=TOKEN).json()["prediction"]
