@@ -1,0 +1,132 @@
+"""Temporary catalogs only. No user's catalog or photos are opened."""
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from aos_engine.xmp import render_xmp
+
+AUTH = {"Authorization": "Bearer test-token"}
+BASE = "/shoots/qa/"
+
+
+@pytest.fixture
+def catalog(client, tmp_path, monkeypatch):
+    cat = tmp_path / "Sample #1?.lrcat"
+    frames = []
+    with sqlite3.connect(cat) as db:
+        db.executescript("""
+            CREATE TABLE Adobe_images (id_local INTEGER PRIMARY KEY, captureTime TEXT, rating INT,
+                pick INT, fileFormat TEXT, rootFile INT, masterImage INT);
+            CREATE TABLE AgLibraryFile (id_local INT, folder INT, baseName TEXT, extension TEXT);
+            CREATE TABLE AgLibraryFolder (id_local INT, rootFolder INT, pathFromRoot TEXT);
+            CREATE TABLE AgLibraryRootFolder (id_local INT, absolutePath TEXT);
+            CREATE TABLE AgHarvestedExifMetadata (image INT, cameraModelRef INT, lensRef INT);
+            CREATE TABLE AgInternedExifCameraModel (id_local INT, value TEXT);
+            CREATE TABLE AgInternedExifLens (id_local INT, value TEXT);
+            CREATE TABLE Adobe_imageDevelopSettings (image INT, text TEXT, processVersion TEXT, whiteBalance TEXT);
+        """)
+        db.execute("INSERT INTO AgLibraryRootFolder VALUES (1,?)", (str(tmp_path),))
+        for n in (1, 2, 3):
+            raw = tmp_path / str(n) / "same.ARW"
+            raw.parent.mkdir()
+            raw.write_bytes(b"public")
+            raw.with_suffix(".xmp").write_text(render_xmp({"Exposure2012": .5}, {"rating": 4}, "qa", "p"))
+            frames.append(dict(id=str(n), filename=raw.name, path=str(raw)))
+            if n == 3:
+                continue
+            db.execute("INSERT INTO AgLibraryFolder VALUES (?,1,?)", (n, str(n)+"/"))
+            db.execute("INSERT INTO AgLibraryFile VALUES (?,?,'same','ARW')", (n, n))
+            db.execute("INSERT INTO Adobe_images VALUES (?,NULL,?,0,'RAW',?,NULL)", (n, n+3, n))
+            db.execute("INSERT INTO Adobe_imageDevelopSettings VALUES (?,?,NULL,NULL)",
+                       (n, "s = { Look = { Exposure2012 = 2 }, Exposure2012 = "+str(n*.5)+" }"))
+        db.execute("INSERT INTO Adobe_images VALUES (4,NULL,2,0,'RAW',1,1)")
+    db.close()
+    engine = client.app.state.engine
+    monkeypatch.setattr(engine, "list_frames", lambda _: frames)
+    monkeypatch.setattr(engine, "predictions_for", lambda _: {f["id"]:dict(prediction_id="p", sliders=[]) for f in frames})
+    monkeypatch.setattr(engine, "get_shoot", lambda _: {"id":"qa"})
+    monkeypatch.setattr(engine, "_advance", lambda *_: None)
+    plan = client.post(BASE+"write-plan", headers=AUTH).json()
+    return cat, {item["id"]:item["revision"] for item in plan["items"]}
+
+
+def test_match_masters_by_path_and_revalidate_when_writing(client, catalog):
+    cat, revisions = catalog
+    before = cat.read_bytes()
+    request = dict(path=str(cat), revisions=revisions)
+    response = client.post(BASE+"check-catalog", headers=AUTH, json=request)
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["issues"] == {"1": [], "2": ["Rating", "Exposure"], "3": ["No matching original"]}
+    assert str(cat.parent) not in response.text
+    guard = dict(path=str(cat), revision=report["revision"])
+
+    def save(n):
+        return client.post(BASE+"write-xmp", headers=AUTH, json=dict(
+            beside=True, frame_ids=[n], revisions={n:revisions[n]}, catalog_check=guard))
+
+    assert save("2").status_code == 409
+    assert save("3").status_code == 409
+    assert save("1").json()["files_updated"] == 1
+    assert cat.read_bytes() == before and not list(cat.parent.glob("*.lrcat-*"))
+    with sqlite3.connect(cat) as db:
+        db.execute("UPDATE Adobe_images SET rating=4 WHERE id_local=2")
+    assert "catalog changed" in save("2").text
+
+
+@pytest.mark.parametrize("suffix", [".lock", "-wal", "-journal"])
+def test_refuse_live_and_unsettled_catalogs(client, catalog, suffix):
+    cat, revisions = catalog
+    marker = Path(str(cat)+suffix)
+    marker.write_bytes(b"pending")
+    assert client.post(BASE+"check-catalog", headers=AUTH,
+                       json=dict(path=str(cat), revisions=revisions)).status_code == 409
+    assert client.post("/inventory", headers=AUTH, json=dict(catalog=str(cat))).status_code == 400
+    assert marker.read_bytes() == b"pending"
+
+
+def test_reopened_during_flush_preserves_adjacent_xmp(client, catalog, monkeypatch):
+    import os
+    cat, revisions = catalog
+    side = cat.parent / "1/same.xmp"
+    old = side.read_bytes()
+    report = client.post(BASE+"check-catalog", headers=AUTH, json=dict(path=str(cat), revisions=revisions)).json()
+    sync = os.fsync
+
+    def reopen(fd):
+        sync(fd)
+        Path(str(cat)+".lock").touch()
+
+    monkeypatch.setattr(os, "fsync", reopen)
+    result = client.post(BASE+"write-xmp", headers=AUTH, json=dict(
+        frame_ids=["1"], beside=True, revisions={"1":revisions["1"]},
+        catalog_check=dict(path=str(cat), revision=report["revision"]))).json()
+    assert result["files_updated"] == 0 and "Lightroom" in result["failures"][0]["error"]
+    assert side.read_bytes() == old
+
+
+def test_pairing_excludes_unedited_and_missing_photos(client, catalog):
+    cat, _ = catalog
+    (cat.parent / "2/same.ARW").unlink()
+    report = client.post("/inventory", headers=AUTH, json=dict(catalog=str(cat))).json()
+    assert report["originals"]["online"] == 2
+    assert report["pairing"] == {"edits":2, "paired":1, "rate":.5}
+
+
+def test_partial_inventory_copy_keeps_previous_snapshot(client, catalog, monkeypatch):
+    import shutil
+    cat, _ = catalog
+    payload = dict(catalog=str(cat))
+    first = client.post("/inventory", headers=AUTH, json=payload).json()
+    snapshot = Path(first["copy_path"])
+    before = snapshot.read_bytes()
+
+    def full_disk(src, dest):
+        Path(dest).write_bytes(b"partial")
+        raise OSError("out of space")
+
+    monkeypatch.setattr(shutil, "copyfile", full_disk)
+    assert client.post("/inventory", headers=AUTH, json=payload).status_code == 400
+    assert snapshot.read_bytes() == cat.read_bytes() == before
+    assert list(snapshot.parent.iterdir()) == [snapshot]

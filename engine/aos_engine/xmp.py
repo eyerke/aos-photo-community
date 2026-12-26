@@ -684,6 +684,7 @@ def write_sidecar(
     backup_dir: Path,
     revision: str | None = None,
     staged_digest: str | None = None,
+    before_replace=None,
 ) -> Path:
     raw_path = Path(raw_path)
     if beside:
@@ -723,6 +724,8 @@ def write_sidecar(
         if revision is not None and destination_revision(raw_path, allow_offline=not beside) != revision:
             raise OSError("Original or XMP changed while saving. Refresh the write plan.")
         check_staged()
+        if before_replace is not None:
+            before_replace()
         os.replace(temp, dest)
     finally:
         if temp is not None:

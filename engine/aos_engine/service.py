@@ -2675,12 +2675,12 @@ class Engine:
         }
 
     def write_xmp(self, shoot_id: str, beside: bool = False, frame_ids: set[str] | None = None,
-                  *, delivery_frame: dict | None = None, preserve_recipe: bool = False, revisions=None, metadata=None) -> dict:
+                  *, delivery_frame: dict | None = None, preserve_recipe: bool = False, revisions=None, metadata=None, catalog_guard=None) -> dict:
         with self._sidecar_lock:
-            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame, preserve_recipe=preserve_recipe, revisions=revisions, metadata=metadata)
+            return self._write_xmp(shoot_id, beside, frame_ids, delivery_frame=delivery_frame, preserve_recipe=preserve_recipe, revisions=revisions, metadata=metadata, catalog_guard=catalog_guard)
 
     def _write_xmp(self, shoot_id: str, beside: bool, frame_ids: set[str] | None,
-                   *, delivery_frame: dict | None, preserve_recipe: bool = False, revisions=None, metadata=None) -> dict:
+                   *, delivery_frame: dict | None, preserve_recipe: bool = False, revisions=None, metadata=None, catalog_guard=None) -> dict:
         fields_added = keywords_added = 0
         if delivery_frame is not None:
             if delivery_frame.get("shoot_id") != shoot_id:
@@ -2769,7 +2769,7 @@ class Engine:
                     except ValueError as exc:
                         raise OSError(str(exc)) from exc
                 path = write_sidecar(raw, text, beside=beside, staging_dir=folder, backup_dir=backup, revision=revision,
-                                     staged_digest=digest)
+                                     staged_digest=digest, before_replace=catalog_guard)
                 if metadata:
                     fields_added += fields
                     keywords_added += words

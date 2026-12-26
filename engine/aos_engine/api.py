@@ -103,7 +103,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             model = "unavailable"
         return {"ok": True, "engine": ENGINE_VERSION, "app": APP_VERSION, "model": model, "platform": "mac-apple-silicon"}
 
-    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None, revisions=None, metadata=None) -> dict:
+    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None, revisions=None, metadata=None, catalog_check=None) -> dict:
         selected = None
         if frame_ids is not None:
             if not isinstance(frame_ids, list) or not frame_ids or not all(isinstance(fid, str) and fid for fid in frame_ids):
@@ -124,8 +124,21 @@ def create_app(root: Path | None = None) -> FastAPI:
                 raise HTTPException(400, detail=str(exc)) from exc
             if template and selected is None:
                 raise HTTPException(400, detail="Select photos for IPTC metadata.")
+            catalog_guard = None
+            if catalog_check is not None:
+                if (not beside or not selected or not revisions or not isinstance(catalog_check, dict)
+                        or not isinstance(catalog_check.get("revision"), str)):
+                    raise HTTPException(400, detail="Check the catalog and selection again.")
+                from aos_engine.catalog_review import compare_catalog
+                rows = [dict(id=row["id"], path=row["path"], revision=revisions[row["id"]])
+                        for row in engine.list_frames(shoot_id) if row["id"] in selected]
+                report, catalog_guard = compare_catalog(catalog_check.get("path"), rows, catalog_check["revision"])
+                if set(report["issues"]) != selected or any(report["issues"].values()):
+                    raise HTTPException(409, detail="The catalog or XMP differs. Review the selection again.")
             result = engine.write_xmp(shoot_id, beside=beside, frame_ids=selected, revisions=revisions,
-                                      metadata=template)
+                                      metadata=template, catalog_guard=catalog_guard)
+        except CatalogError as exc:
+            raise HTTPException(409, detail=exc.message) from exc
         except OSError as exc:
             raise HTTPException(
                 status_code=500,
@@ -1131,6 +1144,23 @@ def create_app(root: Path | None = None) -> FastAPI:
         guard(authorization, access_token)
         return engine.write_plan(shoot_id)
 
+    @app.post("/shoots/{shoot_id}/check-catalog")
+    def check_catalog(shoot_id: str, body: dict, authorization: str | None = Header(default=None),
+                      access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.catalog_review import compare_catalog
+        revisions = body.get("revisions")
+        if not isinstance(revisions, dict) or not revisions or not all(isinstance(v, str) and v for v in revisions.values()):
+            raise HTTPException(400, detail="Select available photos from the write plan.")
+        rows = [dict(id=row["id"], path=row["path"], revision=revisions[row["id"]])
+                for row in engine.list_frames(shoot_id) if row["id"] in revisions]
+        if len(rows) != len(revisions):
+            raise HTTPException(409, detail="Refresh the write plan and check the selection.")
+        try:
+            return compare_catalog(body.get("path"), rows)[0]
+        except (CatalogError, OSError) as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+
     @app.post("/shoots/{shoot_id}/write-iptc")
     def write_iptc(shoot_id: str, body: dict, authorization: str | None = Header(default=None),
                    access_token: str | None = Query(default=None)):
@@ -1148,7 +1178,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         body = body or {}
         if "frame_ids" in body and body["frame_ids"] is None:
             raise HTTPException(400, detail="Missing photo selection.")
-        return _xmp_write(shoot_id, beside=body.get("beside") is True, frame_ids=body.get("frame_ids"), revisions=body.get("revisions"), metadata=body.get("metadata"))
+        return _xmp_write(shoot_id, beside=body.get("beside") is True, frame_ids=body.get("frame_ids"), revisions=body.get("revisions"), metadata=body.get("metadata"), catalog_check=body.get("catalog_check"))
 
     @app.post("/shoots/{shoot_id}/export")
     def export_route(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
