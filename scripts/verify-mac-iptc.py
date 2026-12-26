@@ -2,6 +2,8 @@
 import hashlib
 import json
 import secrets
+from contextlib import closing
+import sqlite3
 import subprocess
 import tempfile
 from argparse import ArgumentParser
@@ -83,9 +85,12 @@ def verify(resources, root, adobe=None):
         if adobe:
             # Agree on every global value. Only the SDK packet contains a local edit.
             cat = root / "Recovered.lrcat"
-            create_catalog(cat, next(iter(originals)), 5, 0,
-                           "s={Exposure2012=.73,CropTop=0,CropBottom=1,CropLeft=.125,CropRight=1,"
-                           "CropAngle=-2,HueAdjustmentBlue=-15,ToneCurvePV2012Blue={0,0,128,134,255,255}}")
+            settings = ("s={Exposure2012=.73,CropTop=0,CropBottom=1,CropLeft=.125,CropRight=1,"
+                        "ParametricShadows=-13,ParametricDarks=6,ParametricLights=8,ParametricHighlights=-16,"
+                        "ParametricShadowSplit=22,ParametricMidtoneSplit=52,ParametricHighlightSplit=81,"
+                        'CameraProfile="Camera Portrait",CameraProfileDigest="1234567890abcdef1234567890abcdef",'
+                        "CropAngle=-2,HueAdjustmentBlue=-15,ToneCurvePV2012Blue={0,0,128,134,255,255}}")
+            create_catalog(cat, next(iter(originals)), 5, 0, settings)
             before = digest(cat), digest(side)
             plan = request(base + "/write-plan", {})
             item, = [i for i in plan["items"] if Path(i["beside"]) == side]
@@ -94,6 +99,43 @@ def verify(resources, root, adobe=None):
             if check["issues"] != {fid: ["Local edits need review"]} or before != (digest(cat), digest(side)):
                 raise RuntimeError(f"Recovered Adobe mask check failed: {check}")
             print("Verified the recovered Adobe mask alone blocks a global catalog match.")
+            # Keep the original packet for both independent readers below.
+            masked = side.read_bytes()
+            side.write_bytes(subprocess.check_output([adobe, "--without-mask", side]))
+            plan = request(base + "/write-plan", {})
+            item, = [i for i in plan["items"] if i["id"] == fid]
+            selection = {"path": str(cat), "revisions": {fid: item["revision"]}}
+            for old, new, reason in [
+                ("Camera Portrait", "Camera Neutral", "Camera profile"),
+                ("12345678", "87654321", "Camera profile digest"),
+                ("Shadows=-13", "Shadows=-10", "Curve shadows"),
+                ("MidtoneSplit=52", "MidtoneSplit=51", "Midtone split"),
+                ("", "", None),
+            ]:
+                with closing(sqlite3.connect(cat)) as db:
+                    db.execute("UPDATE Adobe_imageDevelopSettings SET text=?", (settings.replace(old, new),))
+                    db.commit()
+                before = digest(cat), digest(side)
+                report = request(base + "/check-catalog", selection)
+                if report["issues"] != {fid: [reason] if reason else []}:
+                    raise RuntimeError(f"Missed isolated catalog issue: {report}")
+                body = dict(frame_ids=[fid], beside=True, revisions=selection["revisions"],
+                            catalog_check=dict(path=str(cat), revision=report["revision"]))
+                status, result = http_call(port, "POST", base + "/write-xmp", token, body)
+                if reason:
+                    if status != 409 or before != (digest(cat), digest(side)):
+                        raise RuntimeError(f"Unsafe write on {reason}: {status}")
+                elif (status != 200 or result["files"] != [str(side)] or result["failures"]
+                      or digest(cat) != before[0] or digest(side) == before[1]):
+                    raise RuntimeError(f"Matching write failed: {status} {result}")
+            checked, = json.loads(exif("-j", "-CameraProfile", "-CameraProfileDigest",
+                                        "-ParametricMidtoneSplit", side))
+            if (checked.get("CameraProfile") != "Camera Portrait" or checked.get("ParametricMidtoneSplit") != 52
+                    or str(checked.get("CameraProfileDigest")).lower() != "1234567890abcdef1234567890abcdef"
+                    or any(digest(photo) != original for photo, original in originals.items())):
+                raise RuntimeError(f"Guarded write lost camera metadata: {checked}")
+            print("Verified four isolated write refusals and one matching profile write with ExifTool.")
+            side.write_bytes(masked)
         raw_sidecar = side
         localized = root / "multilingual"
         localized.mkdir()
@@ -127,7 +169,7 @@ def verify(resources, root, adobe=None):
             with Image.open(photo) as jpeg:
                 embedded.write_bytes(jpeg.info["xmp"])
             subprocess.run([adobe, embedded, side, raw_sidecar], check=True)
-            print("Adobe XMPCore verified translated fields, city, title, caption, keywords, exposure, rating, crop, blue hue, curve and nested local exposure.")
+            print("Adobe XMPCore verified translated fields, city, title, caption, keywords, exposure, rating, crop, blue hue, point and parametric curves, camera profile, digest and nested local exposure.")
         print("Verified three embedded translations and one new city without changing the JPEG.")
     finally:
         if process.poll() is None:

@@ -30,6 +30,13 @@ static void localized(const SXMPMeta &meta, const char *field, const char *langu
 
 static void verify(int argc, char **argv) {
     std::string value;
+    if (argc == 3 && std::string(argv[1]) == "--without-mask") {
+        auto meta = packet(argv[2]);
+        meta.DeleteProperty(kXMP_NS_CameraRaw, "MaskGroupBasedCorrections");
+        meta.SerializeToBuffer(&value);
+        std::cout << value;
+        return;
+    }
     if (argc == 2) {
         auto meta = packet(argv[1]);
         require(meta.GetProperty(kXMP_NS_XMP, "Rating", &value, nullptr) && value == "4", "initial rating");
@@ -42,6 +49,15 @@ static void verify(int argc, char **argv) {
         meta.SetProperty(kXMP_NS_CameraRaw, "CropBottom", "1");
         meta.SetProperty(kXMP_NS_CameraRaw, "CropAngle", "-2");
         meta.SetProperty(kXMP_NS_CameraRaw, "HueAdjustmentBlue", "-15");
+        meta.SetProperty(kXMP_NS_CameraRaw, "ParametricShadows", "-13");
+        meta.SetProperty(kXMP_NS_CameraRaw, "ParametricDarks", "6");
+        meta.SetProperty(kXMP_NS_CameraRaw, "ParametricLights", "8");
+        meta.SetProperty(kXMP_NS_CameraRaw, "ParametricHighlights", "-16");
+        meta.SetProperty(kXMP_NS_CameraRaw, "ParametricShadowSplit", "22");
+        meta.SetProperty(kXMP_NS_CameraRaw, "ParametricMidtoneSplit", "52");
+        meta.SetProperty(kXMP_NS_CameraRaw, "ParametricHighlightSplit", "81");
+        meta.SetProperty(kXMP_NS_CameraRaw, "CameraProfile", "Camera Portrait");
+        meta.SetProperty(kXMP_NS_CameraRaw, "CameraProfileDigest", "1234567890ABCDEF1234567890ABCDEF");
         meta.DeleteProperty(kXMP_NS_CameraRaw, "ToneCurvePV2012Blue");
         for (auto point : {"0, 0", "128, 134", "255, 255"})
             meta.AppendArrayItem(kXMP_NS_CameraRaw, "ToneCurvePV2012Blue", kXMP_PropArrayIsOrdered, point);
@@ -79,6 +95,15 @@ static void verify(int argc, char **argv) {
     field("CropBottom", "1");
     field("CropAngle", "-2");
     field("HueAdjustmentBlue", "-15");
+    field("ParametricShadows", "-13");
+    field("ParametricDarks", "6");
+    field("ParametricLights", "8");
+    field("ParametricHighlights", "-16");
+    field("ParametricShadowSplit", "22");
+    field("ParametricMidtoneSplit", "52");
+    field("ParametricHighlightSplit", "81");
+    field("CameraProfile", "Camera Portrait");
+    field("CameraProfileDigest", "1234567890ABCDEF1234567890ABCDEF");
     require(raw.CountArrayItems(kXMP_NS_CameraRaw, "ToneCurvePV2012Blue") == 3, "blue curve count");
     int index = 0;
     for (auto point : {"0, 0", "128, 134", "255, 255"})

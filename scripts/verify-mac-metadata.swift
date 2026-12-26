@@ -40,11 +40,20 @@ do {
             "crs:Exposure2012": "0.73", "crs:HasCrop": "True", "crs:CropLeft": "0.125",
             "crs:CropRight": "1", "crs:CropTop": "0", "crs:CropBottom": "1",
             "crs:CropAngle": "-2", "crs:HueAdjustmentBlue": "-15",
+            "crs:ParametricShadows": "-13",
+            "crs:ParametricDarks": "6",
+            "crs:ParametricLights": "8",
+            "crs:ParametricHighlights": "-16",
+            "crs:ParametricShadowSplit": "22",
+            "crs:ParametricMidtoneSplit": "52",
+            "crs:ParametricHighlightSplit": "81",
+            "crs:CameraProfile": "Camera Portrait",
+            "crs:CameraProfileDigest": "1234567890ABCDEF1234567890ABCDEF",
             "crs:ToneCurvePV2012Blue[0]": "0, 0", "crs:ToneCurvePV2012Blue[1]": "128, 134",
             "crs:ToneCurvePV2012Blue[2]": "255, 255",
             "crs:MaskGroupBasedCorrections[0].LocalExposure2012": "0.25"
         ])
-        print("Apple ImageIO verified Adobe exposure, crop, blue hue, curve and nested local exposure.")
+        print("Apple ImageIO verified Adobe exposure, crop, blue hue, point and parametric curves, camera profile, digest and nested local exposure.")
     }
     print("Apple ImageIO verified the original JPEG and both XMP packets.")
 } catch {
