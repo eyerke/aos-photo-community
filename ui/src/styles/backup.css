@@ -35,3 +35,6 @@
 .backup-history-row svg {grid-column:2;grid-row:1/4;color:var(--muted)}
 .backup-history-row small {color:var(--muted)}
 .backup-history-row:hover,.backup-history-row:focus-visible {border-color:var(--accent-tint)}
+.backup-verified {gap:6px}
+.backup-verified small {width:100%;color:var(--muted)}
+.backup-verified button {flex:1 0 auto}

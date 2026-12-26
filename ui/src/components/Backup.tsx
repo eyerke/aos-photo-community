@@ -1,5 +1,5 @@
 import { choosePhotoFolder } from "../lib/folders.ts"
-import {useEffect, useState} from "react"
+import {useEffect, useLayoutEffect, useRef, useState} from "react"
 import {useNavigate} from "react-router-dom"
 import {ChevronRight, CircleCheck, FolderOpen, HardDrive, LoaderCircle, ShieldCheck, TriangleAlert} from "lucide-react"
 import {api} from "../lib/api.ts"
@@ -85,6 +85,28 @@ function Receipts({id}:{id:string}) {
       </details>)}
     </>}
   </div>
+}
+
+function FolderPath({index,value,busy,change}:{index:number;value:string;busy:boolean;change:(index:number,path:string)=>void}){
+  const ref=useRef<HTMLInputElement>(null)
+  useLayoutEffect(()=>{
+    const input=ref.current
+    if(!input)return
+    // Shared path prefixes often fill the entire field on small windows.
+    function revealFolder(){
+      if(input && document.activeElement!==input)input.scrollLeft=input.scrollWidth
+    }
+    const observer=new ResizeObserver(revealFolder)
+    observer.observe(input)
+    revealFolder()
+    return ()=>observer.disconnect()
+  },[value])
+  return <input ref={ref} id={"backup-"+index} disabled={busy} title={value || undefined}
+    placeholder="Paste a folder path" value={value} onChange={e=>change(index,e.target.value)}
+    onBlur={()=>requestAnimationFrame(()=>{
+      const input=ref.current
+      if(input && document.activeElement!==input)input.scrollLeft=input.scrollWidth
+    })}/>
 }
 
 export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(path:string)=>void}) {
@@ -258,7 +280,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           {fields.map((value,index)=>mode!=="form" && index===0 ? null : <div className="backup-field" key={index}>
             <label htmlFor={"backup-"+index}>{fieldLabels[index]}</label>
             <div>
-              <input id={"backup-"+index} disabled={busy} placeholder="Paste a folder path" value={value} onChange={e=>change(index,e.target.value)}/>
+              <FolderPath index={index} value={value} busy={busy} change={change}/>
               <Button disabled={busy} aria-label={"Browse "+fieldLabels[index]} onClick={()=>void perform(async()=>{
                 const choice=await choosePhotoFolder(index === 0 || (mode==="rebuild" && index===1) ? "source" : index === 1 ? "primary" : "secondary")
                 if(choice.path) change(index,choice.path)
@@ -286,7 +308,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           </div>)}
           {info.same_volume && <div className="backup-warning"><TriangleAlert size={16}/><span>Two or more folders share a volume. Use separate physical drives to protect against drive failure.</span></div>}
           {mode==="review" && <p>{info.ignored>0 && <>{formatInt(info.ignored)} {info.ignored===1?"unsupported file":"unsupported files"} excluded. </>}Existing files must match exactly. Nothing will be overwritten.</p>}
-          {verified && run?.finished && <div className="backup-controls">
+          {verified && run?.finished && <div className="backup-controls backup-verified">
             <small>{new Date(run.finished).toLocaleString()}</small>
             <Button size="sm" onClick={setupRebuild}>Rebuild a copy</Button>
             {!checking && <Button size="sm" onClick={setupCheck}>Check without card</Button>}

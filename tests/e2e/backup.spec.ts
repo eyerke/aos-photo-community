@@ -85,6 +85,10 @@ test("verify both copies, search the receipt and reuse the primary folder", asyn
     await expect(dialog.getByLabel("Surviving backup folder",{exact:true})).toHaveValue(remounted)
     await dialog.getByLabel("Replacement destination",{exact:true}).fill(newDrive)
     await page.setViewportSize({width:390,height:680})
+    await dialog.getByLabel("Replacement destination",{exact:true}).blur()
+    for (const input of await dialog.locator("input").all()) {
+      await expect.poll(()=>input.evaluate(el=>el.scrollWidth-el.clientWidth-el.scrollLeft)).toBeLessThanOrEqual(2)
+    }
     await click("Review rebuild")
     await expect(dialog.getByText(/1 to recheck/)).toBeVisible()
     expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
