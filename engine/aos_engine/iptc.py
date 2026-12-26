@@ -8,7 +8,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from aos_engine.xmp import (
-    _IPTC, _append_keywords, _blank, _descriptions, _q, _register, _serialize,
+    _empty_iptc_slots, _append_keywords, _blank, _descriptions, _q, _register, _serialize,
     destination_revision, fill_iptc, find_sidecar, sidecar_name, validate_iptc, write_sidecar,
 )
 
@@ -17,7 +17,7 @@ _EMBEDDED = {
     "creator": ("XMP-dc:Creator", "IPTC:By-line", "IFD0:Artist", "XMP-tiff:Artist"),
     "rights": ("XMP-dc:Rights", "IPTC:CopyrightNotice", "IFD0:Copyright", "XMP-tiff:Copyright"),
     "title": ("XMP-dc:Title", "IPTC:ObjectName"),
-    "caption": ("XMP-dc:Description", "IPTC:Caption-Abstract", "IFD0:ImageDescription"),
+    "caption": ("XMP-dc:Description", "IPTC:Caption-Abstract", "IFD0:ImageDescription", "XMP-tiff:ImageDescription"),
     "city": ("XMP-photoshop:City", "IPTC:City"),
     "keywords": ("XMP-dc:Subject", "IPTC:Keywords"),
 }
@@ -68,9 +68,7 @@ def _merge(original, tags, template):
     for key, value in template.items():
         if key == "keywords":
             continue
-        prefix, local, *_ = _IPTC[key]
-        tag = _q(prefix, local)
-        if any(_values(tags, key)) or any(tag in n.attrib or n.find(tag) is not None for n in nodes):
+        if any(_values(tags, key)) or _empty_iptc_slots(nodes, key) is None:
             kept.append(key)
         else:
             additions[key] = value

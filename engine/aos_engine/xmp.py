@@ -366,6 +366,44 @@ def validate_iptc(values):
     return clean
 
 
+_TIFF_FIELDS = {"caption": "ImageDescription", "creator": "Artist", "rights": "Copyright"}
+
+
+def _empty_iptc_slots(nodes, key):
+    """Return replaceable blank properties, or None if any owner needs preserving."""
+    prefix, local, kind, _ = _IPTC[key]
+    tags = [_q(prefix, local)]
+    if key in _TIFF_FIELDS:
+        tags.append(_q("tiff", _TIFF_FIELDS[key]))
+    slots = []
+    for node in nodes:
+        for tag in tags:
+            if tag in node.attrib:
+                if node.attrib[tag].strip():
+                    return None
+                slots.append((node, tag))
+            for prop in node.findall(tag):
+                # Adobe can wrap a TIFF alias in a second x-default Alt.
+                # Never discard translated, qualified or unfamiliar structures.
+                leaf = prop
+                for _ in range(2):
+                    if not len(leaf) or not kind:
+                        break
+                    if (len(leaf) != 1 or (leaf.text or "").strip() or leaf[0].tag != _q("rdf", kind)
+                            or leaf[0].attrib or len(leaf[0]) != 1 or (leaf[0].text or "").strip()
+                            or (leaf[0].tail or "").strip()):
+                        return None
+                    item = leaf[0][0]
+                    expected = {"{http://www.w3.org/XML/1998/namespace}lang": "x-default"} if kind == "Alt" else {}
+                    if item.tag != _q("rdf", "li") or item.attrib != expected or (item.tail or "").strip():
+                        return None
+                    leaf = item
+                if prop.attrib or len(leaf) or (leaf.text or "").strip():
+                    return None
+                slots.append((node, prop))
+    return slots
+
+
 def fill_iptc(text: str, values: dict) -> tuple[str, int, int]:
     """Fill missing fields only. Count fields and individual keyword additions."""
     root = ET.fromstring(text)
@@ -377,8 +415,14 @@ def fill_iptc(text: str, values: dict) -> tuple[str, int, int]:
         if kind == "Bag":
             words = _append_keywords(nodes, tag, value.split(","))
             continue
-        if any(tag in node.attrib or node.find(tag) is not None for node in nodes):
+        slots = _empty_iptc_slots(nodes, key)
+        if slots is None:
             continue
+        for owner, slot in slots:
+            if isinstance(slot, str):
+                del owner.attrib[slot]
+            else:
+                owner.remove(slot)
         prop = ET.SubElement(nodes[0], tag)
         if kind:
             prop = ET.SubElement(ET.SubElement(prop, _q("rdf", kind)), _q("rdf", "li"))

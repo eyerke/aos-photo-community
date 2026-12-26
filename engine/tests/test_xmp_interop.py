@@ -195,3 +195,29 @@ def test_iptc_respects_embedded_translations_without_default_text(client, tmp_pa
     side = raw.with_suffix(".xmp")
     assert "Lyon" in side.read_text() and "New" not in side.read_text()
     assert raw.read_bytes() == original
+
+
+def test_adobe_nested_blank_alias_and_camera_padding():
+    from aos_engine.iptc import _merge
+    packet = """<r:RDF xmlns:r="{rdf}" xmlns:d="{dc}" xmlns:t="{tiff}">
+    <r:Description t:Artist="    "><d:description><r:Alt><r:li xml:lang="x-default">
+    <r:Alt><r:li xml:lang="x-default">      </r:li></r:Alt></r:li></r:Alt></d:description>
+    </r:Description></r:RDF>""".format(**NAMESPACES)
+    values = {"creator": "Auteur", "caption": "Café"}
+    text, fields, words, kept = _merge(packet, {}, values)
+    assert (fields, words, kept) == (2, 0, [])
+    assert [x.text for x in ET.fromstring(text).iterfind(".//rdf:li", NAMESPACES)] == list(values.values())
+    assert _merge(text, {}, values)[1:] == (0, 0, list(values))
+
+
+def test_existing_aliases_and_qualified_or_translated_blanks_survive():
+    from aos_engine.iptc import _merge
+    for content in ['<t:ImageDescription>Existing</t:ImageDescription>',
+                    '<d:description r:resource="urn:test"/>',
+                    '<d:description><r:Alt><r:li xml:lang="fr"> </r:li></r:Alt></d:description>',
+                    '<d:description><r:Alt><r:li xml:lang="x-default" t:note="keep"/></r:Alt></d:description>']:
+        packet = ("""<r:RDF xmlns:r="{rdf}" xmlns:d="{dc}" xmlns:t="{tiff}">
+        <r:Description>""" + content + "</r:Description></r:RDF>").format(**NAMESPACES)
+        assert _merge(packet, {}, {"caption": "New"})[1:] == (0, 0, ["caption"])
+        assert fill_iptc(packet, {"caption": "New"})[1:] == (0, 0)
+    assert _merge(None, {"XMP-tiff:ImageDescription": "Existing"}, {"caption": "New"})[1:] == (0, 0, ["caption"])
