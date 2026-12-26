@@ -1,3 +1,4 @@
+import { CatalogPicker } from "../components/CatalogPicker.tsx"
 import "../styles/sidecars.css"
 import { ArrowLeft, Check, Copy, FileCheck2, Folder, Images, Search, TriangleAlert } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -62,7 +63,9 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const [selected,setSelected] = useState(new Set<string>())
   const [beside,setBeside] = useState(false)
   const [confirmed,confirm] = useState(false)
-  const [busy,setBusy] = useState(false)
+  const [working,setBusy] = useState(false)
+  const [browsing,setBrowsing] = useState(false)
+  const busy = working || browsing
   const [error,setError] = useState("")
   const [result,setResult] = useState<Result>()
   const [query,setQuery] = useState("")
@@ -360,6 +363,8 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             <fieldset disabled={busy}>
               <label>Catalog path<input autoComplete="off" placeholder="Path to a .lrcat file" value={catalog}
                 onChange={e=>{setCatalog(e.target.value);setCatalogReview(undefined);invalidate()}}/></label>
+              <CatalogPicker busy={busy} setBrowsing={setBrowsing} onError={setError}
+                onPick={path=>{setCatalog(path);setCatalogReview(undefined);invalidate()}}/>
               <button type="button" disabled={!guarding || !chosen.length}
                 onClick={()=>void checkCatalog()}>{checking?"Checking…":catalogReview?"Check again":"Check selected photos"}</button>
             </fieldset>
@@ -408,7 +413,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         {error && <em data-testid="write-error" role="alert">{error}</em>}
         {!result && !(only && failures.size) && <Button variant="primary" data-testid="write-xmp"
           disabled={!chosen.length||busy||blocked||unchecked||(warning&&!confirmed)||(only&&(!count||!!failures.size||!!review&&!changed.length))} onClick={()=>void write(chosen.map(item=>item.id))}>
-          {checking?"Checking catalog…":only&&!review?(busy?"Checking metadata…":"Preview changes"):busy?"Writing sidecars…":only?"Apply to "+changed.length+(changed.length===1?" photo":" photos"):"Write "+chosen.length+" XMP "+(chosen.length===1?"file":"files")}
+          {browsing?"Choosing catalog…":checking?"Checking catalog…":only&&!review?(busy?"Checking metadata…":"Preview changes"):busy?"Writing sidecars…":only?"Apply to "+changed.length+(changed.length===1?" photo":" photos"):"Write "+chosen.length+" XMP "+(chosen.length===1?"file":"files")}
         </Button>}
         {only && failures.size>0 && <Button variant="primary" data-testid="recheck-iptc" disabled={busy}
           onClick={()=>void write(result?[...failures.keys()]:chosen.map(item=>item.id),true)}>

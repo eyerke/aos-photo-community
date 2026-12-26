@@ -158,3 +158,29 @@ test("folder paste preserves local names and rejects remote, malformed and multi
   expect(requests).toEqual(["/Session & Café #1","/Second Session"])
   await expect(page.getByTestId("start-import")).toBeEnabled()
 })
+
+test("catalog browsing preserves a draft on cancel and never starts an inventory", async ({page})=>{
+  let scans=0
+  await page.route("**/inventory",route=>{scans++;return route.abort()})
+  await page.addInitScript(()=>{
+    const picks=[null,"/tmp/Preview.lrdata","/Volumes/Café & Co/Portraits.lrcat"]
+    Object.assign(window,{isTauri:true,__TAURI_INTERNALS__:{
+      async invoke(command:string,{purpose}:{purpose:string}){
+        if(command!=="choose_photo_folder" || purpose!=="catalog") throw new Error(command)
+        return picks.shift()
+      },
+    }})
+  })
+  await page.goto("/onboarding")
+  const path=page.getByTestId("catalog-path")
+  const browse=page.getByRole("button",{name:"Browse for Lightroom catalog"})
+  await path.fill("/tmp/draft.lrcat")
+  await browse.click()
+  await expect(path).toHaveValue("/tmp/draft.lrcat")
+  await browse.click()
+  await expect(page.getByTestId("onboard-error")).toContainText("ending in .lrcat")
+  await browse.click()
+  await expect(path).toHaveValue("/Volumes/Café & Co/Portraits.lrcat")
+  await expect(page.getByTestId("onboard-error")).toHaveCount(0)
+  expect(scans).toBe(0)
+})

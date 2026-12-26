@@ -1,3 +1,4 @@
+import { CatalogPicker } from "../components/CatalogPicker.tsx"
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { JobProgress } from "../components/JobProgress.tsx"
 import { FolderOpen, ScanLine, ArrowLeft, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
@@ -668,7 +669,9 @@ export function OnboardingPage() {
 
 function CatalogCheck() {
   const [catalog,setCatalog] = useState("")
-  const [busy,setBusy] = useState(false)
+  const [working,setBusy] = useState(false)
+  const [browsing,setBrowsing] = useState(false)
+  const busy = working || browsing
   const [report,setReport] = useState<Inventory>()
   const [grade,setGrade] = useState("")
   const [error,setError] = useState("")
@@ -693,7 +696,9 @@ function CatalogCheck() {
     <form onSubmit={e=>{e.preventDefault();void scan()}}>
       <Input aria-label="Lightroom catalog path" data-testid="catalog-path" disabled={busy} value={catalog}
         onChange={e=>{setCatalog(e.target.value);setReport(undefined);setError("");setGrade("")}} placeholder="Path to a .lrcat file"/>
-      <Button disabled={busy||!catalog.trim()}>{busy?"Checking…":report?"Check again":"Check catalog"}</Button>
+      <CatalogPicker busy={busy} setBrowsing={setBrowsing} onError={setError}
+        onPick={path=>{setCatalog(path);setReport(undefined);setError("");setGrade("")}}/>
+      <Button disabled={busy||!catalog.trim()}>{browsing?"Choosing catalog…":busy?"Checking…":report?"Check again":"Check catalog"}</Button>
     </form>
     {error && <p role="alert" data-testid="onboard-error">{error}</p>}
     {report && <section data-testid="inventory">

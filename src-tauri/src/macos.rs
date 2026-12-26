@@ -115,7 +115,7 @@ pub fn spawn_power_watcher(data_dir: PathBuf) {
 pub fn choose_photo_folder(app: &AppHandle, purpose: String) -> Result<Option<String>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
-        let result = choose_directory(&purpose).and_then(|choice| {
+        let result = choose_local_item(&purpose).and_then(|choice| {
             choice.as_deref().map(url_path).transpose()
                 .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
         });
@@ -125,18 +125,28 @@ pub fn choose_photo_folder(app: &AppHandle, purpose: String) -> Result<Option<St
     rx.recv().map_err(|err| err.to_string())?
 }
 
-fn choose_directory(purpose: &str) -> Result<Option<Retained<NSURL>>, String> {
+fn choose_local_item(purpose: &str) -> Result<Option<Retained<NSURL>>, String> {
     let (message, create) = match purpose {
         "source" => ("Choose the folder containing your photos", false),
         "primary" => ("Choose the primary backup destination", true),
         "secondary" => ("Choose the second backup destination", true),
         "training" => ("Choose a folder of examples for your personal style", false),
-        _ => return Err("Unknown folder purpose".into()),
+        "catalog" => ("Choose a closed Lightroom Classic catalog (.lrcat)", false),
+        _ => return Err("Unknown picker purpose".into()),
     };
     let mtm = MainThreadMarker::new().ok_or("NSOpenPanel must run on the main thread")?;
     let panel = NSOpenPanel::openPanel(mtm);
-    panel.setCanChooseFiles(false);
-    panel.setCanChooseDirectories(true);
+    let catalog = purpose == "catalog";
+    panel.setCanChooseFiles(catalog);
+    panel.setCanChooseDirectories(!catalog);
+    if catalog {
+        use objc2_foundation::NSArray;
+        use objc2_uniform_type_identifiers::UTType;
+        let kind = UTType::typeWithFilenameExtension(&NSString::from_str("lrcat"))
+            .ok_or("Could not identify Lightroom catalogs.")?;
+        panel.setAllowedContentTypes(&NSArray::from_retained_slice(&[kind]));
+        panel.setAllowsOtherFileTypes(false);
+    }
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(create);
     let prompt = NSString::from_str("Choose");
@@ -148,12 +158,12 @@ fn choose_directory(purpose: &str) -> Result<Option<Retained<NSURL>>, String> {
     }
     let url = panel
         .URL()
-        .ok_or_else(|| "The panel did not return a folder.".to_string())?;
+        .ok_or_else(|| "The panel did not return a selection.".to_string())?;
     Ok(Some(url))
 }
 
 fn pick_directory(data_dir: &Path) -> Result<PickedFolder, String> {
-    let url = choose_directory("source")?.ok_or("cancelled")?;
+    let url = choose_local_item("source")?.ok_or("cancelled")?;
     let fallback = url_path(&url)?;
     if !fallback.is_dir() {
         return Err("Choose a folder of raw files.".into());
