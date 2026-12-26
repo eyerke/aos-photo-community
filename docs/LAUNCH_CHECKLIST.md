@@ -1,4 +1,4 @@
-# AOS Photo v1.1.1 launch checklist
+# AOS Photo v1.2.0 launch checklist
 
 Copy-paste runbook for the public MIT release. Do these steps in order.
 
@@ -8,7 +8,7 @@ Copy-paste runbook for the public MIT release. Do these steps in order.
 bash scripts/prepare-public-release.sh
 ```
 
-This writes nothing. It checks MIT `LICENSE`, version `1.1.1`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
+This writes nothing. It checks MIT `LICENSE`, version `1.2.0`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
 
 ## 2. Keep community history separate
 
@@ -18,7 +18,7 @@ The [community repository](https://github.com/eyerke/aos-photo-community) is alr
 
 The [published v1.0.0 assets](https://github.com/eyerke/aos-photo-community/releases/tag/v1.0.0) are immutable for this workflow. That release predates the Photos integration. Its disk image passes the original checksum and signature checks and lacks the add-only Photos purpose now required for newer builds.
 
-For an approved new version, update app and package versions, static packaging checks and the expected disk image version together. Tag the reviewed community commit with `v` plus its exact app version. Pushing the tag triggers [GitHub Release](../.github/workflows/release.yml). A manual run also requires an existing matching tag. Both workflows test the mounted image on `macos-15`. Confirm the new release contains `AOS-Photo-macOS-arm64.dmg` and `SHA256SUMS.txt`.
+For an approved new version, update app and package versions, static packaging checks and the expected disk image version together. Tag the reviewed community commit with `v` plus its exact app version. Pushing the tag triggers [GitHub Release](../.github/workflows/release.yml). A manual run also requires an existing matching tag. Both workflows test the mounted image on `macos-15`. For signed releases, upload the stapled installer and final checksum to a draft for the reviewed commit. Publish only after verification. Confirm the release contains `AOS-Photo-macOS-arm64-notarized.dmg` and `SHA256SUMS-notarized.txt`.
 
 ## 4. Publish the site separately
 
@@ -29,7 +29,7 @@ The Pages workflow uses manual dispatch. Check the download links under `site/` 
 The [cask](../packaging/homebrew/aos-photo.rb) tracks the published binary. It targets Apple Silicon and macOS 14 or later. After each approved release, download both assets into a fresh folder and verify them together.
 
 ```bash
-gh release download v1.1.1 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64-notarized.dmg' --pattern SHA256SUMS-notarized.txt
+gh release download v1.2.0 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64-notarized.dmg' --pattern SHA256SUMS-notarized.txt
 shasum -a 256 -c SHA256SUMS-notarized.txt
 ```
 

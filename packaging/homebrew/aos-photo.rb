@@ -2,8 +2,8 @@
 cask "aos-photo" do
   arch arm: "arm64"
 
-  version "1.1.1"
-  sha256 "7fd3766777db6fc6bf4186e92dd866b7c1f87bb120cdd1edc8775e204ec350bd"
+  version "1.2.0"
+  sha256 "56e4e1e97ee4ba4e6e7c67adf07e601045b506098e963a953fa749ffcf947f43"
 
   url "https://github.com/eyerke/aos-photo-community/releases/download/v#{version}/AOS-Photo-macOS-#{arch}-notarized.dmg"
   name "AOS Photo"

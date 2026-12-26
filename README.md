@@ -24,7 +24,7 @@ Each confirmed request uses your OpenAI API account and may cost money. AOS send
 
 ## Download
 
-**[Download AOS Photo 1.1.1 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.1.1/AOS-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.1.1/SHA256SUMS-notarized.txt)
+**[Download AOS Photo 1.2.0 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.2.0/AOS-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.2.0/SHA256SUMS-notarized.txt)
 
 1. Save the disk image and checksum linked above in the same folder.
 2. To verify the download, run this command from that folder.
@@ -139,12 +139,16 @@ In **Settings → Storage**, use **Clear working files** to recover space while 
 
 The app can fit slider models from **your** Lightroom edits. Nothing is uploaded.
 
-Open **Presets → Create a style**. The active profile appears above the two training options.
+Open **Presets → Create a style**. Choose how to teach AOS Photo your editing preferences.
 
 - **Lightroom Classic** — Close Lightroom, choose the .lrcat file and select **Review training photos**. Review the source folders and choose a validation folder if available. AOS reads local master edits and needs at least eight distinct usable RAWs outside the validation folder. The trainer skips offline originals and virtual copies. Check the photos yourself for consistent style. Catalog edits may include presets and third-party AI work.
+- **RAW + final JPEG** — Pair at least eight original RAWs with finished Lightroom JPEGs. Use matching filename stems and include all metadata. Choose their common folder. The profile learns ten sliders and calibrates color for each camera model with eight aligned pairs.
+- **Favorite edits** — Save eight or more individual edits with the heart in Edit, then choose **Train from favorites**.
 - **RAW + XMP** — Choose a folder with at least eight RAWs and matching XMP sidecars containing exposure or temperature edits. Choose **Train on this Mac**.
 
-Training fits the editing sliders and preserves the shipped culling model. Select **Use personal profile** to switch. Training again replaces the personal profile. To compare on unseen examples, reserve an entire shoot in its own folder. Expand the training summary to inspect mean absolute error against recorded exposure, temperature and tint settings when present. Slider error alone cannot establish visual quality. Check actual renders before delivery.
+Training fits the editing sliders and preserves the shipped culling model. Select **Use personal profile** to switch. Retraining keeps the active personal version available for comparison. To compare on unseen examples, reserve an entire shoot in its own folder. Expand the training summary to inspect mean absolute error against recorded exposure, temperature and tint settings when present. Slider error alone cannot establish visual quality. Check actual renders before delivery.
+
+**[Learn from my exports](docs/MACOS.md#learn-from-my-exports)** is optional. After three distinct photos with individual corrections to the same slider, future edits adapt for that camera model. Use 100% Starter Profile with your personal profile active and complete a fresh JPEG or TIFF delivery. You can pause learning or clear the corrections without losing your trained profile.
 
 To train from the command line instead, follow these steps.
 

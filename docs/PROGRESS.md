@@ -2,23 +2,31 @@
 
 **Updated December 26, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [AOS Photo 1.1.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.1.1) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [AOS Photo 1.2.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.2.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
 ## December 26 acceptance review
 
-### December 26 · Learning from delivered edits (local build only)
+### December 26 · 1.2.0 Mac release
+
+Published the [Agency OS LLC installer and checksum](https://github.com/eyerke/aos-photo-community/releases/tag/v1.2.0). Both Apple tickets and Gatekeeper assessments passed. The three bundled RAWs and 25 model files matched the public checkout by SHA-256. An isolated 1.1.1 library retained decisions, manual edits and its saved favorite through upgrade and restart. See [release checks](https://github.com/eyerke/aos-photo-community/commit/fda781bc236c1a082114336bf7eb8b130d6408e8).
+
+The mounted installer passed public RAW delivery, Adobe metadata, two-volume recovery and interrupted export tests. A fresh public download matched GitHub’s digest and passed the signature, ticket and Gatekeeper checks. Homebrew resolved the same asset and checksum in a disposable test tap.
+
+The [first engine check](https://github.com/eyerke/aos-photo-community/actions/runs/52025384624) looked for old privacy wording. The revised test blocks socket connections during the profile status request and checks local training and opt-in defaults. The [replacement run](https://github.com/eyerke/aos-photo-community/actions/runs/52026248832) passed the Python tests. Each browser needs its own test catalog because training persists between sessions. All four style checks passed separately in each browser.
+
+### December 26 · Learning from delivered edits in 1.2.0
 
 Added [training from final Lightroom JPEGs and automatic learning](MACOS.md#train-from-finished-lightroom-jpegs). Training pairs verified originals with final export metadata, aligns overlapping image regions and fits a bounded color correction per camera model. Saved predictions retain their color settings when the active profile changes.
 
 The Mac test used an isolated catalog. Three individual +0.20 EV edits taught a +0.075 EV adjustment on a fourth RAW after restart. Repeated delivery kept three examples. Pause restored the baseline and reset cleared the examples. The four style workflows passed in both WebKit and Chromium.
 
-The local trial covers one shoot. Validate across independent shoots, especially bright beach scenes and other cameras, before making general quality claims. No release or hosted checks in this pass.
+The local trial covers one shoot. Validate across independent shoots, especially bright beach scenes and other cameras, before making general quality claims. The initial trial ran locally. The release uses only the shipped public models and sample RAWs.
 
 ### December 26 · Faster skin adjustments
 
-**Both hosted workflows passed on [8cc587c](https://github.com/eyerke/aos-photo-community/commit/8cc587c).** [All five CI jobs](https://github.com/eyerke/aos-photo-community/actions/runs/52014415671) passed. Chromium and WebKit each recorded 50 passes, three skips and zero failures. The [Mac disk image and Linux packaging checks](https://github.com/eyerke/aos-photo-community/actions/runs/52014415723) passed after GitHub cancelled the first Mac attempt for lack of runner capacity. These are source checks. The latest notarized download remains 1.1.1.
+**Both hosted workflows passed on [8cc587c](https://github.com/eyerke/aos-photo-community/commit/8cc587c).** [All five CI jobs](https://github.com/eyerke/aos-photo-community/actions/runs/52014415671) passed. Chromium and WebKit each recorded 50 passes, three skips and zero failures. The [Mac disk image and Linux packaging checks](https://github.com/eyerke/aos-photo-community/actions/runs/52014415723) passed after GitHub cancelled the first Mac attempt for lack of runner capacity. These are source checks. At that checkpoint the notarized download was 1.1.1.
 
 - **Earlier failure.** On the [download update](https://github.com/eyerke/aos-photo-community/actions/runs/52010581234), Chromium and WebKit both reached the Skin Warmth / Smooth control. The preview layer remained visible at the 20-second limit. Both browsers passed locally before the change. The slow step was measurable, but the hosted failures did not include a CPU profile.
 - **Source fix.** The previous smoothing neighborhood grew with photo size. The engine now uses a fixed 15-pixel diameter at native resolution and skips inactive masks. On one 1,400-pixel public RAW, the single-thread filter took 0.092 s instead of 5.74 s. The browser test keeps the original timeout and also checks one save per release, a new render and all three settings after reload.
