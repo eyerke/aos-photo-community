@@ -17,7 +17,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 | Library | Pinned shoots, saved searches, cross-shoot filters, private keywords, batch undo, resume last photo | Offline relinking, IPTC round-trip, indexing during import |
 | Cull | Grid, Loupe, burst review, linked Survey zoom, face inspection, eye warnings, ratings and flags | Measure missed moments, false warnings and manual corrections at a fixed keeper count |
 | Develop | Before/after wipe, linked detail, crop, lighting reference, preset comparison, personal profile training, scoped paste and sync with recovery | Stress-test skin, highlights and mixed light. Measure slider latency and restart recovery |
-| Delivery | Review selection, social framing, JPEG, 16-bit TIFF, XMP, low-space pause and resume, Finder reveal | Verify print color management and independent Lightroom round-trips on a large event |
+| Delivery | Review selection, social framing, JPEG, 16-bit TIFF, XMP, low-space pause, interrupted export recovery on Mac, Finder reveal | Verify print color management and independent Lightroom round-trips on a large event |
 | Mac | Native folder panels, Share picker, Finder reveal, local Vision subject and text suggestions, idle-sleep protection, startup error alerts | Physical Finder gesture, external volume reconnection, Photos and Shortcuts |
 | Open source | Public community repository, offline core, optional BYOK critique with explicit preview confirmation | Fresh-machine build, privacy regression checks, release artifact verification |
 
@@ -30,7 +30,9 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 - [x] **Test macOS exFAT publication.** Filling a disposable 96 MiB exFAT disk image exposed an unsupported exclusive rename. The fallback creates each file exclusively and verifies its bytes again. After retry, eight copies verified and all eight were reused after remount. An interrupted fallback may leave an incomplete file requiring manual review. See [Mac storage limits](MACOS.md).
 - [ ] **Prove recovery on two physical drives.** Interrupt both copy and verification. Retry with a full disk, a conflicting filename and a disconnected destination. Compare every source and destination digest. No partial copy may appear verified.
 - [x] **Synthetic event drill.** [Run the drill](../scripts/event-drill.py) with 3,000 generated 320 × 216 JPEGs carrying two camera labels. Five engine processes preserved 400 picks, ten synced edits with undo history and 400 decodable ICC-tagged JPEG exports. Source hashes and first-half exports matched after restart. The drill uses orderly process boundaries and explicit selections.
-- [ ] **Run the complete event test.** Use 3,000 frames from two cameras and a 400-photo brief. Restart during review, sync and delivery. Reconcile decisions, sidecars and outputs against a manifest. Require zero modified originals, lost decisions and unexplained omissions.
+- [x] **Recover an interrupted Mac export.** [Run the packaged test](../scripts/verify-export-restart.py) on three public RAW files. Force-stop the engine after the first and second files of one print and web delivery. Verify exactly six decodable outputs, unchanged completed files, matching Share list, duplicate retry rejection and unchanged sources. [Recovery tests](../engine/tests/test_delivery_recovery.py) also cover the gap between an image and its XMP.
+- [x] **Force three exits during a synthetic event.** [Seven-process drill](BENCHMARKS.md#forced-restart-checks) on 3,000 generated JPEGs. Recovered 200 committed ratings, verified rollback and retry for ten edits, and resumed a 400-file delivery after file 200. All 400 JPEGs decoded with ICC profiles. All source hashes and the first 200 output hashes matched.
+- [ ] **Run the complete event test.** Use 3,000 real public frames from two cameras and a 400-photo brief. Restart during review, sync and delivery. Reconcile decisions, sidecars and outputs against a manifest. Require zero modified originals, lost decisions and unexplained omissions.
 - [x] **Read-only media.** Three public JPEGs imported and developed from a mounted read-only image. Their hashes matched after processing. Four corrupt dummy images were skipped on a separate read-only exFAT image.
 - [ ] **Validate the Mac release.** Drag a folder from Finder, cancel each picker and reconnect an external drive. Check clean installation and upgrade on another Apple Silicon Mac. Record the exact build and [CI results](https://github.com/eyerke/aos-photo-community/actions). Public notarization remains deferred by choice.
 
@@ -57,6 +59,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 
 | Check | Result | What it establishes |
 | --- | --- | --- |
+| [Mac build 0190bf2](https://github.com/eyerke/aos-photo-community/commit/0190bf2) | 69 engine tests, 11 UI tests, lint, typecheck and build passed. 19 browser checks passed, then six delivery and studio checks passed again after layout and timeout changes. RAW and JPEG delivery each verified four files. | Local Apple Silicon build with the unchanged native host from 9c16d9c. WebKit layout inspection used a simulated recovery response. Process termination tests used real files. |
 | [Mac build 9c16d9c](https://github.com/eyerke/aos-photo-community/commit/9c16d9c) | 134 selected engine tests plus one Mac color test, 21 Rust tests, 11 UI tests and 33 browser checks passed. RAW and JPEG delivery verified four files each. | Local Apple Silicon testing and ad hoc signature verification. See CI for hosted runs. |
 | [Library benchmark](BENCHMARKS.md#cross-shoot-photo-search) | 100,000 synthetic rows, slowest reported query p95 115 ms | Warm local API only. Screen paint and concurrent imports are excluded. |
 | [Portrait replay](BENCHMARKS.md#portrait-and-wedding-jpeg-replay) | 12 unique public scenes plus 3 duplicates. Both grouped them into 12 sets. AOS flagged all seven wedding scenes for eye review. | Nine settings replayed in one renderer. No blind preference result or proof of superiority. |
@@ -68,6 +71,7 @@ Each row describes implemented behavior. The last column keeps its remaining lim
 
 | Date | Community revision | Change |
 | --- | --- | --- |
+| Dec 25, 2026 | [0190bf2](https://github.com/eyerke/aos-photo-community/commit/0190bf2) | Record each output before publication. Recover unfinished work on Mac and offer resume for the same selection. Verify saved files before reuse. |
 | Dec 25, 2026 | [0033653](https://github.com/eyerke/aos-photo-community/commit/0033653) | Confirm backup retry and receipt integrity under three simulated storage failures. |
 | Dec 25, 2026 | [9c16d9c](https://github.com/eyerke/aos-photo-community/commit/9c16d9c) | exFAT recovery, group expressions, faster metadata and search, native Share, event drill and print checks. |
 | Dec 25, 2026 | [1f49751](https://github.com/eyerke/aos-photo-community/commit/1f49751) | Preview a dropped folder before import. Preserve the previous selection after invalid drops. |

@@ -146,6 +146,16 @@ Run `python scripts/event-drill.py` from the repository with engine dependencies
 
 On Apple Silicon, all 3,000 imported, 400 manual five-star picks persisted, 400 were developed, ten received a settings transfer and ten staged XMP files contained the expected exposure. All 400 delivered JPEG files decoded with ICC profiles. The first 200 output hashes still matched after the second 200 exported. All source hashes matched. This measures normal restart integrity. It leaves abrupt interruption, RAW throughput, human selection quality and realistic sensor data untested.
 
+### Forced restart checks
+
+Run `python scripts/verify-export-restart.py "/path/to/AOS Photo.app/Contents/Resources"` with the repository's three public RAW fixtures. This starts a separate packaged engine in a temporary library and stops only its own children. On Mac build 0190bf2 the first stop followed one JPEG and the second followed two. Resuming twice produced all six expected print and web filenames. The six decoded, the Share list matched, and each duplicate resume request returned HTTP 409. Previously saved outputs retained their file identity, modification time and SHA-256 digest. Original hashes matched.
+
+For a synthetic event, use `python scripts/event-drill.py --interrupt`. A quick run with `--frames 24 --picks 12` preserved six ratings, rolled back an interrupted ten-target transfer, verified ten synced XMP sidecars after retry and preserved six previously published JPEGs. The process exits inside the write transaction for sync and immediately after atomic publication for delivery. The regular drill still uses two separate exports.
+
+The full interrupted run on December 25 used 3,000 generated JPEGs and 400 picks. Seven processes exercised three abrupt exits. After review, all 200 committed ratings were present. After the second exit, all ten targets matched their pre-sync records with no spurious undo entry. Retry produced ten expected XMP files and an undo record. After the third exit, delivery resumed at 200 of 400. The original 200 JPEGs retained their hashes, inodes and modification times. All 400 expected numbered JPEGs decoded with ICC profiles and the original 3,000 hashes matched. The camera labels and photos were synthetic. These results measure integrity only.
+
+The app checks device, inode, size and modification time before reuse. The test scripts additionally compare hashes. Recovery currently targets POSIX process termination and the latest export for a matching selection. A stop during staging can leave hidden temporary files. These checks do not test power loss, external-drive failure or independent edit quality.
+
 ### Import and interactive search
 
 Three timed runs over the same 24 generated JPEGs returned identical metadata. Median time for separate ExifTool calls was 1.105 seconds versus 0.062 seconds in one batch. This isolates metadata extraction. Model inference and image decoding still take time.

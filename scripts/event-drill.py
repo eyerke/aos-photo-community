@@ -22,11 +22,12 @@ def digest(path):
 def phase(root, step, count, picks):
     os.environ.update(AOS_DATA_DIR=str(root / "library"), AOS_ENGINE_TOKEN="isolated-drill")
     from aos_photo.server import create_app
-    engine = create_app(root / "library").state.engine
+    app = create_app(root / "library")
+    engine = app.state.engine
     card = root / "Event"
     state = root / "state.json"
     data = json.loads(state.read_text()) if state.exists() else {}
-    if step == "ingest":
+    if step in ("ingest", "review-stop"):
         card.mkdir()
         for i in range(count):
             path = card / f"CAM_{i % 2}_{i:05}.jpg"
@@ -44,14 +45,26 @@ def phase(root, step, count, picks):
         rows = engine.db.query("SELECT id,camera FROM frames WHERE shoot_id=? ORDER BY sort_index", (sid,))
         assert len(rows) == count and len({r["camera"] for r in rows}) == 2
         data["ids"] = [rows[i * count // picks]["id"] for i in range(picks)]
-        for fid in data["ids"]:
+        if step == "review-stop":
+            state.write_text(json.dumps(data))
+        for i, fid in enumerate(data["ids"], 1):
+            engine.set_flag(fid, pick=1, rating=5)
+            if step == "review-stop" and i == picks // 2:
+                os._exit(71)
+    elif step == "review-resume":
+        saved = engine.db.query("SELECT id FROM frames WHERE shoot_id=? AND rating=5 AND pick=1 "
+                                "AND user_rating=5 AND user_pick=1", (data["sid"],))
+        assert {row["id"] for row in saved} == set(data["ids"][:picks // 2])
+        print(f"Verified {len(saved)} saved ratings after forced exit", flush=True)
+        for fid in data["ids"][picks // 2:]:
             engine.set_flag(fid, pick=1, rating=5)
     else:
-        resume(engine, data, step, card)
+        resume(app, data, step, card)
     state.write_text(json.dumps(data))
 
 
-def resume(engine, data, step, card):
+def resume(app, data, step, card):
+    engine = app.state.engine
     from aos_photo.transfer import apply_transfer, history
     sid, ids = data["sid"], data["ids"]
     rows = engine.db.query("SELECT id FROM frames WHERE shoot_id=? AND rating=5 AND pick=1", (sid,))
@@ -61,8 +74,26 @@ def resume(engine, data, step, card):
         result = engine.edit(sid, "ey", None, job, frame_ids=ids)
         engine.finish_job(job, result)
         assert set(engine.predictions_for(sid)) == set(ids)
-    elif step == "sync":
+    elif step in ("sync", "sync-stop"):
+        from aos_photo import transfer
+        checkpoint = engine.root / "before-sync.json"
         engine.override(ids[0], "Exposure2012", .35)
+        with engine.db.transaction() as conn:
+            before = [transfer._read(conn, sid, fid) for fid in ids[1:11]]
+        if step == "sync-stop":
+            checkpoint.write_text(json.dumps(before))
+            write = transfer._write
+
+            def stop_inside_transaction(conn, fid, state):
+                write(conn, fid, state)
+                if fid == ids[max(1, len(before) // 2)]:
+                    os._exit(71)
+
+            transfer._write = stop_inside_transaction
+        elif checkpoint.exists():
+            assert before == json.loads(checkpoint.read_text())
+            assert not engine.db.query("SELECT * FROM transfer_history WHERE shoot_id=?", (sid,))
+            print(f"Verified atomic rollback for {len(before)} sync targets", flush=True)
         result = apply_transfer(engine, sid, ids[0], ids[1:11], {}, ["Exposure2012"], False)
         assert not result["refresh_failed"] and set(result["applied"]) == set(ids[1:11])
         data["token"] = result["history"]["token"]
@@ -71,21 +102,73 @@ def resume(engine, data, step, card):
         assert batch["token"] == data["token"] and set(batch["eligible"]) == set(ids[1:11])
         verify_sidecars(engine.root, data)
         split = len(ids) // 2
-        selected = ids[:split] if step == "deliver" else ids[split:]
-        result = engine.export_frames(sid, selected, "jpeg")
-        assert not result["skipped"] and len(result["files"]) == len(selected)
         outputs = data.setdefault("outputs", {})
+        if step in ("interrupt", "recover"):
+            result = restart_delivery(app, data, step, split)
+        else:
+            selected = ids[:split] if step == "deliver" else ids[split:]
+            result = engine.export_frames(sid, selected, "jpeg")
+            assert not result["skipped"] and len(result["files"]) == len(selected)
         for name in result["files"]:
             with Image.open(name) as image:
                 image.load()
                 assert image.format == "JPEG" and image.info.get("icc_profile")
             outputs[name] = digest(Path(name))
-        if step == "finish":
+        if step in ("finish", "recover"):
             assert len(outputs) == len(ids)
             assert all(digest(Path(k)) == v for k, v in outputs.items())
             assert {p.name: digest(p) for p in card.iterdir()} == data["manifest"]
             print(json.dumps({"frames": len(data["manifest"]), "picks": len(ids),
                               "verified_exports": len(outputs), "synced": len(batch["eligible"])}))
+
+
+def restart_delivery(app, data, step, split):
+    from fastapi.testclient import TestClient
+    from aos_engine import exporting
+
+    engine = app.state.engine
+    sid, ids = data["sid"], data["ids"]
+    prefix = f"/shoots/{sid}/export"
+    folder = engine.root / "exports" / sid
+    client = TestClient(app, headers={"Authorization": "Bearer isolated-drill"})
+    if step == "interrupt":
+        plan = {"frame_ids": ids, "preset_ids": ["print"], "template": "Event-{seq:04d}"}
+        original = exporting.publish_unique
+        saved = {}
+
+        def interrupt_after_link(*args, **kwargs):
+            path = original(*args, **kwargs)
+            saved[str(path)] = [digest(path), path.stat().st_ino, path.stat().st_mtime_ns]
+            if len(saved) == split:
+                # Exit the disposable worker before the caller receives the final linked path.
+                (engine.root / "checkpoint.json").write_text(json.dumps(saved))
+                os._exit(71)
+            return path
+
+        exporting.publish_unique = interrupt_after_link
+    else:
+        saved = json.loads((engine.root / "checkpoint.json").read_text())
+        state = client.get(prefix + "/unfinished").raise_for_status().json()
+        assert state["interrupted"] and state["saved"] == len(saved) == split
+        assert state["remaining"] == len(ids) - split and state["frame_ids"] == ids
+        plan = {"resume_job": state["job_id"]}
+    job = client.post(prefix + "/delivery", json=plan).raise_for_status().json()
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        job_state = engine.get_job(job["job_id"])
+        if job_state["status"] != "running":
+            break
+        time.sleep(.2)
+    assert step == "recover" and job_state["status"] == "done", job_state["message"]
+    result = job_state["result"]
+    assert not result["skipped"] and len(result["files"]) == len(ids)
+    assert {Path(p) for p in result["files"]} == set(folder.rglob("*.jpg"))
+    assert {Path(p).stem for p in result["files"]} == {f"Event-{n:04d}" for n in range(1, len(ids) + 1)}
+    for name, value in saved.items():
+        path = Path(name)
+        assert [digest(path), path.stat().st_ino, path.stat().st_mtime_ns] == value
+    print(f"Verified {len(saved)} unchanged files after forced exit", flush=True)
+    return result
 
 
 def verify_sidecars(library, data):
@@ -102,7 +185,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, default=3000)
     parser.add_argument("--picks", type=int, default=400)
-    parser.add_argument("--phase", choices=["ingest", "edit", "sync", "deliver", "finish"], help=argparse.SUPPRESS)
+    parser.add_argument("--interrupt", action="store_true", help="Force exits during review, settings sync and delivery, then verify recovery")
+    parser.add_argument("--phase", choices=["ingest", "review-stop", "review-resume", "edit", "sync-stop", "sync", "deliver", "finish", "interrupt", "recover"], help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 2 <= args.picks <= args.frames:
         parser.error("Choose at least two picks within the frame count")
@@ -110,10 +194,15 @@ def main():
         phase(Path(os.environ["AOS_DRILL_ROOT"]), args.phase, args.frames, args.picks)
         return
     with tempfile.TemporaryDirectory(prefix="aos-event-") as directory:
-        for step in ("ingest", "edit", "sync", "deliver", "finish"):
+        phases = ("ingest", "edit", "sync", "deliver", "finish")
+        if args.interrupt:
+            phases = ("review-stop", "review-resume", "edit", "sync-stop", "sync", "interrupt", "recover")
+        for step in phases:
             start = time.monotonic()
-            subprocess.run([sys.executable, __file__, *sys.argv[1:], "--phase", step],
-                           env=dict(os.environ, AOS_DRILL_ROOT=directory), check=True)
+            child = subprocess.run([sys.executable, __file__, *sys.argv[1:], "--phase", step],
+                           env=dict(os.environ, AOS_DRILL_ROOT=directory))
+            if child.returncode != (71 if step in {"review-stop", "sync-stop", "interrupt"} else 0):
+                raise SystemExit(f"Unexpected exit {child.returncode} in {step}")
             print(step, round(time.monotonic() - start, 2), flush=True)
 
 
