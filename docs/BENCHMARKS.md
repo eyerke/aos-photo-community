@@ -10,6 +10,16 @@ Two local runs passed on `b19d769` and a third passed on `8d73082` after the fol
 
 This covers an engine stop during a running job. It does not establish the exact interruption point, sudden power loss, USB disconnect behavior or independent physical disks.
 
+## Run browser checks against a packaged Mac build
+
+After installing the development dependencies and Playwright browsers, run the following from the checkout.
+
+```bash
+engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/AOS Photo.app" backup.spec.ts keyboard.spec.ts
+```
+
+The runner serves the compiled UI from the bundle over loopback and starts the bundled engine with a temporary home and library. Omit the spec names for the full studio suite. Omit `--app` and its path to use the source checkout. On `8d73082`, eight checks passed in 34.2 seconds across Chromium and WebKit. Both tested backup recovery, keyboard delivery, burst navigation and restoration of blind review votes. Finder, VoiceOver and native panels still need direct checks in the desktop shell.
+
 ## Reproduce
 
 From a checkout, after `./setup.sh`:
