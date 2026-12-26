@@ -4,6 +4,8 @@ import errno
 import hashlib
 import os
 from pathlib import Path
+import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -12,11 +14,31 @@ import tempfile
 import time
 
 
-def detach(path):
+def attached_device(image):
+    """Find only the backing disk for this test's exact sparse image."""
+    info = plistlib.loads(subprocess.check_output(["hdiutil", "info", "-plist"], timeout=15))
+    matches = [entry for entry in info["images"]
+               if entry.get("image-path") and Path(entry["image-path"]).resolve() == image.resolve()]
+    if not matches:
+        return None
+    entry, = matches
+    for entity in entry["system-entities"]:
+        device = entity.get("dev-entry", "")
+        if re.fullmatch(r"/dev/disk[0-9]+", device):
+            return device
+    raise RuntimeError("Cannot identify the backing disk for the test image")
+
+
+def detach(path, image=None):
     """Allow macOS to release a busy test image after the final read."""
     delays = (.25, .5, 1, 2, 4)
     for attempt in range(len(delays) + 1):
-        result = subprocess.run(["hdiutil", "detach", path], stderr=subprocess.PIPE,
+        # APFS can lose the mount point before its backing disk is ejected.
+        # Resolve by image on each retry, never reuse an old disk number.
+        target = attached_device(image) if attempt and image else path
+        if target is None and not os.path.ismount(path):
+            return
+        result = subprocess.run(["hdiutil", "detach", target or path], stderr=subprocess.PIPE,
                                 text=True, env={**os.environ, "LC_ALL": "C"})
         if result.returncode == 0:
             return
@@ -41,7 +63,7 @@ def volume(root, name, fs, mount):
         yield path
     finally:
         if os.path.ismount(path):
-            detach(path)
+            detach(path, image)
 
 
 def finish(request, job, state="verified"):
@@ -112,7 +134,7 @@ def disconnect_during_audit(request, child, receipt, a, b):
         raise TimeoutError("No primary read observed")
     try:
         child.send_signal(signal.SIGSTOP)
-        detach(b)
+        detach(b, b.parent / "Spare.sparseimage")
         assert not os.path.ismount(b)
     finally:
         child.send_signal(signal.SIGCONT)

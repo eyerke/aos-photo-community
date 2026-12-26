@@ -64,6 +64,10 @@ impl Drop for Proxy {
 
 fn accept_loop(server: Arc<Server>, stop: Arc<AtomicBool>, config: ProxyConfig) {
     let agent = ureq::AgentBuilder::new()
+        // The local engine expires idle HTTP connections while the photographer
+        // reviews an image. Use a fresh loopback socket rather than replay a POST.
+        .max_idle_connections(0)
+        .redirects(0)
         .timeout_connect(Duration::from_secs(2))
         .timeout_read(Duration::from_secs(300))
         .build();
@@ -383,8 +387,10 @@ mod tests {
     fn proxy_injects_the_token_and_serves_the_spa() {
         let upstream = Server::http("127.0.0.1:0").unwrap();
         let upstream_port = upstream.server_addr().to_ip().unwrap().port();
+        let (peers, received) = std::sync::mpsc::channel();
         thread::spawn(move || {
             for request in upstream.incoming_requests() {
+                peers.send(*request.remote_addr().unwrap()).unwrap();
                 let authorized = request.headers().iter().any(|header| {
                     header.field.equiv("Authorization")
                         && header.value.as_str() == "Bearer test-token"
@@ -432,6 +438,9 @@ mod tests {
             .into_string()
             .unwrap();
         assert!(status.contains("\"ok\":true"));
+        let first = received.recv_timeout(Duration::from_secs(2)).unwrap();
+        let second = received.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_ne!(first, second, "must not reuse an idle engine socket");
         let page = ureq::get(&format!("{base}/shoots/sample/cull"))
             .call()
             .unwrap()

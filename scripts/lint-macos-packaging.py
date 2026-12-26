@@ -79,6 +79,9 @@ def main() -> None:
         fail("Photos delivery must not request library read access")
 
     entitlements = ROOT / "src-tauri" / "entitlements.plist"
+    with entitlements.open("rb") as stream:
+        if plistlib.load(stream).get("com.apple.security.personal-information.photos-library") is not True:
+            fail("Hardened runtime must allow the PhotoKit add-only request")
     tree = ET.parse(entitlements)
     if tree.getroot().tag != "plist":
         fail("entitlements.plist is not a plist")

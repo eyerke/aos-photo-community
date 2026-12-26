@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Permit the hardened host to request PhotoKit add-only access. -->
+	<key>com.apple.security.personal-information.photos-library</key>
+	<true/>
 	<!-- Hardened runtime for a PyInstaller sidecar (NumPy, LightGBM, ONNX Runtime). Not an App Sandbox. -->
 	<key>com.apple.security.cs.allow-jit</key>
 	<true/>
