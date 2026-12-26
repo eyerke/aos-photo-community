@@ -2,7 +2,7 @@
 
 **Updated December 26, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — Public MIT source and a locally tested Apple Silicon build. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The latest build is ad hoc signed for local use. All ten larger workstreams still have open acceptance criteria below. Broad distribution and competitive claims still need independent validation.
+**Current state** — Public MIT source and a locally tested Apple Silicon build. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The latest build is ad hoc signed for local use. Nine of the ten acceptance checks remain open. The two-camera event recovery check passed. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
