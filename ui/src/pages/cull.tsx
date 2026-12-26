@@ -28,7 +28,7 @@ import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
-import { burstItems, reviewFaces, sameBox, gridTarget, type ZoomMode } from "../cull/geometry.ts"
+import { burstItems, eyeLabel, reviewFaces, sameBox, gridTarget, type ZoomMode } from "../cull/geometry.ts"
 import { prefetchUrls } from "../cull/prefetch.ts"
 import { copy } from "../copy.ts"
 import { friendlyCamera } from "../lib/camera.ts"
@@ -852,7 +852,7 @@ export function CullPage() {
             </span>
             <span className="text-[var(--muted)]">
               Group rank <span className="num text-[var(--ink)]">{focusedV2.rankLabel}</span> · Eyes{" "}
-              <span className="text-[var(--ink)]">{eyeLabel(focused.eyes)}</span> · Focus{" "}
+              <span className="text-[var(--ink)]">{eyeLabel(focused)}</span> · Focus{" "}
               <span className="num text-[var(--ink)]">{focused.focus != null ? focused.focus.toFixed(2) : "Sharp"}</span>
             </span>
           </div>
@@ -883,7 +883,7 @@ export function CullPage() {
                       Option {idx === 0 ? "A" : "B"} · {candidate.filename}
                     </div>
                     <div className="text-[11px] text-[var(--muted)]">
-                      {eyeLabel(candidate.eyes)} · {candidate.blur ? "Soft" : "Sharp eyes"}
+                      {eyeLabel(candidate)} · {candidate.blur ? "Soft" : "Sharp eyes"}
                     </div>
                   </div>
                 </div>
@@ -1120,14 +1120,6 @@ export function CullPage() {
       </Modal>
     </div>
   )
-}
-
-function eyeLabel(eyes: string | null): string {
-  if (eyes === "open") return "Eyes open"
-  if (eyes === "closed") return "Eyes closed"
-  if (eyes === "partial") return "Check eyes"
-  if (eyes === "no_faces") return "No face"
-  return "Eyes uncertain"
 }
 
 function useEyeSwap(shootId: string, frame: Frame | undefined | null, frames: Frame[] | null,
@@ -1678,7 +1670,7 @@ function ReviewSession() {
             </div>
             <p data-testid="loupe-reason">{decisionSummary(frame).replace(/ · Eyes: can't tell/g,"").replace(/^Kept: best available frame in B[0-9]+/, v2.groupSize > 1 ? "Highest ranked in this burst" : "Selected by AI")}</p>
             <div className="review-tags">
-              {frame.eyes && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame.eyes)}</span>}
+              {frame.eyes && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame)}</span>}
               {frame.blur != null && <span>{frame.blur ? "Soft" : "In focus"}</span>}
             </div>
             {inspector && <EyeZoomStrip frameId={frame.id} selected={focus.box} onFocusFace={focus.choose}/>}

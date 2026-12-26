@@ -1,3 +1,4 @@
+import {uncertainEyes} from "./geometry.ts"
 import {useState,useRef,useLayoutEffect} from "react"
 import {ChevronLeft, ChevronRight, LockKeyhole, ScanEye, X} from "lucide-react"
 import {PhotoThumb} from "../components/PhotoThumb.tsx"
@@ -34,7 +35,7 @@ export function ShortlistReview({plan,frames,overrides,change}:{
   const selected=new Set(plan.selected_ids)
   const covered=new Set(frames.filter(f=>selected.has(f.id)).map(f=>f.scene_id||"S0001"))
   const uncovered=frames.filter(f=>!covered.has(f.scene_id||"S0001")).map(f=>f.id)
-  const uncertain=frames.filter(f=>selected.has(f.id)&&f.eyes==="cant_tell").map(f=>f.id)
+  const uncertain=frames.filter(f=>selected.has(f.id)&&uncertainEyes(f)).map(f=>f.id)
   const categories=[
     ["Picks",plan.selected_ids],["Added",plan.added_ids],["Set aside",plan.removed_ids],
     ["Check eyes",plan.warning_ids],["Uncertain eyes",uncertain],["Locked",plan.locked_ids],["Uncovered",uncovered],["All",frames.map(f=>f.id)],
@@ -58,13 +59,13 @@ export function ShortlistReview({plan,frames,overrides,change}:{
     return [overrides[f.id]==="pin"?"Pinned":overrides[f.id]==="exclude"?"Left out":
       locked.has(f.id)?"Locked pick":added.has(f.id)?"Added":removed.has(f.id)?"Set aside":
       selected.has(f.id)?"Pick":"Outside shortlist",
-      f.eyes==="closed"?"Closed-eye warning":f.eyes==="partial"?"Partial-eye warning":
-      f.eyes==="cant_tell"?"Eye state uncertain":null,
+      f.eyes==="closed"?"Closed-eye warning":f.eyes==="partial"?"Partial-eye warning":null,
+      uncertainEyes(f)?"Eye state uncertain":null,
       f.blur?"Soft focus":null].filter(Boolean).join(" · ")
   }
   return <section aria-label="Preview shortlist" className="short-review">
     <div role="group" aria-label="Review proposed changes">
-      {categories.filter(([name,items])=>name!=="Uncertain eyes" || items.length).map(([name,items])=><button type="button" key={name} aria-pressed={name===filter}
+      {categories.filter(([name,items])=>name!=="Uncertain eyes" || items.length || name===filter).map(([name,items])=><button type="button" key={name} aria-pressed={name===filter}
         onClick={()=>{setFilter(name);inspect("");setLimit(24);find("")}}>{name} <span>{items.length}</span></button>)}
     </div>
     {current?<div className="short-detail" onKeyDown={event=>{

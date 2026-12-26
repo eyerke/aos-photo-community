@@ -1,5 +1,6 @@
 """Exercise the packaged engine on an isolated library, without opening user photos."""
 import argparse
+from collections import Counter
 import base64
 import io
 import json
@@ -72,11 +73,46 @@ def verify_catalog(root, request, sid, item):
     print("Verified texture, blue curve, crop and local adjustment differences on the packaged reader.", flush=True)
 
 
+def verify_eye_review(request, sid, originals):
+    """Compare stored cull results with a second detector pass over each preview."""
+    frames = request(f"/shoots/{sid}/frames?review=true")["frames"]
+    if Counter(f["filename"] for f in frames) != Counter(p.name for p in originals):
+        raise RuntimeError("Eye review and staged inventories differ")
+    states = Counter()
+    for frame in frames:
+        payload = request(f"/frames/{frame['id']}/eye-zoom")
+        faces = {face["face_idx"]: face for face in frame["faces"]}
+        crops = payload["crops"]
+        if len(faces) != len(frame["faces"]) or Counter(c["face_idx"] for c in crops) != Counter(faces.keys()):
+            raise RuntimeError("Eye crops lost or duplicated a detection")
+        if payload["eyes"] != frame["eyes"]:
+            raise RuntimeError("Inspector summary differs from saved cull")
+        for crop in crops:
+            face = faces[crop["face_idx"]]
+            if face["bbox"] != crop["bbox"]:
+                raise RuntimeError("A crop points at the wrong face")
+            score = face["eye_open_score"]
+            state = ("unknown" if face["eyes_unmeasured"] else "open" if score >= .55
+                     else "partial" if score >= .35 else "closed")
+            expected = None if state == "unknown" else state == "open"
+            if crop["eyes"] != state or crop["eyes_open"] is not expected or crop["blink"] is not (state == "closed"):
+                raise RuntimeError("Inconsistent eye assessment")
+            states[state] += 1
+    if not states:
+        raise RuntimeError("Use a sample with detected faces")
+    for path, digest in originals.items():
+        if hashlib.sha256(path.read_bytes()).digest() != digest:
+            raise RuntimeError("A staged source changed during face review")
+    print(json.dumps({"photos": len(frames), "multiple_faces": sum(len(f["faces"]) > 1 for f in frames),
+                      "faces": sum(states.values()), "states": states}))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("--frames", type=int, default=3)
     parser.add_argument("--jpeg-folder", type=Path, help="Use isolated copies of public JPEG fixtures")
+    parser.add_argument("--eyes-only", action="store_true", help="Check culling and eye crops instead of delivery")
     args = parser.parse_args()
     if args.frames < 3:
         parser.error("Use at least three frames.")
@@ -128,6 +164,11 @@ def main():
                     if preview.format != "JPEG" or max(preview.size) > 320 or preview.getexif():
                         raise RuntimeError("Unexpected folder thumbnail format or metadata")
             print("Verified 3 folder previews", flush=True)
+            if args.eyes_only:
+                job = request("/shoots", {"path": str(source), "workflow": "cull"})
+                sid = wait_job(port, token, job["job_id"], 1200)["shoot_id"]
+                verify_eye_review(request, sid, originals)
+                return
             job = request("/shoots", {"path": str(source), "workflow": "edit"})
             sid = wait_job(port, token, job["job_id"], 600)["shoot_id"]
             frames = request(f"/shoots/{sid}/proof")["frames"]

@@ -261,6 +261,10 @@ test("inspect group faces by warning and follow a unique burst match",async({pag
   const path="/shoots/"+sample.id
   const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
   for (const f of frames) { f.group_id="burst"; f.blink_faces=[] }
+  frames[0].eyes="open"
+  frames[1].eyes="open"
+  frames[2].eyes="no_faces"
+  frames[2].faces=[]
   frames[0].faces=[
     {bbox:[.2,.4,.1,.1],person_key:"a",eye_open_score:.8},
     {bbox:[.65,.4,.1,.1],person_key:"b",eye_open_score:.5,eyes_unmeasured:true}
@@ -270,6 +274,7 @@ test("inspect group faces by warning and follow a unique burst match",async({pag
   await page.goto(path+"/loupe/"+frames[0].id)
   const bar=page.getByRole("group",{name:"Face review"})
   await expect(bar).toContainText("Review 2 faces")
+  await expect(page.getByTestId("eye-badge")).toHaveText("Eyes uncertain")
   await page.keyboard.press("f")
   await expect(bar).toContainText("Face 1 of 2 · Uncertain")
   await page.keyboard.press("Shift+f")
@@ -289,4 +294,8 @@ test("inspect group faces by warning and follow a unique burst match",async({pag
   await expect.poll(centers).toEqual([25,50])
   await bar.getByLabel("End face review").click()
   await expect.poll(centers).toEqual([50,50])
+  await page.goto(path+"/cull")
+  await page.getByLabel("Refine photos").click()
+  await page.getByRole("button",{name:"Uncertain eyes",exact:true}).click()
+  await expect(page.locator(".filter-total output")).toHaveText("1 of 3")
 })

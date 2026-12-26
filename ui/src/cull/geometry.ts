@@ -124,13 +124,32 @@ export function sameBox(a:number[], b:number[]) {
   return a.every((v,i)=>Math.abs(v-b[i])<.00002)
 }
 
+type StoredFace = NonNullable<FaceSource["faces"]>[number]
+
+function priorityFor(face:StoredFace) {
+  const score = face.eye_open_score
+  return face.eyes_unmeasured || score==null || !Number.isFinite(score) || score<0 || score>1
+    ? 2 : score<.35 ? 0 : score<.55 ? 1 : 3
+}
+
+type AssessedFrame = FaceSource & {eyes:string|null}
+export function uncertainEyes(frame:AssessedFrame) {
+  return frame.eyes==="cant_tell" || !!frame.faces?.some(f=>priorityFor(f)===2)
+}
+
+export function eyeLabel(frame:AssessedFrame) {
+  if (frame.eyes==="closed") return "Eyes closed"
+  if (frame.eyes==="partial" || frame.faces?.some(f=>priorityFor(f)<2)) return "Check eyes"
+  if (uncertainEyes(frame)) return "Eyes uncertain"
+  if (frame.eyes==="open") return "Eyes open"
+  return frame.eyes==="no_faces" ? "No face" : "Eyes uncertain"
+}
+
 /** Include secondary faces. Keep older blink-only records inspectable. */
 export function reviewFaces(frame:FaceSource) {
   const faces = (frame.faces ?? []).flatMap(face=>{
     if (!usableBox(face.bbox)) return []
-    const score = face.eye_open_score
-    const priority = face.eyes_unmeasured || score==null || !Number.isFinite(score) || score<0 || score>1
-      ? 2 : score<.35 ? 0 : score<.55 ? 1 : 3
+    const priority = priorityFor(face)
     return [{box:face.bbox, key:face.person_key, priority}]
   })
   for (const blink of frame.blink_faces ?? []) {

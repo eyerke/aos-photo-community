@@ -3,7 +3,7 @@ import { ScanFace, Check, ChevronLeft, ChevronRight, Star, Undo2, X } from "luci
 import { Button } from "../components/ui/button.tsx"
 import { typingTarget } from "../shortcuts.tsx"
 import { SurveyPhoto } from "./SurveyPhoto.tsx"
-import { fit, faceBoxes, type SurveyFocus } from "./geometry.ts"
+import { fit, faceBoxes, eyeLabel, type SurveyFocus } from "./geometry.ts"
 import { api, type Frame } from "../lib/api.ts"
 import "../styles/survey.css"
 
@@ -153,7 +153,7 @@ export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onL
       {tiles.map((frame,i)=>{
         const row = data?.frames[i]
         const keep = frame.id===winner
-        const eye = row?.blink?"Blink":row?.eyes==="open"?"Eyes open":row?.eyes==="partial"?"Partial blink":row?.eyes==="no_faces"?"No face":"Eyes uncertain"
+        const eye = row?.blink?"Blink":row?.eyes==="open"?eyeLabel(frame):row?.eyes==="partial"?"Partial blink":row?.eyes==="no_faces"?"No face":"Eyes uncertain"
         return <article key={frame.id} data-active={frame.id===activeId} data-testid="burst-survey-tile">
           <SurveyPhoto faces={faces[i]} key={attempt} frame={frame} active={frame.id===activeId} busy={busy}
             focus={focus} setFocus={setFocus} onFocus={()=>onFocus(frame.id)}

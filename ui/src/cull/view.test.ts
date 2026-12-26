@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, linkedBox, reviewFaces, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
+import { inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, linkedBox, reviewFaces, eyeLabel, uncertainEyes, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
 import { cullCommand } from "./keys.ts"
 
 test("columns stay between 2 and 12", () => {
@@ -154,6 +154,9 @@ test("face inspection prioritizes warnings and follows only unique tracks inside
     {bbox:c,eye_open_score:.8}, {bbox:b,eyes_unmeasured:true,eye_open_score:.5},
     {bbox:a,eye_open_score:.45,person_key:"p2"}, {bbox:[2,.1,.5,.5]}, {bbox:[0,0,NaN,.5]}
   ],blink_faces:[{bbox:a}]}
+  assert.equal(eyeLabel({eyes:"open",faces:source.faces.slice(0,2)}),"Eyes uncertain")
+  assert.equal(uncertainEyes({eyes:"no_faces",faces:[]}),false)
+  assert.equal(eyeLabel({eyes:"open",faces:source.faces.slice(0,1)}),"Eyes open")
   const next={group_id:"group",faces:[{bbox:b,person_key:"p2"}]}
   assert.deepEqual(reviewFaces(source).map(f=>f.box),[a,b,c])
   assert.deepEqual(linkedBox(source,a,next),b)

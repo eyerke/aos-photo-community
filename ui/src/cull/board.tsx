@@ -8,7 +8,7 @@ import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { friendlyCamera } from "../lib/camera.ts"
 import { previewUrl, type Frame } from "../lib/api.ts"
 import { readNaturalSize } from "../lib/image.ts"
-import { boundedOffset, type BurstItem, containNormBox, linkedBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
+import { boundedOffset, type BurstItem, containNormBox, eyeLabel, linkedBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
 import { prefetchUrls } from "./prefetch.ts"
 
 
@@ -39,7 +39,7 @@ export function InfoOverlay({ frame }: { frame: Frame }) {
         Focus {frame.focus != null ? frame.focus.toFixed(2) : "—"}
         {frame.blur ? " · Soft" : " · Sharp"}
         {" · "}
-        {frame.eyes === "open" ? "Eyes open" : frame.eyes === "closed" ? "Eyes closed" : frame.eyes === "partial" ? "Eyes partial" : frame.eyes === "no_faces" ? "No face" : "Eyes unknown"}
+        {eyeLabel(frame)}
       </p>
       <p className="mt-1 text-[var(--muted)]">{reason}</p>
     </div>

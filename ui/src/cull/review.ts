@@ -1,4 +1,5 @@
 import {useLocation} from "react-router-dom"
+import {uncertainEyes} from "./geometry.ts"
 import type {Frame} from "../lib/api.ts"
 import {frameV2Meta, type V2CullState} from "./selection.ts"
 
@@ -40,6 +41,7 @@ function matchesRefinement(frame:Frame, {rating,exact,colors,issues}:Refinement)
   if (colors?.length && !colors.includes(frame.label || "None")) return false
   if (issues?.length && !issues.some(issue=>{
     if (issue==="Check eyes") return frame.eyes==="closed" || frame.eyes==="partial"
+    if (issue==="Uncertain eyes") return uncertainEyes(frame)
     if (issue==="Soft focus") return !!frame.blur
     if (issue==="Bright") return frame.exposure_badge==="overexposed"
     return issue==="Dark" && frame.exposure_badge==="underexposed"

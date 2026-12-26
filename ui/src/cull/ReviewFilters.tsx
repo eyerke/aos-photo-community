@@ -2,7 +2,7 @@ import { Star, X } from "lucide-react"
 import { LABEL_COLOR, filterSummary, type Refinement } from "./review.ts"
 
 const colors = [...Object.keys(LABEL_COLOR), "None"]
-const issues = ["Soft focus", "Check eyes", "Bright", "Dark"]
+const issues = ["Soft focus", "Check eyes", "Uncertain eyes", "Bright", "Dark"]
 
 export function ReviewFilters({value,change,clear,count,total}:{
   value:Refinement; change:(value:Refinement)=>void; clear:()=>void; count:number; total:number
