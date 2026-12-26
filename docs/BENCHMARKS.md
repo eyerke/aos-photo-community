@@ -18,7 +18,7 @@ After installing the development dependencies and Playwright browsers, run the f
 engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/AOS Photo.app" backup.spec.ts keyboard.spec.ts
 ```
 
-The runner serves the compiled UI from the bundle over loopback and starts the bundled engine with a temporary home and library. Omit the spec names for the full studio suite. Omit `--app` and its path to use the source checkout. On `8d73082`, eight checks passed in 34.2 seconds across Chromium and WebKit. Both tested backup recovery, keyboard delivery, burst navigation and restoration of blind review votes. Finder, VoiceOver and native panels still need direct checks in the desktop shell.
+The runner serves the compiled UI from the bundle over loopback and starts the bundled engine with a temporary home and library. Omit the spec names for the full studio suite. Omit `--app` and its path to use the source checkout. On `8d73082`, eight checks passed in 34.2 seconds across Chromium and WebKit. Both tested backup recovery, keyboard delivery, burst navigation and restoration of blind review votes. Running the same command with `shoots.spec.ts shortlist.spec.ts` instead gave another 22 passes in 1.1 minutes. These used four staged shoots from the same three RAWs. They confirm that manual ratings and renders survive Undo cull, shortlists persist and eye warnings stay distinct. Independent photographer labels are still required to assess selection quality. Finder, VoiceOver and native panels still need direct checks in the desktop shell.
 
 ## Reproduce
 
