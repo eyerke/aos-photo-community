@@ -45,12 +45,29 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             ui/package-lock.json
-      - name: Verify isolated folder and RAW culling workflows in Chromium and WebKit
+      - name: Prepare isolated folder and RAW culling workflows
+        id: studio_setup
         run: |
           npm ci
           npm ci --prefix ui
           npx playwright install --with-deps chromium webkit
-          python scripts/verify-studio.py
+      # Each browser gets its own engine and disposable catalog. Run both
+      # even if one fails, and retain only the isolated test diagnostics.
+      - name: Chromium studio
+        run: python scripts/verify-studio.py -- --project=chromium --output=test-results/chromium
+      - name: WebKit studio
+        if: ${{ !cancelled() && steps.studio_setup.outcome == 'success' }}
+        run: python scripts/verify-studio.py -- --project=webkit --output=test-results/webkit
+      - name: Keep failure context from the disposable sample library
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: studio-failure-context
+          path: |
+            test-results/**/error-context.md
+            test-results/**/test-failed-*.png
+          if-no-files-found: ignore
+          retention-days: 3
 
   ui:
     name: UI typecheck, lint, test, build

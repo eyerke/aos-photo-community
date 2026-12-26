@@ -28,9 +28,18 @@ for (const [index, label] of examples.entries()) {
   test(`sample_${label} cull review shows the summary and a real filename`, async ({page})=>{
     const t=(id:string)=>page.getByTestId(id)
     await page.goto("/shoots")
-    await page.getByRole("link",{name:"Open "+names[index],exact:true}).click()
-    await expect(t("cull-tile")).toHaveCount(3)
+    const path = "/shoots/"+ids[index]+"/cull"
+    const link = page.getByRole("link",{name:"Open "+names[index],exact:true})
+    await expect(link).toHaveAttribute("href",path)
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith("/engine/shoots/"+ids[index]+"/frames?review=true")
+        && r.request().method()==="GET", {timeout:60000}),
+      link.click(),
+    ])
+    await expect(page).toHaveURL(path)
+    expect(response.status()).toBe(200)
     await expect(t("v2-filter-all")).toContainText("3")
+    await expect(t("cull-tile")).toHaveCount(3)
     await t("cull-more").click()
     await expect(t("cull-statusbar")).toContainText("3 photos")
     await page.keyboard.press("Escape")

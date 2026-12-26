@@ -21,6 +21,12 @@ All eight checks below remain open. Measurements use public fixtures or syntheti
 | Native handoff | Two forced stops reported interrupted, then six verified JPEGs reported done. A substituted file was blocked from Photos and Share. Updated helper rejects duplicate file identities and incomplete counters. | Installed Shortcut, isolated Photos permissions and actual import counts. |
 | Print and accessibility | Two 4,913-swatch ColorSync comparisons stayed within one 8-bit level. Eleven of twelve reserved RAWs received camera-tone suggestions. All eleven improved the camera reference metric and passed pixel-exact undo. | Separate RAF scenes, new portrait samples, calibrated paper proofs and native VoiceOver checks. |
 
+### Native upgrade and CI follow-up
+
+The local engine suite at `aa5aa09` passed 689 tests. The optional external data store was absent. In an isolated native upgrade from `95a07e1` to `fbab43a`, all three Sony RAW hashes and IDs matched. A five-star pick retained its blue label and manual lock. Both app processes exited cleanly. The remount test also passed three pauses, six copies, six reuses and an offline relink. Reopening the older RAF library preserved three decoded JPEG hashes.
+
+The [hosted browser run](https://github.com/eyerke/aos-photo-community/actions/runs/51949372982) reached a WebKit wedding review with zero tiles at the assertion deadline. No error snapshot was retained, so the cause is unconfirmed. CI now gives each browser its own engine and catalog, checks the exact shoot link and frame response before checking all three tiles, and keeps failure context for three days. The [Mac run](https://github.com/eyerke/aos-photo-community/actions/runs/51949372905) needed a retry after a runner allocation timeout. See [Actions](https://github.com/eyerke/aos-photo-community/actions) for the latest hosted verdict.
+
 ## What works today
 
 Each row describes implemented behavior. The last column keeps its remaining limits visible.
