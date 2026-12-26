@@ -123,3 +123,33 @@ def test_busy_shoot_cannot_be_reset(client, catalog):
     assert before == db.query("SELECT * FROM frames")
     db.execute("UPDATE jobs SET status='done' WHERE id='j'")
     assert client.post(BASE+"/undo", headers=AUTH).json()["status"] == "ingested"
+
+
+def test_undo_cull_is_atomic_and_scoped_to_one_shoot(catalog):
+    import sqlite3
+
+    db = catalog.db
+    db.execute("INSERT INTO shoots(id,name,path,status,created_at) VALUES ('other','Other','/other','culled','')")
+    db.execute("""INSERT INTO frames(id,shoot_id,filename,path,cull_score,pick)
+                  VALUES ('other-frame','other','a','/other/a',8,1)""")
+    histories = ("review_history", "shortlist_history", "burst_history")
+    for table in histories:
+        db.execute(f"INSERT INTO {table} VALUES ('s','first','[]'),('other','second','[]')")
+
+    def snapshot(shoot):
+        return [db.query("SELECT * FROM shoots WHERE id=?", (shoot,))] + [
+            db.query(f"SELECT * FROM {table} WHERE shoot_id=? ORDER BY rowid", (shoot,))
+            for table in ("frames", *histories)
+        ]
+
+    original, other = snapshot("s"), snapshot("other")
+    db.execute("""CREATE TRIGGER fail_last_write BEFORE UPDATE OF status ON shoots
+                  BEGIN SELECT RAISE(ABORT,'simulated write failure'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="simulated write failure"):
+        catalog.undo_to_ingest("s")
+    assert snapshot("s") == original
+    assert snapshot("other") == other
+    db.execute("DROP TRIGGER fail_last_write")
+    assert catalog.undo_to_ingest("s")["status"] == "ingested"
+    assert all(rows == [] for rows in snapshot("s")[2:])
+    assert snapshot("other") == other
