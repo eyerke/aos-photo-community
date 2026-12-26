@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import plistlib
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -66,6 +67,15 @@ def main() -> None:
         fail("capability window must be main")
     if "core:default" not in capabilities.get("permissions", []):
         fail("capability must keep core:default")
+
+    if "allow-photos-delivery" not in capabilities.get("permissions", []):
+        fail("main window needs the confirmed Photos delivery capability")
+    info = plistlib.loads((ROOT / "src-tauri" / "Info.plist").read_bytes())
+    purpose = info.get("NSPhotoLibraryAddUsageDescription")
+    if not isinstance(purpose, str) or not purpose.strip():
+        fail("Photos add-only purpose string is missing")
+    if "NSPhotoLibraryUsageDescription" in info:
+        fail("Photos delivery must not request library read access")
 
     entitlements = ROOT / "src-tauri" / "entitlements.plist"
     tree = ET.parse(entitlements)
