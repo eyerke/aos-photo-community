@@ -590,3 +590,12 @@ December 26, 2026 · Apple Silicon build `9218783`. An isolated AOS library impo
 - [Packaged recovery](../scripts/verify-export-restart.py) verified six JPEG paths, sizes and filesystem identities after two forced stops. The disk image verifier requires an add-only purpose string and rejects a Photos read-purpose string.
 
 Still required in a disposable macOS user account with sync off: grant and deny actual access, verify the resulting Photos assets and metadata, check restricted access, interrupt an active transfer, retry and compare library counts. The native confirmation test proves cancellation only.
+
+## Keyboard review and delivery
+
+December 26, 2026 · Community build `15fb6f3`. Run `engine/.venv/bin/python scripts/verify-studio.py` with both Playwright browsers installed. The clean run passed 29 checks per browser in 3.1 minutes total. UI type checking, lint, 12 unit tests and the production build also passed.
+
+- At 1100 × 720, Tab and keyboard activation took three public Sony RAWs through import, review, editing and export. WebKit used Option–Tab. Home and End saved 0% and 150% intensity. An injected HTTP 503 on Page Down restored 150%. Left Arrow then saved 149% and cleared the error.
+- The grid test reused one public frame to simulate 854 entries. Fewer than 80 tiles were mounted after the jump to the end. The test checked one Tab stop, row position, paging, rating focus, a three-frame burst and zero decision requests when holding Reject on its cover. This measures navigation behavior. It cannot establish decode speed or culling quality across 854 distinct photos.
+- On macOS the rebuilt app reopened a disposable catalog and retained the second frame’s four stars. F2 reached the first star from window focus, Right moved to two stars and Escape returned to the photo. Native labels exposed each pick or reject once. A subsequent three-star change on the second frame was confirmed by reading back the catalog. Spoken VoiceOver output and picker behavior remain untested.
+- The local package reused the unchanged native host and frozen engine. A separate delivery check recorded 1.59 s boot, 4.01 s from import to proof and 12.60 s for export and verification. Four files and six additional 16-bit TIFFs passed. ImageIO and Adobe XMPCore metadata checks passed. Two forced stops recovered six JPEGs without importing them into Photos. The disk image passed integrity and signature checks. Gatekeeper rejected the local ad hoc signature. Notarization is deferred.
