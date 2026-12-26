@@ -186,7 +186,7 @@ def main() -> None:
     for needle in ("COLD_START_BUDGET_S = 5.0", "CULL_PER_FRAME_BUDGET_S = 0.08", "EDIT_PER_FRAME_BUDGET_S = 2.0"):
         if needle not in measure:
             fail(f"measure-engine.py missing {needle}")
-    for needle in ("5.0 s", "0.080 s", "2.0 s", "right-click", "Open"):
+    for needle in ("5.0 s", "0.080 s", "2.0 s", "--require-notarized", "Gatekeeper"):
         if needle not in doc:
             fail(f"BUILD-macOS.md missing {needle!r}")
 

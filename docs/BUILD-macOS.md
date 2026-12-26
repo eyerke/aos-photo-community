@@ -51,7 +51,7 @@ bash scripts/build-macos.sh
 
 The script prints `APP` and `DMG` paths. They are under `src-tauri/target/aarch64-apple-darwin/release/bundle/`.
 
-Open the `.dmg`, drag AOS Photo to Applications, then Control-click the app and choose Open (see below if you did not set signing variables).
+Open the local disk image and drag AOS Photo to Applications. See the signing section before distributing a build.
 
 Quit the app and confirm the sidecar is gone:
 
@@ -109,30 +109,9 @@ What it does, in order:
 
 `src-tauri/resources/`, the freeze virtualenv, and `src-tauri/target/` are gitignored. Do not commit them. Do not point the freeze at private raws or catalogs.
 
-## Unsigned build and Gatekeeper
+## Local builds and Gatekeeper
 
-Leave `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_PASSWORD` unset.
-
-The script then sets `APPLE_SIGNING_IDENTITY=-`, which tells Tauri to ad-hoc sign. An ad-hoc signature lets Apple Silicon run the binary. It is not a Developer ID signature and it is not notarized. A `.dmg` copied from CI or another Mac is quarantined. Gatekeeper will block the first open.
-
-Open it like this:
-
-1. Open the `.dmg` and drag AOS Photo to Applications.
-2. Eject the disk image.
-3. In Finder, open Applications.
-4. Control-click (or right-click) AOS Photo and choose Open.
-5. Click Open in the dialog.
-6. If macOS still blocks it, open System Settings → Privacy & Security and click Open Anyway.
-
-If the download stays quarantined after that:
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/AOS Photo.app"
-```
-
-Then Control-click the app and choose Open again.
-
-The GitHub Actions artifact `aos-photo-macos-aarch64-unsigned` is this ad-hoc build. Treat it the same way.
+With no signing credentials, the build script uses an ad hoc signature. Use this for local development. The unsigned GitHub Actions artifact is for testing. For installation on another Mac, choose the notarized download from [Releases](https://github.com/eyerke/aos-photo-community/releases/latest). If Gatekeeper rejects the notarized copy, stop and [check the download](TROUBLESHOOTING.md).
 
 ## Signing and notarization
 
@@ -146,9 +125,22 @@ export APPLE_PASSWORD="app-specific-password"
 bash scripts/build-macos.sh
 ```
 
-Tauri signs with that identity and submits the `.dmg` for notarization when the three Apple ID variables are present. `src-tauri/entitlements.plist` is the hardened-runtime set the PyInstaller sidecar needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-validation`). The app is not sandboxed.
+These settings enable Tauri signing and notarization. Verify the finished disk image separately. `src-tauri/entitlements.plist` is the hardened-runtime set the PyInstaller sidecar needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-validation`). The app is not sandboxed.
 
 Do not put these values in the repo. `.github/workflows/macos-desktop.yml` builds the unsigned artifact. `.github/workflows/release.yml` reads optional repository secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_PASSWORD`) and falls back to the same unsigned build when those secrets are empty.
+
+### Check a direct download
+
+For a release with offline verification, submit the signed app archive to Apple first. After acceptance, staple and validate the app, place it in a new disk image, then sign and submit the disk image. Staple and validate that image after acceptance. Generate the published SHA-256 **after** stapling. Keep the original assets intact if the version is already public.
+
+Run the following check with the expected ten-character team ID from the publisher. The official Agency OS LLC team is `2S67DD4AW8`. Use the installer and matching checksum from the same release.
+
+```bash
+bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64-notarized.dmg \
+  --checksums SHA256SUMS-notarized.txt --require-notarized 2S67DD4AW8
+```
+
+This mode requires macOS. It checks the Developer ID of the image, app and engine, validates both stapled tickets and requires Gatekeeper to accept the image and mounted app. Add `--exercise` with the [Adobe test client](LAUNCH_CHECKLIST.md#6-optional-apple-silicon-verification) to run the packaged workflows only after these checks pass.
 
 ## What the app does at launch
 

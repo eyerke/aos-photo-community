@@ -23,12 +23,13 @@ DMG_PATH=""
 CHECKSUMS_PATH=""
 SELF_TEST=0
 EXERCISE=""
+RELEASE_TEAM=""
 MOUNT_POINT=""
 WORKDIR=""
 
 usage() {
   cat <<'EOF'
-Usage: bash scripts/verify-release-dmg.sh DMG_PATH [--checksums SHA256SUMS.txt]
+Usage: bash scripts/verify-release-dmg.sh DMG_PATH [--checksums FILE] [--require-notarized TEAM_ID]
        bash scripts/verify-release-dmg.sh --self-test
        bash scripts/verify-release-dmg.sh --help
 
@@ -36,6 +37,8 @@ Verify an AOS Photo Apple Silicon disk image.
 
   DMG_PATH                 Path to AOS-Photo-macOS-arm64.dmg
   --checksums FILE         SHA256SUMS.txt from the same GitHub Release
+  --require-notarized ID   Require Developer ID signatures from this Apple team,
+                           stapled tickets and Gatekeeper approval on macOS
   --exercise SDK_CLIENT    Run packaged workflows on a trusted local build with checksums
   --self-test              bash -n plus a SHA-256 match against a temp file
   --help                   Show this help
@@ -157,11 +160,22 @@ has_arm64() {
   [[ " $architectures " == *" arm64 "* ]]
 }
 
+verify_publisher() {
+  local target="$1" requirement
+  requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$RELEASE_TEAM\""
+  codesign --verify --strict -R="$requirement" "$target" || fail "Expected Developer ID Application from $RELEASE_TEAM on $target"
+}
+
 verify_macos_dmg() {
   local dmg="$1"
   [[ "$(uname -s)" == "Darwin" ]] || fail "macOS disk image checks need Darwin"
   command -v hdiutil >/dev/null 2>&1 || fail "hdiutil is required on macOS"
   [[ -f "$dmg" ]] || fail "disk image not found: $dmg"
+  if [[ -n "$RELEASE_TEAM" ]]; then
+    verify_publisher "$dmg"
+    xcrun stapler validate "$dmg" || fail "Invalid disk image ticket"
+    spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg" || fail "Gatekeeper rejected disk image"
+  fi
 
   MOUNT_POINT="$(mktemp -d "${TMPDIR:-/tmp}/aos-photo-dmg.XXXXXX")"
   trap cleanup EXIT
@@ -206,7 +220,14 @@ verify_macos_dmg() {
   echo "models, UI and ExifTool present"
 
   report_tool "codesign --verify --deep --strict" codesign --verify --deep --strict --verbose=2 "$app" || fail "Bundle signature verification failed"
-  report_tool "spctl --assess" spctl --assess --type execute --verbose=4 "$app" || echo "Gatekeeper assessment is advisory for local ad hoc builds."
+  if [[ -n "$RELEASE_TEAM" ]]; then
+    verify_publisher "$app"
+    verify_publisher "$engine"
+    xcrun stapler validate "$app" || fail "Invalid application ticket"
+    spctl --assess --type execute --verbose=4 "$app" || fail "Gatekeeper rejected application"
+  else
+    report_tool "spctl --assess" spctl --assess --type execute --verbose=4 "$app" || echo "Gatekeeper assessment is advisory for local ad hoc builds."
+  fi
 
   if [[ -n "$EXERCISE" ]]; then
     local scripts python
@@ -249,6 +270,14 @@ run_self_test() {
   if report_tool "signature status test" false >/dev/null; then
     fail "self-test swallowed a failed verification"
   fi
+  # A request for production verification must never fall back to a syntax test.
+  local out
+  if out="$(bash "$SCRIPT_PATH" --require-notarized BAD "$payload" 2>&1)" || [[ "$out" != *"ten-character Apple team ID"* ]]; then
+    fail "invalid publisher was not rejected"
+  fi
+  if out="$(bash "$SCRIPT_PATH" --require-notarized AAAAAAAAAA "$payload" 2>&1)" || [[ "$out" != *"requires a Mac and --checksums"* ]]; then
+    fail "production verification did not require a checksum file"
+  fi
   if [[ "$(uname -s)" == "Darwin" ]]; then
     local arch
     for arch in x86_64 arm64; do
@@ -273,6 +302,11 @@ while [[ $# -gt 0 ]]; do
     --exercise)
       [[ $# -ge 2 && -n "$2" && -x "$2" && -f "$2" ]] || fail "--exercise needs an executable SDK client"
       EXERCISE="$2"
+      shift 2
+      ;;
+    --require-notarized)
+      [[ $# -ge 2 && "$2" =~ ^[A-Z0-9]{10}$ && -z "$RELEASE_TEAM" ]] || fail "Specify one ten-character Apple team ID"
+      RELEASE_TEAM="$2"
       shift 2
       ;;
     --self-test)
@@ -300,6 +334,10 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -n "$RELEASE_TEAM" ]]; then
+  [[ "$(uname -s)" == Darwin && "$SELF_TEST" -eq 0 && -n "$CHECKSUMS_PATH" ]] || fail "--require-notarized requires a Mac and --checksums"
+fi
 
 if [[ -n "$EXERCISE" ]]; then
   [[ "$(uname -s)" == Darwin && "$SELF_TEST" -eq 0 && -n "$CHECKSUMS_PATH" ]] || fail "--exercise requires a Mac and --checksums"
