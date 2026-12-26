@@ -67,3 +67,8 @@
 .xmp-iptc :is(input,textarea):focus {outline:2px solid var(--accent-tint);outline-offset:1px}
 .xmp-iptc button {justify-self:end;color:var(--accent-tint);min-height:32px}
 .xmp-iptc button:disabled {color:var(--muted);opacity:.6}
+.xmp-mode {display:flex;background:var(--base);padding:3px;border-radius:9px;border:1px solid var(--line)}
+.xmp-mode button {flex:1;min-height:34px;border-radius:6px;font-weight:500}
+.xmp-mode button[aria-pressed=true] {color:var(--ink);background:var(--accent-soft)}
+.xmp-delta {font-size:11px;color:var(--accent-tint);margin-top:4px;overflow-wrap:anywhere}
+.xmp-summary {padding:12px;border-radius:8px;background:var(--accent-soft);font-size:13px}

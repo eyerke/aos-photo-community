@@ -21,6 +21,11 @@ type Result = {
   clamped?:{frame_id:string}[]
 }
 
+type Review = {
+  items:{id:string;path:string;token:string;changed:boolean;existing:boolean;fields:number;keywords:number;kept:string[]}[]
+  failures:Result["failures"]
+}
+
 const fields = [
   ["creator","Creator",256],["rights","Copyright",512],["title","Title",256],
   ["city","City",128],["caption","Caption",4000],["keywords","Keywords",2048],
@@ -46,6 +51,14 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const [copied,setCopied] = useState("")
   const [failedOnly,setFailedOnly] = useState(false)
   const [template,setTemplate] = useState<Record<string,string>>({})
+  const [only,setOnly] = useState(false)
+  const [review,setReview] = useState<Review>()
+  function invalidate() {
+    setReview(undefined)
+    confirm(false)
+    setError("")
+    setFailedOnly(false)
+  }
   const metadata = Object.fromEntries(Object.entries(template).filter(([,value])=>value.trim()))
   const count = Object.keys(metadata).length
   const lock = useRef(false)
@@ -63,6 +76,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   },[attempt,base,initial])
 
   function reload() {
+    invalidate()
     setTemplate({})
     setFailedOnly(false)
     setResult(undefined)
@@ -81,6 +95,27 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
     setBusy(true)
     setError("")
     try {
+      if(only) {
+        const tokens = review && Object.fromEntries(review.items.map(item=>[item.id,item.token]))
+        const response = await api<Review>(base+"/write-iptc",{
+          method:"POST",body:JSON.stringify({action:review?"apply":"preview",frame_ids:ids,metadata,beside,tokens}),
+        })
+        const remaining = new Set(ids)
+        const reported = [...response.items.map(i=>i.id),...response.failures.map(i=>i.frame_id)]
+        if(reported.some(id=>!remaining.delete(id)) || remaining.size)
+          throw new Error("Incomplete metadata report. Check the destination before continuing.")
+        setQuery("")
+        setLimit(60)
+        setReview(response)
+        setFailedOnly(!!response.failures.length)
+        if(review) setResult({
+          files:response.items.filter(i=>i.changed).map(i=>i.path),
+          fields_added:response.items.reduce((sum,i)=>sum+i.fields,0),
+          keywords_added:response.items.reduce((sum,i)=>sum+i.keywords,0),
+          failures:response.failures,
+        })
+        return
+      }
       let revisions: Record<string,string> | undefined
       if(beside) {
         const latest = await api<Plan>(base+"/write-plan",{method:"POST"})
@@ -110,6 +145,7 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         failures:response.failures,
       }))
     } catch(err) {
+      if(only) invalidate()
       setError(err instanceof Error?err.message:copy["E-WRT-01"])
     } finally {setBusy(false);lock.current=false}
   }
@@ -131,23 +167,26 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   const items = plan.items
   const chosen = items.filter(item=>selected.has(item.id))
   const term = query.trim().toLowerCase()
-  const failures = new Map(result?.failures.map(f=>[f.frame_id,f.error]))
+  const stage = plan.staging_location+(only?"/metadata-only":"")
+  const details = new Map(review?.items.map(i=>[i.id,i]))
+  const changed = review?.items.filter(i=>i.changed) ?? []
+  const unchanged = details.size-changed.length
+  const failures = new Map((result??review)?.failures.map(f=>[f.frame_id,f.error]))
   const visible = (result?chosen:items).filter(item=>(!failedOnly || failures.has(item.id)) && item.filename.toLowerCase().includes(term))
-  const blocked = beside && chosen.some(item=>item.conflict || item.offline)
-  const existing = chosen.filter(item=>item.existing).length
+  const blocked = (beside || only) && chosen.some(item=>item.conflict || item.offline)
+  const existing = review ? changed.filter(i=>i.existing).length : chosen.filter(item=>item.existing).length
   const frozen = !!result || busy
   const label = beside?"Beside originals":"Staging folder"
-  const warning = beside && (!!existing || plan.catalog_newer_warning)
+  const warning = only ? !!review && !!existing && !failures.size : beside && (!!existing || plan.catalog_newer_warning)
   function update(ids:Set<string>) {
     setSelected(ids)
-    confirm(false)
-    setError("")
+    invalidate()
   }
 
   return <div className="xmp-page" data-testid="write-page">
     <Link className="xmp-back" to={back}><ArrowLeft size={14}/>Editor</Link>
     <h1>Write to Lightroom</h1>
-    <p>Save edits as XMP sidecars. Original photos stay unchanged.</p>
+    <p>Save XMP sidecars for Lightroom. Original photos stay unchanged.</p>
     <div className="xmp-grid">
       <section>
         <div className="xmp-head"><h2>{result?"Delivery receipt":"Edited photos"}</h2>
@@ -162,9 +201,10 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
           <p data-testid="write-empty">Edit a photo first to create a sidecar.</p>}
         <div className="xmp-list" data-testid="xmp-files">
           {visible.slice(0,limit).map(item=>{
-            const dest = beside?item.beside:item.staged
-            const display = !beside ? dest.slice(plan.staging_location.length+1) : dest.split("/").slice(-2).join("/")
-            const problem = failures.get(item.id) || (beside && (item.conflict?"Shared destination":item.offline?"Original offline":""))
+            const info = details.get(item.id)
+            const dest = info?.path ?? (beside?item.beside:stage+item.staged.slice(plan.staging_location.length))
+            const display = !beside ? dest.slice(stage.length+1) : dest.split("/").slice(-2).join("/")
+            const problem = failures.get(item.id) || ((beside || only) && (item.conflict?"Shared destination":item.offline?"Original offline":""))
             return <label key={item.id} data-selected={selected.has(item.id)}>
               {!result && <input type="checkbox" aria-label={item.filename} checked={selected.has(item.id)} disabled={busy} onChange={e=>{
                 const next = new Set(selected)
@@ -174,8 +214,12 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
               }}/>}
               <PhotoThumb src={previewUrl(item.id)}/>
               <span><strong>{item.filename}</strong><small title={dest}>{display}</small>
+                {info && <div className="xmp-delta">
+                  {info.changed?[info.fields && info.fields+" field"+(info.fields===1?"":"s"),info.keywords && info.keywords+" keyword"+(info.keywords===1?"":"s")].filter(Boolean).join(" · "):"Unchanged"}
+                  {!!info.kept.length && " · Kept "+info.kept.join(", ")}
+                </div>}
                 {problem && <em>{problem}</em>}</span>
-              {problem?<TriangleAlert size={15}/>:result?<Check size={16}/>:beside&&item.existing?<b>Update</b>:null}
+              {problem?<TriangleAlert size={15}/>:result?<Check size={16}/>:(info?info.existing&&info.changed:beside&&item.existing)?<b>Update</b>:null}
             </label>
           })}
           {visible.length>limit && <Button onClick={()=>setLimit(n=>n+60)}>Show more</Button>}
@@ -186,59 +230,67 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
         {result ? <div className="xmp-receipt" role="status" data-testid="write-result">
           {failures.size?<TriangleAlert size={24}/>:<FileCheck2 size={24}/>}
           <h2>{result.files.length} of {chosen.length} written</h2>
-          <p>{label}</p>
+          <p>{label}{only && " · IPTC only · "+unchanged+" unchanged"}</p>
           {count>0 && result.files.length>0 && <p>IPTC · {result.fields_added} fields filled · {result.keywords_added} keywords added</p>}
           {failures.size>0 && <em>{failures.size} failed. Review the marked photos before retrying.</em>}
           {!!result.clamped?.length && <p>{copy["E-WRT-03"]} {copy["E-WRT-03b"]}</p>}
           {result.files.length>0 && <p>{beside?copy.readMetadata:"Move each XMP beside its original before reading metadata in Lightroom."}</p>}
         </div> : <>
+          <div className="xmp-mode" role="group" aria-label="Sidecar contents">
+            {["Edits + ratings","IPTC only"].map((name,i)=><button key={name} disabled={busy}
+              aria-pressed={only===!!i} onClick={()=>{if(only!==!!i){setOnly(!!i);invalidate()}}}>{name}</button>)}
+          </div>
           <h2>Destination</h2>
           <div className="xmp-options">{[false,true].map(adjacent=><label key={String(adjacent)}>
             {adjacent?<Images size={18}/>:<Folder size={18}/>}
             <span><strong>{adjacent?"Beside originals":"Staging folder"}</strong>
               {adjacent?"Update XMP files in the source folders.":"Keep sidecars separate for review."}</span>
             <input type="radio" name="destination" disabled={busy} checked={beside===adjacent}
-              onChange={()=>{setBeside(adjacent);confirm(false);setError("")}}/>
+              onChange={()=>{setBeside(adjacent);invalidate()}}/>
           </label>)}</div>
-          <details className="xmp-iptc">
-            <summary>IPTC metadata <span>{count?count+" selected":"Optional"}</span></summary>
-            <p>Fill missing fields in the selected sidecars. Existing text stays intact. Separate new keywords with commas.</p>
+          <details className="xmp-iptc" key={String(only)} open={only}>
+            <summary>IPTC metadata <span>{count?count+" selected":only?"Required":"Optional"}</span></summary>
+            <p>{only?"Fill gaps after checking the original and its adjacent XMP. Keep existing edits and ratings.":"Fill missing fields in the selected sidecars. Existing text stays intact."} Separate new keywords with commas.</p>
             <fieldset disabled={busy}>
               {fields.map(([key,name,maxLength])=>{
                 const props = {value:template[key]??"",maxLength,autoComplete:"off",
                   onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>{
                     setTemplate({...template,[key]:e.target.value})
-                    confirm(false)
+                    invalidate()
                   }}
                 return <label key={key}>{name}
                   {key==="caption"?<textarea {...props} rows={3}/>:<input type="text" {...props}/>}
                 </label>
               })}
               <button type="button" disabled={!Object.keys(template).length}
-                onClick={()=>{setTemplate({});confirm(false)}}>Clear fields</button>
+                onClick={()=>{setTemplate({});invalidate()}}>Clear fields</button>
             </fieldset>
           </details>
-          {blocked && <em role="alert">Deselect the marked photos or use the staging folder.</em>}
+          {review && <div className="xmp-summary" role="status">
+            <strong>{changed.length} to update · {unchanged} unchanged</strong>
+            {!!failures.size && <p>Couldn’t check {failures.size}. Deselect those photos or refresh the plan.</p>}
+          </div>}
+          {blocked && <em role="alert">Deselect the marked photos{!only && " or use the staging folder"}.</em>}
           {warning && <label className="xmp-warning" data-testid="catalog-newer">
             <input disabled={busy} type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/>
-            <span>I’ve saved metadata in Lightroom. Update {existing} existing sidecar{existing===1?"":"s"} after backup.</span>
+            <span>{beside?"I’ve saved metadata in Lightroom. Update ":"Rebuild from the originals and adjacent XMP. Replace "}{existing} existing sidecar{existing===1?"":"s"} after backup.</span>
           </label>}
         </>}
-        {!beside && pathRow(plan.staging_location)}
+        {!beside && pathRow(stage)}
         <details className="xmp-backup"><summary data-testid="reveal-backups">Backup location</summary>
           <div data-testid="backup-path">{pathRow(plan.backup_location)}</div>
           <p>Changed sidecars are backed up before replacement.</p>
         </details>
-        <p className="xmp-version">Camera Raw process version {plan.process_version}</p>
-        {!!plan.pv_warnings && <em>{copy["W-WRT-02"]}</em>}
+        {!only && <p className="xmp-version">Camera Raw process version {plan.process_version}</p>}
+        {!only && !!plan.pv_warnings && <em>{copy["W-WRT-02"]}</em>}
         {error && <em data-testid="write-error" role="alert">{error}</em>}
         {!result && <Button variant="primary" data-testid="write-xmp"
-          disabled={!chosen.length||busy||blocked||(warning&&!confirmed)} onClick={()=>void write(chosen.map(item=>item.id))}>
-          {busy?"Writing sidecars…":"Write "+chosen.length+" XMP "+(chosen.length===1?"file":"files")}
+          disabled={!chosen.length||busy||blocked||(warning&&!confirmed)||(only&&(!count||!!failures.size||!!review&&!changed.length))} onClick={()=>void write(chosen.map(item=>item.id))}>
+          {only&&!review?(busy?"Checking metadata…":"Preview changes"):busy?"Writing sidecars…":only?"Apply to "+changed.length+(changed.length===1?" photo":" photos"):"Write "+chosen.length+" XMP "+(chosen.length===1?"file":"files")}
         </Button>}
-        {failures.size>0 && <Button data-testid="retry-failed" variant="primary" disabled={busy}
+        {!only && failures.size>0 && <Button data-testid="retry-failed" variant="primary" disabled={busy}
           onClick={()=>void write([...failures.keys()])}>{busy?"Retrying…":"Retry failed ("+failures.size+")"}</Button>}
-        {(result || error) && <Button disabled={busy} onClick={reload}>{result?"New write plan":"Refresh plan"}</Button>}
+        {(result || error || review) && <Button disabled={busy} onClick={reload}>{result?"New write plan":"Refresh plan"}</Button>}
       </aside>
     </div>
   </div>

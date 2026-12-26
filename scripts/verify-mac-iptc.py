@@ -1,0 +1,82 @@
+"""Exercise metadata conflict recovery using public RAW copies and the bundled ExifTool."""
+import hashlib
+import json
+import secrets
+import subprocess
+import tempfile
+from argparse import ArgumentParser
+from pathlib import Path
+
+from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job, working_set
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).digest()
+
+
+def verify(resources, root):
+    port, token = free_port(), secrets.token_urlsafe(32)
+    samples = root / "photos"
+    originals = {p: digest(p) for p in working_set(3, samples)}
+    side = next(iter(originals)).with_suffix(".xmp")
+    env = dict(AOS_DATA_DIR=str(root / "data"), AOS_ENGINE_PORT=str(port), AOS_ENGINE_TOKEN=token,
+               HOME=str(root), OMP_NUM_THREADS="1", PATH=f"{resources}/exiftool:/usr/bin:/bin")
+
+    def exif(*args):
+        return subprocess.check_output(["exiftool", *args], text=True, encoding="utf-8", env=env)
+
+    def request(path, body=None):
+        code, data = http_call(port, "GET" if body is None else "POST", path, token, body)
+        if code != 200:
+            raise RuntimeError(f"{path}: {code} {data}")
+        return data
+
+    def metadata(preview=None):
+        body = dict(frame_ids=ids, beside=True, action="preview",
+                    metadata=dict(caption="Café & Niños", title="New", keywords="Group, Family"))
+        if preview:
+            body.update(action="apply", tokens={i["id"]: i["token"] for i in preview["items"]})
+        return request(base + "/write-iptc", body)
+
+    exif("-o", side, "-XMP:Rating=4", "-XMP-crs:Exposure2012=0.73", "-XMP:Title=Prior", next(iter(originals)))
+    with (root / "log").open("w") as log:
+        process = subprocess.Popen([resources / "engine/aos-engine"], cwd=root, env=env,
+                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        wait_healthy(port, process, 90)
+        job = request("/shoots", dict(name="Metadata QA", path=str(samples)))
+        sid = wait_job(port, token, job["job_id"], 600)["result"]["shoot_id"]
+        base = "/shoots/" + sid
+        ids = [i["id"] for i in request(base + "/frames")["frames"]]
+        before = digest(side)
+        preview = metadata()
+        if len(preview["items"]) != 3 or list(samples.glob("*.xmp")) != [side] or digest(side) != before:
+            raise RuntimeError(f"Invalid preview: {preview}")
+        exif("-overwrite_original", "-XMP:Rating=5", side)
+        foreign = digest(side)
+        result = metadata(preview)
+        if len(result["failures"]) != 1 or len(result["items"]) != 2 or digest(side) != foreign:
+            raise RuntimeError(f"Failed to isolate the external edit: {result}")
+        retry = metadata(metadata())
+        if retry["failures"] or len(retry["items"]) != 3 or sum(i["changed"] for i in retry["items"]) != 1:
+            raise RuntimeError(f"Unexpected retry: {retry}")
+        for photo, original in originals.items():
+            path = photo.with_suffix(".xmp")
+            row, = json.loads(exif("-j", "-Title", "-Rating", "-Exposure2012", "-Subject", "-Description", path))
+            del row["SourceFile"]
+            expected = dict(Description="Café & Niños", Subject=["Group", "Family"], Title="New")
+            if path == side:
+                expected.update(Title="Prior", Rating=5, Exposure2012=0.73)
+            if row != expected or digest(photo) != original:
+                raise RuntimeError(f"Unexpected metadata or changed original: {row}")
+        print("Verified three RAW hashes, an external rating change and two unchanged files on retry.")
+    finally:
+        if process.poll() is None:
+            stop_engine(process)
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("resources", type=Path, help="Mac app Contents/Resources folder")
+    with tempfile.TemporaryDirectory(prefix="aos-iptc-") as tmp:
+        verify(parser.parse_args().resources.resolve(), Path(tmp))

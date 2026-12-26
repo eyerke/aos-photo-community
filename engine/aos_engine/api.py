@@ -1104,6 +1104,17 @@ def create_app(root: Path | None = None) -> FastAPI:
         guard(authorization, access_token)
         return engine.write_plan(shoot_id)
 
+    @app.post("/shoots/{shoot_id}/write-iptc")
+    def write_iptc(shoot_id: str, body: dict, authorization: str | None = Header(default=None),
+                   access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from aos_engine.iptc import process
+        try:
+            with engine._sidecar_lock:
+                return process(engine, shoot_id, body)
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+
     @app.post("/shoots/{shoot_id}/write-xmp")
     def write_xmp(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)

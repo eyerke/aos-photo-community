@@ -89,3 +89,38 @@ test("catalog inspection stays separate from local training",async ({page})=>{
   expect(starts).toBe(1)
   await expect(page.getByTestId("preset-page-message")).toHaveCount(0)
 })
+
+test("IPTC only reviews the current selection before staging metadata",async ({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires isolated edited samples")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited"&&s.frame_count>=3)
+  const calls:string[]=[]
+  page.on("request",r=>{
+    if(r.url().endsWith("/write-xmp")) calls.push("full")
+    if(r.url().endsWith("/write-iptc")) calls.push(r.postDataJSON().action)
+  })
+  await page.goto("/shoots/"+sample.id+"/write")
+  await page.getByRole("button",{name:"IPTC only"}).click()
+  const button=page.getByTestId("write-xmp")
+  await expect(button).toBeDisabled()
+  await page.getByLabel("Caption",{exact:true}).fill("Public sample")
+  await button.click()
+  await expect(button).toHaveText(/Apply to/)
+  await page.getByLabel("City",{exact:true}).fill("Montréal")
+  await expect(button).toHaveText("Preview changes")
+  await button.click()
+  await expect(button).toHaveText(/Apply to/)
+  await page.getByTestId("xmp-files").locator("input").first().uncheck()
+  await expect(button).toHaveText("Preview changes")
+  await button.click()
+  await expect(button).toHaveText(/Apply to/)
+  for(const width of [320,390,1100]){
+    await page.setViewportSize({width,height:840})
+    expect(await page.getByTestId("write-page").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+  }
+  const confirm=page.getByText("Rebuild from the originals",{exact:false})
+  if(await confirm.isVisible()) await confirm.click()
+  await button.click()
+  await expect(page.getByTestId("write-result")).toContainText("IPTC only")
+  expect(calls).toEqual(["preview","preview","preview","apply"])
+})

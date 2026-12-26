@@ -86,3 +86,85 @@ def test_template_validation_staging_and_recovery(client, tmp_path, monkeypatch)
     staged.write_text("damaged")
     assert write(template).json()["files_updated"] == 0
     assert staged.read_text() == "damaged" and raw.read_bytes() == b"original"
+
+
+def test_iptc_only_reviews_embedded_fields_and_keeps_camera_raw_edits(client, tmp_path, monkeypatch):
+    from PIL import Image
+    engine = client.app.state.engine
+    raw = tmp_path / "Álbum.jpg"
+    Image.new("RGB", (64, 64)).save(raw)
+    subprocess.run(["exiftool", "-overwrite_original", "-IPTC:By-line=Existing author",
+                    "-XMP-dc:Rights=Existing rights", "-IPTC:Keywords=Family",
+                    "-XMP-dc:Subject=Smith, Jane", "-XMP-xmp:Rating=5", raw], check=True)
+    original = raw.read_bytes()
+    side = raw.with_suffix(".xmp")
+    subprocess.run(["exiftool", "-o", side, "-XMP-xmp:Rating=4", "-XMP-xmp:Label=Blue",
+                    "-XMP-crs:Exposure2012=0.73", "-XMP-dc:Title=Prior title"], check=True)
+    first = side.read_bytes()
+    monkeypatch.setattr(engine, "list_frames", lambda _: [{"id": "one", "path": str(raw)}])
+    url = "/shoots/sample/write-iptc"
+    headers = {"Authorization": "Bearer test-token"}
+    body = dict(frame_ids=["one"], metadata=dict(creator="Other", title="Other", rights="Other",
+                caption="Boda & Niños", keywords="Family, Group"), beside=True)
+    assert client.post(url, json=body).status_code == 401
+    assert client.post(url, json={**body,"action":"apply"}, headers=headers).status_code == 400
+
+    def request(action="preview", **params):
+        response = client.post(url, json={**body, "action": action, **params}, headers=headers)
+        assert response.status_code == 200
+        return response.json()
+
+    def apply(preview, **params):
+        return request("apply", tokens={"one":preview["items"][0]["token"]}, **params)
+
+    preview = request()
+    assert not preview["failures"], preview
+    info = preview["items"][0]
+    assert (info["fields"], info["keywords"]) == (1, 1)
+    assert set(info["kept"]) == {"creator", "title", "rights"}
+    assert side.read_bytes() == first
+    assert apply(preview, metadata=dict(city="Changed"))["failures"]
+    assert apply(preview, beside=False)["failures"]
+    assert not apply(preview)["failures"]
+    assert raw.read_bytes() == original
+    assert (engine.root / "backups/xmp/sample" / side.name).read_bytes() == first
+    result = inspect(side)
+    assert result == dict(Rating="4", Exposure2012="0.73", Title="Prior title",
+                          Description="Boda & Niños", Subject="Smith, Jane, Family, Group")
+    assert read_lightroom_sidecar(side)["label"] == "Blue"
+    assert "PredictionId" not in side.read_text()
+    assert apply(preview)["failures"]
+    stamp = side.stat().st_mtime_ns
+    assert not apply(request())["items"][0]["changed"]
+    assert side.stat().st_mtime_ns == stamp
+    assert raw.read_bytes() == original
+
+
+def test_iptc_staging_never_adds_a_recipe_or_replaces_changed_metadata(client, tmp_path, monkeypatch):
+    from PIL import Image
+    engine = client.app.state.engine
+    raw = tmp_path / "photo.jpg"
+    Image.new("RGB", (32, 32)).save(raw)
+    monkeypatch.setattr(engine, "list_frames", lambda _: [{"id":"one", "path":str(raw)}])
+    folder = engine.root / "sidecars/sample"
+    folder.mkdir(parents=True)
+    full = folder / "photo.xmp"
+    full.write_text("unrelated recipe")
+    def request(token=None):
+        response = client.post("/shoots/sample/write-iptc", headers={"Authorization":"Bearer test-token"},
+                               json=dict(frame_ids=["one"], metadata=dict(city="Montréal"),
+                                         action="apply" if token else "preview", tokens={"one":token}))
+        assert response.status_code == 200
+        return response.json()
+    planned = request()["items"][0]
+    staged = Path(planned["path"])
+    assert not staged.exists()
+    assert request(planned["token"])["items"][0]["changed"]
+    assert inspect(staged) == {"City":"Montréal"}
+    assert not raw.with_suffix(".xmp").exists() and full.read_text() == "unrelated recipe"
+    planned = request()["items"][0]
+    staged.write_text("changed externally")
+    assert request(planned["token"])["failures"]
+    assert staged.read_text() == "changed externally"
+    raw.with_suffix(".xmp").write_text("broken")
+    assert request()["failures"]

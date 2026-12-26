@@ -617,6 +617,7 @@ def write_sidecar(
     staging_dir: Path,
     backup_dir: Path,
     revision: str | None = None,
+    staged_digest: str | None = None,
 ) -> Path:
     raw_path = Path(raw_path)
     if beside:
@@ -630,6 +631,12 @@ def write_sidecar(
         raise OSError("Original or XMP changed. Refresh the write plan.")
     if dest.is_symlink() or dest.resolve() == raw_path.resolve():
         raise OSError("This sidecar path is unsafe. Check the original folder.")
+    def check_staged():
+        if staged_digest is not None:
+            if dest.is_symlink() or (hashlib.sha256(dest.read_bytes()).hexdigest() if dest.is_file() else "") != staged_digest:
+                raise OSError("Staged metadata changed. Review this photo again.")
+
+    check_staged()
     if dest.is_file():
         backup_dir.mkdir(parents=True, exist_ok=True)
         # Never replace an earlier backup. Repeated identical writes need no copy.
@@ -649,6 +656,7 @@ def write_sidecar(
             os.fsync(handle.fileno())
         if revision is not None and destination_revision(raw_path) != revision:
             raise OSError("Original or XMP changed while saving. Refresh the write plan.")
+        check_staged()
         os.replace(temp, dest)
     finally:
         if temp is not None:
