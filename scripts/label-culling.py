@@ -9,7 +9,7 @@ import secrets
 import tempfile
 
 
-def build(folder, manifest, output):
+def build(folder, manifest, output, exclude=()):
     if not isinstance(manifest, dict) or not manifest or output.exists():
         raise ValueError("Use a nonempty filename manifest and a new output folder")
     display = runpy.run_path(str(Path(__file__).with_name("blind-review.py")))["display_image"]
@@ -17,6 +17,24 @@ def build(folder, manifest, output):
     if grouped and any(not isinstance(row.get("shoot"), str) or not row["shoot"].strip()
                        or row["shoot"].strip() != row["shoot"] for row in manifest.values()):
         raise ValueError("Provide a shoot ID for every frame")
+    # Prior private keys may span several tuning sets. Exact source and display
+    # hashes catch renamed files and metadata-only changes respectively.
+    known_bytes, known_pixels, known_urls, known_shoots = set(), set(), set(), set()
+    for key in exclude:
+        if not isinstance(key, dict) or not isinstance(key.get("frames"), list) or not key["frames"]:
+            raise ValueError("Expected a prior culling key with frames")
+        for frame in key["frames"]:
+            for field, seen in (("sha256", known_bytes), ("rgb_sha256", known_pixels)):
+                digest = frame.get(field)
+                if not isinstance(digest, str) or len(digest) != 64 or set(digest) - set("0123456789abcdef"):
+                    raise ValueError("Rebuild prior key with source and display hashes")
+                seen.add(digest)
+            if frame.get("url"):
+                known_urls.add(frame["url"])
+            if frame.get("shoot"):
+                known_shoots.add(frame["shoot"])
+    if known_shoots and not grouped:
+        raise ValueError("Provide shoot IDs to check against previous shoots")
     session = secrets.token_hex(16)
     # Preserve the frozen order so adjacent burst frames stay together.
     rows = []
@@ -34,9 +52,23 @@ def build(folder, manifest, output):
             digest = hashlib.sha256(raw).hexdigest()
             if digest != row.get("sha256"):
                 raise ValueError(f"Source changed at frame {number}")
+            url = row.get("url")
+            if url is not None and (not isinstance(url, str) or not url.strip() or url.strip() != url):
+                raise ValueError(f"Invalid source URL at frame {number}")
+            if digest in known_bytes or url in known_urls or row.get("shoot") in known_shoots:
+                raise ValueError(f"Duplicate source or prior shoot at frame {number}")
+            known_bytes.add(digest)
+            if url:
+                known_urls.add(url)
             with display(io.BytesIO(raw)) as image:
+                pixels = hashlib.sha256(f"{image.width}x{image.height}:RGB:".encode() + image.tobytes()).hexdigest()
+                if pixels in known_pixels:
+                    raise ValueError(f"Duplicate displayed pixels at frame {number}")
+                known_pixels.add(pixels)
                 image.save(review / f"{number}.png", compress_level=2)
-            entry = {"id": name, "sha256": digest}
+            entry = {"id": name, "sha256": digest, "rgb_sha256": pixels}
+            if url:
+                entry["url"] = url
             if grouped:
                 entry["shoot"] = row["shoot"]
             rows.append(entry)
@@ -71,11 +103,14 @@ if __name__ == "__main__":
     make = tasks.add_parser("build")
     for name in ("folder", "manifest", "output"):
         make.add_argument(name, type=Path)
+    make.add_argument("--exclude-key", type=Path, action="append", default=[],
+                      help="Prior label kit key to exclude from this cohort. Repeat for multiple sets.")
     read = tasks.add_parser("decode")
     read.add_argument("key", type=Path)
     read.add_argument("ballot", type=Path)
     args = cli.parse_args()
     if args.action == "build":
-        build(args.folder, json.loads(args.manifest.read_text()), args.output)
+        build(args.folder, json.loads(args.manifest.read_text()), args.output,
+              [json.loads(path.read_text()) for path in args.exclude_key])
     else:
         print(json.dumps(decode(json.loads(args.key.read_text()), json.loads(args.ballot.read_text())), indent=2))

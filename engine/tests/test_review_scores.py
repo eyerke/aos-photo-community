@@ -285,3 +285,40 @@ def test_review_rejects_one_sided_or_swapped_files_and_cleans_up(tmp_path, monke
         label: hashlib.sha256((folder / "photo.jpg").read_bytes()).hexdigest()
         for label, folder in (("candidate", a), ("reference", b))
     }
+
+
+def test_holdout_rejects_prior_shoot_source_and_metadata_only_copies(tmp_path):
+    import hashlib
+
+    make = runpy.run_path(str(SCRIPTS / "label-culling.py"))["build"]
+
+    def sample(name, color, shoot, url, tag):
+        path = tmp_path / name
+        exif = Image.Exif()
+        exif[305] = tag
+        Image.new("RGB", (25, 25), color).save(path, exif=exif)
+        return {name: dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest(), shoot=shoot, url=url)}
+
+    first = sample("train.jpg", "red", "train", "https://example.com/a", "a")
+    make(tmp_path, first, tmp_path / "train")
+    key = json.loads((tmp_path / "train/key.json").read_text())
+    output = tmp_path / "holdout"
+    cases = [
+        ("red", "test", "b", "a", "Duplicate source"),
+        ("red", "test", "b", "b", "Duplicate displayed pixels"),
+        ("blue", "test", "a", "b", "Duplicate source"),
+        ("blue", "train", "b", "b", "prior shoot"),
+    ]
+    for color, shoot, suffix, tag, reason in cases:
+        other = sample("test.jpg", color, shoot, "https://example.com/" + suffix, tag)
+        with pytest.raises(ValueError, match=reason):
+            make(tmp_path, other, output, [key])
+        assert not output.exists()
+    other = sample("test.jpg", "red", "test", "https://example.com/b", "b")
+    with pytest.raises(ValueError, match="Duplicate displayed pixels"):
+        make(tmp_path, {**first, **other}, output)
+    other = sample("test.jpg", "blue", "test", "https://example.com/b", "b")
+    with pytest.raises(ValueError, match="Rebuild prior key"):
+        make(tmp_path, other, output, [{"frames": [{"sha256": "bad"}]}])
+    make(tmp_path, other, output, [key])
+    assert "example.com" not in (output / "Review/index.html").read_text()
