@@ -148,6 +148,13 @@ report_tool() {
   return "$status"
 }
 
+has_arm64() {
+  # Older Xcode lipo treats every argument after -verify_arch as an architecture.
+  local architectures
+  architectures="$(lipo -archs "$1")" || return 1
+  [[ " $architectures " == *" arm64 "* ]]
+}
+
 verify_macos_dmg() {
   local dmg="$1"
   [[ "$(uname -s)" == "Darwin" ]] || fail "macOS disk image checks need Darwin"
@@ -178,7 +185,7 @@ verify_macos_dmg() {
   host="$app/Contents/MacOS/$(plist_value "$plist" CFBundleExecutable)"
   [[ -f "$host" && -x "$host" ]] || fail "Mac executable missing"
   for binary in "$host" "$engine"; do
-    lipo -verify_arch arm64 "$binary" || fail "Missing arm64 architecture: $binary"
+    has_arm64 "$binary" || fail "Missing arm64 architecture: $binary"
   done
   echo "arm64 host and engine verified"
 
@@ -223,6 +230,18 @@ run_self_test() {
   fi
   if report_tool "signature status test" false >/dev/null; then
     fail "self-test swallowed a failed verification"
+  fi
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    local arch
+    for arch in x86_64 arm64; do
+      printf 'int test(void){return 0;}' | clang -arch "$arch" -x c -c -o "$WORKDIR/$arch sample.o" -
+    done
+    has_arm64 "$WORKDIR/arm64 sample.o" || fail "arm64 not detected"
+    if has_arm64 "$WORKDIR/x86_64 sample.o"; then
+      fail "accepted an Intel-only binary"
+    fi
+    lipo -create "$WORKDIR/arm64 sample.o" "$WORKDIR/x86_64 sample.o" -output "$WORKDIR/both.o"
+    has_arm64 "$WORKDIR/both.o" || fail "arm64 missing in universal sample"
   fi
   echo "self-test passed"
 }
