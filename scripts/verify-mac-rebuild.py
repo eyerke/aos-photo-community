@@ -9,8 +9,19 @@ import sys
 import tempfile
 import time
 
-from benchmark import SAMPLE_SHOOT
-from mac_camera_check import engine
+
+def detach(path):
+    """Allow macOS to release a busy test image after the final read."""
+    delays = (.25, .5, 1, 2, 4)
+    for attempt in range(len(delays) + 1):
+        result = subprocess.run(["hdiutil", "detach", path], stderr=subprocess.PIPE,
+                                text=True, env={**os.environ, "LC_ALL": "C"})
+        if result.returncode == 0:
+            return
+        print(result.stderr, file=sys.stderr, flush=True)
+        if "resource busy" not in result.stderr.lower() or attempt == len(delays):
+            result.check_returncode()
+        time.sleep(delays[attempt])
 
 
 @contextmanager
@@ -27,7 +38,7 @@ def volume(root, name, fs, mount):
             raise RuntimeError("Expected a disposable 320 MiB volume.")
         yield path
     finally:
-        subprocess.run(["hdiutil", "detach", path], check=True)
+        detach(path)
 
 
 def finish(request, job, state="verified"):
@@ -48,6 +59,9 @@ def digest(path):
 
 
 def run(app, root):
+    from benchmark import SAMPLE_SHOOT
+    from mac_camera_check import engine
+
     card = root / "Event"
     card.mkdir()
     for raw in SAMPLE_SHOOT.glob("*.ARW"):
