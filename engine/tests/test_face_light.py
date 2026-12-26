@@ -113,3 +113,17 @@ def test_invalid_or_tiny_detections_do_not_change_single_portrait_color():
     noisy = [LEFT] + [dict(main=True, bbox=box) for box in (
         [.1, .2, .02, .02], [1.3, .4, .2, .3], [None]*4, [0, 1, 2], [np.nan]*4)]
     np.testing.assert_array_equal(balance_faces(image, noisy, 1), balance_faces(image, [LEFT], 1))
+
+
+def test_mixed_group_shade_lift_protects_catchlights_and_black_detail():
+    image = np.zeros((400, 800, 3), dtype=np.float32)
+    image[:, :400] = [.36, .23, .17]
+    image[:, 400:] = [.88, .73, .65]
+    image[160:165] = 1
+    image[180:185] = 0
+    result = balance_faces(image, [LEFT, RIGHT], .78)
+    assert result[220, 200, 1] > image[220, 200, 1] + .02
+    assert abs(result[220, 600, 1] - image[220, 600, 1]) < .05
+    np.testing.assert_array_equal(result[160:165], 1)
+    np.testing.assert_array_equal(result[180:185], 0)
+    np.testing.assert_array_equal(result, balance_faces(image, [RIGHT, LEFT], .78))

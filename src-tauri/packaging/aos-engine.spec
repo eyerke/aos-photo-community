@@ -26,6 +26,7 @@ if not os.path.isdir(os.path.join(models, "brains")) or not os.path.isfile(
     raise SystemExit(f"engine/models is missing the shipped slider head or DINOv2 ({models})")
 
 datas = [
+    (os.path.join(root, "scripts", "shortcut-status.sh"), "aos_engine"),
     (curves, os.path.join("aos_engine", "basecurves")),
     (models, "models"),
 ]

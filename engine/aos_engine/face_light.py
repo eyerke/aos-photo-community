@@ -56,6 +56,16 @@ def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.nda
             rg, gb = np.median([red[valid]-green[valid], green[valid]-blue[valid]], axis=1)
             yellow = float(np.clip((gb-.5*rg-.013)/.045, 0, 1))
             rose = float(np.clip((.32*rg-gb-.018)/.07, 0, 1))
+        # Meter the cheeks, avoiding the darker eye sockets and bright forehead.
+        cheeks = ((np.abs(xx[None, :])-.19)/.12)**2 + ((yy[:, None]-.11)/.095)**2 < 1
+        meter = float(np.median(light))
+        if cheeks.sum() >= 12:
+            meter = float(np.median(patch[cheeks] @ np.array([.2126, .7152, .0722], dtype=np.float32)))
+        filled = meter + gain * .46 * meter * (1-diffuse) * np.clip((.74-diffuse)*3.2, 0, 1)
+        low = float(np.clip((.412-filled)*18, 0, 1))
+        mid = float(np.clip((filled-.395)*16, 0, 1))
+        roll = float(np.clip((filled-.56)*8, 0, 1))
+        fill_bias = .037*low - .016*mid + (.026 if group else -.017)*roll
         # Keep detail enhancement off tiny faces, where it would magnify
         # JPEG blocks. The padded strips avoid seams in large portraits.
         detail = np.clip((min(rx, ry)-70)/140, 0, 1) * np.clip((np.std(light)-.025)*16, 0, 1)
@@ -138,6 +148,22 @@ def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.nda
             tungsten = np.clip((g-b-.16)*9, 0, 1) * np.clip((r-b-.45)*8, 0, 1)
             corrected[..., 2] += .10 * mask * tungsten
             corrected[..., 0] -= .034 * mask * tungsten
+            # Use the post-fill light level. A single group can contain both
+            # open shade and direct sun. Ease filled midtones without raising
+            # silhouettes, white fabric or specular color.
+            level = luma + delta
+            support_mid = mask * skin * np.clip((level-.09)*6, 0, 1)
+            shift = fill_bias * support_mid * np.clip((.96-peak)*7, 0, 1)
+            corrected += shift[..., None]
+            # Restore muted warm color with a luminance-preserving gain.
+            # Taper before saturated highlights or deep shadow clipping.
+            vivid = support_mid * np.clip((.43-chroma)*7, 0, 1) * shoulder
+            vivid *= np.clip((.18-(g-b))*8, 0, 1) * np.clip((.30-(r-g))*9, 0, 1)
+            # Avoid a second boost on pixels already strongly corrected.
+            vivid *= np.clip(1 - saturation*4.5, 0, 1)
+            scale = np.minimum(.11*vivid, np.maximum(0, 1-corrected.max(axis=2)) / np.maximum(peak-luma, .001))
+            scale = np.minimum(scale, np.maximum(0, corrected.min(axis=2)) / np.maximum(luma-peak+chroma, .001))
+            corrected += (rgb-luma[..., None]) * scale[..., None]
             output[start:stop, x0:x1][take] = np.clip(corrected[take], 0, 1)
             previous[take] = mask[take]
     return image if output is None else output

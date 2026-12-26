@@ -21,6 +21,10 @@ ROW = dict(status="done", task="export", percent=100, age_seconds=20)
 
 
 @pytest.mark.parametrize("result,code", [
+    (dict(task="export", status="done", percent=100, updated_at=980), 0),
+    (dict(task="export", status="done", percent=100, updated_at=10), 2),
+    (dict(task="export", status="done", percent=100, updated_at=1001), 2),
+    (dict(task="export", status="done", percent=100, updated_at=True), 2),
     (ROW, 0), ({**ROW, "age_seconds": 19}, 0), ({**ROW, "age_seconds": 900}, 2),
     ({**ROW, "status": "interrupted"}, 2), ({**ROW, "percent": 99}, 2),
     ({**ROW, "task": "import"}, 2), ({**ROW, "path": "private"}, 2),
@@ -29,6 +33,7 @@ ROW = dict(status="done", task="export", percent=100, age_seconds=20)
 ])
 def test_installed_check(tool, monkeypatch, capsys, result, code):
     monkeypatch.setattr(tool, "read_status", lambda: ROW)
+    monkeypatch.setattr(tool.time, "time", lambda: 1000)
     paths = []
 
     def installed(command, **options):

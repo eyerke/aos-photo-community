@@ -8,6 +8,35 @@
 
 ## December 26 acceptance review
 
+### December 26 · Group portraits and local automation
+
+**2 of 10 accepted.** The eight open checks below retain their original acceptance criteria. [Edit now has a compact face picker](MACOS.md#inspect-a-group-in-edit). It appears only during group comparison, with at most five thumbnails. A seven-face fixture passed direct selection and arrow-key wraparound on both packaged WebKit and Chromium runs.
+
+**Portrait results.** Metering now samples each person's cheeks and tapers the adjustment near shadows and highlights. We re-exported 40 public portraits and 40 wedding photos against archived Imagen edits rendered in Adobe Camera Raw. No uploads or new charges. The following are mean absolute cheek L* differences and mean ΔE76 to that reference, with each photo weighted equally within each slice. Lower means closer. The slices overlap.
+
+| Slice | Previous L* gap | Current L* gap | Previous ΔE76 | Current ΔE76 |
+| --- | ---: | ---: | ---: | ---: |
+| Dark faces | 3.349 | 2.689 | 5.456 | 4.877 |
+| Group shots | 3.597 | 3.486 | 5.966 | 5.798 |
+| Strong color casts | 3.478 | 3.215 | 6.044 | 5.886 |
+| Bright faces | 4.289 | 4.014 | 7.297 | 7.086 |
+| All marked photos | 3.851 | 3.685 | 5.717 | 5.502 |
+
+On the saved review images, 48 photos moved closer, five stayed within ±0.1 and 25 moved farther. One individual face moved farther by over 2 ΔE76 (public sample p547). Review that portrait first. These photos informed tuning. Visual preference and generalization remain unmeasured.
+
+| Open check | Verified in this pass | Evidence still needed |
+| --- | --- | --- |
+| Backup and recovery | Full disk after 1 MiB, preserved conflict, detach during audit, eight matching hashes on remount. Separate relink test passed three pauses, six copies, six reuses and offline rejection. | Two physical drives. Only virtual drives available. |
+| Mac release | Upgraded three edited RAWs from the prior build with decisions, sliders, favorite and hashes intact. Local DMG passed SHA-256, arm64, resources and deep signature validation. Gatekeeper rejected the ad hoc build. | Second Mac install, upgrade and reconnect. Notarization deferred by request. |
+| Culling | Synthetic 500-frame alternate search took 1.81 ms median. | Independent labels and equal-count selections on unseen wedding bursts. |
+| Editing | Local masked review kit rebuilt for all 80 pairs with 100 marked faces on 78 photos. | New independent shoots and blind votes. |
+| Regression review | Zero automated flags for highlight, shadow, face peak, lightness, chroma or group lightness spread against the archived baseline. | Review skin and fabric visually, including the 25 less similar photos. Label blinks and occlusions. |
+| Metadata | Packaged reader detected 28 changes. ImageIO checked translations and XMP. Three RAW hashes survived a retry. Cold searches across 100,000 synthetic records took 816 and 675 ms median during concurrent export and simulator tests. | Real Lightroom round trip with masks and profile variants. Repeat medians after export and simulator work finished were 274 and 281 ms. |
+| Apple delivery | [File-based status](MACOS.md#check-progress-from-shortcuts) agreed with the local helper after two forced stops and six finished JPEGs. The installed public shell action still timed out via the CLI and Shortcuts Events. Disposable iOS PhotoKit counts were 0, 1, 1, 2 with both decoded images and ICC profiles intact. | Verify Get File from Folder in an installed workflow. Run macOS Photos permission, import and duplicate checks in an isolated account. |
+| Print and accessibility | Two 4,913-swatch conversions stayed within one 8-bit level. Six 16-bit TIFFs and keyboard-only delivery passed. | Calibrated paper, additional RAF scenes and a live VoiceOver walkthrough. |
+
+**Local verification.** 744 engine tests passed and three skipped. After adding timestamp support to the installed comparison tool, 31 focused checks passed. UI lint, 15 unit tests, production build and 13 packaged workflows per browser passed. [CI on the prior source revision](https://github.com/eyerke/aos-photo-community/actions/runs/51992919962) passed. Check the [Actions page](https://github.com/eyerke/aos-photo-community/actions) for this revision.
+
 ### December 26 · Favorite edits and acceptance rerun
 
 **Still 2 of 10 accepted.** [Favorite edits](MACOS.md#train-from-favorite-edits) add one heart and H in Edit. The app saves a local snapshot of ten sliders and image features. A collapsed gallery in style setup opens the source photos. Training is explicit, requires eight distinct file hashes and keeps the existing cull model. The test used byte-varied public RAW copies. A controlled eight-example model reproduced +0.65 EV after the original prediction rows changed. This demonstrates persistence and training, not generalization.

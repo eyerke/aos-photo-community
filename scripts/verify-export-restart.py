@@ -51,7 +51,12 @@ def main():
             if (set(result) != {"task", "status", "percent", "age_seconds"}
                     or result["task"] != "export" or result["status"] != expected):
                 raise RuntimeError(f"Shortcuts helper did not report {expected} with only the four public fields")
-            print(f"Shortcuts helper verified {expected}", flush=True)
+            native = json.loads((library / "Automation/Status.json").read_text())
+            if (set(native) != {"task","status","percent","updated_at"}
+                    or any(native[k] != result[k] for k in ("task", "status", "percent"))
+                    or abs(time.time() - native["updated_at"] - result["age_seconds"]) > 2):
+                raise RuntimeError("Native status file disagrees with the export receipt")
+            print(f"Shortcuts helper and native status file verified {expected}", flush=True)
 
         saved = {}
         for attempt in range(3):

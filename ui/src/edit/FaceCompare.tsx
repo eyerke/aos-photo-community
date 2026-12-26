@@ -32,10 +32,10 @@ function Detail({ box, label, src }: { box: FaceBox; label: string; src: string 
       img.removeEventListener("load", fit)
     }
   }, [box])
-  return <figure>
+  return <figure aria-hidden={label ? undefined : true}>
     <img ref={image} src={src} alt={label+" face detail"} draggable={false} onError={()=>setFailed(true)}/>
     {failed && <span>Preview unavailable</span>}
-    <figcaption>{label}</figcaption>
+    {label && <figcaption>{label}</figcaption>}
   </figure>
 }
 
@@ -44,6 +44,7 @@ export function FaceCompare({ id, boxes, rev, close, index, move }: {
   index:number; move:(amount:number)=>void
 }) {
   const current = index % boxes.length
+  const start = Math.max(0, Math.min(current-2, boxes.length-5))
   return <div className="face-compare" data-testid="face-compare" onPointerDown={e=>e.stopPropagation()}>
     <div className="face-pair">
       <Detail box={boxes[current]} label="Before" src={renderUrl(id,"before",0)} />
@@ -51,6 +52,13 @@ export function FaceCompare({ id, boxes, rev, close, index, move }: {
     </div>
     <div className="face-nav">
       {boxes.length > 1 && <button aria-label="Previous face" onClick={()=>move(-1)}><ChevronLeft size={16}/></button>}
+      {boxes.length > 1 && <div className="face-strip" role="group" aria-label="Choose a face">
+        {boxes.slice(start,start+5).map((box,i)=>
+          <button key={start+i} aria-label={"Inspect face "+(start+i+1)}
+            aria-pressed={start+i===current} onClick={()=>move(start+i-current)}>
+            <Detail box={box} label="" src={renderUrl(id,"before",0)} />
+          </button>)}
+      </div>}
       <span aria-live="polite">Face {current+1} of {boxes.length}</span>
       {boxes.length > 1 && <button aria-label="Next face" onClick={()=>move(1)}><ChevronRight size={16}/></button>}
       <button onClick={close} aria-label="Close face comparison"><X size={16}/></button>

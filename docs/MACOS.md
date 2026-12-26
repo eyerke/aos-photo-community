@@ -197,7 +197,19 @@ In the Mac app, finish an export and review its file list. Choose **Add to Photo
 
 The [Mac verification notes](BENCHMARKS.md#apple-photos-handoff) identify what still needs a disposable system photo library.
 
+### Inspect a group in Edit
+
+Press **F** when face comparison is available. Choose a thumbnail to see the same person before and after editing. The strip shows up to five people around the current face and stays hidden on narrow canvases. Use the previous and next buttons or the arrow keys to cycle through everyone. Press **F** again to return to the photo.
+
 ### Check progress from Shortcuts
+
+For a local status check without a shell action, launch this build once and use these Shortcuts actions.
+
+1. Add **Get File from Folder**. In the folder picker press **⇧⌘G** and enter `~/Library/Application Support/AOS Photo/Automation`. If you set `AOS_DATA_DIR`, use its Automation folder. Only select that subfolder.
+2. Set the relative path to `Status.json`. Add **Get Text from Input**. End here for the installed command-line comparison below.
+3. For an interactive shortcut, add **Get Dictionary from Input** and read **status** first. A fresh library reports **no_jobs**. Otherwise check **task**, **percent** and **updated_at** (Unix seconds). The app replaces the file on startup, job transitions and periodic progress updates.
+
+The file is a snapshot. If the app stops or cannot write to disk, the last record may remain. Confirm the timestamp and job in AOS Photo before delivery. This method avoids the Run Shell Script permission and timeout. The installed workflow requires a separate live check.
 
 [shortcut-status.sh](../scripts/shortcut-status.sh) is an optional helper for the **Run Shell Script** action. Paste its contents into the action using /bin/sh. No input is needed. Connect **Get Dictionary from Input** to the result and read the status, task, percent or age_seconds fields. The helper can also run from Terminal.
 

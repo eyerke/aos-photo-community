@@ -161,6 +161,7 @@ def start_delivery(
         job = engine.create_job("export", shoot_id, connection=conn)
         journal = Journal(engine.db, job["id"], conn, result if resume else None)
 
+    engine.automation.publish(force=True)
     set_progress(job["id"], status="running")
 
     def work():

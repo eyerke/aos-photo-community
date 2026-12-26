@@ -20,6 +20,11 @@ def decode(data):
         raise ValueError
     if set(row) == {"status"} and row["status"] in ("no_library", "no_jobs", "unavailable"):
         return row
+    if set(row) == {"task", "status", "percent", "updated_at"}:
+        updated = row.pop("updated_at")
+        if type(updated) is not int or updated <= 0:
+            raise ValueError
+        row["age_seconds"] = int(time.time()) - updated
     if (set(row) != {"task", "status", "percent", "age_seconds"}
             or row["task"] not in TASKS or row["status"] not in STATES
             or type(row["percent"]) is not int or not 0 <= row["percent"] <= 100
@@ -64,7 +69,7 @@ def main(argv=None):
         try:
             native = installed(identifier, args.timeout)
         except subprocess.TimeoutExpired:
-            issue = "Shortcuts timed out. Stop any pending test in Shortcuts and check for a prompt."
+            issue = "Shortcuts timed out. Stop the pending run. Try Get File from Folder with Automation/Status.json."
         except (OSError, subprocess.SubprocessError, TypeError, ValueError, RecursionError):
             issue = "Shortcuts returned no valid status. Check the installed action and its permissions."
     local = read_status()

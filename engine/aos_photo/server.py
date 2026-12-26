@@ -17,6 +17,7 @@ from aos_photo.routes_snapshots import router as snapshots_router
 def create_app(root: Path | None = None) -> FastAPI:
     app = create_engine_app(root)
     recover_deliveries(app.state.engine.db)
+    app.state.engine.automation.publish(force=True)
     app.include_router(pro_router)
     app.include_router(export_router)
     app.include_router(snapshots_router)

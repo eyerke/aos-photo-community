@@ -172,6 +172,8 @@ class Engine:
         for child in ("previews", "renders", "features", "presets", "backups/xmp", "datasets", "logs", "sidecars", "exports", "linear"):
             (self.root / child).mkdir(parents=True, exist_ok=True)
         self.db = DB(self.root / "app.db")
+        from .automation import StatusFile
+        self.automation = StatusFile(self.db)
         # Older builds stored provider credentials as plaintext. Never reuse them.
         legacy = self._setting("providers", [])
         if any("key" in row for row in legacy):
@@ -344,6 +346,8 @@ class Engine:
                VALUES (:id, :kind, :shoot_id, :status, :progress, :step, :message, :error, :result_json, :created_at, :updated_at)""",
             job,
         )
+        if connection is None:
+            self.automation.publish(force=True)
         return job
 
     def update_job(self, job_id: str, **fields) -> None:
@@ -354,6 +358,7 @@ class Engine:
         sets = ", ".join(f"{key} = :{key}" for key in fields)
         fields["id"] = job_id
         self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", fields)
+        self.automation.publish(force="status" in fields)
 
     def finish_job(self, job_id: str, result: dict) -> None:
         if job_id in self._cancelled:
