@@ -47,6 +47,12 @@ test("paste copies the source into the chosen destination only",async({page})=>{
   const t=(id:string)=>page.getByTestId(id)
   const sliders=async(id:string)=>(await(await page.request.get("/engine/frames/"+id)).json()).prediction.sliders
   const before=await sliders(c.id)
+  // Reused sample libraries may already have identical synchronized adjustments.
+  const source=(await sliders(a.id)).find((s:{name:string})=>s.name==="Exposure2012")
+  const setup=await page.request.post("/engine"+path+"/overrides", {
+    data:{frame_id:b.id,slider:"Exposure2012",value:source.value>0?-0.25:0.25}
+  })
+  expect(setup.ok()).toBe(true)
   const original=await sliders(b.id)
   await page.goto(path+"/edit/"+a.id)
   await expect(t("open-export")).toBeEnabled()
@@ -65,6 +71,10 @@ test("paste copies the source into the chosen destination only",async({page})=>{
   expect((await result.json()).applied).toEqual([b.id])
   await expect(t("edit-notice")).toContainText("1 of 1")
   expect(await sliders(c.id)).toEqual(before)
+  const repeated=page.waitForResponse(r=>r.url().endsWith("/selective-sync") && r.request().method()==="POST")
+  await t("quick-paste").click()
+  expect((await (await repeated).json()).applied).toEqual([])
+  await expect(t("edit-notice")).toContainText("No matching adjustments were applied")
   await page.getByLabel("Clear copied settings").click()
   await expect(t("quick-paste")).toHaveCount(0)
   const pasted=await sliders(b.id)
