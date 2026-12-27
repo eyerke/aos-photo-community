@@ -24,7 +24,7 @@ Each confirmed request uses your OpenAI API account and may cost money. The app 
 
 ## Download
 
-**[Download Studio—Y Photo 1.3.0 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.3.0/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.3.0/SHA256SUMS-notarized.txt)
+**[Download Studio—Y Photo for Mac](https://github.com/eyerke/aos-photo-community/releases/latest/download/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/latest/download/SHA256SUMS-notarized.txt)
 
 1. Save the disk image and checksum linked above in the same folder.
 2. To verify the download, run this command from that folder.
@@ -95,7 +95,7 @@ Open a result in Loupe or press **Enter** for a single match. Loupe navigation s
 
 ### Back up before importing
 
-From **Import photos**, choose **Backup** and select a source and two existing destination folders. Use separate physical drives. The app warns about shared volumes but cannot tell whether different volumes share the same hardware.
+From **Import photos**, choose **Backup** and select a source and two existing destination folders. Use separate physical drives. On Mac, review the drive names and use **Change** beside either destination to pick another folder. Studio—Y checks for a shared volume or physical drive, including APFS volumes with a common backing disk. If it cannot confirm separation, verify the hardware before copying. A successful file check alone cannot establish physical independence.
 
 **Review backup** shows the final folders and space required. **Copy and verify** preserves the source folder name and subfolders, including supported RAWs, paired and standalone JPEGs, and XMP sidecars. Hidden items, empty directories, videos and other formats are outside this backup. Keep your originals.
 

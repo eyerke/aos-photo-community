@@ -2,6 +2,29 @@
 
 Studio—Y Photo runs on the machine in front of you. These numbers come from `scripts/benchmark.py` on the public CC0 sample shoot in `tests/fixtures/raws/sample-shoot`. They are wall-clock measurements, not marketing estimates.
 
+## Backup recovery across an SSD and SD card
+
+December 27, 2026 · Private Mac preview 1.3.34, extracted after ZIP checksum, signature, notarization ticket and Gatekeeper verification. The packaged engine used a temporary library and three public Sony RAWs. The primary folder was on the Mac’s internal APFS SSD and the second folder was on a removable 64 GB exFAT SD card. The test used an isolated 320 MiB exFAT image on the SSD for low space and destination loss.
+
+| Interruption | Observed recovery |
+| --- | --- |
+| Bounded archive full after 1 MiB of a RAW | The job paused. No verified history entry, published file or partial remained. The physical disks retained free space. |
+| Same name and size, different bytes | The conflicting file retained its digest. The job had no receipt. The test moved its conflict aside before retry. |
+| Pause 2 MiB into the second RAW on the SSD and SD card | One matched pair remained. No unfinished job received a receipt. Retry reused two files, wrote four and verified all six. |
+| Original folder offline, engine killed during primary verification | Restart reported the audit as interrupted and preserved the earlier verified receipt. Rechecking both copies succeeded. Independent SHA-256 reads matched the public sources and all six receipt rows. |
+| Rebuild from SD to previously full SSD image | All three missing files were rebuilt from the removable copy. The verifier disconnected the replacement volume during a second audit. The failed audit had no receipt. History remained unchanged. |
+| Replacement volume remounted at a new path | The audit passed and independent hashes matched all three originals, both physical copies and the rebuilt set. The original receipt remained intact. |
+
+macOS declined the initial attempt to unmount the actual SD card. No forced ejection was attempted. The card stayed mounted. The first cleanup encountered a hidden AppleDouble companion that disappeared with its photo. Removed the remaining test files, corrected cleanup and confirmed the repeated run removed its test folder. The remaining hardware check is loss and return of a physical backup device during verification. Sudden power loss and cable removal remain untested.
+
+To repeat with a spare writable device, run the following from the checkout. The command creates a temporary folder on the specified device and deletes that folder afterward. It never fills or unmounts the supplied physical volume. Confirm the two paths are on separate hardware before interpreting the results. Different volume IDs alone cannot establish hardware independence.
+
+```sh
+engine/.venv/bin/python scripts/verify-mac-rebuild.py "/path/to/Studio—Y Photo.app" --media "/Volumes/Spare"
+```
+
+The separate `--disconnect` regression also passed on the same package with three virtual volumes, three public RAWs and one XMP. All eight hashes matched after remount. The targeted backup, cleanup and delivery recovery suite passed 48 tests with one test-client deprecation warning.
+
 ## Card-free recovery on macOS
 
 Run `engine/.venv/bin/python scripts/verify-mac-rebuild.py "/path/to/Studio—Y Photo.app"` on a Mac with space for three temporary 320 MiB sparse images. The script uses the packaged engine, a temporary library, the three public Sony RAWs and one test XMP. It terminates only its own test engine. All images are detached after use.
@@ -18,6 +41,12 @@ After installing the development dependencies and Playwright browsers, run the f
 
 ```bash
 engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/Studio—Y Photo.app" backup.spec.ts keyboard.spec.ts
+```
+
+For sidebar, search, appearance and adjustment tests, use a separate library with one edited shoot. This mode imports disposable copies of the public RAW samples and waits for editing to finish before starting the tests.
+
+```bash
+engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/Studio—Y Photo.app" --library
 ```
 
 The runner serves the compiled UI from the bundle over loopback and starts the bundled engine with a temporary home and library. Omit the spec names for the full studio suite. Omit `--app` and its path to use the source checkout. On `8d73082`, eight checks passed in 34.2 seconds across Chromium and WebKit. Both tested backup recovery, keyboard delivery, burst navigation and restoration of blind review votes. Running the same command with `shoots.spec.ts shortlist.spec.ts` instead gave another 22 passes in 1.1 minutes. These used four staged shoots from the same three RAWs. They confirm that manual ratings and renders survive Undo cull, shortlists persist and eye warnings stay distinct. Independent photographer labels are still required to assess selection quality. Finder, VoiceOver and native panels still need direct checks in the desktop shell.
@@ -330,9 +359,19 @@ The editing report withholds intervals until every expected scene and face has a
 
 In a synthetic regression case a six-photo burst favored one system and two separate shoots favored the other. The first system won six of eight photos and one of three shoots. This checks the scoring method only.
 
+### Two-wedding review cohort
+
+The frozen manifest SHA-256 is `1207b1a9a22e87f1960ccf6ac094a7268305a53a0747bb793eb43b05abc439b4`. Preserve the local manifest, source credits and private mapping separately from the reviewer directory. No system scores were used for sampling.
+
+- [Tamale, OJjnr](https://commons.wikimedia.org/wiki/Category:Christian_Wedding_in_Tamale_in_2021) · CC BY-SA 4.0. Keep all 200 full-size frames with a 6,016-pixel long edge. Exclude 50 smaller versions sharing capture times.
+- [Kathmandu, Sylvain Kalache](https://commons.wikimedia.org/wiki/Category:Sabin_%26_Ruchi_wedding,_Kathmandu) · CC BY 2.0. From 112 originals, include all eight frames with a neighbor within three seconds. For the rest of each of the three days, split the chronological list into eight equal intervals and take each midpoint rounded down, for another 24 frames.
+- Sort each shoot by original camera time including subseconds and break ties with source SHA-1. Start a new sequence at every gap above three seconds. The 232 frames contain 109 singles and 47 sequences with 123 photos. Timing is a navigation proxy. It establishes neither shared content nor essential moments.
+- With these timing groups supplied as burst IDs and no eye alternatives, the old comparison fallback stayed in the sequence on 72/115 and 4/8 eligible photos. The updated Mac helper stayed in it on 115/115 and 8/8. This isolates navigation logic. It does not test automatic grouping, blink detection or AI selection.
+- Keep all photos unscored until a photographer finishes the independent review. Verify coverage of group shots, distracting blinks and required moments from actual labels. Report insufficient coverage separately. The source galleries were already curated, so a future trial also needs an unculled shoot. Use equal delivery counts per shoot and keep both entire shoots out of training.
+
 ### Label a culling set
 
-Prepare a JSON object whose keys are JPEG filenames in review order and whose values contain a sha256 field with the source file digest. Keep burst alternatives adjacent. Use a new output folder. The tool rejects changed or missing originals and creates numbered, metadata-free review PNGs. Provide the reviewer only the Review directory and a brief. Keep the key, system selections and credits separate during labeling.
+Prepare a JSON object whose keys are JPEG filenames in review order and whose values contain a sha256 field with the source file digest. Keep burst alternatives adjacent. Use a new output folder. The tool rejects changed or missing originals and creates numbered, metadata-free review PNGs with small filmstrip thumbnails. Add `--compact` to strip source tags with ExifTool and retain the original JPEG image data, orientation and ICC profile. This mode checks the normalized RGB hash of each review copy before delivery. Use the PNG default when profiles themselves might identify the source. Provide a `shoot` ID on every row and an optional `group` ID for each run of adjacent alternatives. Only numeric ordinals enter the page. Provide the reviewer only the Review directory and a brief. Keep the key, system selections and credits separate during labeling.
 
 ```sh
 python scripts/label-culling.py build public-jpegs manifest.json new-kit
@@ -340,7 +379,7 @@ python scripts/label-culling.py decode new-kit/key.json ballot.json > labels.jso
 python scripts/score-culling.py labels.json candidate.json reference.json --warnings warnings.json
 ```
 
-Open Review/index.html locally. Choose eye status with O, B or U for clear, distracting blink or unsure. Press 1, 2 or 3 for must keep, usable or reject. Z toggles actual pixels. Enter the same moment name for interchangeable frames. Save the ballot before closing. Decoding requires a matching session and both decisions for every photo. The optional warning list contains unique photo IDs. The scorer reports unjudged warnings separately and leaves precision or recall undefined when a denominator is zero.
+Open Review/index.html locally. Choose eye status with O, B or U for clear, distracting blink or unsure. Press 1, 2 or 3 for must keep, usable or reject. C compares a neighbor from the same shoot, favoring the same consecutive group. The left photo receives the decisions. Click **Review this** to switch. Z toggles actual pixels and dragging pans both photos. Add the same optional moment name to interchangeable frames before completing the two questions. Use **Undo** or Command-Z to revisit a decision. **Save review** downloads complete or partial answers. **Resume** accepts files from the same session. Save before closing, especially on local pages where a browser may block storage. Decoding requires a matching session and both decisions for every photo. The optional warning list contains unique photo IDs. The scorer reports unjudged warnings separately and leaves precision or recall undefined when a denominator is zero.
 
 A WebKit dry run decoded all 230 photos and exported synthetic labels. A separate masked review loaded 48 existing render pairs with 59 main faces. Each of the 96 PNGs carried only the common ICC profile. Mock votes verified navigation, recovery of unrated faces and separate tallies. Neither dry run supplies independent labels or a new Imagen result.
 
@@ -681,6 +720,34 @@ labels="/path/labels"
 ./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --app "/path/Studio—Y Photo.app"
 ```
 
+## Offline favorites round trip
+
+The December 27 preview delivered five public wedding JPEGs with the Garden prefix and four-digit numbers. In a browser opened directly on the exported file, choosing Garden-0001.jpg and Garden-0003.jpg returned Wedding-02.jpg and Wedding-11.jpg in the proof sheet. Confirming selected just these two photos. The mapping lives in the exporting library. Copying the folder to another device is sufficient to review and choose favorites there. The standalone gallery carries no catalog paths or frame IDs.
+
+Run the [packaged browser test](../tests/e2e/delivery.spec.ts) with `delivery.spec.ts -- --grep "offline gallery returns"`. Chromium and WebKit exercised the file URL with network access disabled, used a heart and the F shortcut, checked filtered search, saved and read the actual text download, rejected an invalid name, opened the file in the app, reviewed both originals and undid the proof selection. The test reads back pick and rating values. The initial check read a loading count, so it now waits for the three sample checkboxes and starts with all three selected.
+
+- **Delivery order.** The engine test makes the first source unavailable until a retry. Two different galleries reuse the same exported name for different originals. Both returned the correct frame, including after removing the test delivery folder. Same-shoot and cross-shoot validation refused an incorrect code, repeated, missing and unknown entries and a path in place of an exported filename.
+- **Restart.** Stopping the signed preview engine after file two of ten and resuming produced a gallery with ten correct filename matches. The first two outputs kept their hashes. All ten files retained the requested credit and source omission setting.
+- **Scale.** A local 1,000-entry layout test reused five public JPEGs under distinct names. With clipboard and browser storage unavailable, both engines selected entries 999, 1 and 1000, returned them in gallery order and selected all text for manual copying. There were zero network requests. The gallery fit widths of 320, 390, 720, 1,024 and 1,600 CSS pixels. A single six-change search and clear sequence measured 15–44 ms in Chromium and 16–58 ms in WebKit from input dispatch through two animation frames. This measures a synthetic layout on one Mac. It does not measure 1,000 distinct image decodes, real iPhone file handling or network storage.
+
+## Published metadata in real images
+
+On December 27 the 1.3.28 Mac preview wrote the edited public Sony RAW's title, creator, caption, city, rights and keywords to the working sidecar. Its JPEG contained none of those fields. Its EXIF description instead said Lightroom would render the final result. A JPEG reader could display this as the client's caption.
+
+The 1.3.30 preview removes that automatic description. Run the [Adobe XMPCore check](#adobe-xmpcore-round-trip) with a freshly built test executable. The test now exports a JPEG and 16-bit TIFF from one public RAW with an existing sidecar, omits camera fields and supplies six new IPTC fields. The signed engine passed these independent checks.
+
+- Apple ImageIO read the title, accented caption, copyright and city directly from both rendered files.
+- Adobe XMPCore parsed the embedded packets, confirmed all six fields, checked both keywords and found no rating, label or exposure adjustment.
+- Bundled ExifTool confirmed creator and keywords without source camera, artist, capture date, EXIF copyright, EXIF description, GPS, rating or label. The three RAW files and the working sidecar kept identical hashes.
+
+Two further checks used disposable copies from a public wedding portfolio. A WebKit run saved five sequentially named JPEGs under 1.5 MB each. All five files decoded with ICC profiles and the six example fields. The files totaled 2,607,696 bytes. Both WebKit and Chromium opened all five full images in the offline gallery with networking disabled and no HTTP requests. The example city and caption were test inputs.
+
+A separate test stopped the extracted preview engine after file two of ten, restarted it, and sent a conflicting creator and source option on resume. All ten files retained the first creator and the source omission policy. The first two files and all originals kept their hashes. No extra copy appeared.
+
+The [packaged restart test](../scripts/verify-export-restart.py) also stops twice during a six-JPEG print and web export from three public RAWs. Both restarts reported an interruption through the helper. At completion all six JPEGs had the same creator and caption, with camera, capture time, GPS and review details absent. The share and Photos receipts matched all six files. This check never imports into Photos or runs a live Shortcut.
+
+The separate engine tests cover conflicting original credits, JPEG retries under a byte cap, color profiles, interrupted delivery, invalid fields and an apparent successful write with missing metadata. Adobe library readback leaves the live Lightroom Classic and Bridge application checks open.
+
 ## Adobe XMPCore round trip
 
 The metadata test uses the [public Adobe XMP Toolkit](https://github.com/adobe/XMP-Toolkit-SDK/tree/7093513bd3caaad29da01db0f275d88a39d6bcc2) and the system Expat library to build a separate Mac test executable. It never opens an Adobe catalog. Run it against a built app from the checkout root.
@@ -899,3 +966,354 @@ Run `engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/to/Studio—Y
 Apple ImageIO rejected the raw ExifTool XML in this session. Changing single quotes to double quotes on a test copy made that packet readable. The durable check instead stages an IPTC city update through AOS and asks ImageIO to read all 28 values from the resulting XMP. They matched. The original adjacent packet was preserved.
 
 WebKit used the packaged UI and actual comparison response at widths 320, 390, 740, 784, 1100 and 1440. The table and list stayed within their containers. Clicking a hue value kept all three photos selected. The write button remained disabled. This does not verify application-level behavior in Bridge or Lightroom, or compatibility with different real catalog versions.
+
+## Face Light preview and print comparison
+
+December 27, 2026 · Mac previews 1.3.9 and 1.3.11, Starter Profile (ey@1.0.0). Both used the same verified public sources in separate disposable catalogs. The run imported, culled, edited and exported full-size print JPEGs. The 80-photo set has 40 portraits and 40 wedding scenes. The other 230 are a regression set. Both sets informed development and remain excluded from independent evaluations. The reference is the same archived Adobe Camera Raw rendering of Imagen True Tone Portrait edits used in [the earlier comparison](#matched-print-regressions-and-masked-review). No new Imagen submission or human votes.
+
+**Comparison method.** Both versions use the same normalized cheek regions, converted from the display image to CIELAB. Average the errors over marked faces within each photograph, then weight photographs equally. Lower numbers mean closer to the archived render. They do not establish a better edit. An absolute change of at most 0.1 counts as similar. Two scenes with no marked faces remain outside the numerical comparison.
+
+| Mean gap to archived render, 78 photos | 1.3.9 | 1.3.11 | Closer / similar / farther |
+| --- | ---: | ---: | ---: |
+| Lightness L* | 3.693 | 3.608 | 26 / 29 / 23 |
+| a*b* distance | 3.421 | 3.145 | 44 / 8 / 26 |
+| ΔE76 | 5.521 | 5.232 | 43 / 6 / 29 |
+
+**Individual faces.** These overlapping buckets weight faces equally and use the earlier source lightness and chroma thresholds. They describe pixel values, not complexion or the physical cause of a cast.
+
+| Source sample | Faces | 1.3.9 ΔE76 | 1.3.11 ΔE76 | 1.3.9 L* gap | 1.3.11 L* gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bright | 11 | 7.147 | 6.178 | 4.045 | 3.708 |
+| Midrange | 69 | 5.489 | 5.364 | 3.802 | 3.747 |
+| Dark | 20 | 4.871 | 4.528 | 2.683 | 2.709 |
+| Strong color | 21 | 5.897 | 5.740 | 3.211 | 3.208 |
+| Group | 40 | 5.805 | 5.614 | 3.473 | 3.460 |
+
+Dark samples moved slightly farther away in lightness despite lower overall color distance. For further review, p541 moved more than two ΔE76 farther from the reference. Four faces from p541, p534 and w357 moved more than two units farther away in the a*b* plane. On the 18 groups, the mean within-photo range of signed lightness differences to the reference fell from 2.126 to 2.089 L*. A global offset cancels out in this measure. It catches opposing shifts on two faces even when they have identical absolute errors.
+
+**Preview check.** Supply uncropped JPEG previews named to match the full-resolution delivery files. Keep original source orientation and framing consistent. The script checks aspect ratios within one pixel of resizing error, but it cannot detect a crop that retains the aspect ratio. It recomputes each cheek region at preview resolution and reports any with fewer than ten pixels separately. The optional reference still requires a baseline.
+
+```sh
+engine/.venv/bin/python scripts/check-face-highlights.py frames.json originals edited \
+  --baseline previous --reference archived --previews previews
+```
+
+**Clipping and performance.** The 230 additional photos yielded 400 measurable faces across 207 images. One tiny region was excluded. Near-clipping in the sampled cheeks averaged 0.0459%, up 0.0029 percentage points, with a largest increase of 0.98 points. No bright-neutral clipping increase in 222 measured regions and no shadow clipping increase across 230 photos. The largest change in within-group lightness spread was 0.665 L* across 73 groups. Neither set produced a face above the two percentage point increase threshold relative to source.
+
+In a local timing run on 12 photos at up to 1,024 pixels, six interleaved calls per version per photo, median face processing went from 21.0 to 27.3 ms and p95 from 61.9 to 83.2 ms. Exports were active during this check. These are timings for the face operation alone. Live slider latency and whole-shoot throughput require separate tests.
+
+**Small faces.** Six cheek regions in three 1.3.11 previews exceeded a two ΔE76 gap to the matching print JPEG. To isolate compression, regenerated the same 18 measurable faces from saved settings in an isolated catalog. The standard quality 90, 4:2:0 previews reproduced the saved previews pixel for pixel. Switching only the sampling to 4:4:4 reduced the mean gap from 1.806 to 0.855 and left one flag. Matching the print encoder at quality 95 and 4:4:4 removed all six flags at a 48% file size cost on those three photos. Their previews and exports shared the same dimensions. Larger originals, crops and different encoders can still differ.
+
+Preview 1.3.12 preserves full color sampling when a main face spans 40 pixels or less on its shorter side in the preview. This affected 23 of 310 newly edited photos. The total size of the 620 Before and After files rose by 7,239,333 bytes (3.95%). This measures new preview files only. It excludes other caches and the original images.
+
+| After preview compared with print | Faces | Mean ΔE76 | 95th percentile | Maximum | Above 2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 80 photos · 1.3.9 | 100 | 0.110 | 0.334 | 0.522 | 0 |
+| 80 photos · 1.3.11 and 1.3.12 | 100 | 0.106 | 0.289 | 0.580 | 0 |
+| 230 photos · 1.3.9 | 400 | 0.292 | 0.964 | 2.393 | 3 |
+| 230 photos · 1.3.11 | 400 | 0.325 | 1.199 | 3.086 | 6 |
+| 230 photos · 1.3.12 | 400 | 0.174 | 0.542 | 1.143 | 0 |
+
+Reimported and exported all 310 sources with the signed 1.3.12 engine. Its engine and ExifTool directories matched the notarized archive byte for byte. All 310 print exports matched 1.3.11 in decoded pixels, dimensions and sRGB profile data apart from profile creation time. All 310 pick, star, eye and automatic face treatment activation records matched 1.3.9. A separate upgrade test re-exported the 80 earlier edits from a copy of the 1.3.9 catalog with the same pixel and profile checks. Stored sliders and local adjustments were unchanged.
+
+## Eye repair sources in a moving group
+
+December 27, 2026 · Private Mac previews 1.3.12 and 1.3.13. This checks source recommendations before repair. A frame suggested by an older build could subsequently fail the time or pose check. No wrong link in this test establishes that a repair was saved.
+
+**Timing and head angle.** The earlier code reused the sharpest eyes for the whole burst. A controlled two-person burst reproduced an early target offered a source five seconds later, a turned head preferred over a compatible pose and a target incorrectly marked repairable. The new lookup checks each target separately. Automatic recommendations, manual choices and the final repair now use the same criteria.
+
+**Picker performance.** Seeded a disposable SQLite catalog with one target and 119 compatible same-burst sources. Compared the two versions of the service in the same process. Measured 11 calls after a warm-up and checked equality of the complete result. The median lookup fell from 43.24 to 1.14 ms and the number of database reads fell from 361 to five. This excludes file reads, decoding and display. The separate four-person synthetic assignment benchmark took 0.053, 0.402 and 1.652 ms at 12, 120 and 500 frames with target-specific validation.
+
+**Motion.** Reused the [Head Tracking 21](https://motchallenge.net/data/Head_Tracking_21/) geometry and development split from [burst tracking](#burst-tracking-under-motion). No images or eye labels enter this test. For each ten-frame burst at 5 fps, simulate a blink at every fourth position using frame and spatial indices. Assign deterministic sharpness values independently of the real track identities. An opportunity means the labeled person has a simulated open appearance within 1.5 seconds. For each proposed source, check time first, then whether the two boxes belong to the same labeled person. Incomplete bursts use only the available frames. An unavailable source includes both absent people and missed matches.
+
+Run the current script with each engine version, using the same verified labels archive. The comparison used the engine at ef708a4 and the 1.3.13 candidate.
+
+```sh
+engine/.venv/bin/python scripts/benchmark-tracks.py /path/HT21Labels.zip --split development --sources
+engine/.venv/bin/python scripts/benchmark-tracks.py /path/HT21Labels.zip --split evaluation --sources
+```
+
+| Split | Targets | Opportunities | Correct 1.3.12 → 1.3.13 | Outside 1.5 s | Wrong person in window | Unavailable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 01 development | 688 | 684 | 608 → 631 | 23 → 0 | 24 → 24 | 33 → 33 |
+| 02 | 5,304 | 5,244 | 4,904 → 5,167 | 263 → 0 | 11 → 11 | 126 → 126 |
+| 03 | 1,600 | 1,542 | 1,337 → 1,399 | 62 → 0 | 53 → 53 | 148 → 148 |
+| 04 | 1,600 | 1,584 | 1,484 → 1,551 | 67 → 0 | 6 → 6 | 43 → 43 |
+| 02–04 total | 8,504 | 8,370 | 7,725 → 8,117 | 392 → 0 | 70 → 70 | 317 → 317 |
+
+Seventy suggestions still cross identities. Choosing the closest source among candidates with at least 75% of the best simulated sharpness reduced wrong links from 24 to 19 on development but only from 70 to 69 on the other three sequences. Mean simulated sharpness fell from 86.53 to 82.53. Kept the existing sharpness order. Future work needs independently labeled wedding sequences, real expressions and a visual check of each repair.
+
+**Rendered pair.** Replayed the [controlled wedding fixture](PROGRESS.md#december-26-acceptance-review) on both signed engines. A partial blink gained a whole-photo alternative. The base retained two stars and a reject, the open-eye frame five stars and a pick. Exported print JPEGs before repair, after manual repair and after undo. Both versions returned identical decoded pixels for corresponding outputs, undo restored the original export, and input hashes were unchanged. One simulated blink on two copies of a public photo cannot establish real-world repair quality.
+
+## Inspecting a repaired portrait
+
+December 27, 2026 · Apple Silicon, build 1.3.14. The [controlled wedding pair](PROGRESS.md#december-26--group-blink-repair-and-reusable-presets) has two photos of the same two people. One blink is simulated. Use a disposable copy of the fixture and an extracted, signed app.
+
+```bash
+AOS_MEASURE_EYE_REVIEW=1 AOS_PUBLIC_BLINK_FIXTURE="$pair" \
+  engine/.venv/bin/python scripts/verify-studio.py --app "$app" group-repair.spec.ts \
+  -- --grep 'group repair uses'
+```
+
+The test holds and releases Space 20 times per browser. Time starts at the keyboard event and ends when the expected Loupe image decodes and the correct four tiles are loaded or drawn. Separate assertions compare every canvas to its window in the active proof. This measures a warm preview within the packaged UI, excluding repair generation, initial load, native window overhead and display latency.
+
+| Browser | Original median | Original p95 | Repaired median | Repaired p95 |
+| --- | ---: | ---: | ---: | ---: |
+| WebKit | 11 ms | 13 ms | 15.5 ms | 16 ms |
+| Chromium | 15.2 ms | 16.2 ms | 31.8 ms | 32.4 ms |
+
+An earlier WebKit run on the signed staging copy measured 13 ms and 16 ms medians and no new proof requests during the 20 comparisons. Another check compared decoded 1,280 × 1,740 print JPEGs on 1.3.13 and 1.3.14. Both changed 223,814 pixels after repair, yielded identical pixels between versions at each step and returned to the original after undo. See the [catalog upgrade check](LAUNCH_CHECKLIST.md#7-test-the-upgrade-before-replacing-an-installation) for reopening an active repair across versions.
+
+## Following a moving group in both directions
+
+December 27, 2026 · Mac previews 1.3.15 (b4c110f) and 1.3.16. The new tracker checks whether motion from later frames supports the estimate from earlier ones. It uses position and size within one burst. A missing detection or unresolved tie can break the track. It does not use face recognition.
+
+### Labeled boxes and simulated blinks
+
+Use the [motion protocol](#burst-tracking-under-motion) and [source scoring rules](#eye-repair-sources-in-a-moving-group) with the 1.3.16 scripts and each engine. Motion settings were selected on [Head Tracking 21](https://motchallenge.net/data/Head_Tracking_21/) sequence 01 and frozen before evaluation on 02, 03 and 04. These sequences have been used for earlier benchmarks. Offset zero is the primary sample. Offsets 1 through 4 select the other four sets of frames at the same stride. These are different frames of the same videos.
+
+```sh
+for offset in 0 1 2 3 4; do
+  engine/.venv/bin/python scripts/benchmark-tracks.py /path/HT21Labels.zip --split evaluation --sources --offset "$offset"
+done
+```
+
+| Measure | 1.3.15 | 1.3.16 |
+| --- | ---: | ---: |
+| Correct adjacent links of 29,104 possible | 28,596 | 28,810 |
+| Wrong links | 170 | 67 |
+| Missed links | 508 | 294 |
+| Tracks containing multiple people | 159 / 5,250 | 65 / 5,139 |
+| Correct suggestions for 8,504 simulated blinks | 8,117 | 8,178 |
+| Wrong person suggested | 70 | 20 |
+| No suggestion | 317 | 306 |
+| Correct suggestions for 33,992 additional simulated blinks | 32,499 | 32,803 |
+| Wrong person suggested on additional frames | 346 | 126 |
+| No suggestion on additional frames | 1,147 | 1,063 |
+
+The same person had an available simulated open-eyed frame for 8,370 primary and 33,502 additional targets. Neither version returned a source beyond the time limit. Reversing time and shuffling detection order preserved all 31,150 links in a separate 116-burst check. These tests isolate matching. They do not evaluate actual eye detection or repaired pixels.
+
+### Packaged Mac cull
+
+Run once per public clip from 01 through 04 with each signed app. For example, use [sequence 03](https://motchallenge.net/sequenceVideos/HT21-03-raw.mp4). The script verifies the inputs and assigns increasing timestamps across minute boundaries.
+
+```sh
+engine/.venv/bin/python scripts/benchmark-mac-tracks.py "/path/Studio—Y Photo.app" /path/HT21Labels.zip /path/HT21-03-raw.mp4
+```
+
+Counts show 1.3.15 → 1.3.16. Geometric overlap connects actual detections to labeled heads. Wrong links are apparent errors under this proxy. Unscored links have no reliable label at one or both ends.
+
+| Sequence | Frames | Possible | Correct | Apparent wrong | Missed | Unscored |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 01 | 86 | 179 | 175 → 176 | 1 → 0 | 4 → 3 | 2 → 2 |
+| 02 | 663 | 4 | 4 → 4 | 0 → 0 | 0 → 0 | 6 → 6 |
+| 03 | 200 | 296 | 252 → 257 | 3 → 2 | 44 → 39 | 13 → 13 |
+| 04 | 200 | 2,782 | 2,777 → 2,776 | 11 → 5 | 5 → 6 | 157 → 156 |
+| Total | 1,149 | 3,261 | 3,208 → 3,213 | 15 → 7 | 53 → 48 | 178 → 177 |
+
+Sequence 04 dominates the total and lost one correct link while avoiding six apparent errors. Sequence 02 contributed only four scorable opportunities despite its length. The signed and staged builds returned identical counts. These are pedestrian videos. A photographer still needs to verify identity, expression and repair quality on independent wedding bursts.
+
+**Cost.** Over 121 interleaved trials on the first ten development frames, median association time in milliseconds rose from 0.014 to 0.026 for one face, 0.051 to 0.120 for up to four, 0.212 to 0.537 for up to twelve and 0.966 to 2.390 for up to 32. A 500-frame stress check with up to 32 faces rose from 50.1 to 92.6 ms. These local timings exclude detection and rendering and can vary with system load.
+
+## Exposure preview versus the saved image
+
+December 27, 2026 · Mac preview builds 1.3.17 and 1.3.18. The first internal build added a live meter and retained the old brightness multiplier. On the [controlled wedding image](PROGRESS.md#december-26--group-blink-repair-and-reusable-presets), raising exposure from +0.30 EV to +1.30 EV predicted 22% clipped highlights. The saved preview measured 2.5%. Build 1.3.18 uses the same camera response tables as the engine, estimates the scene brightness behind each displayed tone and reapplies exposure through the tone controls. JPEGs use a separate display response. This changes the temporary display only.
+
+**Screen comparison.** Use a disposable catalog with the three public sample RAWs and the controlled wedding JPEG. Run the packaged interfaces in WebKit at 1,440 × 900 in dark mode. For each photo use its starting exposure rounded to hundredths and type offsets of ±0.25, ±0.50, ±1 and ±1.50 EV. Capture the edited image alone with warnings off while the number is uncommitted. Press Enter, wait for a new decoded image and the meter to settle, and capture the same area. Return to the starting value before each subsequent change. For each pair compute mean absolute RGB difference across the screenshot in 8-bit levels. Average the cases with equal weight.
+
+| Source | Cases | Brightness multiplier | Camera response |
+| --- | ---: | ---: | ---: |
+| Wedding JPEG | 8 | 5.49 | 1.96 |
+| Sony A7R II compressed RAW | 8 | 17.15 | 2.50 |
+| Sony A7 III 0009 RAW | 8 | 15.50 | 3.09 |
+| Sony A7 III 0010 RAW | 8 | 16.36 | 2.97 |
+| All | 32 | 13.62 | 2.63 |
+
+Error fell in every case. The 24 saved RAW screenshots matched pixel for pixel between builds. The first two independent imports of the JPEG produced different saved screenshots. The JPEG row uses a repeat with both interfaces connected sequentially to the same running engine and catalog. All eight saved JPEG responses and saved screenshots then matched exactly. The source of the across-run difference remains unconfirmed. At +1 EV on that photo, the new meter predicted 1.4% against 2.5% saved. At +1.5 EV both read 5.5%. Reduced error still leaves visible differences. These are tuning fixtures, not a measure of independent photographer preference.
+
+**Run the regression checks.** The one-stop RAW check compares actual preview and saved image screenshots against the earlier numerical multiplier applied to the starting screenshot. It requires an error reduction of at least 35% on this fixture and undoes the adjustment. The six-patch check tests black, near-black, gray, near-white, white and a saturated green. It checks both overlay colors, independent switching and an untouched Before image.
+
+```sh
+engine/.venv/bin/python scripts/verify-studio.py --app "$app" --library adjustments.spec.ts -- --grep 'one stop RAW|clipping maps|Quick exposure'
+engine/.venv/bin/python scripts/verify-studio.py --app "$app" delivery.spec.ts -- --grep 'adjustments change|histogram recovers'
+```
+
+**Response time.** With the wedding image warm at 1,440 × 900, move the Exposure thumb 48 times per condition. Record the interval between the pointer event and the first completed canvas stroke for the updated graph, allowing a redraw before each next move. Ignore the initial image load. All 192 moves produced a draw, with zero render requests and zero save requests during movement. Times measure the graph update, excluding display scanout, full image composition and the final save.
+
+| Browser | Warnings | Median | p95 |
+| --- | --- | ---: | ---: |
+| WebKit | Off | 15 ms | 17 ms |
+| WebKit | On | 15 ms | 17 ms |
+| Chromium | Off | 17.3 ms | 19 ms |
+| Chromium | On | 17.6 ms | 18.8 ms |
+
+The meter samples up to 192 pixels on its long edge. Detail and local masks are estimates during movement. A synthetic 192 × 128 stress test with 100 face boxes reduced median meter computation from 5.50 ms to 0.40 ms by visiting each ellipse's bounds. The complete bin output matched the earlier implementation for 141 inputs at each of six workloads. This timing excludes the UI.
+
+## Face comparison after reframing
+
+December 27, 2026 · Mac preview 1.3.33. Run `engine/.venv/bin/python scripts/verify-face-framing.py` with the UI dependencies installed. This generates 800 coordinate grids and compares the TypeScript inspection transform with the Python renderer. Cases include quarter turns, mirrors, custom crops, six fixed ratios, portrait orientation, constrained straightening and older expanded rotations. The first run caught ten one-pixel size errors at half-pixel boundaries. Computing aspect dimensions in pixels before rounding resolved all ten. All 800 sizes matched. Maximum interior registration error was 0.1361 source pixels. The test excludes the two-pixel interpolation boundary and the empty area of expanded rotations.
+
+**Public photo check.** Render a public wedding group in WebKit and Chromium at 1440 × 900. Inspect the second person in Portrait mode in the original frame, horizontal mirror, −8° straighten, square, custom crop, quarter turn, half turn with vertical mirror, combined rotation with straightening and mirror, and straightened 16:9. The custom crop retained one of the two people. For each pair, take separate pane screenshots, exclude the caption and rounded corners, convert to grayscale and measure translation with a Hann window and phase correlation. Across these 18 pairs the largest estimated shift was 0.73 display pixels. Two more public wedding photos, one in Face and one in Portrait, brought the total to 54 pairs with the same maximum. Eight Style Intensity saves and eight Face Light saves left Before unchanged. This measures relative alignment and cannot establish color quality or face detection recall.
+
+**Regression checks.** The browser tests in `inspection.spec.ts` use deterministic face locations over a real RAW with a mirror, crop and straighten. They check a single retained face, an empty crop and an unchanged Before pane immediately after saving Style Intensity. The public blink fixture in `group-repair.spec.ts` checks the source label in both Edit and the proof sheet after a mirror. The test removes the mirror before undoing the repair.
+
+## Live face comparison
+
+December 27, 2026 · Mac preview 1.3.32. Three public wedding JPEGs, one with a single detected face and two with two detected faces. WebKit and Chromium used 1440 × 918, 1190 × 760 and 1360 × 850 windows across dark and light appearances. All six runs kept the selected face in view. Exposure and Face Light each changed the edited pane before pointer release, made one paused preview request and wrote once on release. Before screenshots matched exactly during the Exposure drag and after both saves. Undo of Exposure kept the same person selected. Checked the clipping toggle and return to the full frame.
+
+**Render fidelity.** Tested 12 global adjustments, Style Intensity and four local adjustments in each browser on public group photos. All 34 paused previews matched the saved preview in decoded RGBA at the same settings. Measured the image data directly. In six separate screen captures covering Face Light, Exposure and Temperature, differences between paused and saved panes were confined to the rounded 12-pixel corners. A temporary Style Intensity confirmation can cover the bottom of both panes for five seconds. The comparison covers preview renders only. Moving estimates and print exports require separate checks.
+
+**Repeatable check.** Run `scripts/verify-studio.py --app "/path/to/Studio—Y Photo.app" --library inspection.spec.ts`. The test uses an isolated public RAW with two simulated face boxes, resets its geometry before comparing and performs real saves. It checks selection, framing, pixel stability, delayed proof, undo, Face Light and return to Split. Separate wedding checks used real detections. These tests measure interaction and accuracy of the preview. They do not establish face detection recall or preference over other editors.
+
+## Checking a paused adjustment
+
+December 27, 2026 · Mac preview build 1.3.20. The immediate display estimate still runs on every move. After 350 ms at one value the editor requests a temporary JPEG from the local engine. Only one request can be processed at a time. It uses existing working pixels, saved geometry, tone curves, grading and local adjustments. It does not write a render, learn a preference or record an edit. No cached pixels or a busy editor means the estimate remains visible.
+
+**Same photo, same session.** Repeat the 32 WebKit exposure cases above. Capture the moving estimate, pause for **Preview**, capture the same area with the number still uncommitted, then press Return and capture the saved result. Compare screenshots as decoded 8-bit RGB and separately compare response bytes for the two JPEGs. All 32 held images matched their saved previews pixel for pixel. All 32 pairs of response bodies matched byte for byte. These results compare against the editor’s display JPEG. Thumbnail sampling, full-resolution export quality and photographer preference are different tests.
+
+| Source | Cases | Mean absolute RGB error while moving | After pausing |
+| --- | ---: | ---: | ---: |
+| Wedding JPEG | 8 | 1.96 | 0 |
+| Sony A7R II compressed RAW | 8 | 2.50 | 0 |
+| Sony A7 III 0010 RAW | 8 | 2.97 | 0 |
+| Sony A7 III 0009 RAW | 8 | 3.09 | 0 |
+| Overall | 32 | 2.63 | 0 |
+
+**Responsiveness.** Repeated the graph timing procedure with warnings off and on. WebKit measured a 15 ms median and 17 ms p95 in both conditions. Chromium measured 17.4 ms median and 19.2 and 19.1 ms p95 respectively. All 192 moves drew a graph with zero render, temporary preview or save requests during movement. This measures the first graph stroke. The more expensive local render follows a pause. On twelve typed RAW values in WebKit, the time from input to insertion of the decoded preview ranged from 557 to 596 ms including the 350 ms pause. With multiple other test suites and imports running at once, the first preview took 2.53 seconds. That delay under load is a target for further work.
+
+**Other controls.** In Split, typed and canceled each of twelve global controls on the architecture RAW with no saves. Held Style Intensity, Face Light, Subject Lift, Background Darken and Skin Warmth on the wedding fixture in both browsers. All ten previews matched the corresponding saved JPEG digest with zero writes before release and one write afterward. The engine test checks all seventeen controls and a further exposure change with active color grading, a tone curve, straightening and a horizontal flip. It also holds a preview open during a newer save, confirms the save can finish independently and verifies the late result leaves the new image intact.
+
+**Across sessions.** Repeated the 1.3.18 wedding JPEG import eight times with five captures per session. Each of the five stages had identical decoded RGB across all eight saved files, even when the embedded color profile timestamp changed the bytes. In one session WebKit produced a different Fit screenshot at all five stages with the same dimensions and placement. The initial mean RGB difference was 2.61 levels and the largest mean was 2.99. The cause remains open. Preserve both source digests and screenshots when investigating.
+
+```sh
+(cd engine && .venv/bin/python -m pytest tests/test_adjustment_proof.py tests/test_blink_swap.py)
+engine/.venv/bin/python scripts/verify-studio.py --app "$app" --library adjustments.spec.ts -- --grep 'paused|one stop'
+```
+
+## Changing candidates in Compare
+
+December 27, 2026 · Mac previews 1.3.20 and 1.3.22. The goal was to compare more frames to a favorite without leaving Compare. This checks the mechanics of reviewing a shoot. It does not score the quality of the selections.
+
+**Interaction count.** Use a disposable catalog with the two public wedding test images followed by the three Sony RAWs. In WebKit, open Loupe on the first wedding photo, then Compare. Keep frame 1 fixed and replace frame 2 with frames 3, 4, 5, 4, 3 and 2 in order. Verify both captions and decode both images after each change. Count a modified click as one action.
+
+| Workflow | Actions for six changes | Compare exits | Writes while browsing |
+| --- | ---: | ---: | ---: |
+| 1.3.20 · Command-click to remove the current choice, Command-click to add its replacement, C to compare | 18 | 6 | 0 |
+| 1.3.22 · R once, then six arrow presses | 7 | 0 | 0 |
+
+The new workflow used 61% fewer actions for this path. A first full RAW load reached 2.25 seconds under concurrent test load. Do not infer the same percentage reduction in elapsed time.
+
+**Preview availability.** Open the same five photos in another new sample catalog with a 1,280 × 760 WebKit viewport. After the initial JPEG pair decodes, pin the first and press Right three times. Poll once per animation frame. In that run a screen image with the right source, decoded dimensions and a visible rectangle was available after 6, 5 and 6 ms. The corresponding full preview decoded by the next sampled frame at 730, 746 and 948 ms. These are DOM and decoder observations, not display scanout timings. In a separate test, hold the full preview response, advance back to another photo at 100% zoom and release the old response. Confirm the visible photo, active rating target and reference placement.
+
+**Repeated browsing.** Another run repeated the six moves seven times per browser. For every move check both the active caption and decision target, confirm that the same reference image element stayed connected with the same source, and wait for full preview decode plus two animation frames. No decisions were written across the 84 moves. WebKit ran first and Chromium reused the engine cache. Exclude the first six moves in each browser from the warm timings.
+
+| Browser | Warm moves | Median | p95 |
+| --- | ---: | ---: | ---: |
+| WebKit | 36 | 32 ms | 96 ms |
+| Chromium | 36 | 32 ms | 34 ms |
+
+**Scale and safety.** The 5,000-record test reuses the three public RAW previews and exercises virtual scrolling, search and pinned comparison from both Grid and Loupe. The decision tests write and undo a real star rating in an isolated catalog. The linked-face test uses controlled track metadata. In a separate run with the packaged face detector, the public pair displayed a partial blink and open eyes. Stepping onto an unrelated RAW showed no match. Returning restored the correct person in light and dark modes. Recheck on independently labeled groups for tracking accuracy.
+
+```sh
+engine/.venv/bin/python scripts/verify-studio.py --app "$app" --library compare.spec.ts
+AOS_PUBLIC_BLINK_FIXTURE="$pair" engine/.venv/bin/python scripts/verify-studio.py --app "$app" group-repair.spec.ts -- --grep 'group repair uses'
+```
+
+## Rapid RAW review and straightening
+
+On December 27, 2026, tested the signed Mac previews with WebKit at 1280 × 760. Each run imported two controlled public wedding JPEGs and the three CC0 Sony RAWs into a fresh disposable catalog. After both opening images decoded, pin the first with **R**, then press **→** three times, waiting 40 ms between keys. Time starts at the final keydown. The screen time measures the first animation frame with a complete, nonzero screen image. Detail time includes decoding the final detailed JPEG and waiting for an animation frame. These are browser timings, not measured display latency. The Mac was also running release tests. The run order was old, new, new, old, old, new.
+
+| Build | Screen median | Detail times in ms | Detail median | New RAW detail cache entries per run |
+| --- | ---: | --- | ---: | ---: |
+| 1.3.22 | 5 ms | 2467, 2369, 2398 | 2398 ms | 3 |
+| 1.3.24 | 5 ms | 956, 904, 834 | 904 ms | 1 |
+
+The median wait fell by 62%. Each run ended on the same A7R II file. Browser requests and on-disk detail entries agreed. In a separate run, the performance changes alone in 1.3.23 produced identical decoded RGB pixels on all three Sony previews. In 1.3.24, the two unrotated files remained identical. The third photo was intentionally reframed by the straightening fix below. These checks cover a small public fixture and do not measure culling accuracy or competing products.
+
+**Backtracking.** The 42-step comparison loop kept the pinned frame mounted, the rating target aligned and the catalog unchanged in each browser. On the final 36 moves, WebKit measured 33 ms median and 35 ms p95. Chromium measured 33 ms and 34 ms. The 110 ms pause can cost time the first time a pane visits a photo that already has a cached detail file. With a fresh Chromium pane following the WebKit run, the first three moves took 166–174 ms versus 57–67 ms in 1.3.22. Recent visits and explicit zoom commands bypass the pause. A render already in progress can still finish.
+
+**Export check.** Auto-straightening the A7R II facade by 1.77° previously produced an 8130 × 5564 expanded canvas with all four corners black in JPEG and 16-bit TIFF. The new centered crop produced 7618 × 5086 in both, with image detail at all four corners. It keeps the original aspect to pixel rounding. Previously saved recipes retain their old canvas. An explicit crop or existing heal coordinates can still require manual inspection. The release check samples the known facade only. Black corners may be intentional on other photos.
+
+Run the deterministic navigation and print checks on a signed build with the following commands.
+
+```sh
+engine/.venv/bin/python scripts/verify-studio.py --app "$app" --library compare.spec.ts review.spec.ts inspection.spec.ts
+engine/.venv/bin/python scripts/verify-mac-delivery.py "$app"
+```
+
+## Opening prepared RAW previews
+
+Compared the packaged 1.3.24 and 1.3.25 Mac previews on the same Mac. Both started with five developed review JPEGs on disk, two controlled wedding images and three public Sony RAWs. Each run opened a fresh browser at 1280 × 760 with reduced motion, pinned the first image in Compare and stepped from the second through the three RAWs. The timer spanned keydown, candidate JPEG decode and two animation frames. Checked the active filename, rating target and pinned reference on each change. Neither version issued any POST requests during these walks.
+
+| First visit with prepared detail | 1.3.24 median (range) | 1.3.25 median (range) |
+| --- | --- | --- |
+| WebKit | 168 ms (161–183) | 67 ms (58–201) |
+| Chromium | 167 ms (165–175) | 66 ms (55–80) |
+
+Three paired runs per browser alternated version order, nine observations per cell. A local cache hit bypasses the 110 ms pause for fast navigation. Other tests were running concurrently. The slowest new WebKit observation exceeded the old maximum. This small comparison measures the packaged interface with a local engine and does not establish a speedup on other hardware or against another product.
+
+**Unprepared RAWs.** One separate WebKit walk took 582, 565 and 749 ms in 1.3.24 and 710, 580 and 818 ms in 1.3.25. Keep first render time open as a performance goal. In a separate rapid sequence at 40 ms intervals on 1.3.25, three cache misses led to one full render for the final candidate. The final screen preview took 9 ms and detail took 745 ms. In the longer walk, 36 return visits had a median of 32 ms in WebKit and 33 ms in Chromium.
+
+**Disconnected review.** After moving the test originals away, the prepared RAWs opened at detail resolution in both browsers with zero POSTs. The Mac host test independently prepares three public RAWs, terminates the app, moves only disposable originals, relaunches and checks decoded RGB hashes against online results. It restores the originals and verifies the delivery files and source hashes. Run the recovery and interaction checks against an extracted Mac build with the engine environment active.
+
+```sh
+python scripts/verify-mac-host.py "$app"
+python scripts/verify-studio.py --app "$app" --library review.spec.ts compare.spec.ts
+```
+
+## First visit to an unprepared RAW
+
+On December 27, 2026 we compared the signed Mac previews 1.3.25 and 1.3.26 on the same Apple silicon Mac. Both used the [public Sony fixtures](../tests/fixtures/raws/SOURCES.md), the same development settings and a new library for each trial. No detail JPEG existed before the first visit. The OS could cache reads of the input files. This measures an empty app preview cache on local storage. Other cameras, removable media, network drives and cloud downloads need separate tests.
+
+| Wait measured | 1.3.25 median (range) | 1.3.26 median (range) | Observations per build |
+| --- | --- | --- | --- |
+| Compare keydown through WebKit decode and two animation frames | 567 ms (550–748) | 423 ms (416–585) | 9 |
+| Mac desktop request to prepare one detail JPEG after import | 401 ms (386–581) | 272 ms (254–409) | 6 |
+| Mac desktop request after restart and exposure change | 390 ms (386–583) | 282 ms (265–434) | 6 |
+
+**Compare.** The packaged WebKit test opened a five-photo shoot at 1280 × 760 with reduced motion, pinned a wedding reference and stepped from a second wedding JPEG to each RAW. It checked the active photo, rating target, pinned reference, three detail misses and zero POSTs while browsing. Timings include the normal 110 ms navigation pause. They exclude import and any later browser resampling. Two A7 III detail previews measured 2048 × 1368. Saved straightening trimmed the A7R II to 1958 × 1307. Requiring exactly 2048 for every file caught the crop during setup. The timed runs checked each photo's actual dimensions.
+
+| Pair in run order | 1.3.25 visits in ms | 1.3.26 visits in ms |
+| --- | --- | --- |
+| Previous first | 567, 565, 748 | 419, 416, 585 |
+| Current first | 567, 550, 748 | 433, 416, 566 |
+| Previous first | 568, 551, 730 | 423, 416, 568 |
+
+For each visit we fetched the rendered image, then set exposure to +0.37 EV and fetched the new image. All six decoded RGB hashes matched across the versions and runs. The exposure change affected every frame. Immediate screenshots can vary as WebKit finishes scaling. The settled screenshot of the same edited Compare pair matched byte for byte across versions.
+
+**Mac desktop.** The separate [Mac benchmark](../scripts/benchmark-mac-review.py) uses the desktop proxy. It starts each version on a new copy of the three RAWs, times preparation, verifies decoded detail and terminates only its disposable app instance. It then reopens the same library, changes exposure and requires a cache miss for each frame. Every source digest stayed unchanged. Each image's dimensions and decoded pixels agreed across builds at both exposures. The timer excludes launch, import, changes to sliders and the subsequent verification GET. Version order reverses between pairs.
+
+```sh
+python scripts/benchmark-mac-review.py "$previous_app" "$current_app" --pairs 2
+```
+
+Review now reuses orientation by path and file identity, overlaps unknown orientation reads with unpacking, processes the camera matrix in independent bands and resizes float channels concurrently within a size limit. Adjustments without local filters can skip overlapping bands. Full-resolution camera conversion and wide-gamut negative components keep their existing path. These internal results do not establish competitive performance or visual preference.
+
+**Full-resolution comparison.** We separately imported the three Sony files in each packaged engine and set exposure to +0.37 EV. For each file we delivered a print JPEG, 16-bit sRGB archive TIFF and 16-bit Display P3 TIFF. Every file had an embedded profile and a long edge above 5,000 pixels. We compared dimensions and SHA-256 of the decoded RGB data, reading TIFFs at their native 16-bit depth. All nine outputs matched between 1.3.25 and the extracted 1.3.26 build. The original file hashes stayed unchanged.
+
+## Copy a folder from Finder
+
+December 27, 2026 · Private Mac previews 1.3.26 and 1.3.27, one Apple silicon Mac, a disposable catalog and the [three public Sony RAWs](../tests/fixtures/raws/SOURCES.md). We checked the originals by SHA-256. The folder name contained spaces.
+
+**Baseline.** Copying the path and pasting it into Shoots opened a preview on 1.3.26. Copying the folder itself in Finder and pasting into Shoots did nothing. The initial development build also failed because Finder supplied an opaque file reference. Foundation now resolves the reference when the user chooses Paste. The Mac tests exercise a renamed directory containing spaces, accented text and punctuation, a deleted reference and rejection of remote URLs.
+
+**How to repeat.** Select the folder in Finder, press Command–C, switch to Shoots outside text fields and press Command–V. Confirm the two ILCE-7M3 files and one ILCE-7RM2 file before choosing an import action. Paste in Shoot name to check that it still accepts text. Copy several items, paste in Photo folder and confirm Import is disabled until the photographer explicitly keeps the original folder or selects a valid replacement. Cancel and verify zero shoots, frames and jobs in the empty test catalog.
+
+**Observed on the extracted 1.3.27 ZIP.** Gatekeeper accepted the notarized build. Import was disabled during inspection. All three filenames and both camera models appeared, and Shoot name received the folder name as text. Pasting all three individual files into Photo folder kept the draft and disabled Import. Keep current folder restored the valid preview and re-enabled Import. We chose Cancel and quit. The catalog contained zero shoots, frames and jobs. All three source checksums matched.
+
+**Limits.** A keyboard handoff and a drag between windows are separate checks. In two drag attempts against 1.3.26 the destination did not receive a folder. Browser drag events exercise the destination handling only. A physical drag into the signed Mac app remains open.
+
+## Compare alignment across orientations
+
+December 27, 2026 · Mac previews 1.3.27 and 1.3.28. On one Apple silicon Mac, we imported ten local copies of public portfolio JPEGs into a disposable catalog. In a 1440 × 900 window, we compared a portrait preview (1365 × 2048) with a landscape preview (2048 × 1366). The images show different compositions. This test measures geometric alignment, not face recognition.
+
+From 100% preview zoom, drag the left photo 105 points left and 127 points down. For each axis divide the distance from the rendered image origin to the pane center by the displayed image size. WebKit and Chromium produced the same results, rounded to four decimal places.
+
+| Preview | Portrait center (x, y) | Landscape center (x, y) | Horizontal gap | Vertical gap |
+| --- | --- | --- | --- | --- |
+| 1.3.27 | 0.5767, 0.4380 | 0.3844, 0.6567 | 19.23 percentage points | 21.87 percentage points |
+| 1.3.28 | 0.5767, 0.4380 | 0.5768, 0.4380 | 0.01 percentage points | 0.00 percentage points |
+
+The previous panes shared the same edge translation in pixels. They now share a normalized point and respect each photo’s own edges. If one pane reaches an edge or can show the entire photo along one axis, the visible centers can still differ. Holding Option while dragging can deliberately offset the centers. Clicking Fit clears the manual alignment. The original and the export crop are unchanged.
+
+**Repeatable checks.** The [Compare tests](../tests/e2e/compare.spec.ts) include a synthetic pair with controlled preview dimensions, a real three-RAW sample for pinned navigation, and a 5,000-record queue that reuses those three photos. The queue jumps from the first pair to candidates 5,000, 2,501 and 2. The pinned image bounds stay fixed while the navigator follows the active candidate. Fewer than 80 filmstrip slots are mounted and no POST occurs. This does not time a 5,000-RAW import.

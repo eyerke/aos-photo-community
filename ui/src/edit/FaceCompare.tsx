@@ -1,10 +1,13 @@
 import { ChevronLeft, ChevronRight, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
+import type { ComponentProps, ReactNode } from "react"
+import { FitPhoto } from "../components/FitPhoto.tsx"
+import { LiveAfter } from "./LiveAfter.tsx"
 import { renderUrl } from "../lib/api.ts"
+import type { FaceBox, FaceProjection } from "./faceFraming.ts"
+export type { FaceBox } from "./faceFraming.ts"
 
-export type FaceBox = [number, number, number, number]
-
-export function Detail({ box, label, src, loaded }: { loaded?:()=>void; box: FaceBox; label: string; src: string }) {
+export function Detail({ box, label, src, loaded, unavailable }: { loaded?:()=>void; unavailable?:()=>void; box: FaceBox; label: string; src: string }) {
   const image = useRef<HTMLImageElement>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -33,35 +36,61 @@ export function Detail({ box, label, src, loaded }: { loaded?:()=>void; box: Fac
     }
   }, [box])
   return <figure aria-hidden={label ? undefined : true}>
-    <img onLoad={loaded} ref={image} src={src} alt={label+" face detail"} draggable={false} onError={()=>setFailed(true)}/>
+    <img onLoad={loaded} ref={image} src={src} alt={label+" face detail"} draggable={false} onError={()=>{setFailed(true); unavailable?.()}}/>
     {failed && <span>Preview unavailable</span>}
-    {label && <figcaption>{label}</figcaption>}
+    {label && !failed && <figcaption title={label}>{label}</figcaption>}
   </figure>
 }
 
-export function FaceCompare({ id, boxes, rev, close, index, move }: {
+export function FaceCompare({ projection, live, faceLight, repairsOnly, repairLabel, id, boxes, rev, close, index, move }: {
+  projection?: FaceProjection
+  live?: Pick<ComponentProps<typeof LiveAfter>, "rows" | "src" | "preview" | "settings" | "warnings">
+  faceLight?: ReactNode
+  repairsOnly?: boolean
+  repairLabel?: string
   id: string; boxes: FaceBox[]; rev: number; close: () => void
   index:number; move:(amount:number)=>void
 }) {
+  const [portrait,setPortrait]=useState(false)
   const current = index % boxes.length
+  const focus={face:boxes[current],portrait}
+  const afterLabel=repairLabel ? "After · "+repairLabel : "After"
   const start = Math.max(0, Math.min(current-2, boxes.length-5))
-  return <div className="face-compare" data-testid="face-compare" onPointerDown={e=>e.stopPropagation()}>
+  return <div className={live ? "face-compare face-studio" : "face-compare"} data-testid="face-compare" onPointerDown={e=>e.stopPropagation()}>
     <div className="face-pair">
-      <Detail box={boxes[current]} label="Before" src={renderUrl(id,"before",0)} />
-      <Detail key={rev} box={boxes[current]} label="After" src={renderUrl(id,"after",rev)} />
+      {live || projection ? <>
+        <figure>
+          <FitPhoto src={renderUrl(id,"before",0)} alt="Before" testId="before-image" focus={focus} projection={projection}/>
+          <figcaption>Before</figcaption>
+        </figure>
+        <figure>
+          {live ? <LiveAfter {...live} focus={focus}/> :
+            <FitPhoto src={renderUrl(id,"after",rev)} alt="After" focus={focus}/>}
+          <figcaption title={afterLabel}>{afterLabel}</figcaption>
+        </figure>
+      </> : <>
+        <Detail box={boxes[current]} label="Before" src={renderUrl(id,"before",0)} />
+        <Detail key={rev} box={boxes[current]} label={afterLabel} src={renderUrl(id,"after",rev)} />
+      </>}
     </div>
-    <div className="face-nav">
+    {(!repairsOnly || boxes.length>1) && <div className="face-nav">
+      {live && <div className="face-framing" role="group" aria-label="Framing">
+        <button aria-pressed={!portrait} onClick={()=>setPortrait(false)}>Face</button>
+        <button aria-pressed={portrait} onClick={()=>setPortrait(true)}>Portrait</button>
+      </div>}
       {boxes.length > 1 && <button aria-label="Previous face" onClick={()=>move(-1)}><ChevronLeft size={16}/></button>}
       {boxes.length > 1 && <div className="face-strip" role="group" aria-label="Choose a face">
         {boxes.slice(start,start+5).map((box,i)=>
           <button key={start+i} aria-label={"Inspect face "+(start+i+1)}
             aria-pressed={start+i===current} onClick={()=>move(start+i-current)}>
-            <Detail box={box} label="" src={renderUrl(id,"before",0)} />
+            {projection ? <FitPhoto src={renderUrl(id,"before",0)} alt="" focus={{face:box,portrait:false}} projection={projection}/> :
+              <Detail box={box} label="" src={renderUrl(id,"before",0)} />}
           </button>)}
       </div>}
-      <span aria-live="polite">Face {current+1} of {boxes.length}</span>
+      {(!live || boxes.length>1) && <span aria-live="polite">{repairsOnly ? "Repair" : "Face"} {current+1} of {boxes.length}</span>}
       {boxes.length > 1 && <button aria-label="Next face" onClick={()=>move(1)}><ChevronRight size={16}/></button>}
-      <button onClick={close} aria-label="Close face comparison"><X size={16}/></button>
-    </div>
+      {faceLight}
+      <button onClick={close} title="Close comparison (Esc)" aria-label="Close face comparison"><X size={16}/></button>
+    </div>}
   </div>
 }

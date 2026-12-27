@@ -16,12 +16,12 @@ def face(x, y):
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
 @pytest.mark.parametrize("flip_h,flip_v", [(False, False), (True, False), (False, True)])
-@pytest.mark.parametrize("angle", [0, 4, -7])
-def test_frontal_face_survives_transforms(rotation, flip_h, flip_v, angle):
+@pytest.mark.parametrize("angle,constrain", [(0, False), (4, False), (-7, False), (4, True), (-7, True)])
+def test_frontal_face_survives_transforms(rotation, flip_h, flip_v, angle, constrain):
     frame = {"width": 600, "height": 300, "faces": [face(.82, .3)]}
     image = np.zeros((300, 600, 3), dtype=np.float32)
     image[90:120, 492:540, 0] = 1
-    recipe = dict(rotation=rotation, flip_h=flip_h, flip_v=flip_v, angle=angle)
+    recipe = dict(rotation=rotation, flip_h=flip_h, flip_v=flip_v, angle=angle, constrain=constrain)
     developed = apply_geometry(image, recipe)
     framed, reason = social_frame(developed, frame, recipe)
     assert reason.startswith("Framed")

@@ -13,6 +13,7 @@ import json
 import shutil
 import os
 import re
+import secrets
 import threading
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from aos_photo.delivery_recovery import PublishedFiles, validate_saved
 from aos_photo.gallery import write_gallery
 from aos_engine import display_p3
 from aos_engine.activity import activity
-from aos_engine.exporting import export_image, publish_unique
+from aos_engine.exporting import delivery_metadata, export_image, publish_unique
 from aos_engine.export_presets import composite_stamp
 from aos_engine.geometry import apply_geometry, apply_geometry_pair, is_identity, normalize_recipe
 from aos_engine.framing import social_frame
@@ -529,9 +530,11 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
     wide_raw = wide and raw_path.suffix.lower() not in JPEG_SUFFIXES
     excess = None
     patch = engine.db.query_one(
-        "SELECT out_path FROM blink_patches WHERE hero_frame_id=? AND undone_at IS NULL ORDER BY created_at DESC LIMIT 1",
+        "SELECT id, out_path FROM blink_patches WHERE hero_frame_id=? AND undone_at IS NULL ORDER BY created_at DESC LIMIT 1",
         (frame["id"],),
     )
+    if (patch or {}).get("id") != (frame.get("blink_patch") or {}).get("id"):
+        raise ValueError("Eye repair changed. Start a new export.")
     if patch and patch.get("out_path") and Path(patch["out_path"]).is_file():
         try:
             from aos_engine.blinkfix import read_linear_tiff
@@ -675,6 +678,11 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     if not preset_ids:
         preset_ids = ["print"]
     presets = previous.get("settings") or [preset_by_id(str(item), custom) for item in dict.fromkeys(preset_ids)]
+    metadata = delivery_metadata(body)
+    if not metadata.include_source and any(p["format"] == "xmp" or p.get("xmp") for p in presets):
+        raise ValueError("Remove XMP sidecars to omit source metadata.")
+    if metadata.packet and all(p["format"] == "xmp" for p in presets):
+        raise ValueError("Choose a JPEG or TIFF preset to embed IPTC fields.")
     for preset in presets:
         _profile(preset["format"], preset.get("icc"))
     frames = engine.list_frames(shoot_id)
@@ -727,6 +735,10 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
         export_root = folder
         output_mode = "gallery"
     order = previous.get("order") or [frame["id"] for frame in frames]
+    # A completed variant must never be paired with a different repair on resume.
+    repairs = {f["id"]: f["blink_patch"]["id"] for f in frames if f.get("blink_patch")}
+    if previous and repairs != previous.get("repairs", {}):
+        raise ValueError("Eye repairs changed. Start a new export to keep the set consistent.")
     by_id = {frame["id"]: frame for frame in frames}
     pending = {(item[0], item[1]): item[2] for item in previous.get("remaining", [])}
     if not previous:
@@ -737,13 +749,21 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     completed = total - len(pending)
     receipt = PublishedFiles(previous, journal)
     written = receipt.files
+    # Record actual publication order. A retry may fill a gap in the middle of
+    # a batch, so neither sequence numbers nor sorting can recover this later.
+    proof = {}
+    if gallery and (not written or previous.get("gallery_code")):
+        proof = {"gallery_code": previous.get("gallery_code") or secrets.token_hex(12),
+                 "gallery_frames": list(previous.get("gallery_frames", []))}
+        if len(proof["gallery_frames"]) != len(written):
+            raise ValueError("Incomplete gallery receipt. Start a new delivery.")
     skipped: list[dict] = []
     cancelled = False
     low_space = False
 
     fingerprints = dict(previous.get("sidecar_fingerprints", {}))
     if journal:
-        journal.start(dict(plan=body, sidecar_fingerprints=fingerprints, settings=presets, order=order, total=total,
+        journal.start(dict(plan=body, repairs=repairs, **proof, sidecar_fingerprints=fingerprints, settings=presets, order=order, total=total,
                            output_folder=str(export_root), files=written,
                            sizes=previous.get("sizes", []), identities=previous.get("identities", []),
                            remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()]))
@@ -875,9 +895,12 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                         profile = display_p3.profile_bytes() if space == "display-p3" else None
                         path = export_image(rendered, Path(frame["path"]), dest, fmt, quality=quality,
                                             **({"max_bytes": limit} if limit and fmt == "jpeg" else {}),
+                                            **({"metadata": metadata} if metadata.packet or not metadata.include_source else {}),
                                             tiff_profile=profile, preserve_existing=True,
                                             before_link=_image_link(receipt, key, fingerprint))
                         receipt.append(path)
+                        if proof:
+                            proof["gallery_frames"].append(fid)
                         if preset.get("xmp"):
                             pending[key] = path.stem
                             sidecar = str(path.with_suffix(".xmp"))
@@ -920,15 +943,17 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     }
     validate_saved(result)
     if gallery:
+        result.update(proof)
         result["gallery_folder"] = export_root.name
         if not pending and not cancelled:
             try:
-                result["gallery"] = str(write_gallery(export_root, written, shoot.get("name") or "Photos"))
+                result["gallery"] = str(write_gallery(export_root, written, shoot.get("name") or "Photos",
+                                                      code=proof.get("gallery_code")))
             except (OSError, ValueError) as exc:
                 result["gallery_error"] = str(exc)
             validate_saved(result)
     if pending:
-        result.update(plan=body, settings=presets, order=order, sidecar_fingerprints=fingerprints,
+        result.update(plan=body, repairs=repairs, settings=presets, order=order, sidecar_fingerprints=fingerprints,
                       remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()])
     if job_id:
         status = "cancelled" if cancelled else "done"

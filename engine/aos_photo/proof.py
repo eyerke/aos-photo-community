@@ -38,7 +38,13 @@ def proof_sheet(engine, shoot_id):
             row["blocked"] = "Preview only"
         elif fid not in paths:
             row["blocked"] = "Needs an edit"
-        if frame.get("eyes") in {"closed", "partial"}:
+        if frame.get("blink_patch"):
+            issues.append("Review eye repair")
+            if fid in paths:
+                paths[fid] = (engine.review_prediction(fid) or {}).get("after_path")
+                if not paths[fid] and not row["blocked"]:
+                    row["blocked"] = "Repair unavailable"
+        elif frame.get("eyes") in {"closed", "partial"}:
             issues.append("Check eyes")
         if frame.get("misfire"):
             issues.append("Possible misfire")

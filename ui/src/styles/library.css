@@ -88,3 +88,71 @@
 @media (hover:hover) {
   .studio-grid article:not(:hover):not(:focus-within) .library-reconnect {opacity:0}
 }
+
+/* Keep the normal photo link and the preview button separate tab stops. */
+.result-tile {position:relative;min-width:0}
+.result-tile>a {display:block}
+.result-tile .photo-expand {
+  position:absolute;top:8px;right:8px;width:31px;height:31px;display:grid;place-items:center;
+  border-radius:50%;color:#222;background:#fffffff2;box-shadow:0 2px 7px #0002;
+}
+@media(hover:hover) {
+  .result-tile:not(:hover,:focus-within) .photo-expand {opacity:0;pointer-events:none}
+}
+.open-preview {
+  display:inline-flex;align-items:center;gap:6px;justify-content:center;padding:7px 12px;
+  border:1px solid var(--line);border-radius:24px;color:var(--ink);font-weight:540;font-size:13px
+}
+.open-preview:hover {background:var(--tray)}
+.album-strip .open-preview {margin-left:9px}
+@container(max-width:520px) {
+  .album-strip>div:first-child {flex-wrap:wrap}
+  .album-strip .open-preview {margin-left:0}
+}
+:root[data-theme] [data-testid=library-preview] {
+  width:min(1320px,96vw);height:min(93vh,1050px);max-height:96vh;padding:0;
+  background:var(--page);color:var(--ink);border-color:var(--separator)
+}
+[data-testid=library-preview]>h2 {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+[data-testid=library-preview]>div {margin:0;color:inherit}
+.library-preview {display:grid;grid-template-rows:auto minmax(100px,1fr) auto;height:100%}
+.library-preview :is(header,footer,button,a) {display:flex;align-items:center;gap:8px}
+.library-preview :is(header,footer) {gap:16px;padding:14px 20px;min-width:0}
+.library-preview header>div {margin-right:auto;min-width:0}
+.library-preview :is(strong,small,figcaption) {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.library-preview strong {font-weight:610;font-size:15px;letter-spacing:-.02em}
+.library-preview small {font-size:12px;color:var(--muted)}
+.library-preview :is(button,a) {
+  flex:none;justify-content:center;background:var(--tray);height:34px;min-width:34px;
+  border-radius:20px;font-weight:540;font-size:13px
+}
+.library-preview .preview-compare,.library-preview a {padding-inline:14px}
+.library-preview a:not(.preview-looks-link) {background:var(--primary);color:var(--on-primary)}
+.library-preview :is(a,button):hover {box-shadow:0 0 0 2px var(--line)}
+.library-preview button:disabled {opacity:.4}
+.library-preview section {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:#111;gap:1px}
+.library-preview section[data-pair=true] {grid-template-columns:repeat(2,minmax(0,1fr))}
+.library-preview figure {position:relative;min-width:0;min-height:0}
+.library-preview figure .photo-thumb {display:block;height:100%;width:100%;background:#090909}
+.library-preview figcaption {
+  position:absolute;bottom:14px;left:14px;max-width:calc(100% - 28px);
+  padding:5px 12px;color:white;background:#151515bd;border-radius:18px;font-size:12px
+}
+.library-preview footer {justify-content:center;font-variant-numeric:tabular-nums}
+.library-preview footer>span {flex:none;color:var(--muted)}
+.preview-strip {display:flex;align-items:center;gap:10px;padding:5px;overflow:auto;scrollbar-width:none}
+.preview-strip button {width:48px;height:54px;overflow:hidden;border-radius:7px}
+.preview-strip button[aria-pressed=true] {outline:2px solid var(--ink);outline-offset:2px}
+.preview-strip button:disabled {opacity:1;outline:2px solid var(--accent-tint);outline-offset:2px}
+.preview-strip .photo-thumb {width:100%;height:100%}
+@media(max-width:640px){
+  .library-preview :is(header,footer) {gap:7px;padding:12px}
+  .preview-compare span,.library-preview footer>span {display:none}
+  .library-preview .preview-compare {padding:0}
+  .library-preview section[data-pair=true] {grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}
+}
+.library-preview .preview-compare[aria-pressed=true] {background:var(--accent-soft);color:var(--accent-tint)}
+@media(max-width:640px) {
+  .library-preview .preview-looks-link {padding:0}
+  .library-preview .preview-looks-link span {display:none}
+}

@@ -136,6 +136,36 @@ def verify(resources, root, adobe=None):
                 raise RuntimeError(f"Guarded write lost camera metadata: {checked}")
             print("Verified four isolated write refusals and one matching profile write with ExifTool.")
             side.write_bytes(masked)
+        # Publish only explicit information from a RAW with an existing working sidecar.
+        raw_before = digest(side)
+        frame, = [row for row in request(base + "/frames")["frames"]
+                  if Path(row["filename"]).stem == side.stem]
+        fields = dict(title="Garden study", caption="Café & garden", creator="Studio Y",
+                      rights="© Studio Y", city="Lyon", keywords="Garden, Portrait")
+        job = request(base + "/export/delivery", dict(frame_ids=[frame["id"]], preset_ids=["web", "archive"],
+                      include_source_metadata=False, iptc=fields, resize={"mode": "long_edge", "long_edge": 1200}))
+        delivery = wait_job(port, token, job["job_id"], 300)["result"]
+        images = [Path(name) for name in delivery["files"]]
+        if delivery.get("skipped") or len(images) != 2 or {f.suffix for f in images} != {".jpg", ".tif"}:
+            raise RuntimeError("Expected one credited JPEG and one credited TIFF")
+        for image in images:
+            info, = json.loads(exif("-j", "-EXIF:Make", "-EXIF:Artist", "-EXIF:DateTimeOriginal",
+                                    "-EXIF:Copyright", "-EXIF:ImageDescription", "-GPS:all", "-XMP:Rating",
+                                    "-XMP:Label", "-XMP:Creator", "-XMP:Subject", image))
+            del info["SourceFile"]
+            if info != {"Creator": "Studio Y", "Subject": ["Garden", "Portrait"]}:
+                raise RuntimeError(f"Unexpected published metadata in {image.name}: {info}")
+            if adobe:
+                packet = root / "delivery.xmp"
+                with Image.open(image) as decoded:
+                    packet.write_bytes(decoded.tag_v2[700] if decoded.format == "TIFF" else decoded.info["xmp"])
+                subprocess.run([adobe, "--delivery", packet], check=True)
+        subprocess.run(["xcrun", "swift", Path(__file__).with_name("verify-mac-metadata.swift"),
+                        "--delivery", *images], check=True)
+        if digest(side) != raw_before or any(digest(photo) != original for photo, original in originals.items()):
+            raise RuntimeError("Delivery changed a source file or working sidecar")
+        if adobe:
+            print("Adobe XMPCore verified all six embedded fields in JPEG and TIFF without private review data.")
         raw_sidecar = side
         localized = root / "multilingual"
         localized.mkdir()

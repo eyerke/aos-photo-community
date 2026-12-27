@@ -109,7 +109,8 @@ function Review({shootId}: {shootId:string}) {
     <header>
       <h1>Consistency</h1>
       <div className="light-stats">
-        <span data-testid="d01-score" title="D-01 · Similarity of tone and color settings within scenes">Score <b>{groups.some(g=>g.count>1) && report.consistency_score != null ? report.consistency_score+"/100" : "—"}</b><span className="sr-only">D-01</span></span>
+        <span data-testid="d01-score" title="D-01 · Similarity of tone and color settings within scenes">{groups.some(g=>g.count>1) && report.consistency_score != null ?
+          <>Score <b>{report.consistency_score}/100</b></> : <>Groups <b>{groups.length}</b></>}<span className="sr-only">D-01</span></span>
         <span title="Share of slider values inside your style range">In range <b>{+report.band_compliance_pct.toFixed(1)}%</b></span>
         <span>Drift from style <b>{report.cross_shoot_drift.toFixed(2)} EV</b></span>
       </div>

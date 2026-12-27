@@ -103,6 +103,8 @@ def _replay(conn, job, plan):
         if (fid, pid) not in pending:
             continue
         plan["files"].append(name)
+        if "gallery_frames" in plan:
+            plan["gallery_frames"].append(fid)
         plan["identities"].append(identity[:3])
         plan["sizes"].append(identity[3])
         if needs_sidecar:

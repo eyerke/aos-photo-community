@@ -66,12 +66,16 @@ test("Finder drops preview one folder, ignore modals and never start an import",
     })
     window.addEventListener("finder-test", e => {
       const { event, paths } = (e as CustomEvent).detail
-      for (const sub of handlers.values()) if (sub.event === event) sub.handler({ payload: { paths } })
+      const payload = event === "studio-finder-paste" ? paths : { paths }
+      for (const sub of handlers.values()) if (sub.event === event) sub.handler({ payload })
     })
   })
   const emit = (type: string, ...paths: string[]) => page.evaluate(detail => {
     window.dispatchEvent(new CustomEvent("finder-test", { detail }))
   }, { event: "tauri://drag-" + type, paths })
+  const nativePaste = (...paths: string[]) => page.evaluate(paths => {
+    window.dispatchEvent(new CustomEvent("finder-test", { detail: { event: "studio-finder-paste", paths } }))
+  }, paths)
   let imports = 0
   let scans = 0
   await page.route("**/shoots", route => {
@@ -84,7 +88,10 @@ test("Finder drops preview one folder, ignore modals and never start an import",
     scans++
     if (path === "/file.jpg") return route.fulfill({ status: 400, json: {} })
     if (path === "/slow") await new Promise(resolve => setTimeout(resolve, 950))
-    return route.fulfill({ json: { count: path === "/empty" ? 0 : 3, suffix: "ARW", cameras: [] } })
+    return route.fulfill({ json: {
+      count: path === "/empty" ? 0 : 3, suffix: "ARW", cameras: [],
+      excluded_jpegs: path?.startsWith("/Volumes/") ? 1 : 0,
+    } })
   })
   await page.goto("/import")
   const input = page.getByTestId("import-path")
@@ -97,6 +104,7 @@ test("Finder drops preview one folder, ignore modals and never start an import",
   await expect(page.getByText(/one photo folder/)).toBeVisible()
   await page.getByTestId("open-backup").click()
   await emit("drop", "/ignored")
+  await nativePaste("file:///ignored")
   await page.keyboard.press("Escape")
   await expect(page.getByTestId("backup-dialog")).toBeHidden()
   await expect(input).toHaveValue("")
@@ -126,6 +134,47 @@ test("Finder drops preview one folder, ignore modals and never start an import",
   await expect(input).toHaveValue("/Library")
   await expect(page).toHaveURL(/\/import$/)
   expect(scans).toBe(6)
+  const start = page.getByTestId("start-import")
+  const name = page.getByLabel("Shoot name")
+  await expect(input).toHaveAttribute("placeholder", /Finder/)
+  await name.fill("Wedding")
+  await nativePaste("file:///Another")
+  await expect(input).toHaveValue("/Library")
+  await input.focus()
+  const url = "file:///Volumes/Photo%20Card/Day%201/Caf%C3%A9%20%231/"
+  await nativePaste(url)
+  await expect(input).toHaveValue("/Volumes/Photo Card/Day 1/Café #1/")
+  await expect(name).toHaveValue("")
+  await name.fill("Wedding day one")
+  const pairs = page.getByLabel("Include 1 paired JPEG")
+  await pairs.check()
+  const trail = page.locator(".source-trail")
+  await expect(trail).toContainText("Café #1")
+  await expect(trail).toContainText("Photo Card")
+  await expect(input).toHaveCSS("color", "rgba(0, 0, 0, 0)")
+  await input.focus()
+  await expect(trail).toBeHidden()
+  await expect(input).not.toHaveCSS("color", "rgba(0, 0, 0, 0)")
+  await nativePaste(url.slice(0, -1))
+  await expect(input).toHaveValue("/Volumes/Photo Card/Day 1/Café #1")
+  await expect(name).toHaveValue("Wedding day one")
+  await expect(pairs).toBeChecked()
+  for (const paths of [[], [url, url], ["file://remote.example.org/photos"]]) {
+    await input.focus()
+    await nativePaste(...paths)
+    await expect(start).toBeDisabled()
+    await name.press("Enter")
+    await page.getByRole("button", { name: "Keep current folder" }).click()
+    await expect(start).toBeEnabled()
+    await expect(name).toHaveValue("Wedding day one")
+    await expect(pairs).toBeChecked()
+  }
+  expect(scans).toBe(8)
+  await input.focus()
+  await nativePaste("file:///Volumes/Photo%20Card/Day%202/")
+  await expect(input).toHaveValue("/Volumes/Photo Card/Day 2/")
+  await expect(pairs).not.toBeChecked()
+  await expect(name).toHaveValue("")
   expect(imports).toBe(0)
 })
 
@@ -155,6 +204,7 @@ test("folder paste preserves local names and rejects remote, malformed and multi
   await paste("/first\n/second",true)
   await expect(input).toHaveValue("/Session & Café #1")
   await expect(page.getByText("Paste one local folder path at a time.")).toBeVisible()
+  await expect(page.getByTestId("start-import")).toBeDisabled()
   await paste("file:///Second%20Session",true)
   await expect(input).toHaveValue("/Second Session")
   expect(requests).toEqual(["/Session & Café #1","/Second Session"])

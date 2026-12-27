@@ -17,9 +17,13 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
+
+from aos_engine import xmp
 
 from aos_engine.pipeline import EXPORT_SOFTWARE, _atomic_image_path, apply_develop, save_jpeg, save_tiff, srgb_icc
 
@@ -88,6 +92,28 @@ def publish_unique(tmp: Path, dest: Path, before_link=None) -> Path:
             candidate = dest.with_name(f"{dest.stem}-{index}{dest.suffix}")
 
 
+@dataclass(frozen=True)
+class DeliveryMetadata:
+    include_source: bool = True
+    packet: bytes = b""
+    override_artist: bool = False
+    override_rights: bool = False
+
+
+def delivery_metadata(body: dict) -> DeliveryMetadata:
+    """Build a new packet from approved fields only. Never import a working sidecar."""
+    source = body.get("include_source_metadata", True)
+    if not isinstance(source, bool):
+        raise ValueError("Choose whether to include source metadata.")
+    values = xmp.validate_iptc(body.get("iptc", {}))
+    if not values:
+        return DeliveryMetadata(source)
+    if "keywords" in values and not any(k.strip() for k in values["keywords"].split(",")):
+        raise ValueError("Enter at least one keyword or clear the field.")
+    packet = xmp.publication_packet(values)
+    return DeliveryMetadata(source, packet, "creator" in values, "rights" in values)
+
+
 def export_image(
     linear: np.ndarray,
     raw_path: Path,
@@ -97,6 +123,7 @@ def export_image(
     quality: int = 92,
     max_bytes: int | None = None,
     tiff_profile: bytes | None = None,
+    metadata: DeliveryMetadata = DeliveryMetadata(),
     preserve_existing: bool = False,
     before_link=None,
 ) -> Path:
@@ -118,7 +145,7 @@ def export_image(
     tmp = _atomic_image_path(dest)
     try:
         writer(tmp)
-        _copy_metadata(Path(raw_path), tmp, tiff_profile)
+        _copy_metadata(Path(raw_path), tmp, tiff_profile, metadata)
         if max_bytes and fmt in {"jpg", "jpeg"} and tmp.stat().st_size > max_bytes:
             # Re-encode from the developed pixels. Every candidate includes final EXIF and ICC.
             lo, hi = 70, quality - 1
@@ -126,7 +153,7 @@ def export_image(
             while lo <= hi:
                 q = (lo + hi) // 2
                 save_jpeg(linear, tmp, quality=q)
-                _copy_metadata(Path(raw_path), tmp, tiff_profile)
+                _copy_metadata(Path(raw_path), tmp, tiff_profile, metadata)
                 if tmp.stat().st_size <= max_bytes:
                     best = q
                     lo = q + 1
@@ -136,7 +163,7 @@ def export_image(
                 raise ValueError("JPEG exceeds the limit. Reduce dimensions or raise the file size limit.")
             if best != q:
                 save_jpeg(linear, tmp, quality=best)
-                _copy_metadata(Path(raw_path), tmp, tiff_profile)
+                _copy_metadata(Path(raw_path), tmp, tiff_profile, metadata)
             if tmp.stat().st_size > max_bytes:
                 raise ValueError("JPEG exceeds the file size limit.")
         if preserve_existing:
@@ -147,31 +174,31 @@ def export_image(
     return dest
 
 
-def _copy_metadata(raw_path: Path, dest: Path, profile: bytes | None = None) -> None:
-    # Copy only camera and attribution fields. Keep the rendered orientation
-    # and selected output profile. One metadata pass avoids rewriting large files four times.
+def _copy_metadata(raw_path: Path, dest: Path, profile: bytes | None, metadata: DeliveryMetadata) -> None:
+    # Always retain the output color space and rendered orientation.
     with tempfile.NamedTemporaryFile(suffix=".icc") as icc:
         icc.write(profile or srgb_icc())
         icc.flush()
-        tags = [
-            "exiftool", "-overwrite_original", "-TagsFromFile", str(raw_path),
-            "-EXIF:Make",
-            "-EXIF:Model",
-            "-EXIF:LensModel",
-            "-EXIF:DateTimeOriginal",
-            "-EXIF:ExposureTime",
-            "-EXIF:FNumber",
-            "-EXIF:ISO",
-            "-EXIF:ISOSpeedRatings",
-            "-EXIF:PhotographicSensitivity",
-            "-EXIF:FocalLength",
-            "-EXIF:Artist",
-            "-EXIF:Copyright",
-            "-EXIF:Orientation#=1",
-            f"-Software={EXPORT_SOFTWARE}",
-            f"-ImageDescription=Approximate render from {EXPORT_SOFTWARE}. Lightroom renders the final result.",
-            f"-icc_profile<={icc.name}", str(dest),
-        ]
-        result = subprocess.run(tags, capture_output=True, timeout=60)
+        tags = ["exiftool", "-overwrite_original"]
+        if metadata.include_source:
+            tags.extend(["-TagsFromFile", str(raw_path),
+                         "-EXIF:Make", "-EXIF:Model", "-EXIF:LensModel", "-EXIF:DateTimeOriginal",
+                         "-EXIF:ExposureTime", "-EXIF:FNumber", "-EXIF:ISO", "-EXIF:ISOSpeedRatings",
+                         "-EXIF:PhotographicSensitivity", "-EXIF:FocalLength"])
+            if not metadata.override_artist:
+                tags.append("-EXIF:Artist")
+            if not metadata.override_rights:
+                tags.append("-EXIF:Copyright")
+        if metadata.packet:
+            tags.append("-XMP<=-")
+        tags.extend(["-EXIF:Orientation#=1", f"-Software={EXPORT_SOFTWARE}",
+                     f"-icc_profile<={icc.name}", str(dest)])
+        result = subprocess.run(tags, input=metadata.packet, capture_output=True, timeout=60)
         if result.returncode:
             raise OSError("Unable to write image metadata: " + result.stderr.decode(errors="replace")[:250])
+    # ExifTool can return success with a warning about a skipped tag.
+    if metadata.packet:
+        with Image.open(dest) as image:
+            embedded = image.tag_v2.get(700) if image.format == "TIFF" else image.info.get("xmp")
+            if not embedded or metadata.packet not in embedded:
+                raise OSError("Could not verify the embedded IPTC fields.")

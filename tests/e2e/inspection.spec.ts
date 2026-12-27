@@ -1,10 +1,18 @@
 import {test,expect,type Page,type Locator} from "@playwright/test"
 
-async function openSample(page:Page, index=0) {
+async function openSample(page:Page, index=0, upright=false) {
   const {shoots}=await (await page.request.get("/engine/shoots")).json()
   const shoot=shoots.reverse().find((s:{status:string;frame_count:number})=>s.frame_count===3 && s.status==="edited")
   const path="/shoots/"+shoot.id
   const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  if(upright){
+    // The disposable library is shared with crop and flip tests. Establish
+    // real, untransformed geometry so subsequent saves keep the same recipe.
+    const reset=await page.request.post("/engine/frames/"+frames[index].id+"/geometry",{
+      data:{aspect:"original",crop:null,angle:0,rotation:0,flip_h:false,flip_v:false},
+    })
+    expect(reset.ok()).toBe(true)
+  }
   await page.goto(path+"/edit/"+frames[index].id)
   await expect(page.getByTestId("after-image")).toBeVisible()
 }
@@ -42,7 +50,7 @@ test("pixel inspection follows a detail, links both panes and resets on navigati
   await page.mouse.up()
   await expect.poll(()=>focus(before)).toBeGreaterThan(.585)
   await expect.poll(()=>focus(after)).toBeCloseTo(await focus(before),2)
-  await page.getByLabel("Editing panel").click()
+  await page.getByRole("button",{name:"Editing panel",exact:true}).click()
   await expect.poll(()=>pixels(after)).toBe(2)
   await page.keyboard.press("z")
   await expect(t("view-mode")).toHaveAttribute("data-scale","0")
@@ -244,14 +252,139 @@ test("histogram draws fractional luminance in the correct bin",async({page})=>{
   await expect.poll(()=>graph.evaluate(node=>{
     const canvas=node as HTMLCanvasElement
     const {width,height}=canvas
+    const light=getComputedStyle(canvas).getPropertyValue("--meter-theme").trim()==="light"
     const data=canvas.getContext("2d")!.getImageData(0,0,width,height).data
     for(let y=0;y<height/4;y++){
       for(let x=Math.round(width*13/63)-3;x<=Math.round(width*13/63)+3;x++){
         const i=4*(y*width+x)
-        if(data[i]>200 && data[i+1]>200 && data[i+2]>200 && data[i+3]>60) return true
+        const stroke=light ? Math.max(data[i],data[i+1],data[i+2])<80 : Math.min(data[i],data[i+1],data[i+2])>200
+        if(stroke && data[i+3]>60) return true
       }
     }
     return false
   }),{timeout:3000}).toBe(true)
   await expect(graph).toHaveAccessibleName(/Below 64, 100%/)
+})
+
+test("face comparison keeps the selected person and original fixed during a live edit",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_LIBRARY!=="1","Requires the sample RAW library")
+  const t=(id:string)=>page.getByTestId(id)
+  // Simulate the two face locations only. Use real preview pixels and writes.
+  await page.route(/\/engine\/frames\/[^/?]+$/,async route=>{
+    const response=await route.fetch()
+    const detail=await response.json()
+    detail.faces=[.18,.54].map(x=>({main:true,bbox:[x,.35,.12,.22]}))
+    await route.fulfill({response,json:detail})
+  })
+  await openSample(page,2,true)
+  const writes:string[]=[], proofs:string[]=[]
+  page.on("request",req=>{
+    if(req.url().endsWith("/overrides")) writes.push(req.postDataJSON().slider)
+    if(req.url().endsWith("/local-adjust")) writes.push("face_light")
+    if(req.url().includes("/adjustment-proof?")) proofs.push(req.url())
+  })
+  await t("view-split").click()
+  await t("face-jump").click()
+  const pair=t("face-compare")
+  const panes=pair.locator(".face-pair figure")
+  const before=panes.first(),after=panes.last()
+  await pair.getByLabel("Next face").click()
+  await expect(pair).toContainText("Face 2 of 2")
+  await t("before-image").evaluate((img:HTMLImageElement)=>img.decode())
+  const close=await pixels(t("before-image"))
+  expect(close).toBeGreaterThan(0)
+  const wide=pair.getByRole("button",{name:"Portrait",exact:true})
+  await wide.click()
+  await expect.poll(()=>pixels(t("before-image"))).toBeLessThan(close)
+  const revision=await t("after-image").getAttribute("src")
+  const left=await before.screenshot(),right=await after.screenshot()
+  const track=t("exposure-slider")
+  await track.scrollIntoViewIfNeeded()
+  const bar=(await track.boundingBox())!,thumb=(await track.getByRole("slider").boundingBox())!
+  const start=thumb.x+thumb.width/2, y=thumb.y+thumb.height/2
+  await page.mouse.move(start,y)
+  await page.mouse.down()
+  await page.mouse.move(bar.x+bar.width*(start<bar.x+bar.width/2 ? .85 : .15),y,{steps:5})
+  await expect(t("after-image")).not.toHaveCSS("filter","none")
+  expect((await after.screenshot()).equals(right)).toBe(false)
+  await expect(t("refined-after")).toBeVisible()
+  expect((await before.screenshot()).equals(left)).toBe(true)
+  expect(writes).toEqual([])
+  expect(proofs).toHaveLength(1)
+  await page.mouse.up()
+  await expect(t("after-image")).not.toHaveAttribute("src",revision!)
+  await expect(t("refined-after")).toHaveCount(0)
+  await expect(wide).toHaveAttribute("aria-pressed","true")
+  await expect(pair).toContainText("Face 2 of 2")
+  expect((await before.screenshot()).equals(left)).toBe(true)
+  await page.getByLabel("Undo adjustment").click()
+  await expect(page.getByLabel("Redo adjustment")).toBeEnabled()
+  await expect(pair).toContainText("Face 2 of 2")
+  const light=t("local-face-light")
+  const controls=(await light.boundingBox())!
+  const level=Number(await light.inputValue())
+  await page.mouse.move(controls.x+controls.width*(level<50 ? .9 : .1),controls.y+controls.height/2)
+  await page.mouse.down()
+  await expect(t("local-proof")).toBeVisible()
+  expect((await before.screenshot()).equals(left)).toBe(true)
+  expect(writes.filter(w=>w==="face_light")).toHaveLength(0)
+  await page.mouse.up()
+  await expect.poll(()=>writes.filter(w=>w==="face_light")).toHaveLength(1)
+  await expect(t("local-proof")).toHaveCount(0)
+  await expect(pair).toContainText("Face 2 of 2")
+  await page.keyboard.press("Escape")
+  await expect(t("view-mode")).toHaveAttribute("data-view","split")
+})
+
+test("a cropped portrait keeps its original aligned and confirmations off the photograph",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_LIBRARY!=="1","Requires the sample RAW library")
+  const t=(id:string)=>page.getByTestId(id)
+  await page.route(/\/engine\/frames\/[^/?]+$/,async route=>{
+    const response=await route.fetch()
+    const detail=await response.json()
+    detail.faces=[.16,.74].map(x=>({main:true,bbox:[x,.36,.1,.15]}))
+    await route.fulfill({response,json:detail})
+  })
+  await openSample(page,2,true)
+  const url=page.url()
+  const id=url.split("/").at(-1)
+  const geometry="/engine/frames/"+id+"/geometry"
+  // After mirroring the source, the second person is on the left.
+  const result=await page.request.post(geometry,{data:{aspect:"free",angle:3,flip_h:true,
+    crop:{left:0,top:.03,right:.53,bottom:.97}}})
+  expect(result.ok()).toBe(true)
+  await page.reload()
+  await expect(t("face-jump")).toHaveText("1")
+  await t("face-jump").click()
+  const pair=t("face-compare"),left=pair.locator("figure").first()
+  await expect(t("before-image")).not.toHaveCSS("transform","none")
+  await expect(t("after-image")).toBeVisible()
+  await t("after-image").evaluate((image:HTMLImageElement)=>image.decode())
+  await pair.getByRole("button",{name:"Portrait",exact:true}).click()
+  const slider=t("style-intensity")
+  await slider.scrollIntoViewIfNeeded()
+  const prior=await left.screenshot()
+  const thumb=(await slider.boundingBox())!
+  await page.mouse.move(thumb.x+thumb.width*(Number(await slider.inputValue())>75 ? .32 : .81),thumb.y+thumb.height/2)
+  await page.mouse.down()
+  await expect(t("refined-after")).toBeVisible()
+  await page.mouse.up()
+  await expect(page.locator(".intensity-saved")).toBeVisible()
+  await expect(t("refined-after")).toHaveCount(0)
+  expect((await left.screenshot()).equals(prior)).toBe(true)
+  await expect(pair.getByRole("button",{name:"Portrait",exact:true})).toHaveAttribute("aria-pressed","true")
+  await expect(page.locator(".edit-feedback")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(t("view-mode")).toBeVisible()
+  const empty=await page.request.post(geometry,{data:{aspect:"free",angle:0,flip_h:false,
+    crop:{left:.4,top:.1,right:.6,bottom:.9}}})
+  expect(empty.ok()).toBe(true)
+  await page.reload()
+  await expect(t("after-image")).toBeVisible()
+  await expect(t("exposure-slider")).toBeVisible()
+  await expect(t("face-jump")).toHaveCount(0)
+  await page.keyboard.press("f")
+  await expect(pair).toHaveCount(0)
+  expect(page.url()).toBe(url)
+  await page.request.post(geometry,{data:{aspect:"original",crop:null}})
 })

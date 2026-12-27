@@ -1,10 +1,12 @@
+import { Wipe } from "../components/Wipe.tsx"
+import { AppearancePicker } from "../components/AppearancePicker.tsx"
 import { CatalogPicker } from "../components/CatalogPicker.tsx"
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { JobProgress } from "../components/JobProgress.tsx"
 import { Heart, FolderOpen, ScanLine, ArrowLeft, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import { ProvidersTab } from "../components/PhotoCritique.tsx"
 import { useEffect, useState, type ReactNode } from "react"
-import { Link, useNavigate, useParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
 
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { Button } from "../components/ui/button.tsx"
@@ -71,7 +73,6 @@ type PersonalStyle = {
 function CompareLooks({photo, options}: {photo:string; options:Preset[]}) {
   const [left,setLeft] = useState(options[0].id)
   const [right,setRight] = useState(options[1].id)
-  const [split,setSplit] = useState(50)
   const a = options.find(item=>item.id===left) ?? options[0]
   const b = options.find(item=>item.id===right && item.id!==a.id) ?? options.find(item=>item.id!==a.id)!
   const swap = () => {setLeft(b.id);setRight(a.id)}
@@ -87,12 +88,7 @@ function CompareLooks({photo, options}: {photo:string; options:Preset[]}) {
   const preview = (p:Preset) => <PhotoThumb eager src={`/engine/frames/${photo}/looks/${p.id}?v=${p.version}`} alt={p.display_name}/>
   return <section className="look-compare" aria-label="Compare presets">
     <div>{pick(true)}<Button size="sm" aria-label="Swap presets" onClick={swap}><ArrowLeftRight size={15}/></Button>{pick(false)}</div>
-    <div className="look-wipe" onDoubleClick={()=>setSplit(50)}>
-      {preview(b)}
-      <div style={{clipPath:`inset(0 ${100-split}% 0 0)`}}>{preview(a)}</div>
-      <span style={{left:split+"%"}}><ChevronsLeftRight size={19}/></span>
-      <input aria-label="Preset comparison divider" aria-valuetext={split+"% "+a.display_name} type="range" value={split} min={0} max={100} onChange={event=>setSplit(+event.target.value)}/>
-    </div>
+    <Wipe left={preview(a)} right={preview(b)} label={a.display_name}/>
     <p>Drag or use the arrow keys to compare. Double-click to center.</p>
   </section>
 }
@@ -137,6 +133,7 @@ function SavedEdits() {
 
 export function StylesPage({setup=false}:{setup?:boolean}) {
   const navigate = useNavigate()
+  const preferred = useLocation().state?.cover
   const [cover, setCover] = useState("")
   const [examples, setExamples] = useState<{id: string; name: string}[]>([])
   const [presets, setPresets] = useState<Preset[] | null>(null)
@@ -175,20 +172,20 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     void api<{shoots:Shoot[]}>("/shoots").then(async ({shoots}) => {
       const options = shoots.flatMap(s => s.cover_id ? [{id: s.cover_id, name: s.name}] : [])
       setExamples(options)
-      const last = sessionStorage.getItem("aos-active-frame")
+      const last = preferred || sessionStorage.getItem("aos-active-frame")
       if (last) {
-        const frame = await api<Frame>("/frames/"+last).catch(()=>null)
+        const frame = await api<Frame>("/frames/"+encodeURIComponent(last)).catch(()=>null)
         if (frame && !frame.preview_only) {
           setExamples([{id:frame.id, name:frame.filename}, ...options.filter(o=>o.id!==frame.id)])
           setCover(current=>current || frame.id)
           return
         }
       }
-      setCover(current => current || options[0]?.id || "")
+      setCover(current => current || options.find(o=>o.id===preferred)?.id || options[0]?.id || "")
     }).catch(()=>undefined)
     void api<{ presets: Preset[] }>("/presets").then(payload => {setPresets(payload.presets);setLoadFailed(false)}).catch(()=>setLoadFailed(true))
   }
-  useEffect(load, [setup])
+  useEffect(load, [setup,preferred])
 
   const active = (presets || []).filter((preset) => preset.status === "active")
   const starters = STARTER_ORDER.map((id) => active.find((preset) => preset.id === id)).filter((preset): preset is Preset => Boolean(preset))
@@ -419,7 +416,10 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
       {profile && ((profile.favorites??0)>=profile.min_frames ?
         <Button disabled={busy||!!training} onClick={()=>void trainProfile({source:"favorites"})}>
           {profile.personal_ready?"Train new version":"Train from favorites"}
-        </Button> : <span>{profile.min_frames-(profile.favorites??0)} more to train</span>)}
+        </Button> : <span className="style-count">
+          <progress value={profile.favorites??0} max={profile.min_frames} aria-label="Favorite edits needed for training"/>
+          {profile.min_frames-(profile.favorites??0)} more to train
+        </span>)}
     </section>
     {!!profile?.favorites && <details className="saved-edits" onToggle={e=>setReviewFavorites(e.currentTarget.open)}>
       <summary>Review saved photos</summary>
@@ -438,7 +438,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
 
   return (
     <div className="mx-auto h-full max-w-4xl overflow-auto px-4 py-6 md:px-8" data-testid="presets-page">
-      <div className="flex items-end justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[28px] font-semibold leading-9">Presets</h1>
         {examples.length > 1 && <label className="ml-auto flex items-center gap-2 text-xs text-[var(--muted)]">
           Preview on
@@ -447,9 +447,15 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
           </select>
         </label>}
         {cover && active.length>1 && <Button aria-pressed={compare} onClick={()=>setCompare(!compare)}><ChevronsLeftRight size={15}/>{compare?"Show grid":"Compare"}</Button>}
-        <Button onClick={() => navigate("/onboarding")}>Create a style</Button>
+        <Button variant="primary" onClick={() => navigate("/onboarding")}>Create a style</Button>
       </div>
       <p className="mt-2 max-w-2xl text-[13px] text-[var(--muted)]">{cover ? "Base looks on your photo, before AI adjustments." : "Choose a starting look or train a style from your own edits."}</p>
+      {examples.length>1 && <div className="look-examples" role="group" aria-label="Preview photos">
+        {examples.slice(0,10).map(item=><button key={item.id} title={item.name} aria-label={item.name} aria-pressed={cover===item.id}
+          onClick={()=>setCover(item.id)}>
+          <PhotoThumb src={previewUrl(item.id)}/>
+        </button>)}
+      </div>}
       {error && <p className="mt-3 text-[13px] text-[var(--bad)]" role="alert">{error}</p>}
       {message && <p className="mt-3 text-[13px] text-[var(--good)]" data-testid="preset-page-message">{message}</p>}
       {loadFailed && <p role="alert">Couldn’t read presets. <Button onClick={load}>Retry</Button></p>}
@@ -458,7 +464,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
       <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-3" data-testid="starter-presets">
         {[...starters,...builtin].map(preset=><button key={preset.id} data-testid="style-card" data-starter={preset.id}
           className="min-w-0 text-left text-[13px] font-medium hover:text-[var(--accent-tint)]"
-          onClick={()=>navigate(`/styles/${preset.id}`)}>
+          onClick={()=>navigate(`/styles/${preset.id}`,{state:{cover}})}>
           {cover && <PhotoThumb className="look-cover" src={`/engine/frames/${cover}/looks/${preset.id}?v=${preset.version}`}/>}
           <span className="block truncate rounded-md py-2">{preset.display_name}</span>
         </button>)}
@@ -490,7 +496,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
         <ul className="mt-3 space-y-2">
           {custom.map((preset) => (
             <li key={preset.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-2" data-testid="custom-preset-row">
-              <button className="text-left text-[13px]" onClick={() => navigate(`/styles/${preset.id}`)}>{preset.display_name}</button>
+              <button className="text-left text-[13px]" onClick={() => navigate(`/styles/${preset.id}`,{state:{cover}})}>{preset.display_name}</button>
               <span className="flex flex-wrap gap-2">
                 <Button size="sm" data-testid="export-preset-json" onClick={() => void exportJson(preset)}>Export JSON</Button>
                 {deleting===preset.id ? <>
@@ -512,6 +518,9 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
 }
 
 export function StyleDetailPage() {
+  const cover = useLocation().state?.cover
+  const [original, showOriginal] = useState(false)
+  const [compare,setCompare] = useState(false)
   const { presetId = "" } = useParams()
   const [preset, setPreset] = useState<Preset | null>(null)
   const [versions, setVersions] = useState<Preset[]>([])
@@ -530,10 +539,24 @@ export function StyleDetailPage() {
   const sliderNames = ["Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012", "Blacks2012", "Texture", "Clarity2012", "Vibrance", "Saturation"]
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 md:px-8" data-testid="preset-detail">
+      <Link to="/styles" state={{cover}} className="xmp-back"><ArrowLeft size={14}/>Presets</Link>
       <h1 className="text-[28px] font-semibold leading-9">{preset.display_name}</h1>
       <p className="mt-1 text-[13px] text-[var(--muted)]">
         Version {preset.version} · {preset.used_on_shoots?.length || 0} shoots
       </p>
+      {cover && <figure className="preset-photo">
+        {compare ? <Wipe label="Original"
+          left={<PhotoThumb eager src={previewUrl(cover)} alt="Original"/>}
+          right={<PhotoThumb eager src={`/engine/frames/${cover}/looks/${preset.id}?v=${preset.version}`} alt={preset.display_name}/>}/> :
+          <PhotoThumb eager src={original ? previewUrl(cover) : `/engine/frames/${cover}/looks/${preset.id}?v=${preset.version}`}/>}
+        <figcaption>
+          <span>{compare?"Original · "+preset.display_name:original?"Original":"Base look"}</span>
+          {!compare && <button aria-pressed={original} onClick={()=>showOriginal(v=>!v)}>{original?"Show preset":"Show original"}</button>}
+          <button aria-pressed={compare} onClick={()=>setCompare(v=>!v)}>
+            <ChevronsLeftRight size={15}/>{compare?"Done":"Compare"}
+          </button>
+        </figcaption>
+      </figure>}
       <details className="studio-disclosure mt-4"><summary>Training & validation</summary>
       {preset.training?.note && <p className="mt-4 text-[13px] leading-relaxed text-[var(--muted)]">{preset.training.note}</p>}
       {preset.validation?.note && <p className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">{preset.validation.note}</p>}
@@ -627,7 +650,7 @@ export function StyleDetailPage() {
             <Input className="mt-1" value={dupName} onChange={(event) => setDupName(event.target.value)} />
           </label>
           <p className="mt-2 text-[12px] text-[var(--muted)]">Parent {preset.name} {preset.version}</p>
-          <p className="text-[12px] text-[var(--muted)]">Version 1.3.0</p>
+          <p className="text-[12px] text-[var(--muted)]">Version 1.4.0</p>
           <Button
             className="mt-3"
             variant="primary"
@@ -685,7 +708,7 @@ export function SettingsPage() {
   const tabs = [["General",SlidersHorizontal],["Storage",HardDrive],["Privacy",ShieldCheck],["Providers",KeyRound],["About",Info]] as const
   return (
     <div className="prefs">
-      <h1>Settings & Privacy</h1>
+      <h1>Settings &amp; Privacy</h1>
       <div className="prefs-grid">
       <nav aria-label="Settings sections">
         {tabs.map(([item,Icon]) => (
@@ -698,10 +721,10 @@ export function SettingsPage() {
       <section aria-label={tab} className="prefs-body">
       {failed && <div role="alert">Couldn’t read local settings. <Button size="sm" onClick={()=>{setFailed(false);retry(n=>n+1)}}>Retry</Button></div>}
       {!failed && !info && tab!=="Privacy" && tab!=="Providers" && <p role="status">Reading settings…</p>}
+      {tab === "General" && <AppearancePicker />}
       {tab === "General" && info && (
         <div className="space-y-3">
-          <h2>Editing</h2>
-          <p>Import, cull and edit locally. Export JPEGs, TIFFs or Lightroom sidecars.</p>
+          <h2>Editing & storage</h2>
           <label className="prefs-toggle">
             <span><strong>Fix Blink from burst</strong>Use open eyes from another photo in the same burst. The original stays unchanged.</span>
             <input data-testid="blinkfix-enabled" type="checkbox" disabled={saving}
@@ -910,89 +933,125 @@ function CatalogCheck({disabled,replace,train}:{disabled:boolean;replace:boolean
 
 export function KickstartPage() {
   const { shootId = "" } = useParams()
+  return <SamplePhotos shootId={shootId} key={shootId}/>
+}
+function SamplePhotos({shootId}:{shootId:string}) {
   const [report, setReport] = useState<{ frames: { frame_id: string; filename: string; status: string }[]; note: string | null; edited: number; count: number } | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
-  function load() {
-    void api<NonNullable<typeof report>>(`/shoots/${shootId}/kickstart`).then(setReport)
-  }
-  useEffect(load, [shootId])
+  const [busy,setBusy] = useState(false)
+  useEffect(() => {
+    const request = new AbortController()
+    void api<NonNullable<typeof report>>(`/shoots/${shootId}/kickstart`,{signal:request.signal})
+      .then(value=>{if(!request.signal.aborted)setReport(value)})
+      .catch(()=>{if(!request.signal.aborted)setMessage("Couldn’t load photos for this shoot.")})
+    return ()=>request.abort()
+  }, [shootId])
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6" data-testid="kickstart">
       <h1 className="text-[28px] font-semibold leading-9">Kickstart</h1>
-      <p className="mt-1 max-w-xl text-[13px] text-[var(--muted)]">Edit these 20 photos in Lightroom, then save metadata. We'll match the rest.</p>
-      {report?.note === "EM-KS-01" && <p className="mt-3 text-[13px]" data-testid="kickstart-short">{copy["EM-KS-01"]}</p>}
-      <p className="mt-2 text-[13px] text-[var(--muted)]">{report ? `${report.edited} of ${report.count} edited` : "0 of 20 edited"}</p>
-      <p className="text-[12px] text-[var(--faint)]">Not started · Edited · Applied to shoot</p>
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <p>Adjust representative photos in Edit, then apply those corrections across the shoot.</p>
+      {report?.note === "EM-KS-01" && <p data-testid="kickstart-short">{copy["EM-KS-01"]}</p>}
+      <div className="seed-status">
+        {report ? <strong>{report.edited??0} of {report.count} edited</strong> : !message && <span>Finding photos…</span>}
+        <Button variant="primary" disabled={busy || !report?.edited}
+          onClick={() => {
+            setBusy(true)
+            setMessage(null)
+            void api(`/shoots/${shootId}/kickstart/apply`, { method: "POST" })
+              .then(() => setMessage("Applied to the rest of the shoot."))
+              .catch((err: Error) => setMessage(err.message))
+              .finally(()=>setBusy(false))
+          }}>
+          {busy?"Applying…":"Apply to shoot"}
+        </Button>
+      </div>
+      {message && <p role="status">{message}</p>}
+      <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
         {report?.frames.map((frame) => (
-          <div key={frame.frame_id} className="overflow-hidden rounded border border-[var(--line)]">
+          <Link key={frame.frame_id} className="seed-photo" to={`/shoots/${shootId}/edit/${frame.frame_id}`}>
             <PhotoThumb src={previewUrl(frame.frame_id)} />
             <div className="px-2 py-1.5 text-[12px]">
               <div className="truncate">{frame.filename}</div>
               <div className="text-[var(--muted)]">{frame.status === "edited" ? "Edited" : frame.status === "applied_to_shoot" ? "Applied to shoot" : "Not started"}</div>
             </div>
-          </div>
+          </Link>
         ))}
       </div>
-      <Button
-        className="mt-4"
-        variant="primary"
-        disabled={!report || report.edited < 1}
-        onClick={() => {
-          void api(`/shoots/${shootId}/kickstart/apply`, { method: "POST" })
-            .then(() => setMessage("Applied to the rest of the shoot."))
-            .catch((err: Error) => setMessage(err.message))
-        }}
-      >
-        Apply to shoot
-      </Button>
-      {message && <p className="mt-2 text-[13px]">{message}</p>}
     </div>
   )
 }
 
+type Constraints = {
+  base:Record<string,unknown>
+  seed_ids:string[]
+  locks:Record<string,{mode:string}>
+}
+const toneControls = ["Exposure2012","Contrast2012","Highlights2012","Shadows2012","Whites2012","Blacks2012",
+  "Temperature","Tint","Vibrance","Saturation","Texture","Clarity2012"]
+
 export function BeforePage() {
   const { shootId = "" } = useParams()
-  const [locks, setLocks] = useState("Exposure2012")
-  const [saved, setSaved] = useState(false)
-  const [frames, setFrames] = useState<Frame[]>([])
-  useEffect(() => {
-    void api<{ frames: Frame[] }>(`/shoots/${shootId}/frames`).then((payload) => setFrames(payload.frames))
-  }, [shootId])
-  return (
-    <div className="mx-auto max-w-xl px-4 py-6" data-testid="before-ai">
-      <h1 className="text-[28px] font-semibold leading-9">Before AI</h1>
-      <h2 className="mt-4 text-[13px] font-medium">Base adjustments</h2>
-      <p className="mt-2 text-[13px] text-[var(--muted)]">{copy["EM-PRE-01"]}</p>
-      <h2 className="mt-5 text-[13px] font-medium">Slider locks</h2>
-      <p className="text-[12px] text-[var(--muted)]">Don't change · Limit to · Min · Max</p>
-      <p className="text-[12px] text-[var(--faint)]">Locked frames and sliders are never changed by AI.</p>
-      <Input className="mt-2" value={locks} onChange={(event) => setLocks(event.target.value)} />
-      <Button
-        className="mt-3"
-        onClick={() => {
-          const names = locks.split(",").map((item) => item.trim()).filter(Boolean)
-          const body: Record<string, { mode: string }> = {}
-          for (const name of names) body[name] = { mode: "lock" }
-          void api(`/shoots/${shootId}/constraints`, { method: "PUT", body: JSON.stringify({ locks: body, seed_ids: frames.slice(0, 1).map((frame) => frame.id) }) }).then(() => setSaved(true))
-        }}
-      >
-        Add lock
+  return <LockEditor key={shootId} shootId={shootId}/>
+}
+
+function LockEditor({shootId}:{shootId:string}) {
+  const [stored,setStored] = useState<Constraints>()
+  const [locks,setLocks] = useState<Constraints["locks"]>({})
+  const [phase,setPhase] = useState<"reading"|"failed"|"ready"|"saving"|"saved"|"error">("reading")
+  const path = `/shoots/${shootId}/constraints`
+  useEffect(()=>{
+    const request = new AbortController()
+    api<Constraints>(path,{signal:request.signal}).then(data=>{
+      if(request.signal.aborted)return
+      setStored(data)
+      setLocks(data.locks)
+      setPhase("ready")
+    }).catch(()=>{if(!request.signal.aborted)setPhase("failed")})
+    return ()=>request.abort()
+  },[path])
+  async function save() {
+    if(!stored || phase==="saving")return
+    setPhase("saving")
+    try {
+      const data = await api<Constraints>(path,{method:"PUT",body:JSON.stringify({...stored,locks})})
+      setStored(data)
+      setLocks(data.locks)
+      setPhase("saved")
+    } catch {setPhase("error")}
+  }
+  return <div className="utility-page" data-testid="before-ai">
+    <h1>Before AI</h1>
+    <h2>Base adjustments</h2>
+    {stored ? <p>{Object.keys(stored.base).length ? "Custom base for this shoot" : copy["EM-PRE-01"]}</p> :
+      phase==="failed" ? <p role="alert">Couldn’t read this shoot’s settings.</p> : <p role="status">Reading settings…</p>}
+    <h2>Manual locks</h2>
+    <p>Skip scene adjustments for these sliders on the next AI edit.</p>
+    <fieldset disabled={!stored || phase==="saving"} className="lock-grid" aria-label="Slider locks">
+      {toneControls.map(name=>{
+        const rule=locks[name]
+        const otherRule=!!rule && rule.mode!=="lock"
+        return <label key={name}>
+          <input type="checkbox" checked={rule?.mode==="lock"} disabled={otherRule}
+            onChange={event=>{
+              const next={...locks}
+              if(event.target.checked)next[name]={mode:"lock"}
+              else delete next[name]
+              setLocks(next)
+              setPhase("ready")
+            }}/>
+          {name.replace("2012","")}{otherRule && " (limited)"}
+        </label>
+      })}
+    </fieldset>
+    <div className="seed-status">
+      <Button variant="primary" disabled={!stored || phase==="saving" || locks===stored.locks} onClick={()=>void save()}>
+        {phase==="saving"?"Saving…":"Save locks"}
       </Button>
-      {saved && <p className="mt-2 text-[13px] text-[var(--good)]">Locks saved for the next edit.</p>}
-      <h2 className="mt-6 text-[13px] font-medium">Seed frames</h2>
-      <p className="text-[12px] text-[var(--muted)]">{frames.length ? `0 of ${Math.min(20, frames.length)} seed frames edited` : "No frames yet."}</p>
-      <h2 className="mt-6 text-[13px] font-medium">Manual picks</h2>
-      <p className="text-[12px] text-[var(--muted)]">Your pick. AI won't change it.</p>
-      <ol className="mt-4 space-y-1 text-[12px] text-[var(--muted)]">
-        <li>1 Manual lock</li>
-        <li>2 Per-shoot constraint</li>
-        <li>3 Shoot adapter</li>
-        <li>4 Style prediction</li>
-        <li>5 Base</li>
-      </ol>
+      {phase==="saved" && <span role="status">Locks saved for the next edit.</span>}
+      {phase==="error" && <span role="alert">Couldn’t save. Try again.</span>}
+      <Link to={`/shoots/${shootId}/kickstart`}>Review sample photos</Link>
     </div>
-  )
+  </div>
 }

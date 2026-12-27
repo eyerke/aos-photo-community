@@ -28,5 +28,5 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> &
 
 export function Button({ className, variant, size, asChild, ...props }: Props) {
   const Comp = asChild ? Slot : "button"
-  return <Comp className={cn(buttonVariants({ variant, size }), className)} {...props} />
+  return <Comp data-control={variant ?? "outline"} className={cn(buttonVariants({ variant, size }), className)} {...props} />
 }

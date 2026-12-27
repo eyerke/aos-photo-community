@@ -8,10 +8,10 @@ import pytest
 from PIL import Image
 
 from aos_engine.cull import link_exact_jpegs, mark_duplicates, pick_groups
-from aos_engine.faces import assign_open_eye_alternates
+from aos_engine.faces import assign_open_eye_alternates, pose_close
 from aos_engine.pipeline import apply_develop
 from aos_engine.raw_decode import decode_metadata, render_full
-from aos_engine.service import Engine, _detect_for_blink, _pose_close
+from aos_engine.service import Engine, _detect_for_blink
 
 
 def person(key, score):
@@ -26,7 +26,7 @@ def test_alternate_keeps_both_members_of_couple():
     assign_open_eye_alternates([hero, missing, rejected, right])
     assert hero["open_eye_alternate_id"] == "right"
     assert right["open_eye_alternate_id"] is None
-    assert not _pose_close(hero, missing, "b")
+    assert not pose_close(hero, missing, "b")
 
 
 def test_alternating_blinks_are_not_duplicates(tmp_path):
@@ -230,6 +230,9 @@ def test_missing_measurement_never_creates_a_blink_or_donor(score, unknown):
                      faces=[dict(person("a", score), eyes_unmeasured=unknown)])
     hero = dict(id="hero", eyes="closed", faces=[person("a", .1)])
     donor = dict(id="safe", eyes="open", faces=[person("a", .8)])
+    for row in [uncertain, hero, donor]:
+        row["captured_at"] = "2026-01-01T12:00:00"
+        row["faces"][0]["bbox"] = [.2,.2,.2,.2]
     assign_open_eye_alternates([uncertain, hero, donor])
     assert uncertain["share_main_closed"] == 0
     assert not uncertain["blink_faces"] and not uncertain["open_eye_alternate_id"]
@@ -240,6 +243,10 @@ def test_repeated_person_link_cannot_replace_a_group_portrait():
     heroes = [dict(id=str(i), eyes="closed", faces=[person("a", 0)]) for i in range(2)]
     ambiguous = dict(id="ambiguous", rank_score=10, faces=[person("a", .95), person("a", .9)])
     good = dict(id="good", faces=[person("a", .8)])
+    for row in [*heroes, ambiguous, good]:
+        row["captured_at"] = "2026-01-01T12:00:00"
+        for face in row["faces"]:
+            face["bbox"] = [.2,.2,.2,.2]
     assign_open_eye_alternates([*heroes, ambiguous, good])
     for hero in heroes:
         assert hero["open_eye_alternate_id"] == hero["blink_faces"][0]["donor_frame_id"] == "good"

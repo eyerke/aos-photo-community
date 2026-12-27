@@ -76,7 +76,7 @@ def suggest(engine, frame, pred, curves):
             reference = np.asarray(reference, dtype=np.float32) / 255
     except (OSError, ValueError, rawpy.LibRawError, Image.DecompressionBombError):
         return None
-    linear = engine._linear(frame)
+    linear = engine.edit_linear(frame)
     if linear is None:
         return None
     values = {v["name"]: v["value"] for v in pred["sliders"] if v["name"] not in CURVE_NAMES}

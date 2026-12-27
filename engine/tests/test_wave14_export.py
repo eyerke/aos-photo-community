@@ -729,3 +729,105 @@ def test_size_limit_never_publishes_oversize_or_replaces_an_existing_copy(tmp_pa
     with Image.open(smaller) as image:
         assert image.size == (960, 720)
         assert image.info["icc_profile"]
+
+
+def test_resume_rejects_changed_repair_before_starting_another_job(client, data_root, tmp_path):
+    engine, sid, frames = _ready_shoot(data_root, tmp_path)
+    fid = frames[0]["id"]
+    job = engine.create_job("export", sid)
+    engine.cancel_job(job["id"])
+    result = run_delivery(engine, sid, {"frame_ids":[fid], "preset_ids":["web"]}, job_id=job["id"])
+    assert result["remaining"] and result["repairs"] == {}
+    engine.db.execute("INSERT INTO blink_patches (id,shoot_id,hero_frame_id) VALUES ('test',?,?)", (sid,fid))
+    body = {"resume_job": job["id"]}
+    with pytest.raises(ValueError, match="Eye repairs changed"):
+        run_delivery(engine, sid, body)
+    response = client.post(f"/shoots/{sid}/export/delivery", headers=TOKEN, json=body)
+    assert response.status_code == 409 and "Eye repairs changed" in response.text
+    assert engine.db.query_one("SELECT COUNT(*) AS n FROM jobs WHERE kind='export' AND shoot_id=?", (sid,))["n"] == 1
+
+
+def test_repaired_batch_resumes_only_with_the_original_repair(data_root, tmp_path, monkeypatch):
+    from aos_engine.blinkfix import save_patch
+
+    engine, sid, frames = _ready_shoot(data_root, tmp_path)
+    fid = frames[0]["id"]
+    repair = tmp_path / "repair.tif"
+    save_patch(np.full((180, 240, 3), .32, dtype=np.float32), repair, tmp_path / "proof.jpg")
+    engine.db.execute("INSERT INTO blink_patches (id,shoot_id,hero_frame_id,out_path) VALUES ('eyes',?,?,?)",
+                      (sid, fid, str(repair)))
+    job = engine.create_job("export", sid)
+    # Pause after the first of two delivery variants has already been written.
+    checks = iter([False, True])
+    monkeypatch.setattr(engine, "is_cancelled", lambda jid: jid == job["id"] and next(checks, True))
+    plan = {"frame_ids": [fid], "preset_ids": ["web", "print"]}
+    paused = run_delivery(engine, sid, plan, job_id=job["id"])
+    assert paused["repairs"] == {fid: "eyes"} and paused["file_count"] == 1
+    first = Path(paused["files"][0])
+    initial = first.read_bytes()
+    resume = {"resume_job": job["id"]}
+    engine.db.execute("UPDATE blink_patches SET undone_at='today' WHERE id='eyes'")
+    with pytest.raises(ValueError, match="Eye repairs changed"):
+        run_delivery(engine, sid, resume)
+    assert first.read_bytes() == initial
+    engine.db.execute("UPDATE blink_patches SET undone_at=NULL WHERE id='eyes'")
+    complete = run_delivery(engine, sid, resume)
+    assert complete["file_count"] == 2 and not complete.get("remaining")
+    assert first.read_bytes() == initial and complete["files"][0] == str(first)
+    for path in complete["files"]:
+        with Image.open(path) as image:
+            assert image.size == (240, 180)
+
+
+def test_client_favorites_survive_failed_first_frame_and_same_name_in_new_delivery(data_root, tmp_path, monkeypatch):
+    from aos_photo import export_presets
+    from aos_photo.gallery import match_favorites
+
+    engine, sid, frames = _ready_shoot(data_root, tmp_path, ["a7iii-dsc0009.ARW", "a7iii-dsc0010.ARW"])
+    first, second = [f["id"] for f in frames]
+    # Simulate a temporarily missing first original. The second is published first.
+    def render(_, frame):
+        if not online and frame["id"] == first:
+            raise OSError("offline")
+        return np.ones((24, 32, 3), dtype=np.float32)
+
+    online = False
+    monkeypatch.setattr(export_presets, "_render_developed", render)
+    plan = {"gallery": True, "preset_ids": ["web"], "template": "Garden-{seq:04d}"}
+
+    def deliver(body):
+        job = engine.create_job("export", sid)
+        result = run_delivery(engine, sid, body)
+        engine.finish_job(job["id"], result)
+        return job["id"], result
+
+    job, pending = deliver(plan)
+    assert pending["gallery_frames"] == [second] and "gallery" not in pending
+    online = True
+    _, receipt = deliver({"resume_job": job})
+    assert receipt["gallery_frames"] == [second, first]
+    page = Path(receipt["gallery"]).read_text()
+    assert all(value not in page for value in (first, second, sid, frames[0]["filename"], str(tmp_path)))
+    code = receipt["gallery_code"]
+    assert code in page and pending["gallery_code"] == code
+    _, other = deliver({**plan, "frame_ids": [second]})
+    assert other["gallery_code"] != code
+
+    def favorites(token):
+        return f"Studio Y favorites / {token} / 1\r\nGarden-0001.jpg\r\n"
+
+    # The delivery may have left the machine. Matching must use the local receipt only.
+    shutil.rmtree(receipt["output_folder"])
+    for token, expected in [(code, first), (other["gallery_code"], second)]:
+        matched = match_favorites(engine.db, sid, favorites(token))
+        assert matched == {"matches": [{"name": "Garden-0001.jpg", "id": expected}]}
+    with pytest.raises(ValueError, match="shoot"):
+        match_favorites(engine.db, "other", favorites(code))
+    invalid = [None, "", "Garden-0001.jpg", favorites("0" * 24), favorites(code) + "Garden-0002.jpg",
+               favorites(code).replace("Garden-", "../Garden-"),
+               favorites(code).replace("/ 1", "/ 2") + "Garden-0001.jpg",
+               favorites(code).replace("0001", "0999"), "x" * 2_000_001]
+    for value in invalid:
+        with pytest.raises(ValueError):
+            match_favorites(engine.db, sid, value)
+    assert [f["rating"] for f in engine.list_frames(sid)] == [4, 4]

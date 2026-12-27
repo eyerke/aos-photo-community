@@ -9,7 +9,7 @@
 #
 # --export writes a new git repository with a single orphan commit of the
 # tracked HEAD files. Older private history is not copied. Push that
-# repository to a public GitHub remote and tag v1.3.0. GitHub Actions then
+# repository to a public GitHub remote and tag v1.4.0. GitHub Actions then
 # builds Studio-Y-Photo-macOS-arm64.dmg and SHA256SUMS.txt from
 # .github/workflows/release.yml.
 set -euo pipefail
@@ -25,13 +25,13 @@ usage() {
 Usage: bash scripts/prepare-public-release.sh [--export TARGET_DIR]
 
 Dry-run by default. Checks that the tracked tree is ready for a public
-v1.3.0 Mac release:
+v1.4.0 Mac release:
 
   - LICENSE is MIT
   - README.md, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, and
     .github/workflows/release.yml are present
   - App versions in tauri.conf.json, Cargo.toml, ui/package.json, and
-    engine APP_VERSION are 1.3.0
+    engine APP_VERSION are 1.4.0
   - No tracked .env, key, certificate, or provisioning files
   - No personal names outside the LICENSE copyright line
   - No private machine home paths
@@ -101,20 +101,20 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 tauri = json.loads((root / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
-if tauri.get("version") != "1.3.0":
-    fail(f"tauri.conf.json version is {tauri.get('version')!r}, expected 1.3.0")
+if tauri.get("version") != "1.4.0":
+    fail(f"tauri.conf.json version is {tauri.get('version')!r}, expected 1.4.0")
 
 cargo = (root / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
-if not re.search(r'(?m)^version = "1\.3\.0"$', cargo):
-    fail("src-tauri/Cargo.toml version is not 1.3.0")
+if not re.search(r'(?m)^version = "1\.4\.0"$', cargo):
+    fail("src-tauri/Cargo.toml version is not 1.4.0")
 
 ui = json.loads((root / "ui" / "package.json").read_text(encoding="utf-8"))
-if ui.get("version") != "1.3.0":
-    fail(f"ui/package.json version is {ui.get('version')!r}, expected 1.3.0")
+if ui.get("version") != "1.4.0":
+    fail(f"ui/package.json version is {ui.get('version')!r}, expected 1.4.0")
 
 config = (root / "engine" / "aos_engine" / "config.py").read_text(encoding="utf-8")
-if not re.search(r'(?m)^APP_VERSION = "1\.3\.0"$', config):
-    fail("engine APP_VERSION is not 1.3.0")
+if not re.search(r'(?m)^APP_VERSION = "1\.4\.0"$', config):
+    fail("engine APP_VERSION is not 1.4.0")
 PY
 
 tracked="$(git -C "$ROOT" ls-files)"
@@ -198,7 +198,7 @@ PY
 file_count="$(printf '%s\n' "$tracked" | grep -c . || true)"
 echo "public release checks passed"
 echo "tracked files: $file_count"
-echo "version: 1.3.0"
+echo "version: 1.4.0"
 echo "license: MIT"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -234,9 +234,9 @@ GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-Studio—Y Photo}"
 GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-noreply@aos.photo}"
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 git -C "$EXPORT_DIR" -c commit.gpgsign=false commit -q -m "$(cat <<'EOF'
-Studio—Y Photo 1.3.0
+Studio—Y Photo 1.4.0
 
-Public source for the local Mac photo editor. Tag v1.3.0 to build
+Public source for the local Mac photo editor. Tag v1.4.0 to build
 Studio-Y-Photo-macOS-arm64.dmg and SHA256SUMS.txt.
 EOF
 )"
@@ -248,4 +248,4 @@ if git -C "$EXPORT_DIR" rev-parse --verify HEAD^ >/dev/null 2>&1; then
 fi
 
 echo "exported single-commit repository: $EXPORT_DIR"
-echo "next: push $EXPORT_DIR to the public GitHub remote and tag v1.3.0"
+echo "next: push $EXPORT_DIR to the public GitHub remote and tag v1.4.0"

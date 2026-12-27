@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
-import { inspectionBox, type Inspection } from "../cull/geometry.ts"
+import type { FaceProjection } from "../edit/faceFraming.ts"
+import { inspectionBox, type PhotoFocus } from "../cull/geometry.ts"
 import { cn } from "../lib/cn.ts"
 import { readNaturalSize } from "../lib/image.ts"
 
@@ -16,13 +17,15 @@ export type FitPlacement = {
 }
 
 type Props = {
-  focus?: Inspection
+  focus?: PhotoFocus
+  projection?: FaceProjection
   src: string
   alt: string
   testId?: string
   className?: string
   imgClassName?: string
   imgFilter?: string
+  proofSrc?: string
   overlay?: CSSProperties
   style?: CSSProperties
   onError?: () => void
@@ -35,10 +38,13 @@ type Props = {
  * Width and height always come from the decoded pixels, never from a guessed box.
  */
 export function FitPhoto(props: Props) {
-  return <FittedImage key={props.src} {...props} />
+  // Face comparisons remount per frame. Keep the measured crop through a
+  // same-frame save instead of briefly showing the whole photo at fit size.
+  const inspecting=props.focus && "face" in props.focus
+  return <FittedImage key={inspecting ? "face" : props.src} {...props} />
 }
 
-function FittedImage({ focus, src, alt, testId, className, imgClassName, imgFilter, overlay, style, onError, onPlacement, children }: Props) {
+function FittedImage({ projection, focus, src, alt, testId, className, imgClassName, imgFilter, overlay, proofSrc, style, onError, onPlacement, children }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
   const placementCb = useRef(onPlacement)
@@ -62,7 +68,7 @@ function FittedImage({ focus, src, alt, testId, className, imgClassName, imgFilt
     return () => observer.disconnect()
   }, [])
 
-  const placed = useMemo(() => natural.w > 0 && view.w > 0 ? inspectionBox(view.w, view.h, natural.w, natural.h, focus) : null, [natural,view,focus])
+  const placed = useMemo(() => natural.w > 0 && view.w > 0 ? inspectionBox(view.w, view.h, projection?.width ?? natural.w, projection?.height ?? natural.h, focus) : null, [natural,view,focus,projection])
 
   useEffect(() => {
     if (!placed) {
@@ -72,9 +78,14 @@ function FittedImage({ focus, src, alt, testId, className, imgClassName, imgFilt
     placementCb.current?.({ ...placed, viewW:view.w, viewH:view.h, naturalW: natural.w, naturalH: natural.h })
   }, [placed, natural.w, natural.h, view.w, view.h])
 
-  return (
-    <div ref={box} className={cn("fit-photo", className)} style={style} data-photo-stage="">
-      <img
+  // Clip the original to the edited frame as well as to the viewport.
+  // Otherwise a tight crop reveals unedited pixels in the letterbox bars.
+  const original = projection && placed ? {
+    width:projection.sourceWidth,height:projection.sourceHeight,left:0,top:0,
+    transformOrigin:"0 0",
+    transform:`scale(${placed.width/projection.width},${placed.height/projection.height}) matrix(${projection.matrix.join(",")})`,
+  } : undefined
+  const image = <img
         ref={photo}
         src={src}
         alt={alt}
@@ -84,12 +95,13 @@ function FittedImage({ focus, src, alt, testId, className, imgClassName, imgFilt
         decoding="async"
         className={cn("fit-photo-img", imgClassName, failed && "invisible")}
         style={
-          placed
+          original ?? (placed
             ? { filter: imgFilter, left: placed.left, top: placed.top, width: placed.width, height: placed.height }
-            : { filter: imgFilter, left: 0, top: 0, width: "100%", height: "100%" }
+            : { filter: imgFilter, left: 0, top: 0, width: "100%", height: "100%",visibility:projection ? "hidden" : undefined })
         }
         onLoad={(event) => {
           const size = readNaturalSize(event.currentTarget)
+          setFailed(false)
           if (size) setNatural(size)
         }}
         onError={() => {
@@ -97,9 +109,13 @@ function FittedImage({ focus, src, alt, testId, className, imgClassName, imgFilt
           onError?.()
         }}
       />
-      {placed && overlay && !failed && <img src={src} alt="" aria-hidden="true" draggable={false}
-        className="fit-photo-img" data-testid="local-proof" style={{pointerEvents:"none",
-          left:placed.left,top:placed.top,width:placed.width,height:placed.height,...overlay}}/>}
+  return (
+    <div ref={box} className={cn("fit-photo", className)} style={style} data-photo-stage="">
+      {projection ? <div style={{overflow:"hidden",position:"absolute",left:placed?.left,top:placed?.top,
+        width:placed?.width,height:placed?.height}}>{image}</div> : image}
+      {placed && (proofSrc || overlay) && !failed && <img src={proofSrc??src} alt="" aria-hidden="true" draggable={false}
+        className="fit-photo-img" data-testid={proofSrc?"refined-after":"local-proof"} style={{pointerEvents:"none",
+          left:placed.left,top:placed.top,width:placed.width,height:placed.height,...(proofSrc ? {} : overlay)}}/>}
       {failed && (
         <span className="photo-missing" data-testid="photo-missing">
           Preview isn't available.

@@ -4,6 +4,18 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.4.0] - 2026-12-27
+
+Studio—Y Photo 1.4.0 brings the new Mac workspace, faster photo review and clearer backup checks to the public release.
+
+- Follow the Mac’s appearance or choose Light or Dark. Search across shoots, jump to a frame and keep the keyboard shortcuts close.
+- Pin a comparison, step through candidates and skip between bursts. Compare favors a visible open-eye alternative or another frame in the same burst.
+- Adjust exposure and color with live previews. Inspect faces side by side after cropping, straightening or flipping a portrait.
+- Review both backup folders before copying. Change a destination in place and see when the copies share a volume or physical drive. Uncertain drive layouts are flagged for manual confirmation.
+- Check saved copies without the source card. Rebuild missing files from a verified copy, preserving existing files.
+
+For Apple silicon Macs running macOS 14 or later. Quit the previous version before replacing it. The app keeps your existing library. Keep independent backups of original photos and edits.
+
 ## [1.3.0] - 2026-12-26
 
 - AOS Photo is now Studio—Y Photo. The app, proof gallery and exported files use the new name.

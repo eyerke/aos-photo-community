@@ -30,6 +30,22 @@ static void localized(const SXMPMeta &meta, const char *field, const char *langu
 
 static void verify(int argc, char **argv) {
     std::string value;
+    if (argc == 3 && std::string(argv[1]) == "--delivery") {
+        auto meta = packet(argv[2]);
+        localized(meta, "title", "x-default", "Garden study");
+        localized(meta, "description", "x-default", "Café & garden");
+        localized(meta, "rights", "x-default", "© Studio Y");
+        require(meta.GetProperty(kXMP_NS_Photoshop, "City", &value, nullptr) && value == "Lyon", "city");
+        require(meta.CountArrayItems(kXMP_NS_DC, "creator") == 1 &&
+                meta.GetArrayItem(kXMP_NS_DC, "creator", 1, &value, nullptr) && value == "Studio Y", "creator");
+        require(meta.CountArrayItems(kXMP_NS_DC, "subject") == 2 &&
+                meta.GetArrayItem(kXMP_NS_DC, "subject", 1, &value, nullptr) && value == "Garden" &&
+                meta.GetArrayItem(kXMP_NS_DC, "subject", 2, &value, nullptr) && value == "Portrait", "keywords");
+        require(!meta.DoesPropertyExist(kXMP_NS_XMP, "Rating") &&
+                !meta.DoesPropertyExist(kXMP_NS_XMP, "Label") &&
+                !meta.DoesPropertyExist(kXMP_NS_CameraRaw, "Exposure2012"), "private review fields");
+        return;
+    }
     if (argc == 3 && std::string(argv[1]) == "--without-mask") {
         auto meta = packet(argv[2]);
         meta.DeleteProperty(kXMP_NS_CameraRaw, "MaskGroupBasedCorrections");

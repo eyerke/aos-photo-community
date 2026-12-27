@@ -137,3 +137,131 @@ test("eye swaps guard both ratings and recover from a stale decision", async ({p
   await expect(note).toContainText(alt.filename)
   expect(calls).toHaveLength(2)
 })
+
+test("prepare only visible selections, reuse detail immediately and keep decisions untouched",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_LIBRARY!=="1","Requires an isolated library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const path="/shoots/"+sample.id
+  const list=async()=>(await (await page.request.get("/engine"+path+"/frames?review=true")).json()).frames
+  const frames=await list()
+  const [a,b]=frames
+  const writes:string[]=[]
+  page.on("request",req=>{if(req.method()==="POST") writes.push(new URL(req.url()).pathname)})
+  const start=new Date("2026-01-01T12:00:00Z")
+  await page.clock.install({time:start})
+  await page.goto(path+"/cull")
+  await page.getByTestId("select-photos").click()
+  await page.getByTestId("cull-tile").first().click()
+  await page.getByRole("searchbox",{name:"Find a photo"}).fill(b.filename)
+  await expect(page.getByTestId("selection-actions")).toContainText("1 hidden")
+  const launch=page.getByLabel("Prepare previews",{exact:true})
+  await expect(launch).toBeDisabled()
+  await page.getByLabel("Select all visible photos").click()
+  for(const width of [320,390,768,1024,1280]){
+    await page.setViewportSize({width,height:800})
+    const row=page.getByTestId("selection-actions")
+    await expect.poll(()=>row.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true)
+    await expect(launch).toBeInViewport()
+  }
+  await launch.click()
+  const sheet=page.getByTestId("prepare-previews")
+  await expect(sheet).toContainText("1 photo · Visible selection")
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
+  expect(writes).toEqual([])
+  await launch.click()
+  await sheet.getByRole("button",{name:"Prepare",exact:true}).click()
+  await expect(sheet).toContainText("1 preview ready")
+  await sheet.getByRole("button",{name:"Open Loupe"}).click()
+  await expect(page.getByTestId("loupe-filename")).toHaveText(b.filename)
+  await expect(page.getByTestId("filmstrip-slot")).toHaveCount(1)
+  expect(writes).toEqual(["/engine"+path+"/frames/"+b.id+"/prepare-detail"])
+  const hint="/engine/frames/"+b.id+"/detail"
+  expect((await page.request.head(hint)).status()).toBe(200)
+  await page.goto(path+"/loupe/"+a.id)
+  const image=page.getByTestId("loupe-image")
+  await expect(image).toBeVisible()
+  // A new pane has no memory of this frame. Even with the navigation
+  // timer frozen, a prepared photo should load through the local check.
+  await page.clock.pauseAt(new Date(start.getTime()+120000))
+  const checked=page.waitForResponse(r=>r.url().endsWith(hint) && r.request().method()==="HEAD")
+  await page.keyboard.press("ArrowRight")
+  await page.clock.runFor(16)
+  expect((await checked).status()).toBe(200)
+  await expect(image).toHaveAttribute("src","/engine/frames/"+b.id+"/preview?tier=full")
+  await page.clock.resume()
+  await expect(image).toBeVisible()
+  expect(await list()).toEqual(frames)
+})
+
+test("preparing a shoot stops after the current file, reuses work and identifies offline photos",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_LIBRARY!=="1","Requires an isolated library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const path="/shoots/"+sample.id
+  const {frames:[a,b,c]}=await (await page.request.get("/engine"+path+"/frames?review=true")).json()
+  const calls:string[]=[]
+  let resume!:()=>void
+  const gate=new Promise<void>(resolve=>{resume=resolve})
+  await page.route("**/prepare-detail",async route=>{
+    calls.push(route.request().url().split("/").at(-2)!)
+    if(calls.length===1) await gate
+    const state=["built","cached","offline","low_space","cached","built","built"][calls.length-1]
+    await route.fulfill({json:{state,bytes:4096}})
+  })
+  await page.goto(path+"/cull")
+  await page.getByTestId("cull-more").click()
+  await page.getByRole("button",{name:"Prepare previews…"}).click()
+  const sheet=page.getByTestId("prepare-previews")
+  await expect(sheet).toContainText("3 photos · Entire shoot")
+  await sheet.getByRole("button",{name:"Prepare",exact:true}).click()
+  try {
+    await expect.poll(()=>calls).toEqual([a.id])
+    await sheet.getByRole("button",{name:"Stop"}).click()
+    await expect(sheet).toContainText("Stopping after this photo")
+  } finally {resume()}
+  await expect(sheet).toContainText("1 of 3 ready")
+  expect(calls).toEqual([a.id])
+  const retry=sheet.getByRole("button",{name:"Try again"})
+  await retry.click()
+  await expect(sheet.getByRole("alert")).toContainText("Free up space")
+  await sheet.getByText("1 unavailable").click()
+  await expect(sheet).toContainText(b.filename)
+  await expect(sheet).toContainText("Reconnect original")
+  await retry.click()
+  await expect(sheet).toContainText("3 previews ready")
+  await expect(sheet).toContainText("8 KB added · 1 reused")
+  expect(calls).toEqual([a.id,a.id,b.id,c.id,a.id,b.id,c.id])
+})
+
+test("a face stays enlarged on the screen image while its detail response is pending",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_LIBRARY!=="1","Requires an isolated library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const path="/shoots/"+sample.id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames?review=true")).json()
+  const [a,b]=frames
+  for(const item of [a,b]) Object.assign(item,{
+    group_id:"burst",blink_faces:[],open_eye_alternate_id:null,
+    faces:[{bbox:[.4,.38,.14,.2],person_key:"center",eye_open_score:.96,main:true}]
+  })
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
+  let release!:()=>void
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  await page.route("**/engine/frames/"+b.id+"/preview?tier=full",async route=>{await gate;await route.continue()})
+  await page.goto(path+"/loupe/"+a.id)
+  const image=page.getByTestId("loupe-image")
+  await expect(image).toBeVisible()
+  await page.keyboard.press("f")
+  await page.keyboard.press("ArrowRight")
+  const screen=page.locator(".photo-stage img:not([data-photo-img])")
+  try {
+    await expect(screen).toHaveAttribute("src","/engine/frames/"+b.id+"/preview")
+    await expect.poll(()=>screen.evaluate(el=>el.clientHeight/el.parentElement!.clientHeight)).toBeGreaterThan(1.8)
+  } finally {release()}
+  await expect(image).toHaveAttribute("alt",b.filename)
+  await expect(image).toBeVisible()
+  await expect(screen).toHaveCount(0)
+  await expect.poll(()=>image.evaluate(el=>el.clientHeight/el.parentElement!.clientHeight)).toBeGreaterThan(1.8)
+})

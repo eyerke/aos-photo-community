@@ -157,6 +157,11 @@ def test_sidecar_read_and_sync_round_trip(data_root, tmp_path: Path):
     assert again is not None
     assert abs(again["recipe"]["angle"] + 3) < 1e-6
     assert "xmp:Rating" in text
+    assert "constrain" not in saved["crop"]  # existing imported crop
+    engine.set_geometry("frm_x", {"aspect": "original", "crop": None, "angle": 2})
+    assert engine.prediction("frm_x")["crop"]["constrain"]
+    engine.set_geometry("frm_x", {"angle": 0})
+    assert "constrain" not in engine.prediction("frm_x")["crop"]
     assert render_xmp({}, {"rating": 2, "label": "Blue", "pick": 1}, "preset", "prd").count("xmp:Rating") == 1
 
 
@@ -166,3 +171,45 @@ def test_watermark_png(tmp_path: Path):
     image = np.zeros((40, 40, 3), dtype=np.float32)
     marked = apply_watermark(image, {"png": str(logo), "anchor": "nw", "opacity": 100, "scale": 40})
     assert float(marked[2, 2, 0]) > 0.5
+
+
+def test_new_straightening_trims_fill_and_preserves_center_and_sidecar():
+    from aos_engine.geometry import apply_geometry_pair, crop_fractions
+    from aos_engine.auto_geometry import recipe_with_straighten
+
+    for w, h in [(319, 201), (200, 320), (204, 204), (621, 107)]:
+        image = np.full((h, w, 3), .75, dtype=np.float32)
+        for angle in (-45, -7, -.05, 1.77, 7, 45):
+            recipe = recipe_with_straighten(None, {"apply": True, "angle": angle})
+            for rotation in (0, 90):
+                recipe["rotation"] = rotation
+                photo, layer = apply_geometry_pair(image, image / 2, recipe)
+                assert np.allclose(photo, .75) and np.allclose(layer, .375)
+                ow, oh = (h, w) if rotation else (w, h)
+                ch, cw = photo.shape[:2]
+                assert abs(ch / oh - cw / ow) <= 2/min(ow, oh)
+                edges = crop_fractions(w, h, recipe)
+                assert abs(edges["CropLeft"] + edges["CropRight"] - 1) < 1e-6
+                assert abs(edges["CropTop"] + edges["CropBottom"] - 1) < 1e-6
+                assert round((edges["CropRight"] - edges["CropLeft"]) * ow) == cw
+                assert round((edges["CropBottom"] - edges["CropTop"]) * oh) == ch
+                assert edges["CropAngle"] == angle
+
+
+def test_new_auto_edits_are_constrained_without_reframing_old_work(data_root):
+    from aos_engine.auto_geometry import recipe_with_straighten
+
+    engine = Engine(data_root)
+    frame = {"id": "unseen"}
+    measured = {"apply": True, "angle": 1.77}
+    recipe = engine._recipe_for_edit(frame, measured)
+    assert recipe["constrain"] and not recipe["user"]
+    assert "constrain" not in engine._recipe_for_edit(frame, {"apply": False})
+    assert "constrain" not in normalize_recipe({**recipe, "angle": 0})
+    old = {"angle": 1.77, "user": False}
+    assert "constrain" not in normalize_recipe(old)
+    for prior in ({"aspect": "free", "crop": {"left": .23}}, {"spots": [{"x": .7, "y": .2}]}):
+        updated = recipe_with_straighten(prior, measured)
+        assert "constrain" not in updated
+        assert updated["crop"] == normalize_recipe(prior)["crop"]
+        assert updated["spots"] == normalize_recipe(prior)["spots"]

@@ -1,13 +1,77 @@
-//! Native menu bar for the desktop shell.
-//!
-//! Tauri already installs this default menu on macOS when none is set. The
-//! shell still builds it explicitly so Copy, Paste, Undo, Redo, Select All,
-//! Quit, Minimize, and Full Screen keep their standard accelerators next to
-//! the webview.
-
-use tauri::menu::Menu;
-use tauri::{AppHandle, Runtime};
+//! Extend the standard Mac menus and forward ordinary editing to AppKit.
+use tauri::menu::{Menu, MenuEvent};
+use tauri::{AppHandle, Emitter, Runtime};
 
 pub fn native_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    Menu::default(app)
+    let menu = Menu::default(app)?;
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::menu::{MenuItem, PredefinedMenuItem};
+        for (index, item) in menu.items()?.iter().enumerate() {
+            let Some(submenu) = item.as_submenu() else {
+                continue;
+            };
+            let command = |id: &str, label: &str, key: Option<&str>| {
+                MenuItem::with_id(app, id, label, true, key)
+            };
+            // On macOS the first submenu is always the application menu.
+            match submenu.text()?.as_str() {
+                _ if index == 0 => submenu.insert_items(
+                    &[
+                        &command("studio-settings", "Settings…", Some("Cmd+,"))?,
+                        &PredefinedMenuItem::separator(app)?,
+                    ],
+                    2,
+                )?,
+                "File" => submenu.insert_items(
+                    &[
+                        &command("studio-import", "Import Photos…", Some("Cmd+I"))?,
+                        &PredefinedMenuItem::separator(app)?,
+                    ],
+                    0,
+                )?,
+                "Edit" => {
+                    for (slot, entry) in submenu.items()?.iter().enumerate() {
+                        let Some(item) = entry.as_predefined_menuitem() else {
+                            continue;
+                        };
+                        if item.text()?.trim_start_matches('&') == "Paste" {
+                            let paste = command("finder-paste", "Paste", Some("Cmd+V"))?;
+                            submenu.remove_at(slot)?;
+                            submenu.insert(&paste, slot)?;
+                            break;
+                        }
+                    }
+                }
+                "View" => submenu.insert_items(
+                    &[
+                        &command("studio-library", "Show Library", Some("Cmd+Alt+L"))?,
+                        &command("studio-presets", "Show Presets", None)?,
+                        &PredefinedMenuItem::separator(app)?,
+                        &command("studio-cinema", "Toggle Cinema Mode", None)?,
+                        &crate::appearance::submenu(app)?,
+                        &PredefinedMenuItem::separator(app)?,
+                    ],
+                    0,
+                )?,
+                "Help" => submenu.append(&command("studio-keys", "Keyboard Shortcuts", None)?)?,
+                _ => {}
+            }
+        }
+    }
+    Ok(menu)
+}
+
+pub fn handle_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    let id = event.id().as_ref();
+    #[cfg(target_os = "macos")]
+    if id == "finder-paste" {
+        return crate::finder::paste(app);
+    }
+    crate::appearance::handle(app, id);
+    if let Some(command) = id.strip_prefix("studio-") {
+        if let Err(err) = app.emit("studio-command", command) {
+            eprintln!("Could not deliver menu command: {err}");
+        }
+    }
 }

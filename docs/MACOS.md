@@ -6,9 +6,11 @@ Download [Studio—Y Photo for Mac](https://studioy.co/photo) and choose the not
 
 ## Preview a folder from Finder
 
-Select one folder in Finder and use **Option–Command–C** to copy its path. In Studio—Y Photo, open **Shoots**, click outside any search field and press **Command–V**. You can also drop a folder on Shoots or Import, or choose **Import → Browse**. An explicit paste accepts a local path or a local file URL. No background clipboard polling is needed.
+In the **1.3.27 Mac preview**, select one folder in Finder and press **Command–C**. Open **Shoots**, click outside the search field and press **Command–V**. On the Import screen you can paste into **Photo folder**. Paste in **Shoot name** still inserts text. The app reads the copied folder only when you paste.
 
-Check the preview, camera models and photo count before choosing an import workflow. Previewing never starts a shoot. Cancel returns to the library. During an import or while a dialog is open, finish that action before dropping a folder.
+Check the folder name, thumbnails, camera models and photo count. Click the folder trail to see or edit the full path. Pasting the same folder again preserves your shoot name and paired JPEG choice. If a replacement fails, select another folder or choose **Keep current folder** to re-enable Import. **Cancel** returns to the library. Previewing never starts a shoot.
+
+You can also use **Option–Command–C** in Finder to copy a local path and paste it into **Photo folder**. On the public release, use **Import → Browse** to choose a folder directly.
 
 ## Undo a series of review decisions
 
@@ -16,9 +18,39 @@ In the culling grid, press **Command–Z** repeatedly to step back through up to
 
 ## Preview adjustments while dragging
 
+**Check a face while you edit.** In Mac preview 1.3.32, press **F** in Adjust on a photo with detected faces. Choose **Face** for a close look or **Portrait** to see more of the light around the person. Use the thumbnails or arrows to switch people. The left pane shows the original. Drag a slider and watch the right pane, then pause for the local preview. The histogram describes the full edited photo, even while zoomed in.
+
+**Face Light** moves below the pair. On a group photo, **Light all faces** adjusts the detected faces together. Selecting another person changes only the view. Press **K** to check clipped highlights and shadows. Press **Esc** to return to the previous zoom and comparison. In Mac preview 1.3.33, you can crop, straighten, rotate or flip a photo and still compare people.
+
+### Check drive separation before copying
+
+In **Backup**, select both folders and choose **Review backup**. Confirm the volume names and complete paths. **Change** replaces a folder and refreshes the space estimate. The same review is available when rebuilding a lost copy.
+
+If both destinations share storage, move one to a different physical drive. If only the source shares a backup drive, the review identifies which copy is on that drive. A disk image, network mount or unavailable inventory can leave separation unconfirmed. Check the actual hardware in those cases. macOS may report separate devices behind a single storage enclosure. Keep an independent off-site copy as well.
+
+### Compare faces after reframing
+
+1. Finish the crop, then return to **Adjust** and press **F**. Both panes show the new framing. Before uses the original capture, including the original expression. After includes the photo adjustments and any eye repair.
+2. Select a person from the strip. Faces whose centers fall outside the crop are omitted from the picker. If all centers fall outside the crop, widen the crop first. The underlying detections and repairs stay with the photo.
+3. Change **Style Intensity** and release the slider. Look for **Saved** beside the percentage. Press **Esc** to return to the previous view.
+4. In **Proof sheet**, open a repaired photo and choose **Check repair**. The comparison follows the crop and shows the name of the donor photo when available.
+
 In **Edit → Adjust**, drag Exposure or another adjustment to watch the edited photo change. Use Split or Side by side to keep a reference visible. Starting an adjustment in Before returns to the edited photo. You can also enter a number and press Escape to discard the draft.
 
-The interactive preview works from the displayed image. It estimates color, detail and the edges of local adjustments. Release the slider to save once and replace the preview with the engine render. Check recovered highlights and skin edges at 100% after release. Only saved edits go into exports.
+In Mac preview 1.3.20, the photo responds as soon as you move. Above the histogram, **Live estimate** means the app is estimating the change from the image on screen. Keep holding the slider still or pause while typing. When the label changes to **Preview**, the photo and graph show a temporary render made with your current settings. You can judge highlights, color and skin edges before deciding. Move again to keep adjusting.
+
+- Release the slider or press Return to save the adjustment. Press Escape in the number field to restore the saved photo, slider position and difference from the AI edit. The number field accepts values beyond the normal drag range.
+- This works for one adjustment at a time in Adjust, including Style Intensity, Face Light, Subject Lift, Background Darken and Skin Warmth. If the local editor is busy or the working image is missing, the live estimate stays available. Pausing never downloads an original or records an edit.
+- **Clipping** returns when the saved preview is displayed. Only saved adjustments go into exports. Check fine detail in the finished file.
+
+### Check highlights and shadows
+
+The histogram follows your slider as you drag. Exposure uses the camera response for RAW files and a separate curve for JPEGs. The moving estimate cannot recover every detail hidden by the previous edit.
+
+- Press **K** over the edited photo or click **Clipping** above the graph. Press K again or click the × on the photo to clear the warnings. J and Shift-J still jump to a photo or a reference.
+- Click the blue percentage to check shadows or the red percentage to check highlights independently. Blue marks pure black. Red marks any display channel at 255, including saturated colors. The percentages estimate the share of sampled pixels in the whole preview, even when you zoom in. Tiny clipped areas may be missed.
+- Use **Side by side** to compare. Warnings apply only to the edited view and never enter an export. Before and a pinned reference stay clean. In preview 1.3.32, warnings also work on After in face comparison. They pause during crop, healing and portrait retouching.
+- To see more sliders, hide the graph with the histogram button in Adjust. K still works. The display warnings describe the preview. Confirm important detail in the rendered delivery, especially for wide-gamut and print work.
 
 ## Train from finished Lightroom JPEGs
 
@@ -158,6 +190,26 @@ Use **Reconnect originals** on the library card or list row. Choose the new root
 
 New imports record full checksums, which adds a sequential read of each original. For an older catalog, connect the original drive first. Check its current folder and choose **Save verification** before moving the files. An older partial fingerprint cannot establish the identity of an offline file. Preserve the folder structure and filenames. A changed file, unavailable original, symbolic link or incomplete match stops the move. Check again if a photo or sidecar changes after review.
 
+### Collect client favorites offline
+
+1. In the 1.3.31 Mac preview, choose one JPEG preset without sidecars. Turn on **Offline gallery**. Use any batch name and export. Send the entire output folder, including **Gallery.html** and every JPEG. If zipped, extract the folder before opening the gallery in a browser. Keep the JPEG filenames unchanged.
+2. The client can click the heart on a thumbnail or open a photo and press **F**. Left and right arrows or swipes move between photos. **Favorites** filters the gallery. Search narrows the view. **Share favorites** always includes the full selection.
+3. Ask the client to use **Copy list** or **Save text file** and send you the result, including the first line. Sharing is manual. No email, photos or selections are sent by the gallery. The browser tries to remember hearts locally. Save a copy before moving the folder, clearing browser data or leaving a private window.
+4. Return to the exporting library on the Mac. In the same shoot, choose **Edit → Proof sheet → Client favorites**. Open Favorites.txt or paste the full list and choose **Preview matches**. Review the original filenames, delivered names and thumbnails. **Select photos** replaces the proof selection. Use **Undo proof selection** to restore the prior set. Check the selected photos before exporting or preparing sidecars.
+
+Matching uses the local receipt from that delivery. It works even when the gallery folder has moved. It requires a gallery exported with this feature, plus the original library and receipt. For missing names, duplicates or a wrong gallery code, request the complete list. If the current view excludes a favorite, reopen the whole shoot. Resolve blocked originals before selecting. Client choices stay separate from culling decisions, ratings and personal training favorites.
+
+### Credit a delivery
+
+In the Mac preview, open **Export → Metadata**. Enter just the fields you want clients to see. Each JPEG and TIFF in this delivery gets the same optional creator, copyright, title, city, caption and comma-separated keywords. Use a separate export for photos that need different captions. A new creator or copyright replaces the corresponding camera credit in the copy.
+
+- Leave **Include camera, date and original credit** on to keep selected camera and exposure details, capture time and any original EXIF credit.
+- Turn it off to leave those details out. The color profile, orientation, export software and any fields you type stay in the file. Check names, visible watermarks, city and captions before sharing. The image itself may identify people or places.
+- The app excludes GPS coordinates, review ratings and private tags from these images. Separate Lightroom sidecars can carry sensitive information. Remove sidecar presets to use the source omission option.
+- **Clear fields** removes the new text. Closing the dialog or choosing **New export** clears the credit form. A resumed job keeps its original choices. Reusable export presets do not store these fields.
+
+The app writes the new fields as IPTC in embedded XMP. Existing Lightroom sidecar text stays separate. To fill blank fields beside originals, see [Write IPTC metadata](#write-iptc-metadata).
+
 ### Export matching JPEG or TIFF sidecars
 
 Select one image preset. Open **Save as a preset**, choose **Include a matching XMP for each photo**, give it a new name and save. The new preset replaces the current selection and preserves the image format, aspect, quality, size, upscaling and sharpening. Watermark, gallery and naming choices remain specific to the current export.
@@ -254,6 +306,46 @@ The helper reports the latest recorded import, cull, edit, export or folder chec
 
 This action only queries the catalog. SQLite may create shared locking files for an existing WAL database. It does not launch an import, write photos, return paths, return error messages or read API keys. No shortcut is installed automatically.
 
+### Match edits across a shoot
+
+1. Open a photo in **Edit**. Press **⇧J** or click **Reference**. This appears when another edited photo is available in the shoot. You can use a photo outside the current filter. Type part of a filename, preview matches with the arrow keys and press Return to pin one. **J** alone jumps to a photo for editing.
+2. The pinned edit stays on the left as you adjust the right photo or move through the filmstrip. Use **Zoom both** to check detail and drag to pan together. **Fit both** brings the full frames back. **Swap** exchanges roles when the reference is in the current filmstrip.
+3. Choose **Copy settings…** to check the source and destination. The starting selection copies Presence, Tone Curve and HSL. Exposure, white balance, masks, crop and healing stay with the destination unless you select those groups. Confirm **Paste to 1 photo** to apply to the active photo only, even with a larger selection. **Cancel** leaves both edits alone.
+4. **Before**, split views and individual retouching tools temporarily hide the pair. Choose **Resume comparison** to return. If you open the pinned photo itself, choose another frame to see both again. Click **Remove reference** to finish.
+
+Auto-sync pauses while a photo is pinned. Removing the reference restores the previous Auto-sync choice. Explicit batch actions and export still use their own selections. The pin lasts for this editing session.
+
+### Preview photos without leaving the library
+
+- In **Library → Photos**, focus a result with Tab and press **Space**, or click its expand icon. **Preview** above the results opens the last visited match or the first visible one. The preview is also available from **More from this shoot**.
+- Press **←** or **→** to browse. Choose **Compare** to hold the current photo on the left and move through the remaining photos on the right. Narrow windows stack the pair. Comparison stays within the current page or album strip, including results from different shoots. The originals, picks, ratings and batch selection stay unchanged.
+- Click **Open** for the active photo in Loupe. When you came from a search, use **Back to photo results** to return to the same filters and photo. **Escape** closes the preview without leaving the library.
+- Choose **Presets** to see base looks on the active photo. Switch examples with the thumbnail row or use the full **Preview on** menu. AI adjustments are applied separately in Edit.
+- In **Export**, the file count and selected presets stay in the footer while you scroll through naming, size and watermark controls. More than one file can be produced per image.
+
+### Review and compare in the Mac preview
+
+- In **Cull → Grid**, turn on **Photos only** to hide filenames and ratings. Eye warnings stay visible. Hover over a photo to check its pick flag. Use the size slider to fit more photos or see more detail. The app remembers both preferences.
+- Use the arrows in the bottom bar to move the outline. Rate, pick, reject, clear a flag or set a color for the outlined photo. **Auto-advance** moves on after the decision saves. Click the undo arrow to restore the last decision and return to that photo. The single-photo bar steps aside during multiselect and on closed burst stacks.
+- In **Loupe**, use **Photo details** to show or hide face crops and review information. Drag the edge of the panel to resize it. Turn off **Filmstrip** for a larger image. Edit remembers its own filmstrip setting.
+- In **Edit → Adjust**, open **Looks**. Pick a thumbnail and drag the divider to compare its base rendering with the original. Arrow keys move the divider and double-click centers it. **Cancel** keeps your last choice. **Choose look** sets the starting point for AI edit. **Browse** shows larger thumbnails and selects a look in one click. Check the photo scope before running AI edit.
+
+### Set up your workspace in the Mac preview
+
+- Drag the inner edge of **Library**, **Photo details** or **Edit** to change the panel width. Double-click the divider to restore the default. With keyboard focus on the divider, use the left and right arrow keys, hold Shift for larger steps or press Return to reset. Each width is saved separately. A smaller window temporarily limits their size.
+- Use **Picks** or **5 stars** in Library to display matching photos across shoots. Choosing a shortcut replaces the current filters. Click it again to show all photos. Flagging and rating are independent.
+- Hover over a recent shoot to pin it. Hover over a pinned shoot to unpin it. Continue shows the position of the last photo you viewed in that shoot.
+- In **Edit → Adjust**, choose **Quick → Customize**. Select your sliders and click **Done**. **All** restores the full list. **Changed** temporarily filters to values that differ from the AI edit. Click **Changed** again to return to your previous view.
+- The histogram button in **Adjust** makes more room for sliders. It remembers your preference for Adjust.
+
+### Find a photo in the library preview
+
+- Press **⌘K** and type a shoot name or filename. Move through the results with **↑ ↓** and press **Return** to open one. **Escape** returns to your work.
+- Pin a shoot from its cover to keep it in the sidebar. When there are no pins, the sidebar shows recent shoots. Click **Workflow** to fold away the stage filters. Choose **Continue** to reopen your last photo.
+- Choose **Photos → Photos only** for an uncropped contact sheet. Click the same button to bring back filenames, flags and ratings.
+- In **Edit**, Option-click **Tone**, **White balance** or **Presence** to focus on that group. Option-click it again to show every group. The sliders keep their values.
+- Open a preset and choose **Compare**. Drag the divider, or focus it and use the arrow keys. Double-click to center it.
+
 ### Cull with the keyboard
 
 Press **Tab** to enter the photo grid once. Use **← →** for adjacent photos, **↑ ↓** for rows and **Page Up / Page Down** for a screenful. **Home / End** move to either end of the row. Hold **⌘** with Home or End to jump to the first or last photo in the grid.
@@ -263,13 +355,70 @@ Press **Tab** to enter the photo grid once. Use **← →** for adjacent photos,
 - Press **F2** (or **fn–F2**) on a photo to reach its visible controls. Use **← →** to move between them, **Enter** to apply a decision or **Escape** to return to the photo. On narrow tiles use the number keys for stars.
 - Press **Tab** again to leave the grid. In Edit, focus **Style Intensity** and use arrows for small changes or **Home / End** for 0% and 150%.
 
+### Prepare previews for offline review
+
+While the drive is connected, open **Cull → Select**, choose photos and click **Previews**. This includes only selections visible under the current filters. To prepare the whole filtered view, choose **Cull options → Prepare previews…**. Clear filters first for the entire shoot. Check the count before choosing **Prepare**. Cloud originals may download.
+
+- Studio—Y saves review JPEGs on this Mac at the 2,048-pixel detail setting. Cropping and source size can reduce the final dimensions. The summary counts reused files separately from newly added bytes.
+- **Stop** finishes the current photo and keeps completed previews. Reconnect missing originals and choose **Try again**. Preparation pauses before a new render if free space is below 8 GiB plus 32 MiB of headroom. Photos with blink repairs and preview-only records are excluded.
+- Once ready, use **Open Loupe** or **Compare**. Keep your originals for full-resolution inspection and export. These files live in the preview cache. Edits and cache cleanup can invalidate them. Import any external XMP curves into the catalog first. Prepare again before traveling if you changed the shoot.
+
+### Browse a burst and check focus
+
+In Mac preview 1.3.24, open Loupe, Compare or Shortlist. Use the arrows to move quickly. The screen preview appears first. Pause on a photo for the detailed rendering. Press **Z** in Loupe or Compare to inspect at 100% as soon as the image is ready. Press **Z** again to fit. If the detailed request fails but the screen image loads, **Screen preview** appears. Reopen the photo before making a critical focus decision.
+
+### Align the same detail in two photos
+
+In Mac preview 1.3.28, double-click a detail in Loupe, Compare or Shortlist to enlarge it. Double-click again to fit. In Loupe and Compare, **Z** zooms toward the pointer. The percentages refer to decoded preview pixels. For critical sharpness checks, confirm the final full-resolution output.
+
+1. In Compare, drag one enlarged photo. Both panes follow the same relative position even if one frame is vertical. Each pane stops at its own image edges.
+2. If the people moved, hold **Option** and drag one photo to align it independently. Release Option and drag normally to move the pair together. **Fit** resets the alignment. This only changes the view.
+3. Use the small overview on the active photo to jump to another part of the frame. Tab to the overview and use the arrows for small steps, Shift and arrows for larger steps or Enter to center. With the overview focused, Option and arrows move one photo independently. Tab away to resume keyboard photo navigation.
+4. Use **F** for detected faces. That mode follows a unique face match in a burst. Relative zoom alone cannot tell whether the same person is in both photos.
+
+### Straighten without black corners
+
+New automatic corrections and new angle changes on photos without a custom crop or healing spots now trim the empty corners. Studio—Y keeps the center and the original aspect ratio before applying any aspect preset. This removes a small amount of the outer image. Inspect people near the edges before delivering a group photo.
+
+An upgrade leaves existing framing intact. For a previously straightened photo with empty corners, note the angle, reset it to zero and reapply it. For a custom crop or healed photo, inspect and adjust the crop manually to protect the composition and spot positions. The original file is unchanged.
+
+### Pin a photo in Compare
+
+Press **C** in Grid or Loupe to compare two frames. To choose the pair yourself, select two with Command-click first.
+
+Starting with Mac preview 1.3.34, Compare looks for a visible open-eye alternative first when one is eligible. Otherwise it chooses the closest visible frame in the same burst, even if a second camera interrupted the sequence. On a tie it looks forward. Without a burst partner it uses the next photo, or the previous one at the end. Your filters still apply.
+
+With three or more visible photos, you can hold one in place.
+
+1. Click the pin on either photo or press **R** to pin the active photo. Look for **Reference** and a pin on its thumbnail. It stays on its original side, even when you go back to an earlier frame.
+2. Press **← →** or use the chevrons to replace the other photo. The arrows skip the reference and stop at the ends of the review. With a pin, **Option-←** and **Option-→** skip the remaining photos in the candidate’s burst. Ungrouped frames advance individually. You can also click a thumbnail or press **J** to search by filename or photo number. **#50** selects the fiftieth photo in this review.
+3. Press **F** to check faces. A unique burst match follows the same person. **No match · Fit** shows the whole frame when the person is missing or uncertain. Use Escape to fit both photos.
+4. The outlined photo and the filename in the review bar tell you which photo will receive a rating, flag or color. Click a photo to make it active. Pinning holds its position and leaves its rating editable. With Auto-advance enabled, a rating moves to the next candidate. **⌘Z** undoes the decision without bringing a displaced candidate back into a pinned pair.
+5. Click the other pin to change your reference. Click the filled pin to unpin. Press **C** to leave Compare. The last pair remains selected. The pin ends when you leave Compare.
+
+When comparing three or four selected photos, or when only two photos are available in the review, the arrows move between the visible photos. The pin appears only when there is another candidate to browse.
+
+### Face Light in the Mac preview
+
+New JPEG edits with **Starter Profile** or **True-to-Life Wedding** use an updated Face Light treatment when a main face is detected. It restores some color in muted highlights and limits the effect on white fabric, deep shadows and saturated lighting. When several main faces are present, it uses a gentler highlight adjustment to preserve the lighting differences between people.
+
+Use **Face Light** in Edit to change the strength. Setting it to zero removes the treatment. Inspect **Before** and **After** for clipped highlights or unusual stage lighting. Auto adjustments cannot reconstruct missing detail.
+
+Opening a saved edit, exporting it again or moving a local slider keeps its previous processing version. Running a new automatic edit can update an existing automatic treatment. Manual settings remain in place. The new automatic treatment is specific to JPEGs. RAW rendering and personal profile training are unchanged.
+
+When a main face spans 40 pixels or less on its shorter side, newly rendered Before and After previews use print-quality JPEG sampling to keep fine color detail. This can increase preview storage. Existing cached previews stay in place until regenerated. A reduced preview still cannot show every detail of a full-resolution export.
+
 ### Review a group portrait
 
 Press **F** on a photo in Grid to open Loupe at a detected face. Use **F** and **Shift F** in Loupe or Compare to move forward and back. The controls over the photo also work with a pointer. **Escape** fits the image. Selecting a crop in Photo details focuses that face. The inspector scrolls to the selected face as you move through the group.
 
 Review starts with closed eyes, then partial, uncertain and open eyes. Faces with the same warning appear from left to right. **Uncertain** means the detector could not assess the eyes. A side profile or a small background face can produce this result. A frame can contain both a warning and an uncertain face.
 
-In Compare, **Burst match** follows a unique position track within the active burst. New culls estimate the next position from motion and face size. When two matches look equally plausible, the app starts a new track. Existing culls keep their saved tracks. Check the person visually, especially if people cross or move quickly. **No match · Fit** keeps the whole photo visible when the track is missing or ambiguous.
+In the 1.3.16 preview, press **C** from Loupe to compare the same person across frames. Each close-up shows its own eye check. Click a photo or press the left or right arrow to choose which frame to rate. When the person is matched, both close-ups stay in place through rating, auto-advance and undo. In Grid, Compare temporarily replaces the filter bar with rating controls. Return to Grid to see your filters again.
+
+**Burst match** means the app could follow one face within this burst. New culls use motion and face size in both directions. The app does not identify people by name or connect separate bursts. Existing culls keep their saved tracks. Always check the match visually before using a different frame for eye repair, especially when people cross.
+
+**No match · Fit** shows the whole photo when a match is missing or ambiguous. Return to the previous photo to continue with your chosen person. To switch to someone in the active photo, choose **Review faces** or press **F** when faces are available.
 
 Choose **Refine photos → Uncertain eyes** to include unassessed people, even when the main subjects have open eyes. The same filter in Shortlist counts proposed picks only. Neither filter changes decisions.
 
@@ -277,13 +426,21 @@ Choose **Refine photos → Uncertain eyes** to include unassessed people, even w
 
 In Cull or Loupe choose the frame with the pose you want. **Swap with open eyes** switches the whole selection. **Repair eyes…** keeps this photo and opens a side-by-side review. This second choice also works when an all-open alternate exists.
 
-1. Compare **Keep** with **Use eyes** for each person. When a person has several compatible sources, use the filename menu to change the source. Check the identity and expression yourself. Matching follows position within a burst and can be wrong.
+In the 1.3.13 preview, press **C** in Grid or Loupe with one photo active. Compare prefers the visible open-eye alternative for that photo. An explicit selection of two to four photos takes priority. If the alternative is outside your current view, Compare keeps the adjacent photo behavior. Press **F** to follow the same face across the pair. Check that the match is correct, especially when two people cross. **Shift S** exchanges flags and ratings, even if the open-eye photo is already the pick.
+
+1. Compare **Original** with **Use eyes**. Choose a face thumbnail or use **←** and **→**. **Home** and **End** reach the first and last source. Check that the identity and expression match. Tracking follows position within the burst and can be wrong. **Next person** moves through the remaining faces. **Back** retains your choices. A missing preview must load before you can proceed. Try **Retry** or choose another photo.
 2. Choose **Repair eyes**, or **Enable Fix Blink and repair** on first use. This enables the local setting until you turn it off in Settings. AOS checks the eyes again after blending. If any required repair fails, the group stays unchanged.
-3. Inspect the saved proof in Loupe. Export an edited JPEG or TIFF to deliver the repair. An XMP alone cannot contain these replacement pixels.
+3. Inspect the saved proof in Loupe. In preview build 1.3.14, **Repaired** shows the same photo in Loupe and Key faces. **Original** restores the capture and its eye checks. The culling record stays intact. Export an edited JPEG or TIFF to deliver the repair. An XMP alone cannot contain these replacement pixels.
+
+4. In preview build 1.3.15, go to **Edit**. **After** uses the repaired photo with your adjustments. **Before** keeps the capture. Press **F** to compare faces, starting with matched repairs. Use the arrows to check the next person.
+5. Open **Proof sheet** and expand a photo marked **Review eye repair**. Choose **Check repair** or press **F** to check the repaired faces against the original. Arrows step through repairs. Press **Esc** to return to the full photo. Choose **Include in export** or press **I** to change the delivery selection. The close-up is available when the repair has saved face positions and the photo has its original framing. For a crop, rotation, flip or older repair without positions, inspect the full proof at **100%** or **200%**.
+6. If **Repair unavailable** appears, restore the repair file or undo it in Cull. If you changed repairs while an export was paused, start a new export and review the previous output folder separately.
 
 The source must be in the same tracked burst, within 1.5 seconds, with a compatible pose and measured open eyes. Missing timestamps, ambiguous tracks, blur or manual rejects can prevent a match. Closed eyes take priority. A frame flagged only for partial blinks can also be reviewed. The tool cannot replace an entire face or borrow from an unrelated photo.
 
-In Loupe, move focus off the buttons and hold **Space** to see the original. Release to see the repair. Press **M** to toggle the repair outline when available. Check both eyelids and surrounding skin before delivery. Undo removes the active repair and leaves any previously written TIFF on disk. Trying again creates a separate file.
+For a quick comparison in Loupe, move focus off the buttons and hold **Space** while viewing the repair. Release to return. Press **M** or choose **Outline repairs** to see which regions changed. Inspect both eyelids and surrounding skin before delivery.
+
+**Eyes from** identifies the source file when the recorded face position matches. Earlier repairs may lack that information. **Preview** alone makes no claim about the source or eye state. If the proof fails to load, use **Retry preview** or switch to **Original**. **Undo fix** removes the active repair and leaves any previously written TIFF on disk. Trying again creates a separate file.
 
 ### Sync across changing light
 

@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-EXPECTED_VERSION="1.3.0"
+EXPECTED_VERSION="1.4.0"
 EXPECTED_BUNDLE_ID="app.aos.photo"
 APP_NAME="Studio—Y Photo.app"
 DMG_NAME="Studio-Y-Photo-macOS-arm64.dmg"
@@ -44,7 +44,7 @@ Verify a Studio—Y Photo Apple Silicon disk image.
   --help                   Show this help
 
 On macOS the script mounts the image read-only, checks Studio—Y Photo.app,
-CFBundleShortVersionString 1.3.0, the frozen aos-engine sidecar, DINOv2
+CFBundleShortVersionString 1.4.0, the frozen aos-engine sidecar, DINOv2
 and YuNet. Requires arm64 binaries and a valid code signature. Reports spctl.
 On Linux, or with --self-test, only the syntax and checksum self-test run.
 EOF
@@ -209,6 +209,7 @@ verify_macos_dmg() {
     has_arm64 "$binary" || fail "Missing arm64 architecture: $binary"
   done
   echo "arm64 host and engine verified"
+  bash "$(dirname "$SCRIPT_PATH")/verify-mac-runtime.sh" "$app"
 
   dino="$app/$DINO_REL"
   yunet="$app/$YUNET_REL"
@@ -245,6 +246,7 @@ verify_macos_dmg() {
 
 run_self_test() {
   bash -n "$SCRIPT_PATH"
+  bash -n "$(dirname "$SCRIPT_PATH")/verify-mac-runtime.sh"
   WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/aos-photo-verify.XXXXXX")"
   trap cleanup EXIT
   local payload="$WORKDIR/$DMG_NAME"
@@ -279,7 +281,27 @@ run_self_test() {
     fail "production verification did not require a checksum file"
   fi
   if [[ "$(uname -s)" == "Darwin" ]]; then
-    local arch
+    local arch runtime sample lib name
+    runtime="$(dirname "$SCRIPT_PATH")/verify-mac-runtime.sh"
+    sample="$WORKDIR/Sample Mac.app"
+    lib="$sample/Contents/Resources/engine/_internal"
+    mkdir -p "$lib"
+    printf 'sample license' > "$lib/OpenMP-LICENSE.txt"
+    for name in libAOSFaces.dylib libomp.dylib; do
+      printf 'int aos_faces(void){return 0;}' | clang -arch arm64 -mmacosx-version-min=14.0 -x c -dynamiclib \
+        -install_name "@rpath/$name" -o "$lib/$name" -
+    done
+    bash "$runtime" "$sample" || fail "rejected a complete native runtime"
+    mv "$lib/libomp.dylib" "$WORKDIR/supported.dylib"
+    printf 'int omp_test(void){return 0;}' | clang -arch arm64 -mmacosx-version-min=15.0 -x c -dynamiclib \
+      -install_name @rpath/libomp.dylib -o "$lib/libomp.dylib" -
+    if bash "$runtime" "$sample" >/dev/null 2>&1; then fail "accepted newer deployment target"; fi
+    mv -f "$WORKDIR/supported.dylib" "$lib/libomp.dylib"
+    rm "$lib/libAOSFaces.dylib"
+    if bash "$runtime" "$sample" >/dev/null 2>&1; then fail "accepted missing Vision"; fi
+    printf 'int other(void){return 0;}' | clang -arch arm64 -mmacosx-version-min=14.0 -x c -dynamiclib \
+      -install_name @rpath/libAOSFaces.dylib -o "$lib/libAOSFaces.dylib" -
+    if bash "$runtime" "$sample" >/dev/null 2>&1; then fail "accepted missing face entry point"; fi
     for arch in x86_64 arm64; do
       printf 'int test(void){return 0;}' | clang -arch "$arch" -x c -c -o "$WORKDIR/$arch sample.o" -
     done

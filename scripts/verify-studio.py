@@ -8,15 +8,41 @@ import sys
 import tempfile
 from pathlib import Path
 
-from benchmark import ENGINE_DIR, REPO, SAMPLE_SHOOT, free_port, stop_engine, wait_healthy
+from benchmark import ENGINE_DIR, REPO, SAMPLE_SHOOT, free_port, http_call, stop_engine, wait_healthy, wait_job
+
+
+def browser_specs(specs, browser):
+    """Keep screenshots separate when Playwright clears its output on startup."""
+    options = [*specs, f"--project={browser}"]
+    for i, arg in enumerate(specs):
+        if arg.startswith("--output="):
+            options[i] = "--output=" + str(Path(arg.split("=", 1)[1]) / browser)
+            break
+        if arg == "--output" and i + 1 < len(specs):
+            options[i+1] = str(Path(specs[i+1]) / browser)
+            break
+    else:
+        options.append(f"--output=test-results/studio/{browser}")
+    return options
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="Test the compiled UI and sidecar from a local Mac app bundle")
     parser.add_argument("--profile-fixtures", action="store_true", help="Create disposable catalog and rename samples")
+    parser.add_argument("--library", action="store_true", help="Seed one edited shoot for library, search and adjustment tests")
     parser.add_argument("specs", nargs="*", help="Optional Playwright spec filters")
     args = parser.parse_args()
+    # Profile tests intentionally train a model, save favorites and rename files.
+    # Each browser needs the original catalog and its own engine, as on CI.
+    if args.profile_fixtures and not any(arg.split("=", 1)[0] == "--project" for arg in args.specs):
+        for browser in ("chromium", "webkit"):
+            run(args, browser_specs(args.specs, browser))
+    else:
+        run(args, args.specs)
+
+
+def run(args, specs):
     with tempfile.TemporaryDirectory(prefix="aos-studio-") as tmp:
         root = Path(tmp)
         samples = root / "samples"
@@ -59,9 +85,20 @@ def main():
                                   stdout=subprocess.DEVNULL)
         try:
             wait_healthy(port, engine, 90)
+            # Keep the normal import tests on an empty catalog.
+            env.pop("AOS_STUDIO_LIBRARY", None)
+            if args.library:
+                token = env["AOS_ENGINE_TOKEN"]
+                status, result = http_call(port, "POST", "/shoots", token, {
+                    "name": "Sample gallery", "path": str(samples), "workflow": "edit",
+                })
+                if not isinstance(result, dict) or not result.get("job_id"):
+                    raise SystemExit(f"Could not create the sample gallery (HTTP {status})")
+                wait_job(port, token, result["job_id"], 180)
+                env["AOS_STUDIO_LIBRARY"] = "1"
             env["AOS_UI_PORT"] = str(free_port())
             subprocess.run([REPO / "node_modules/.bin/playwright", "test",
-                            "--config=playwright.studio.config.ts", *args.specs], cwd=REPO, env=env, check=True)
+                            "--config=playwright.studio.config.ts", *specs], cwd=REPO, env=env, check=True)
         finally:
             stop_engine(engine)
 

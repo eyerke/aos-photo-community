@@ -150,7 +150,7 @@ def test_sensitivity_tightens_the_gate_on_a_short_shoot():
 
 
 def test_mixed_offsets_utc_local_and_unknown_clocks():
-    from aos_engine.service import _within_seconds
+    from aos_engine.faces import within_seconds
     times = ["2026-06-01T12:00:00+02:00", "2026-06-01T10:00:00.4Z",
              "2026-06-01T10:00:00", None, "bad", "2026-06-01T10:00:01"]
     for vectors in (None, [[1, 0]] * len(times)):
@@ -161,10 +161,10 @@ def test_mixed_offsets_utc_local_and_unknown_clocks():
         assert frames[2]["group_id"] == frames[5]["group_id"]
         assert len({row["group_id"] for row in frames}) == 4
         assert frames[0]["scene_id"] != frames[2]["scene_id"]
-    assert _within_seconds(times[0], times[1], .5)
-    assert not _within_seconds(times[0], times[1], .3)
-    assert not _within_seconds(times[1], times[2], 2)
-    assert not _within_seconds(times[4], times[2], 2)
+    assert within_seconds(times[0], times[1], .5)
+    assert not within_seconds(times[0], times[1], .3)
+    assert not within_seconds(times[1], times[2], 2)
+    assert not within_seconds(times[4], times[2], 2)
 
 
 def test_unmeasured_eyes_are_not_blinks_or_a_pass(monkeypatch):

@@ -98,7 +98,10 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | PUT | `/frames/{id}/tone-curve` | Provide curves, a preset and channel, or reset. Pass the previous curves as `expected` to detect competing changes. For camera tone send the proposal revision and only the new `ToneCurvePV2012` points. A stale comparison returns 409. Reload before trying again. |
 | POST | `/frames/{id}/reset-raw` | Tone, vibrance, and saturation to 0. Temperature and tint to the camera as-shot. |
 | GET | `/frames/{id}` | Frame plus prediction. |
-| GET | `/frames/{id}/preview` | Embedded-preview JPEG. |
+| GET | `/frames/{id}/preview` | Review JPEG. `tier=screen` by default, `original` for the original preview or `full` for developed detail with fallback. Checks the current edit before reusing a local JPEG. |
+| HEAD | `/frames/{id}/detail` | Authorization header required on protected engines. A local scheduling hint only. 200 for a matching detail file with JPEG boundaries, 204 otherwise. No body, no-store. Skips adjacent XMP and source media. The preview GET checks the normal edit token again. |
+| POST | `/shoots/{shoot_id}/frames/{frame_id}/prepare-detail` | Same header requirement. No body. After user confirmation, queue one frame at a time. Returns `state` of `cached` or `built` with JPEG `bytes`, or `unsupported`, `offline`, `low_space` or `failed`. A missing or mismatched frame returns 404. Stop queuing on low space. |
+| GET | `/frames/{id}/adjustment-proof?control=Exposure2012&value=0.5` | Temporary local JPEG of one unlocked Adjust slider, `intensity`, `face_light`, `subject`, `background` or `skin` over an existing edit. Requires a finite value in engine units. Returns 204 when busy or missing cached pixels. No saved changes. Responses use `Cache-Control: no-store`. |
 | GET | `/frames/{id}/render?which=before\|after&geometry=0` | Approximate develop JPEG. `geometry=0` returns the developed frame before crop, straighten, and heal, for the Crop tool. |
 | GET | `/shoots/{id}/consistency` | Six §9.4 metrics, the D-01 score, and lighting-group strips. |
 | POST | `/shoots/{id}/lighting-groups/{gid}/match` | `{reference_id?}`. Copies Exposure, Temperature, and Tint from the reference frame onto the rest of the group. |

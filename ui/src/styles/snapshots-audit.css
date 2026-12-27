@@ -5,7 +5,7 @@
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #101012;
+  background: var(--well);
   min-width: 0;
 }
 
@@ -87,7 +87,7 @@
 
 .snap-history-item[data-current="true"] {
   border-color: var(--accent);
-  background: #12302f;
+  background: var(--accent-soft);
 }
 
 .snap-name,
@@ -202,7 +202,7 @@
   padding: 8px 9px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #101012;
+  background: var(--well);
 }
 
 .snap-metric span {
@@ -240,7 +240,7 @@
 
 .snap-audit-savings {
   border-color: var(--accent);
-  background: #12302f;
+  background: var(--accent-soft);
 }
 
 .snap-audit-savings strong {

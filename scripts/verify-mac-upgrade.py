@@ -1,4 +1,4 @@
-"""Exercise a real previous-to-current engine migration using only disposable public RAW copies."""
+"""Exercise a real previous-to-current engine migration using disposable public sample copies."""
 import argparse
 import hashlib
 import shutil
@@ -68,10 +68,98 @@ def verify(previous, current, root):
     print("Three edited RAWs survived upgrade and restart. Decisions, slider edits, favorite and hashes verified.")
 
 
+def verify_repair(previous, current, root, pair):
+    """Reopen an active eye repair across an upgrade, undo and restart."""
+    from PIL import Image, ImageChops, ImageStat
+
+    samples = root / "Wedding"
+    samples.mkdir()
+    for name in ("base.jpg", "donor.jpg"):
+        shutil.copyfile(pair / name, samples / name)
+    before = hashes(samples)
+
+    def preview_error(request, printed, build):
+        # Descriptive only. One simulated blink cannot establish perceptual quality.
+        frame = request("/frames/" + fid)
+        sources = (frame.get("blink_patch") or {}).get("sources") or []
+        if not sources:
+            return
+        with Image.open(frame["prediction"]["after_path"]) as preview:
+            target = printed.convert("RGB").resize(preview.size, Image.Resampling.LANCZOS)
+            delta = ImageChops.difference(target, preview.convert("RGB"))
+            for source in sources:
+                x, y, w, h = source["bbox"]
+                box = (round(x * preview.width), round(y * preview.height),
+                       round((x + w) * preview.width), round((y + h) * preview.height))
+                error = sum(ImageStat.Stat(delta.crop(box)).mean) / 3
+                print(f"{build} face preview vs resized print, mean absolute RGB error {error:.4f} / 255")
+
+    def pixels(request, build=None):
+        body = {"preset_ids": ["print"], "template": "{original}", "frame_ids": [fid]}
+        delivery = request(shoot + "/export/delivery", body)["result"]
+        assert not delivery["skipped"] and len(delivery["files"]) == 1
+        with Image.open(delivery["files"][0]) as image:
+            if build:
+                preview_error(request, image, build)
+            return image.size, hashlib.sha256(image.convert("RGB").tobytes()).digest()
+
+    def previews(request):
+        prediction = request("/frames/" + fid)["prediction"]
+        def digest(view):
+            with Image.open(prediction[view + "_path"]) as image:
+                return hashlib.sha256(image.convert("RGB").tobytes()).digest()
+        return digest("before"), digest("after")
+
+    def decisions(request):
+        rows = request(shoot + "/frames?review=true")["frames"]
+        return {f["id"]: (f["pick"], f["rating"], f["label"], f["locked_manual"], f["eyes"]) for f in rows}
+
+    with engine(previous, root) as request:
+        job = request("/shoots", {"path": str(samples), "workflow": "edit"})
+        shoot = "/shoots/" + job["result"]["shoot_id"]
+        frames = request(shoot + "/frames?review=true")["frames"]
+        photos = {row["filename"]: row["id"] for row in frames}
+        fid, donor = photos["base.jpg"], photos["donor.jpg"]
+        expected = decisions(request)
+        original = pixels(request)
+        before_edit, initial_edit = previews(request)
+        request("/settings", {"blinkfix_enabled": True}, method="PUT")
+        route = shoot + "/frames/" + fid + "/blinkfix"
+        people = request(route)["people"]
+        assert len(people) == 1 and people[0]["choices"][0]["id"] == donor
+        result = request(route, {people[0]["key"]: donor})["result"]
+        assert result["ok"], "The public sample must pass the repair gates"
+        repaired = pixels(request, "Previous")
+        assert original != repaired and decisions(request) == expected
+    with engine(current, root) as request:
+        patch = request("/frames/" + fid)["blink_patch"]
+        assert patch["id"] == result["patch_id"] and patch["donor_frame_id"] == donor
+        # The first proof read must repair a stale pre-1.3.15 preview by itself,
+        # without requiring a slider change or a new export.
+        proof = next(p for p in request(shoot + "/proof")["frames"] if p["id"] == fid)
+        assert proof["rendered"] and not proof["blocked"] and "Review eye repair" in proof["issues"]
+        capture, edited = previews(request)
+        assert capture == before_edit and edited != initial_edit
+        assert decisions(request) == expected and pixels(request, "Current") == repaired
+        request("/blink-patches/" + patch["id"], method="DELETE")
+        assert previews(request) == (before_edit, initial_edit)
+        assert pixels(request) == original
+    with engine(current, root) as request:
+        assert request("/frames/" + fid)["blink_patch"] is None
+        assert previews(request) == (before_edit, initial_edit)
+        assert decisions(request) == expected and pixels(request) == original
+    assert hashes(samples) == before
+    print("Eye repair survived upgrade. Before, After, undo, restart, decoded print pixels, decisions and source hashes verified.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path)
     parser.add_argument("current", type=Path)
+    parser.add_argument("--blink-pair", type=Path, help="Optional public base.jpg and donor.jpg fixture directory")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-upgrade-") as folder:
         verify(args.previous, args.current, Path(folder))
+    if args.blink_pair:
+        with tempfile.TemporaryDirectory(prefix="aos-repair-upgrade-") as folder:
+            verify_repair(args.previous, args.current, Path(folder), args.blink_pair)

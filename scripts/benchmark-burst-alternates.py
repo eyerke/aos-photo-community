@@ -10,8 +10,8 @@ from aos_engine.faces import assign_open_eye_alternates
 
 def make_group(size):
     return [
-        dict(id=str(i), rank_score=(i * 37) % 103, eyes="closed" if i % 8 == 0 else "open",
-             faces=[dict(main=True, person_key=str(j), eye_open_score=.1 if j == 0 and i % 8 == 0 else .9)
+        dict(id=str(i), captured_at="2026-01-01T12:00:00", rank_score=(i * 37) % 103, eyes="closed" if i % 8 == 0 else "open",
+             faces=[dict(main=True, person_key=str(j), bbox=[j/4, .2, .2, .25], eye_open_score=.1 if j == 0 and i % 8 == 0 else .9)
                     for j in range(4)])
         for i in range(size)
     ]

@@ -3,7 +3,7 @@ import { pastedFolder, singleFolder, useFolderDrop } from "../lib/useFolderDrop.
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
-import { FolderOpen, CircleCheck, LoaderCircle, RotateCw, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
+import { FolderOpen, ChevronRight, CircleCheck, LoaderCircle, RotateCw, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { Button } from "../components/ui/button.tsx"
@@ -30,6 +30,23 @@ function ContactSheet({ report }: {report: Inspect | null}) {
     {report.previews.map((preview, index) =>
       <img key={index} src={"data:image/jpeg;base64," + preview.jpeg} alt={preview.name} title={preview.name} />)}
   </div>
+}
+
+// Keep the full path in the editable field. Show the source drive and leaf
+// folders at rest, so long paths never push the shoot name out of view.
+function FolderTrail({path, sample}: {path: string; sample: boolean}) {
+  const parts = path.split("/").filter(Boolean)
+  const drive = parts[0] === "Volumes" ? parts[1] : null
+  const leaf = parts.pop()
+  const parent = parts.pop()
+  const crumbs = sample ? ["Studio—Y Photo", "Sample shoot"] :
+    [drive && parts.includes(drive) ? drive : null, parent, leaf].filter(Boolean)
+  return <span className="source-trail" aria-hidden="true">
+    <FolderOpen size={16}/>
+    {crumbs.map((name, index) => <span key={index}>
+      {index > 0 && <ChevronRight size={13}/>}<span>{name}</span>
+    </span>)}
+  </span>
 }
 
 const workflows = [
@@ -84,6 +101,7 @@ export function ImportPage() {
   const pending = useRef<AbortController | null>(null)
   const sampleRequest = useRef<AbortController | null>(null)
   const [retry, setRetry] = useState(0)
+  const [samplePath, setSamplePath] = useState("")
   const [loadingSample, setLoadingSample] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
   const [started, setStarted] = useState(false)
@@ -120,19 +138,19 @@ export function ImportPage() {
   const drop = useFolderDrop(!choose && !busy && !imported, paths => {
     if (pending.current) return
     const candidate = singleFolder(paths)
-    setDropPath("")
+    cancelSample()
     if (!candidate) {
-      setDropError("Drop one photo folder at a time.")
+      setDropError("Choose one photo folder at a time.")
       return
     }
-    cancelSample()
     setDropPath(candidate)
   })
 
+  const canImport = !!inspect?.count && !dropError && !dropPath && !loadingSample && !choose && !busy
   useEffect(() => {
-    setText(busy ? `${copy["L-ING-01"]} ${job?.message || ""}`.trim() : "Ready to import")
+    setText(busy ? `${copy["L-ING-01"]} ${job?.message || ""}`.trim() : canImport ? "Ready to import" : "")
     return () => setText("")
-  }, [busy, job, setText])
+  }, [busy, canImport, job, setText])
 
   useEffect(() => {
     void api<{ presets: PresetInfo[] }>("/presets")
@@ -161,8 +179,10 @@ export function ImportPage() {
                 setDropError("No usable RAW files or JPEGs in this folder.")
                 return
               }
-              setIncludePairs(false)
-              setName("")
+              if (dropPath.replace(/\/+$/, "") !== folderPath.replace(/\/+$/, "")) {
+                setIncludePairs(false)
+                setName("")
+              }
               setError("")
               setPath(dropPath)
             }
@@ -172,7 +192,7 @@ export function ImportPage() {
             if (controller.signal.aborted) return
             if (dropPath) {
               setDropPath("")
-              setDropError("Drop a readable photo folder from Finder or paste its path.")
+              setDropError("Drop a readable folder here or choose one in Finder.")
             } else setInspection({path: folderPath, row: null})
           }),
       300,
@@ -202,12 +222,14 @@ export function ImportPage() {
     if (!sample || sample.exists === false) return setError("Sample photos unavailable. Choose your own folder.")
     setInspection(null)
     setIncludePairs(false)
+    setSamplePath(sample.path)
     setPath(sample.path)
     setName("")
     setRetry(n => n + 1)
   }
 
   async function browse() {
+    const warning = dropError
     cancelSample()
     setChoose(true)
     setError("")
@@ -219,8 +241,9 @@ export function ImportPage() {
         setIncludePairs(false)
         setPath(folder.path)
         setName("")
-      }
+      } else setDropError(warning)
     } catch (err) {
+      setDropError(warning)
       setError(err instanceof Error ? err.message : "Paste a folder path to continue.")
     } finally {
       setChoose(false)
@@ -228,7 +251,7 @@ export function ImportPage() {
   }
 
   async function start() {
-    if (!inspect?.count || dropPath || loadingSample || choose || pending.current) return
+    if (!canImport || pending.current) return
     setStarted(false)
     setReconnecting(false)
     setError(null)
@@ -324,22 +347,28 @@ export function ImportPage() {
             setRetry(n => n + 1)
           }}/>
         </div>
-        <p>Import RAWs and JPEGs in place or back up to two folders first.</p>
+        <p>Choose a folder of RAWs or JPEGs. Your originals stay in place.</p>
       </div>
       <fieldset disabled={choose} className="space-y-5">
-        <div>
+        <div className="import-source">
           <div className="mb-2 flex items-center justify-between">
             <label htmlFor="path">Photo folder</label>
             <button className="text-[var(--accent-tint)]" data-testid="use-sample" onClick={() => void loadSample()}>
               {loadingSample ? "Loading sample…" : "Try sample shoot"}
             </button>
           </div>
+          {!folderPath && !loadingSample && <button type="button" className="folder-well"
+            data-drag={drop.hover} onClick={event => { rememberBrowse(event.currentTarget); void browse() }}>
+            <FolderOpen size={32} strokeWidth={1.45}/>
+            <strong>{drop.hover ? "Release to preview" : drop.ready ? "Drop a folder, paste with ⌘V or click to choose" : "Choose a photo folder"}</strong>
+          </button>}
           <div className="flex items-center gap-2">
+            <div className="source-location" title={folderPath || undefined}>
             <input
-              id="path"
+              id="path" data-folder-target=""
               data-testid="import-path"
               placeholder={drop.ready ? "Drop a folder from Finder or paste its path" : "Paste a folder path"}
-              className="studio-input min-w-0 flex-1" data-drop={drop.hover || undefined}
+              className="studio-input w-full" data-drop={drop.hover || undefined}
               value={path}
               onPaste={event => {
                 const text = event.clipboardData.getData("text/plain")
@@ -358,15 +387,20 @@ export function ImportPage() {
                 setError("")
               }}
             />
+            {!!inspect?.count && <FolderTrail path={folderPath} sample={samplePath === folderPath}/>}
+            </div>
             <Button onClick={event => { rememberBrowse(event.currentTarget); void browse() }}>
               <FolderOpen size={16} />
               {choose ? "Choosing…" : "Browse"}
             </Button>
           </div>
-          {dropError && <p role="alert" className="folder-problem mt-2">{dropError}</p>}
+          {dropError && <div role="alert" className="folder-problem folder-recovery mt-2">
+            <span>{dropError}</span>
+            {!!inspect?.count && <button type="button" onClick={() => setDropError("")}>Keep current folder</button>}
+          </div>}
           <div role="status" className="folder-feedback" data-testid="folder-feedback">
             {drop.hover ? <span>Release to preview this folder</span> :
-              dropPath ? <span className="folder-check"><LoaderCircle size={14} className="motion-safe:animate-spin"/>Checking dropped folder…</span> :
+              dropPath ? <span className="folder-check"><LoaderCircle size={14} className="motion-safe:animate-spin"/>Checking folder…</span> :
               folderPath && !loadingSample && (inspect?.count ?
               <div className="folder-report">
                 <ContactSheet report={inspect}/>
@@ -417,7 +451,7 @@ export function ImportPage() {
           </label>
         </div>
         <div role="radiogroup" aria-label="Workflow">
-          <p className="mb-2">Workflow</p>
+          <p className="mb-2">After import</p>
           <div className="import-options">
             {workflows.map(([id, Icon, title, caption]) => (
               <label key={id}>
@@ -429,7 +463,8 @@ export function ImportPage() {
                   checked={workflow === id}
                   onChange={() => setWorkflow(id)}
                 />
-                <Icon size={17} strokeWidth={1.7} />
+                <Icon size={21} strokeWidth={1.65} />
+                {workflow===id && <CircleCheck className="workflow-check" aria-hidden="true" size={17}/>}
                 <strong>{title}</strong>
                 <span>{caption}</span>
               </label>
@@ -441,7 +476,7 @@ export function ImportPage() {
       <div className="import-actions">
         <span><LockKeyhole size={14} />Originals stay local</span>
         <Button variant="ghost" onClick={() => navigate("/shoots")}>Cancel</Button>
-        <Button data-testid="start-import" variant="primary" disabled={!!dropPath || loadingSample || choose || !inspect?.count} onClick={() => void start()}>
+        <Button data-testid="start-import" variant="primary" disabled={!canImport} onClick={() => void start()}>
           {workflow === "edit" ? "Import, cull & edit" : workflow === "cull" ? "Import & cull" : "Import"}
         </Button>
       </div>

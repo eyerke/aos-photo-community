@@ -38,3 +38,40 @@
 .backup-verified {gap:6px}
 .backup-verified small {width:100%;color:var(--muted)}
 .backup-verified button {flex:1 0 auto}
+
+/* A single, ordered pair keeps drive names, paths and available space together. */
+.backup-content .backup-summary {
+  background:none;border:none;padding:2px 0 4px;gap:12px;
+}
+.backup-summary strong {font-size:16px;letter-spacing:-.025em;font-weight:600}
+.backup-summary p,.backup-dest p {line-height:1.45;user-select:text}
+.backup-locations {display:grid;grid-template-columns:minmax(0,1fr);background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:0 15px}
+.backup-dest {padding:15px 0;gap:12px;align-items:flex-start}
+.backup-dest+.backup-dest {border-top:1px solid var(--line)}
+.backup-dest-details {min-width:0;flex:1}
+.backup-dest-title {display:flex;gap:4px 8px;align-items:baseline;flex-wrap:wrap}
+.backup-dest-title strong {font-weight:600}
+.backup-dest-title span {font-size:12px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.backup-dest p {color:var(--ink);font-size:13px;margin:3px 0}
+.backup-dest small {display:block;font-variant-numeric:tabular-nums}
+.backup-icon {display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:var(--raised);color:var(--ink)}
+.backup-icon svg {margin:0}
+.backup-change {background:transparent;cursor:pointer;min-height:32px;padding:0 6px;margin:-5px -6px 0 0;font-size:12px;font-weight:550;color:var(--ink);text-decoration:underline;text-underline-offset:3px;border-radius:7px}
+.backup-change:enabled:hover {background:var(--raised)}
+.backup-change:focus-visible {outline:2px solid var(--accent-tint)}
+.backup-change:disabled {cursor:wait;opacity:.6}
+.backup-drive-check {display:flex;align-items:flex-start;gap:10px;border-radius:12px;padding:12px 14px;line-height:1.45}
+.backup-drive-check svg {margin-top:1px}
+.backup-drive-check strong {font-weight:600}
+.backup-drive-check p {font-size:12px;margin-top:2px}
+.backup-drive-check[data-state=caution] {background:color-mix(in srgb,var(--warn) 9%,transparent)}
+.backup-drive-check[data-state=caution] svg,.backup-drive-check[data-state=caution] strong {color:var(--warn)}
+.backup-drive-check[data-state=distinct] {padding:0 2px}
+.backup-drive-check[data-state=distinct] svg {color:var(--good)}
+.backup-drive-check[data-state=unknown] {background:var(--panel)}
+@media(max-width:480px){
+  .backup-locations {padding:0 12px}
+  .backup-icon {display:none}
+  .backup-dest {gap:6px;padding:12px 0}
+  .backup-dest-title {gap:0 6px}
+}

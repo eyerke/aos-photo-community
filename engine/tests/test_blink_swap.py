@@ -81,6 +81,8 @@ def test_open_eye_alternate_and_all_blink_reason():
         "rank_score": 0.9,
         "faces": [_face(0, (0.4, 0.3, 0.2, 0.3), 0.8, "B0007:p1", sharp=4)],
     }
+    hero["captured_at"] = "2026-01-01T00:00:00"
+    donor["captured_at"] = "2026-01-01T00:00:01"
     assign_open_eye_alternates([hero, donor])
     assert hero["open_eye_alternate_id"] == "donor"
     assert hero["blink_faces"][0]["donor_frame_id"] == "donor"
@@ -118,6 +120,8 @@ def test_patchable_when_no_frame_is_fully_open():
             _face(1, (0.6, 0.2, 0.2, 0.3), 0.1, "B0001:p2"),
         ],
     }
+    hero["captured_at"] = "2026-01-01T00:00:00"
+    donor["captured_at"] = "2026-01-01T00:00:01"
     assign_open_eye_alternates([hero, donor])
     assert hero["open_eye_alternate_id"] is None
     assert hero["blink_faces"][0]["donor_frame_id"] == "donor"
@@ -472,6 +476,235 @@ def test_two_blinks_use_separate_sources_and_one_undo(data_root, monkeypatch):
     assert result["ok"], result
     patch = engine.blink_patch(result["patch_id"])
     assert {a["person_key"]:a["donor_frame_id"] for a in json.loads(patch["M_json"])} == plan
-    assert len(engine.get_frame("hero")["blink_patch"]["regions"]) == 2
+    detail = engine.get_frame("hero")["blink_patch"]
+    assert len(detail["regions"]) == 2
+    assert detail["sources"] == [{"bbox": left, "donor_frame_id": "donor"},
+                                 {"bbox": right, "donor_frame_id": "other"}]
+    assert engine.review_frames("sht")[0]["blink_patch"] == detail
+    # Older repairs stored transforms without a face box. No guessed matches.
+    legacy = json.loads(patch["M_json"])
+    for entry in legacy:
+        del entry["bbox"]
+    engine.db.execute("UPDATE blink_patches SET M_json=?", (json.dumps(legacy),))
+    assert engine.get_frame("hero")["blink_patch"]["sources"] == []
     engine.undo_blink_patch(patch["id"])
     assert engine.get_frame("hero")["blink_patch"] is None
+
+
+def test_donor_must_fit_this_moment_and_person_even_when_another_is_sharper():
+    def photo(name, time, score, sharp=1, yaw=0, pitch=0, **flags):
+        first = _face(0, (.15, .3, .2, .3), score, "couple:p1", sharp=sharp)
+        first.update(yaw=yaw, pitch=pitch)
+        other = _face(1, (.60, .3, .2, .3), .1 if score > .65 else .9, "couple:p2")
+        return dict(id=name, filename=f"{name}.jpg", captured_at=time, group_id="couple",
+                    eyes="closed", faces=[first, other], **flags)
+
+    t = "2026-01-01T12:00:"
+    early = photo("early", t+"00Z", .1)
+    late = photo("late", t+"04Z", .1)
+    near = photo("near", "2026-01-01T13:00:01.500+01:00", .9, 4)
+    far = photo("far", t+"05Z", .9, 8)
+    unsafe = [photo("turned", t+"01Z", .95, 90, yaw=12),
+              photo("tilted", t+"01Z", .9, 95, pitch=-17),
+              photo("mixed-clock", t+"01", .9, 50),
+              photo("outside", t+"01.501Z", .9, 60),
+              photo("no-clock", None, .95, 100),
+              photo("rejected", t+"01Z", .95, 120, locked_manual=True, pick=-1)]
+    group = [early, late, near, far, *unsafe]
+    assign_open_eye_alternates(group)
+    assert [f["blink_faces"][0]["donor_frame_id"] for f in [early, late]] == ["near", "far"]
+    assert early["patchable"] and late["patchable"] and early["all_blink"]
+    assign_open_eye_alternates([early, far, *unsafe])
+    assert not early["patchable"] and early["blink_faces"][0]["donor_frame_id"] is None
+    assign_open_eye_alternates([early])
+    assert not early["all_blink"]
+
+
+def test_picker_reads_only_one_burst_in_constant_queries(data_root, monkeypatch):
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    with engine.db.transaction() as conn:
+        for i in range(90):
+            fid = f"burst-{i:03}"
+            conn.execute("""INSERT INTO frames
+                (id, shoot_id, filename, path, sort_index, group_id, captured_at, width, height)
+                SELECT ?, shoot_id, ?, ?, ?, ?, captured_at, width, height FROM frames WHERE id='donor'""",
+                (fid, fid+".jpg", "/tmp/"+fid, i+2, "B0007" if i < 89 else "other"))
+            conn.execute("""INSERT INTO faces
+                (frame_id, shoot_id, face_idx, person_key, bbox_json, yaw, pitch, roll, eye_open, eye_sharp, main, backend)
+                SELECT ?, shoot_id, face_idx, person_key, bbox_json, ?, pitch, roll, eye_open, ?, main, backend
+                FROM faces WHERE frame_id='donor'""", (fid, 15 if i == 88 else 0, 10+i))
+    calls = []
+    read = engine.db.query
+
+    def query(sql, args=()):
+        calls.append(sql)
+        return read(sql, args)
+
+    monkeypatch.setattr(engine.db, "query", query)
+    options = engine.blink_choices("sht", "hero")[0]["choices"]
+    assert len(options) == 89 and options[0]["id"] == "burst-087"
+    assert len(calls) <= 5
+
+
+def test_partial_comparison_requires_a_nearby_complete_open_group_and_keeps_the_pick():
+    def shot(name, score, partner=.9, seconds=0, **extra):
+        faces = [_face(0, (.1, .2, .2, .3), score, "a")]
+        if partner is not None:
+            faces.append(_face(1, (.5, .2, .2, .3), partner, "b"))
+        return dict(id=name, filename=name, eyes="open", group_id="pair", faces=faces,
+                    captured_at=f"2026-02-01T00:00:0{seconds}Z", rank_score=10, **extra)
+
+    base = dict(shot("base", .46), eyes="partial", locked_manual=True, pick=1, rating=5)
+    good = dict(shot("all", .9, seconds=1), rank_score=.3)
+    other = [shot("late", .9, seconds=2), shot("missing", .9, None), shot("partial", .95, .46),
+             shot("soft", .9, blur=True), shot("barely", .6), shot("rejected", .9, locked_manual=True, pick=-1)]
+    assign_open_eye_alternates([base, *other])
+    assert not base["open_eye_alternate_id"]
+    assign_open_eye_alternates([base, *other, good])
+    assert base["open_eye_alternate_id"] == "all"
+    assert not base["patchable"] and not base["blink_faces"] and base["share_main_closed"] == 0
+    pick_groups([base, good], 1)
+    assert base["pick"] == 1 and base["rating"] == 5
+    base["faces"][0]["eyes_unmeasured"] = True
+    assign_open_eye_alternates([base, good])
+    assert not base["open_eye_alternate_id"]
+
+
+def test_repair_follows_develop_and_preserves_culling_source(client, data_root, monkeypatch):
+    """Exercise an upgraded catalog with a previously cached, unpatched render."""
+    from io import BytesIO
+    from aos_engine import blinkfix
+    from aos_photo.proof import proof_sheet
+    from aos_photo.export_presets import run_delivery
+    from aos_photo.color_grading import source_preview_path
+
+    engine = Engine(data_root)
+    _seed_pair(engine, data_root)
+    original = data_root / "hero.jpg"
+    Image.new("RGB", (160, 160), (120, 110, 110)).save(original)
+    engine.db.execute("UPDATE frames SET preview_only=0,path=?,filename='hero.jpg',camera='JPEG' WHERE id='hero'",
+                      (str(original),))
+    engine.db.execute("""INSERT INTO predictions
+        (frame_id,shoot_id,prediction_id,model_version,sliders_json,created_at,before_path)
+        VALUES ('hero','sht','prd','test',?,'today',?)""",
+        (json.dumps([{"name": "Exposure2012", "value": 0., "predicted": 0., "band_lo": -3., "band_hi": 3.}]), str(original)))
+    assert engine._rerender("hero")
+    initial = engine.prediction("hero")
+    token = engine._preview_token("hero")
+    old = Path(initial["after_path"]).read_bytes()
+    def get(route):
+        response = client.get("/frames/hero/"+route, headers=AUTH)
+        assert response.status_code == 200, route
+        return response.content
+    def red(content):
+        with Image.open(BytesIO(content)) as image:
+            return image.getpixel((80, 80))[0]
+    full = get("preview?tier=full")
+    before = get("render?which=before")
+    original_preview = get("preview?tier=original")
+    tif = data_root / "fixed.tif"
+    pixels = engine._linear(engine.get_frame("hero")).copy()
+    pixels[60:100, 60:100] = [.80,.4,.3]
+    blinkfix.save_patch(pixels, tif, data_root / "proof.jpg")
+    engine.db.execute("""INSERT INTO blink_patches
+        (id,hero_frame_id,shoot_id,out_path,proof_path) VALUES ('blk_A','hero','sht',?,?)""",
+        (str(tif), str(data_root / "proof.jpg")))
+    assert token != engine._preview_token("hero")
+    patched = get("render?which=after")
+    assert red(patched) > red(old)+30
+    assert get("preview") == patched
+    assert red(get("render?which=after&geometry=0")) > red(old)+30
+    assert red(get("preview?tier=full")) > red(full)+30
+    assert get("render?which=before") == before
+    assert get("preview?tier=original") == original_preview
+    assert source_preview_path(engine,"hero").read_bytes() == patched
+    assert "Review eye repair" in proof_sheet(engine,"sht")["frames"][0]["issues"]
+
+    def deliver():
+        return run_delivery(engine, "sht", {"frame_ids":["hero"],"preset_ids":["print"]})
+    delivered = deliver()
+    assert not delivered["skipped"]
+    assert abs(red(Path(delivered["files"][0]).read_bytes())-red(patched)) <= 2
+    # Repeated adjustments reuse one downsampled TIFF, never the original cache.
+    count = 0
+    read = blinkfix.read_linear_tiff
+    def observed(path):
+        nonlocal count
+        count += 1
+        return read(path)
+    monkeypatch.setattr(blinkfix, "read_linear_tiff", observed)
+    engine.override("hero", "Exposure2012", -.25)
+    proof = engine.adjustment_proof("hero", "Exposure2012", -.5)
+    engine.override("hero", "Exposure2012", -.5)
+    assert count == 1
+    darker = get("render?which=after")
+    assert proof == darker
+    assert red(old) < red(darker) < red(patched)
+    assert get("render?which=before") == before
+    engine.clear_preview_cache(linear_only=True)
+    assert engine._rerender("hero") and count == 2
+    assert red(get("preview?tier=full")) > red(old)
+    tif.rename(data_root / "holding.tif")
+    assert client.get("/frames/hero/preview?tier=full", headers=AUTH).status_code == 404
+    assert client.get("/frames/hero/render?which=after", headers=AUTH).status_code == 404
+    assert client.get("/frames/hero/preview", headers=AUTH).status_code == 404
+    assert proof_sheet(engine, "sht")["frames"][0]["blocked"] == "Repair unavailable"
+    assert not deliver()["files"]
+    engine.undo_blink_patch("blk_A")
+    assert engine.prediction("hero")["sliders"][0]["value"] == -.5
+    assert red(get("render?which=after")) < red(old)
+    assert get("render?which=before") == before
+    assert engine.get_frame("hero")["eyes"] == "closed"
+
+
+def test_first_blink_tracks_across_an_immediate_crossing():
+    # The two people pass each other before there is any history to predict from.
+    # The closest face in frame 1 is the wrong source even though both eyes are open.
+    from aos_engine.faces import BlinkSources
+    burst = []
+    for t, xs in enumerate(((.2, .3), (.23, .27), (.16, .34), (.09, .41))):
+        burst.append(dict(id=str(t), filename=f"{t}.jpg", group_id="pair",
+                          captured_at=f"2026-01-01T00:00:00.{t*2}",
+                          eyes="open" if t else "closed",
+                          faces=[_face(i, [x, .25, .1, .15], .1 if i+t == 0 else .9, sharp=10-t)
+                                 for i, x in enumerate(xs)]))
+    ordered = link_faces(list(reversed(burst)))
+    assign_open_eye_alternates(ordered)
+    hero = ordered[0]
+    key = hero["blink_faces"][0]["person_key"]
+    choices = BlinkSources(ordered, {key}).choices(hero, key)
+    assert hero["blink_faces"][0]["donor_frame_id"] == "1"
+    assert [entry["box"][0] for entry in choices] == [.27, .34, .41]
+    for t, row in enumerate(ordered):
+        assert len({face["person_key"] for face in row["faces"]}) == 2
+        row["filename"] = str(3-t)
+        row.pop("captured_at")
+        row["faces"].reverse()
+    link_faces(burst)
+    reverse_key = burst[0]["faces"][1]["person_key"]
+    assert [face["bbox"][0] for row in burst for face in row["faces"]
+            if face["person_key"] == reverse_key] == [.2, .27, .34, .41]
+
+
+def test_unexplained_jump_cannot_transfer_an_eye_repair():
+    group = [dict(id=str(t), filename=str(t), eyes="closed" if t<2 else "open",
+                  captured_at=f"2026-01-01T00:00:00.{t*2}",
+                  faces=[_face(0, [x, .25, .1, .13], .1 if t<2 else .9)])
+             for t, x in enumerate([.23, .25, .36, .35])]
+    link_faces(group)
+    assign_open_eye_alternates(group)
+    assert group[1]["faces"][0]["person_key"] != group[2]["faces"][0]["person_key"]
+    assert all(not row["blink_faces"][0]["donor_frame_id"] for row in group[:2])
+
+
+def test_motion_evidence_does_not_cross_bursts_or_empty_frames():
+    def make(t, gid, xs):
+        return dict(filename=str(t), group_id=gid, faces=[_face(i, [x,.2,.1,.1], .9) for i,x in enumerate(xs)])
+
+    for tail in ([make(2, "b", [.16, .34])], [make(2, "a", []), make(3, "a", [.16, .34])]):
+        group = [make(0, "a", [.2, .3]), make(1, "a", [.23, .27]), *tail]
+        link_faces(group)
+        keys = [[f["person_key"] for f in row["faces"]] for row in group]
+        assert keys[0] == keys[1]
+        assert not set(keys[0]) & set(keys[-1])

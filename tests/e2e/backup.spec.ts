@@ -126,3 +126,47 @@ test("verify both copies, search the receipt and reuse the primary folder", asyn
     await rm(root,{recursive:true,force:true})
   }
 })
+
+test("review destinations again after changing a drive, cancel safely and reject stale confirmation",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST !== "1","Requires a disposable library")
+  const root=await realpath(await mkdtemp(join(tmpdir(),"aos-review-")))
+  const [source,primary,second,newDrive]=["Wedding","Primary","Archive","New"].map(name=>join(root,name))
+  try{
+    for(const dir of [source,primary,second,newDrive])await mkdir(dir)
+    await writeFile(join(source,"sample.ARW"),Buffer.alloc(1024))
+    const choices=[null,primary,newDrive]
+    const plans:string[][]=[]
+    let copies=0
+    await page.route("**/import/choose-folder",route=>route.fulfill({json:{path:choices.shift()}}))
+    page.on("request",req=>{
+      if(req.url().endsWith("/backups/plan"))plans.push(req.postDataJSON().destinations)
+      if(req.method()==="POST"&&req.url().endsWith("/backups"))copies++
+    })
+    await page.goto("/import")
+    await page.getByTestId("import-path").fill(source)
+    await page.getByTestId("open-backup").click()
+    const dialog=page.getByTestId("backup-dialog")
+    const button=(name:string)=>dialog.getByRole("button",{name,exact:true})
+    await dialog.getByLabel("Primary destination",{exact:true}).fill(primary)
+    await dialog.getByLabel("Second destination",{exact:true}).fill(second)
+    await button("Review backup").click()
+    await expect(dialog.getByText("Both copies share a volume")).toBeVisible()
+    await button("Change second copy").click()
+    await expect(button("Copy and verify")).toBeEnabled()
+    expect(plans).toEqual([[primary,second]])
+    await button("Change second copy").click()
+    await expect(dialog.getByRole("alert")).toContainText("separate folders")
+    await expect(button("Copy and verify")).toHaveCount(0)
+    await expect(dialog.getByLabel("Second destination",{exact:true})).toHaveValue(primary)
+    await dialog.getByLabel("Second destination",{exact:true}).fill(second)
+    await button("Review backup").click()
+    await button("Change second copy").click()
+    await expect(dialog.getByText(join(newDrive,"Wedding"),{exact:true})).toBeVisible()
+    expect(plans.at(-1)).toEqual([primary,newDrive])
+    expect(copies).toBe(0)
+    await button("Copy and verify").click()
+    await expect(dialog.getByRole("heading",{name:"Backup verified"})).toBeVisible()
+    expect(await readFile(join(newDrive,"Wedding","sample.ARW"))).toEqual(Buffer.alloc(1024))
+    await expect(readFile(join(second,"Wedding","sample.ARW"))).rejects.toMatchObject({code:"ENOENT"})
+  }finally{await rm(root,{recursive:true,force:true})}
+})

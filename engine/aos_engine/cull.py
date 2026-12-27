@@ -885,7 +885,7 @@ def pick_groups(frames: list[dict], keepers_per_group: int = 2) -> list[dict]:
                 frame["pick"] = -1
                 frame["label"] = "Yellow"
                 reasons.append(f"Alternate to {keeper_name}")
-            if frame.get("open_eye_alternate_id") and eyes == "closed":
+            if frame.get("open_eye_alternate_id") and eyes in {"closed", "partial"}:
                 reasons.append("An open-eye alternative is available in this burst")
             if eyes == "closed":
                 reasons.append("Eyes closed — review, not a hard reject")

@@ -1,7 +1,7 @@
 import { choosePhotoFolder } from "../lib/folders.ts"
 import {useEffect, useLayoutEffect, useRef, useState} from "react"
 import {useNavigate} from "react-router-dom"
-import {ChevronRight, CircleCheck, FolderOpen, HardDrive, LoaderCircle, ShieldCheck, TriangleAlert} from "lucide-react"
+import {ChevronRight, CircleCheck, FolderOpen, HardDrive, Info, LoaderCircle, ShieldCheck, TriangleAlert} from "lucide-react"
 import {api} from "../lib/api.ts"
 import {formatBytes, formatInt} from "../lib/format.ts"
 import {Button} from "./ui/button.tsx"
@@ -12,6 +12,7 @@ type Plan = {
   rebuild_of?:string; audit_of?:string; source:string; destinations:string[]; count:number; size:number; ignored:number
   outputs:{path:string;bytes:number;existing:number;free:number}[]
   same_volume:boolean; token:string
+  drive_check?:{copies:"volume"|"shared"|"separate"|"unknown";volumes:(string|null)[];source_shares:number[]}
 }
 type Run = {
   id:string; summary:Plan; state:"running"|"paused"|"verified"
@@ -109,6 +110,35 @@ function FolderPath({index,value,busy,change}:{index:number;value:string;busy:bo
     })}/>
 }
 
+function DriveNotice({plan,review}:{plan:Plan;review:boolean}){
+  const check=plan.drive_check
+  const overlap=check?.source_shares[0]
+  const rebuilding=!!plan.rebuild_of
+  let kind="caution",title="",detail=""
+  if(check?.copies==="volume" || check?.copies==="shared"){
+    title=check.copies==="volume"?"Both copies share a volume":"Both copies share a drive"
+    detail=review?(rebuilding?"Choose a replacement on a different physical drive.":"Choose a different drive for the second copy."):
+      "A drive failure could affect both copies. Keep another copy on a separate drive."
+  }else if(check?.copies==="separate"){
+    title="Two separate drives"
+    if(overlap!==undefined)detail="The "+(overlap?"second":"primary")+" copy shares a drive with the original folder."
+    kind="distinct"
+  }else if(!check && plan.same_volume){
+    title="Some folders share a volume"
+    detail="Confirm that the two copies are on separate physical drives."
+  }else{
+    kind="unknown"
+    title="Drive separation unconfirmed"
+    detail=overlap!==undefined?"The "+(overlap?"second":"primary")+" copy shares a drive with the originals. Check the other drive.":
+      "Check that these folders are on different physical drives."
+  }
+  const Icon=kind==="distinct"?CircleCheck:kind==="unknown"?Info:TriangleAlert
+  return <div className="backup-drive-check" data-state={kind} role="status">
+    <Icon size={17} aria-hidden="true"/>
+    <div><strong>{title}</strong>{detail && <p>{detail}</p>}</div>
+  </div>
+}
+
 export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(path:string)=>void}) {
   const navigate=useNavigate()
   const [open,setOpen]=useState(false)
@@ -170,11 +200,28 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
     setMode("rebuild")
     setError("")
   }
-  async function review(){
-    const [source,...destinations]=fields.map(value=>value.trim())
-    const path=mode==="rebuild"?`/backups/${receiptId}/rebuild/plan`:"/backups/plan"
-    const next=await api<Plan>(path,{method:"POST",body:JSON.stringify(mode==="rebuild"?{destinations}:{source,destinations})})
+  async function review(values=fields,rebuild=mode==="rebuild"){
+    const [source,...destinations]=values.map(value=>value.trim())
+    const path=rebuild?`/backups/${receiptId}/rebuild/plan`:"/backups/plan"
+    const next=await api<Plan>(path,{method:"POST",body:JSON.stringify(rebuild?{destinations}:{source,destinations})})
     setPlan(next);setMode("review")
+  }
+  async function changeDestination(index:number){
+    if(!plan)return
+    const rebuild=!!plan.rebuild_of
+    const choice=await choosePhotoFolder(index===1?"secondary":rebuild?"source":"primary")
+    if(!choice.path)return
+    const next=[...fields]
+    next[index+1]=choice.path
+    setFields(next)
+    try{
+      await review(next,rebuild)
+    }catch(error){
+      // A changed folder invalidates the old confirmation, even on error.
+      setPlan(undefined)
+      setMode(rebuild?"rebuild":"form")
+      throw error
+    }
   }
   async function start(){
     if(!plan)return
@@ -232,7 +279,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
         {mode==="rebuild" && <>
           <Button disabled={busy} onClick={()=>{setError("");setMode(saved?"receipt":"status")}}>Back</Button>
           <Button variant="primary" disabled={busy||running||fields.slice(1).some(f=>!f.trim())}
-            onClick={()=>void perform(review)}>{busy?"Checking…":"Review rebuild"}</Button>
+            onClick={()=>void perform(()=>review())}>{busy?"Checking…":"Review rebuild"}</Button>
         </>}
         {mode==="audit" && <>
           <Button disabled={busy} onClick={()=>{setError("");setMode(saved?"receipt":"status")}}>Back</Button>
@@ -242,7 +289,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
         {mode==="form" && <>
           {run && <Button variant="ghost" disabled={busy} onClick={()=>{setError("");setMode("status")}}>Latest backup</Button>}
           <Button disabled={busy} onClick={()=>setOpen(false)}>Cancel</Button>
-          <Button variant="primary" disabled={busy||running||fields.some(f=>!f.trim())} onClick={()=>void perform(review)}>{busy?"Checking…":"Review backup"}</Button>
+          <Button variant="primary" disabled={busy||running||fields.some(f=>!f.trim())} onClick={()=>void perform(()=>review())}>{busy?"Checking…":"Review backup"}</Button>
         </>}
         {mode==="review" && <>
           <Button disabled={busy} onClick={()=>{setError("");setMode(rebuilding?"rebuild":"form")}}>Back</Button>
@@ -269,7 +316,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
           <Button variant="primary" disabled={running} onClick={setupCheck}>Check without card</Button></>:
           <Button onClick={()=>setMode("status")}>Back to backup</Button>)}
       </div>}>
-      <div className="backup-content">
+      <div className="backup-content" data-mode={mode}>
         {offline && <p role="alert">Reconnecting to the local engine…</p>}
         {mode==="history"?<BackupHistory select={row=>{setSaved(row);setMode("receipt")}}/>:
           mode==="form" || mode==="audit" || mode==="rebuild"?<>
@@ -298,7 +345,7 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
             <p>{new Date(saved.finished).toLocaleString()}</p>
             {saved.destinations.map(path=><p key={path}>{path}</p>)}</div></div>}
           <Receipts id={saved?.id || run.id}/></>:info && <>
-          <div className="backup-overview">
+          <div className="backup-overview backup-summary">
             {verified && error?<TriangleAlert size={25}/>:verified?<CircleCheck size={25}/>:<ShieldCheck size={25}/>}
             <div><strong>{formatInt(info.count)} {info.count===1?"file":"files"} · {formatBytes(info.size)}</strong><p>{rebuilding?info.source.split("/").pop():info.source}</p></div>
           </div>
@@ -307,13 +354,27 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
             <div>{percent}% · {run.message}</div>
           </div>}
           {mode==="status" && run?.state==="paused" && <p role="alert">{run.message} {checking?"Check both locations and try again.":"Existing copies will be rechecked."}</p>}
-          {info.outputs.map((dest,index)=><div className="backup-dest" key={dest.path}>
-            <HardDrive size={17}/><div><strong>{mode==="review" && rebuilding?(index?"Replacement":"Survivor · read only"):index?"Second copy":"Primary copy"}</strong><p>{dest.path}</p>
-              {mode==="review" && <small>{formatBytes(dest.bytes)} to copy · {formatBytes(dest.free)} free{dest.existing>0?" · "+formatInt(dest.existing)+" to recheck":""}</small>}
-            </div>
-          </div>)}
-          {info.same_volume && <div className="backup-warning"><TriangleAlert size={16}/><span>Two or more folders share a volume. Use separate physical drives to protect against drive failure.</span></div>}
-          {mode==="review" && <p>{info.ignored>0 && <>{formatInt(info.ignored)} {info.ignored===1?"unsupported file":"unsupported files"} excluded. </>}Existing files must match exactly. Nothing will be overwritten.</p>}
+          <div className="backup-locations">
+            {info.outputs.map((dest,index)=>{
+              const label=rebuilding?(index?"Replacement":"Surviving copy"):index?"Second copy":"Primary copy"
+              const volume=info.drive_check?.volumes[index]
+              return <div className="backup-dest" key={index}>
+                <span className="backup-icon"><HardDrive size={18} aria-hidden="true"/></span>
+                <div className="backup-dest-details">
+                  <div className="backup-dest-title">
+                    <strong>{label}</strong>
+                    {volume && <span title={volume}>{volume}</span>}
+                  </div>
+                  <p>{dest.path}</p>
+                  {mode==="review" && <small>{rebuilding&&!index?"Read only":formatBytes(dest.bytes)+" to copy · "+formatBytes(dest.free)+" free"}{dest.existing>0?" · "+formatInt(dest.existing)+" to recheck":""}</small>}
+                </div>
+                {mode==="review" && <button type="button" className="backup-change" aria-label={"Change "+label.toLowerCase()}
+                  disabled={busy} onClick={()=>void perform(()=>changeDestination(index))}>Change</button>}
+              </div>
+            })}
+          </div>
+          <DriveNotice plan={info} review={mode==="review"}/>
+          {mode==="review" && <p>{info.ignored>0 && <>{formatInt(info.ignored)} {info.ignored===1?"unsupported file":"unsupported files"} excluded. </>}Existing files are checked and kept in place.</p>}
           {verified && run?.finished && <div className="backup-controls backup-verified">
             <small>{new Date(run.finished).toLocaleString()}</small>
             <Button disabled={busy} size="sm" onClick={setupRebuild}>Rebuild a copy</Button>

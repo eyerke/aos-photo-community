@@ -71,11 +71,10 @@ def _guard(request: Request, authorization: str | None, access_token: str | None
 
 def _curves_path(engine, frame_id: str) -> Path:
     folder = Path(engine.root) / "curves"
-    folder.mkdir(parents=True, exist_ok=True)
     return folder / f"{frame_id}.json"
 
 
-def load_curves(engine, frame_id: str) -> dict:
+def load_curves(engine, frame_id: str, *, local_only: bool = False) -> dict:
     stored = engine.db.query_one("SELECT curves_json FROM edit_curves WHERE frame_id=?", (frame_id,))
     if stored:
         return normalize_curves(json.loads(stored["curves_json"]))
@@ -95,6 +94,8 @@ def load_curves(engine, frame_id: str) -> dict:
                 inbound = {}
         if isinstance(inbound, dict) and inbound.get("curves"):
             return normalize_curves(inbound.get("curves"))
+        if local_only:
+            return identity_curves()
         raw = Path(frame.get("path") or "")
         sidecar = raw.with_suffix(".xmp")
         if sidecar.is_file():
@@ -123,7 +124,7 @@ def _sharpness(gray: np.ndarray) -> float:
     return float(np.mean(gx * gx + gy * gy))
 
 
-def _square_crop(image: np.ndarray, cx: float, cy: float, half: float) -> np.ndarray:
+def _square_crop(image: np.ndarray, cx: float, cy: float, half: float) -> tuple[np.ndarray, list[float]]:
     height, width = image.shape[:2]
     half = max(8.0, float(half))
     x0 = int(np.floor(cx - half))
@@ -146,7 +147,10 @@ def _square_crop(image: np.ndarray, cx: float, cy: float, half: float) -> np.nda
     oy = (side - crop.shape[0]) // 2
     ox = (side - crop.shape[1]) // 2
     canvas[oy : oy + crop.shape[0], ox : ox + crop.shape[1]] = crop[..., :3]
-    return canvas
+    # Keep the original pixel window, including any edge padding. A repair
+    # proof can be a different resolution from the measured catalog preview.
+    window = [(x0 - ox) / width, (y0 - oy) / height, side / width, side / height]
+    return _resize_square(canvas), window
 
 
 def _resize_square(crop: np.ndarray, side: int = 256) -> np.ndarray:
@@ -213,7 +217,7 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
         # Detector boxes are normalized, but landmarks and crops use pixels.
         x, y, w, h = (float(v) * size for v, size in zip(face.bbox, (width, height, width, height)))
         face_half = 0.62 * max(w, h)
-        face_crop = _resize_square(_square_crop(rgb, x + w / 2.0, y + h / 2.0, face_half))
+        face_crop, face_window = _square_crop(rgb, x + w / 2.0, y + h / 2.0, face_half)
         points = np.asarray(face.landmarks, dtype=np.float32).reshape(-1, 3)
         if points.shape[0] > 386:
             eye_cx = float((points[33, 0] + points[263, 0]) / 2.0)
@@ -221,7 +225,7 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
             eye_span = float(np.linalg.norm(points[263, :2] - points[33, :2]))
         if points.shape[0] <= 386 or not (0 < eye_span <= w and x <= eye_cx <= x+w and y <= eye_cy <= y+h):
             eye_cx, eye_cy, eye_span = x + w / 2.0, y + 0.38 * h, 0.55 * w
-        eye_crop = _resize_square(_square_crop(rgb, eye_cx, eye_cy, max(18.0, 0.72 * eye_span)))
+        eye_crop, eye_window = _square_crop(rgb, eye_cx, eye_cy, max(18.0, 0.72 * eye_span))
         face_path = folder / f"face-{idx}.jpg"
         eye_path = folder / f"eye-{idx}.jpg"
         save_jpeg(face_crop.astype(np.float32) / 255.0, face_path, quality=92)
@@ -239,6 +243,8 @@ def build_eye_zoom(engine, frame_id: str) -> dict:
                 "blink": state == "closed",
                 "eye_open_score": None if state == "unknown" else round(float(face.eye_open_score), 4),
                 "expression": None if state == "unknown" else round(_expression_score(face, w), 4),
+                "face_window": face_window,
+                "eye_window": eye_window,
                 "face_url": f"/frames/{frame_id}/eye-zoom/face/{idx}.jpg",
                 "eye_url": f"/frames/{frame_id}/eye-zoom/eye/{idx}.jpg",
                 "main": bool(face.main),

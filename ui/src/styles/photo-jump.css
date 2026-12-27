@@ -49,3 +49,42 @@
  .jump-trigger svg {display:none}
  .strip-nav .jump-trigger,.review-head .jump-trigger {padding-inline:2px}
 }
+
+/* Quick navigation and reference selection use the same keyboard and virtual list. */
+:root[data-theme] .photo-jump {
+  width:min(950px,96vw);height:min(640px,90dvh);border-radius:24px;border:1px solid var(--separator);
+  background:var(--page);box-shadow:var(--sheet-shadow);padding:18px;gap:12px
+}
+:root .photo-jump .reference-title {
+  font-size:22px;font-weight:620;letter-spacing:-.035em;line-height:1.28;color:var(--ink);margin:3px 4px 2px
+}
+:root .photo-jump .jump-search {background:var(--tray);border:0;border-radius:24px;padding:5px 9px 5px 17px;gap:9px}
+:root .photo-jump .jump-search:focus-within {box-shadow:inset 0 0 0 1px var(--line-strong)}
+:root .photo-jump .jump-search input {font-size:14px}
+:root .photo-jump button {border-radius:22px;font-size:13px;font-weight:530;padding-inline:13px}
+:root .photo-jump .jump-search button {background:var(--paper);padding-inline:8px}
+:root .photo-jump .jump-filters {gap:6px;padding:0 1px 2px}
+:root .photo-jump .jump-filters button {background:var(--tray);height:32px}
+:root .photo-jump .jump-filters button[aria-pressed=true] {background:var(--primary);color:var(--on-primary)}
+:root .photo-jump .jump-filters button:hover {box-shadow:inset 0 0 0 1px var(--line-strong)}
+:root .photo-jump .jump-main {grid-template-columns:36% minmax(0,1fr);gap:18px;padding:0}
+:root .photo-jump .jump-results [role=option] {border-radius:14px}
+:root .photo-jump .jump-results [role=option]:hover {background:var(--tray)}
+:root .photo-jump .jump-results [aria-selected=true] {background:var(--tint);color:var(--ink)}
+:root .photo-jump .jump-results .photo-thumb {border-radius:8px;background:var(--mat)}
+:root .photo-jump .jump-results strong {font-size:14px;font-weight:560;letter-spacing:-.018em;color:var(--ink)}
+:root .photo-jump .jump-results small {font-size:12px;color:var(--muted)}
+:root .photo-jump .jump-results [role=option]>span:last-child {color:var(--warn)}
+:root .photo-jump .jump-preview>.photo-thumb {border-radius:17px;background:#101012}
+:root .photo-jump .jump-preview button {
+  background:#fff;color:#1a1a1a;height:37px;padding-inline:16px;border:none;box-shadow:0 2px 12px #0003;
+  font-weight:600;bottom:16px;right:16px
+}
+:root .photo-jump .jump-preview button:hover {background:#ededed}
+:root .photo-jump .jump-footer {font-size:12px;padding:1px 4px}
+@media(max-width:660px) {
+  :root[data-theme] .photo-jump {padding:12px}
+  :root .photo-jump .jump-main {grid-template-columns:minmax(0,1fr)}
+  :root .photo-jump .jump-filters {gap:4px;flex-wrap:wrap}
+  :root .photo-jump .jump-filters button {font-size:12px;padding-inline:7px}
+}

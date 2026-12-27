@@ -4,7 +4,7 @@ import math
 import cv2
 import numpy as np
 
-from aos_engine.geometry import normalize_recipe
+from aos_engine.geometry import normalize_recipe, straighten_scale
 
 
 def _bounds(frame, recipe, width, height):
@@ -14,6 +14,11 @@ def _bounds(frame, recipe, width, height):
     ratio = (frame.get("width") or width) / (frame.get("height") or height)
     if recipe["rotation"] % 180:
         ratio = 1 / ratio
+    if recipe.get("constrain"):
+        span_y = straighten_scale(ratio, recipe["angle"])
+        span_x = span_y * ratio
+    else:
+        span_x, span_y = abs(c)*ratio+abs(s), abs(s)*ratio+abs(c)
     for face in frame.get("faces") or []:
         box = face.get("bbox")
         if not face.get("main") or not box or len(box) != 4:
@@ -27,8 +32,8 @@ def _bounds(frame, recipe, width, height):
                 u, v = v, 1-u
             u = (.5-u if recipe["flip_h"] else u-.5) * ratio
             v = .5-v if recipe["flip_v"] else v-.5
-            points.append((.5 + (c*u-s*v)/(abs(c)*ratio+abs(s)),
-                           .5 + (s*u+c*v)/(abs(s)*ratio+abs(c))))
+            points.append((.5 + (c*u-s*v)/span_x,
+                           .5 + (s*u+c*v)/span_y))
         xs, ys = zip(*points)
         yield min(xs), min(ys), max(xs), max(ys)
 

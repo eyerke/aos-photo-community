@@ -25,6 +25,7 @@ export type CullCommand =
   | { type: "zoom-by"; factor: number }
   | { type: "zoom-preset"; preset: "fit" | "fill" | "100" | "200" }
   | { type: "compare" }
+  | { type: "pin" }
   | { type: "survey" }
   | { type: "face-focus"; reverse?:boolean }
   | { type: "info" }
@@ -60,6 +61,7 @@ export function cullCommand(input: KeyInput, place: CullPlace): CullCommand | nu
   if (key === "u" || key === "U") return { type: "unflag" }
   if (key === "z" || key === "Z") return { type: "zoom" }
   if (key === "g" || key === "G" || key === "Escape") return { type: "grid" }
+  if (place==="compare" && !input.shift && key.toLowerCase()==="r") return { type: "pin" }
   if (key === "c" || key === "C") return { type: "compare" }
   if (key === "f" || key === "F") return input.shift ? { type: "face-focus", reverse:true } : { type: "face-focus" }
   if (key === "n" || key === "N") return { type: "survey" }

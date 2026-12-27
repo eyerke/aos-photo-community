@@ -68,12 +68,19 @@ test("paired JPEG choice changes totals, stays local to one folder and reaches i
       skip_reasons:{"notes.txt":"Other file","empty.jpg":"Empty file"}},
   }}))
   await page.goto("/import")
-  await t("import-path").fill("/one")
+  // Confirm the text entry itself before waiting on a result that exists
+  // only after the debounced folder scan finishes.
+  const path=t("import-path")
+  await path.click()
+  await expect(path).toBeFocused()
+  await path.fill("/one")
+  await expect(path).toHaveValue("/one")
   const include=page.getByRole("checkbox",{name:"Include 1 paired JPEG"})
   await include.check()
   await expect(t("folder-feedback")).toContainText("4 photos found")
   await expect(t("folder-feedback")).toContainText("2 ARW · 2 JPEG")
-  await t("import-path").fill("/two")
+  await path.fill("/two")
+  await expect(path).toHaveValue("/two")
   await expect(include).not.toBeChecked()
   await expect(t("folder-feedback")).toContainText("3 photos found")
   await include.check()

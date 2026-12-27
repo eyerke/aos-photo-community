@@ -1,6 +1,6 @@
 import "../styles/review-dock.css"
 import { LABEL_COLOR } from "./review.ts"
-import { Check, ChevronDown, FlagOff, Palette, Pin, PinOff, Star, Undo2, X } from "lucide-react"
+import { ChevronLeft, ChevronRight, Check, ChevronDown, FlagOff, Palette, Pin, PinOff, Star, Undo2, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { Frame } from "../lib/api.ts"
 import type { Decision, usePhotoDecision } from "./usePhotoDecision.tsx"
@@ -87,7 +87,8 @@ function ColorChoices({frame,flag}:{frame:Frame;flag:Flag}) {
 
 type DockProps = {
   frame:Frame
-  decision:ReturnType<typeof usePhotoDecision>
+  decision:{pending:number;undo:()=>void;last?:{token:string|null;message:string;frame?:Frame}|null}
+  navigation?:{index:number;count:number;move:(delta:number)=>void}
   flag:Flag
   auto:boolean
   toggleAuto:()=>void
@@ -95,7 +96,7 @@ type DockProps = {
   disabled?:boolean
 }
 
-export function ReviewDock({frame,decision,flag,auto,toggleAuto,unpin,disabled}:DockProps) {
+export function ReviewDock({frame,decision,flag,auto,toggleAuto,unpin,disabled,navigation}:DockProps) {
   const [colors,setColors]=useState(false)
   const palette=useRef<HTMLDivElement>(null)
   const trigger=useRef<HTMLButtonElement>(null)
@@ -118,9 +119,14 @@ export function ReviewDock({frame,decision,flag,auto,toggleAuto,unpin,disabled}:
     }
   },[colors])
   const last=decision.last
-  return <div className="decision-bar review-dock cinema-hide" data-testid="review-dock" role="group"
+  return <div className="decision-bar review-dock cinema-hide" data-testid={navigation?"grid-review":"review-dock"} role="group"
     aria-label={"Review "+frame.filename} aria-busy={decision.pending>0}>
-    <span data-testid={unpin ? "review-filename" : "loupe-filename"} title={frame.filename}>{frame.filename}</span>
+    {navigation ? <div className="grid-step">
+      <button aria-label="Previous grid photo" disabled={navigation.index<=0} onClick={()=>navigation.move(-1)}><ChevronLeft/></button>
+      <span title={frame.filename} aria-live="polite">{navigation.index+1} / {navigation.count}</span>
+      <button aria-label="Next grid photo" disabled={navigation.index+1>=navigation.count} onClick={()=>navigation.move(1)}><ChevronRight/></button>
+      <span className="truncate">{frame.filename}</span>
+    </div> : <span data-testid={unpin ? "review-filename" : "loupe-filename"} title={frame.filename}>{frame.filename}</span>}
     <fieldset disabled={disabled}>
       <PhotoControls frame={frame} flag={flag}/>
       <div className="dock-palette" ref={palette} data-open={colors}
@@ -132,7 +138,7 @@ export function ReviewDock({frame,decision,flag,auto,toggleAuto,unpin,disabled}:
     </fieldset>
     <div className="dock-actions">
       <button className="dock-undo" aria-label="Undo review change"
-        title={last?.token ? "Undo "+last.message+" · "+last.frame.filename : "No review change to undo"}
+        title={last?.token ? "Undo "+last.message+(last.frame?" · "+last.frame.filename:"") : "No review change to undo"}
         disabled={!last?.token || !!decision.pending || disabled} onClick={decision.undo}><Undo2/></button>
       <button className="review-advance" aria-pressed={auto} aria-label="Auto-advance"
         title="Move to the next photo after a review decision" onClick={toggleAuto}><span/>Auto-advance</button>

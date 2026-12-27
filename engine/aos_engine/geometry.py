@@ -91,7 +91,26 @@ def normalize_recipe(raw: dict | None) -> dict[str, Any]:
             "user": bool(raw.get("user")),
         }
     )
+    # Old catalogs and imported crops use the expanded rotation canvas.
+    # Only opt in on a new straighten, never while reading a saved recipe.
+    if raw.get("constrain") is True and abs(base["angle"]) >= .05:
+        base["constrain"] = True
     return base
+
+
+def straighten_scale(ratio: float, degrees: float) -> float:
+    """Largest centered rectangle of the original aspect inside a turned photo."""
+    angle = math.radians(abs(degrees))
+    return 1.0 / (math.cos(angle) + math.sin(angle) * max(ratio, 1.0 / ratio))
+
+
+def _straightened_size(width: int, height: int, degrees: float) -> tuple[int, int]:
+    scale = straighten_scale(width / height, degrees)
+    # Pillow expands symmetrically. Retain parity so the optical center is
+    # unchanged and round inwards so no corner samples the black fill.
+    def inside(n):
+        return max(1, n - 2 * math.ceil(n * (1.0 - scale) / 2))
+    return inside(width), inside(height)
 
 
 def is_identity(recipe: dict | None) -> bool:
@@ -162,7 +181,11 @@ def crop_fractions(width: int, height: int, recipe: dict) -> dict[str, float | b
     """Lightroom crop edges on the oriented frame, plus the straighten angle."""
     recipe = normalize_recipe(recipe)
     ow, oh = oriented_size(width, height, recipe)
-    x0, y0, x1, y1 = crop_box(ow, oh, recipe)
+    cw, ch = _straightened_size(ow, oh, recipe["angle"]) if recipe.get("constrain") else (ow, oh)
+    x0, y0, x1, y1 = crop_box(cw, ch, recipe)
+    # Sidecar edges are relative to the oriented original, before leveling.
+    dx, dy = (ow-cw)//2, (oh-ch)//2
+    x0, x1, y0, y1 = x0+dx, x1+dx, y0+dy, y1+dy
     return {
         "CropLeft": x0 / ow,
         "CropTop": y0 / oh,
@@ -351,7 +374,12 @@ def apply_geometry(image: np.ndarray, recipe: dict | None) -> np.ndarray:
     if recipe["flip_v"]:
         work = work[::-1, :, :]
     if abs(recipe["angle"]) >= 0.05:
+        h, w = work.shape[:2]
         work = _rotate_free(work, -float(recipe["angle"]))
+        if recipe.get("constrain"):
+            cw, ch = _straightened_size(w, h, recipe["angle"])
+            x, y = (work.shape[1] - cw)//2, (work.shape[0] - ch)//2
+            work = work[y:y+ch, x:x+cw]
     work = np.ascontiguousarray(work)
     x0, y0, x1, y1 = crop_box(work.shape[1], work.shape[0], recipe)
     work = np.ascontiguousarray(work[y0:y1, x0:x1])

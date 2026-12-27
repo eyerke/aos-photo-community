@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import io
 import json
 import unicodedata
 import shutil
@@ -20,7 +21,7 @@ from aos_engine.brains import Brain
 from aos_engine.config import MODEL_VERSION, PROCESS_VERSION, data_dir
 from aos_engine.consistency import measure
 from aos_engine.cull import assign_dino_clusters, group_frames, link_exact_jpegs, link_static_repeats, mark_duplicates, pick_groups, score_frame, select_top_n
-from aos_engine.faces import assign_open_eye_alternates, link_faces, prime_eye_features
+from aos_engine.faces import BlinkSources, assign_open_eye_alternates, link_faces, prime_eye_features, stored_face
 from aos_engine.embeddings import describe_backend, embed_preview, resolve_embedding
 from aos_engine.db import DB
 from aos_engine.exporting import export_image
@@ -44,6 +45,8 @@ from aos_engine.pipeline import (
     estimate_straighten,
     linear_to_uint8,
     save_jpeg,
+    encode_jpeg,
+    SLIDER_ORDER,
     sequence_smooth,
     slider_rows,
 )
@@ -84,29 +87,20 @@ from aos_engine.xmp import (
 STATUSES = ["ingested", "culled", "edited", "written", "delivered", "learned"]
 
 
-def _within_seconds(left: str | None, right: str | None, limit: float) -> bool:
-    from aos_engine.cull import _parse_time, capture_delta
-
-    return abs(capture_delta(_parse_time(left), _parse_time(right))) <= limit
-
-
-def _stored_face(frame: dict, person_key: str | None) -> dict | None:
-    faces = frame.get("faces") or []
-    if person_key:
-        matches = [face for face in faces if face.get("person_key") == person_key]
-        return matches[0] if len(matches) == 1 else None
-    mains = [face for face in faces if face.get("main")]
-    return mains[0] if mains else (faces[0] if faces else None)
-
-
-def _pose_close(hero: dict, donor: dict, person_key: str | None) -> bool:
-    left = _stored_face(hero, person_key)
-    right = _stored_face(donor, person_key)
-    if not left or not right:
-        return False
-    yaw = abs(float(left.get("yaw") or 0) - float(right.get("yaw") or 0))
-    pitch = abs(float(left.get("pitch") or 0) - float(right.get("pitch") or 0))
-    return yaw < 12 and pitch < 10
+def _review_quality(frame: dict, image: np.ndarray, default: int = 90) -> int:
+    """Avoid chroma subsampling when a main face spans five JPEG blocks or less."""
+    height, width = image.shape[:2]
+    for face in frame.get("faces") or ():
+        box = face.get("bbox")
+        if not face.get("main") or not isinstance(box, (list, tuple)) or len(box) != 4:
+            continue
+        try:
+            w, h = float(box[2]), float(box[3])
+        except (TypeError, ValueError):
+            continue
+        if 0 < w <= 1 and 0 < h <= 1 and min(width * w, height * h) <= 40:
+            return max(default, 95)
+    return default
 
 
 def _linear_to_u8(image: np.ndarray) -> np.ndarray:
@@ -186,6 +180,8 @@ class Engine:
         self._cancelled: set[str] = set()
         self._progress_ranges: dict[str, tuple[float, float]] = {}
         self._preview_lock = threading.RLock()
+        self._proof_lock = threading.Lock()
+        self._repair_cache = None
         self._working_bytes = None
         self._sidecar_lock = threading.RLock()
         self._lighting_undo: dict[str, list[dict]] = {}
@@ -463,11 +459,15 @@ class Engine:
         row["aspect_ratio"] = aspect_ratio(row.get("width"), row.get("height"))
         return row
 
-    def _attach_faces(self, rows: list[dict]) -> None:
+    def _attach_faces(self, rows: list[dict], *, burst: str | None = None) -> None:
         if not rows:
             return
         shoot_id = rows[0].get("shoot_id")
-        if len(rows) == 1 and shoot_id:
+        if burst is not None:
+            stored = self.db.query("""SELECT f.* FROM faces f JOIN frames p ON f.frame_id=p.id
+                WHERE f.shoot_id=? AND p.shoot_id=? AND p.group_id=? ORDER BY f.id""",
+                (shoot_id, shoot_id, burst))
+        elif len(rows) == 1 and shoot_id:
             stored = self.db.query("SELECT * FROM faces WHERE shoot_id=? AND frame_id=? ORDER BY id",
                                    (shoot_id, rows[0]["id"]))
         else:
@@ -516,7 +516,18 @@ class Engine:
                     params = json.loads(params)
                 except json.JSONDecodeError:
                     params = {}
+            # Keep the exact position recorded at repair time. Re-running a
+            # cull can change track IDs or the order of faces in the frame.
+            try:
+                aligned = json.loads(patch.get("M_json") or "[]")
+            except (TypeError, json.JSONDecodeError):
+                aligned = []
+            sources = [{"bbox": item["bbox"], "donor_frame_id": item["donor_frame_id"]}
+                       for item in aligned if isinstance(item, dict)
+                       and isinstance(item.get("bbox"), list) and len(item["bbox"]) == 4
+                       and item.get("donor_frame_id")] if isinstance(aligned, list) else []
             by_hero[patch["hero_frame_id"]] = {
+                "sources": sources,
                 "id": patch["id"],
                 "donor_frame_id": patch["donor_frame_id"],
                 "person_key": patch.get("person_key"),
@@ -1056,30 +1067,20 @@ class Engine:
             if not target["main"] or eye_warning(target["eye_open_score"], target["eyes_unmeasured"]) != hero["eyes"]:
                 continue
             key = target["person_key"]
-            if not key or not _stored_face(hero, key) or not target["bbox"]:
+            if not key or not stored_face(hero, key) or not target["bbox"]:
                 return []
             people[key] = dict(key=key, box=target["bbox"], choices=[])
         if not people:
             return []
-        rows = self.db.query("""SELECT id, filename, captured_at FROM frames
-            WHERE shoot_id=? AND group_id=? AND id!=? AND NOT coalesce(blur,0)
-              AND NOT coalesce(misfire,0) AND coalesce(duplicate_of,'')=''
-              AND (NOT coalesce(locked_manual,0) OR pick=1) ORDER BY sort_index,id""",
-            (shoot_id, hero["group_id"], frame_id))
-        for row in rows:
-            if not _within_seconds(hero.get("captured_at"), row["captured_at"], 1.5):
-                continue
-            donor = self.get_frame(row["id"])
-            if not donor:
-                continue
-            for key, person in people.items():
-                face = _stored_face(donor, key)
-                if (face and face["bbox"] and not face["eyes_unmeasured"]
-                        and .65 <= face["eye_open_score"] <= 1 and _pose_close(hero, donor, key)):
-                    person["choices"].append(dict(id=row["id"], filename=row["filename"],
-                                                   box=face["bbox"], sharp=face["eye_sharpness"] or 0))
-        for person in people.values():
-            person["choices"].sort(key=lambda c: -c["sharp"])
+        # Read the burst in two queries. Loading each frame separately also
+        # decoded every embedding and fetched patch history for each candidate.
+        rows = self.db.query("""SELECT id, filename, shoot_id, group_id, captured_at, width, height,
+            blur, misfire, duplicate_of, locked_manual, pick FROM frames
+            WHERE shoot_id=? AND group_id=? AND id!=?""", (shoot_id, hero["group_id"], frame_id))
+        self._attach_faces(rows, burst=hero["group_id"])
+        sources = BlinkSources(rows, people)
+        for key, person in people.items():
+            person["choices"] = list(sources.choices(hero, key))
         return sorted(people.values(), key=lambda p: p["box"][0])
 
     def blinkfix(self, shoot_id: str, frame_id: str, choices: dict | None = None) -> dict:
@@ -1120,21 +1121,14 @@ class Engine:
             donor = self.get_frame(str(blink["donor_frame_id"]))
             if donor is None or donor.get("shoot_id") != shoot_id or donor.get("group_id") != hero.get("group_id"):
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
-            if not _within_seconds(hero.get("captured_at"), donor.get("captured_at"), 1.5):
-                return {"ok": False, "message": ABORT, "frame_id": frame_id}
-            if (donor["id"] == frame_id or donor.get("blur") or donor.get("misfire")
-                    or donor.get("duplicate_of") or (donor.get("locked_manual") and donor.get("pick") != 1)):
-                return {"ok": False, "message": ABORT, "frame_id": frame_id}
-            if not _pose_close(hero, donor, blink.get("person_key")):
-                return {"ok": False, "message": ABORT, "frame_id": frame_id}
-            donor_face_row = _stored_face(donor, blink.get("person_key"))
-            if (not donor_face_row or donor_face_row.get("eyes_unmeasured")
-                    or not .65 <= float(donor_face_row.get("eye_open_score") or 0) <= 1):
+            key = blink["person_key"]
+            source = next(BlinkSources([donor], {key}).choices(hero, key), None)
+            if source is None:
                 return {"ok": False, "message": ABORT, "frame_id": frame_id}
             hero_linear = image if image is not None else self._linear_for_blink(hero)
             donor_linear = self._linear_for_blink(donor)
             hero_face = _detect_for_blink(hero_linear, blink.get("bbox"), detect_faces)
-            donor_face = _detect_for_blink(donor_linear, (donor_face_row or {}).get("bbox"), detect_faces)
+            donor_face = _detect_for_blink(donor_linear, source["box"], detect_faces)
             if (hero_face is None or _measured_open(donor_face) < .65
                     or (choices is not None and (hero_face.extra.get("eyes_unmeasured")
                         or hero_face.eye_open_score >= .55))):
@@ -1151,7 +1145,7 @@ class Engine:
                 return {"ok": False, "message": ABORT, "frame_id": frame_id, "gate": result.get("gate")}
             image = result["image"]
             del hero_linear, donor_linear
-            alignments.append({"person_key": blink["person_key"], "region": result["mask_params"]["region"], "donor_frame_id": donor["id"], "M": result.get("M"), "kind": result.get("kind"), "rms": result.get("rms")})
+            alignments.append({"person_key": blink["person_key"], "bbox": blink.get("bbox") or hero_face.bbox, "region": result["mask_params"]["region"], "donor_frame_id": donor["id"], "M": result.get("M"), "kind": result.get("kind"), "rms": result.get("rms")})
             donor_ids.append(donor["id"])
             gate = result.get("gate")
             params = result.get("mask_params")
@@ -1167,8 +1161,9 @@ class Engine:
         committed = False
         try:
             save_patch(image, tif_path, jpg_path)
+            del image, result
             now = _now()
-            with self.db.transaction() as conn:
+            with self._preview_lock, self.db.transaction() as conn:
                 active = conn.execute("SELECT 1 FROM blink_patches WHERE hero_frame_id=? AND undone_at IS NULL",
                                       (frame_id,)).fetchone()
                 if active or self._blink_revision(conn, ids) != revision:
@@ -1192,6 +1187,7 @@ class Engine:
                         now,
                     ),
                 )
+                conn.execute("UPDATE predictions SET after_path=NULL WHERE frame_id=?", (frame_id,))
                 conn.execute(
                     "INSERT INTO audit (at, action, detail) VALUES (?, 'blinkfix', ?)",
                     (now, json.dumps({"patch_id": patch_id, "shoot_id": shoot_id, "frame_id": frame_id, "donor_frame_id": donor_ids[0]})),
@@ -1200,6 +1196,7 @@ class Engine:
         finally:
             if not committed:
                 shutil.rmtree(dest_dir, ignore_errors=True)
+        self._refresh_repair(frame_id)
         try:
             from aos_engine.receipts import record_blink_patch
 
@@ -1229,16 +1226,90 @@ class Engine:
         if not row:
             raise KeyError(patch_id)
         now = _now()
-        self.db.execute("UPDATE blink_patches SET undone_at=? WHERE id=?", (now, patch_id))
-        self.db.execute(
-            "INSERT INTO audit (at, action, detail) VALUES (?, 'undo-blinkfix', ?)",
-            (now, json.dumps({"patch_id": patch_id, "hero_frame_id": row.get("hero_frame_id")})),
-        )
+        if row.get("undone_at"):
+            return row
+        fid = row["hero_frame_id"]
+        with self._preview_lock, self.db.transaction() as conn:
+            if not conn.execute("UPDATE blink_patches SET undone_at=? WHERE id=? AND undone_at IS NULL",
+                                (now, patch_id)).rowcount:
+                return dict(conn.execute("SELECT * FROM blink_patches WHERE id=?", (patch_id,)).fetchone())
+            conn.execute("UPDATE predictions SET after_path=NULL WHERE frame_id=?", (fid,))
+            conn.execute(
+                "INSERT INTO audit (at, action, detail) VALUES (?, 'undo-blinkfix', ?)",
+                (now, json.dumps({"patch_id": patch_id, "hero_frame_id": fid})),
+            )
+        self._refresh_repair(fid)
         row["undone_at"] = now
         return row
 
     def blink_patch(self, patch_id: str) -> dict | None:
         return self.db.query_one("SELECT * FROM blink_patches WHERE id=?", (patch_id,))
+
+    def _refresh_repair(self, frame_id: str) -> None:
+        # The TIFF and decision have committed. A failed derived JPEG must
+        # not roll them back or leave an earlier edit masquerading as current.
+        try:
+            with self._preview_lock:
+                self._repair_cache = None
+                self._rerender(frame_id)
+        except Exception as exc:
+            self.log(f"Repair preview needs a retry for {frame_id}: {exc}")
+
+    def _repair_linear(self, frame: dict, long_side: int = 1400, *, cache_only: bool = False):
+        """One bounded, display-sized buffer. Never replace the original linear cache."""
+        from aos_engine.blinkfix import read_linear_tiff
+        from aos_engine.raw_decode import _resize_linear
+
+        patch_id = frame["blink_patch"]["id"]
+        with self._preview_lock:
+            row = self.blink_patch(patch_id)
+            if not row or row["undone_at"] or row["hero_frame_id"] != frame["id"]:
+                raise OSError("Repair changed. Reopen this photo.")
+            path = Path(row.get("out_path") or "")
+            stat = path.stat()
+            key = (patch_id, stat.st_ino, stat.st_mtime_ns, stat.st_size, long_side)
+            if self._repair_cache is None or self._repair_cache[0] != key:
+                if cache_only:
+                    return None
+                pixels = _resize_linear(read_linear_tiff(path), long_side)
+                self._repair_cache = (key, pixels)
+            return self._repair_cache[1]
+
+    def edit_linear(self, frame: dict):
+        return self._repair_linear(frame) if frame.get("blink_patch") else self._linear(frame)
+
+    def _review_path(self, frame):
+        patch = frame.get("blink_patch")
+        token = "-" + patch["id"] if patch else ""
+        return self.root / "renders" / frame["shoot_id"] / f"{frame['id']}{token}-after.jpg"
+
+    def review_prediction(self, frame_id: str):
+        """Refresh older catalog renders and interrupted repair/undo publications on demand."""
+        pred = self.prediction(frame_id)
+        if not pred:
+            return None
+        row = self.db.query_one(
+            "SELECT id, out_path FROM blink_patches WHERE shoot_id=? AND hero_frame_id=? AND undone_at IS NULL",
+            (pred.get("shoot_id"), frame_id))
+        path = Path(pred.get("after_path") or "")
+        stale = not path.is_file()
+        if row:
+            source = Path(row.get("out_path") or "")
+            try:
+                if not source.is_file():
+                    return {**pred, "after_path": None}
+                stale = stale or path.name != f"{frame_id}-{row['id']}-after.jpg" or (
+                    source.stat().st_mtime_ns > path.stat().st_mtime_ns)
+            except OSError:
+                return {**pred, "after_path": None}
+        if stale:
+            try:
+                if self._rerender(frame_id):
+                    return self.prediction(frame_id)
+            except (ValueError, OSError, RuntimeError) as exc:
+                self.log(f"Review preview unavailable for {frame_id}: {exc}")
+            return {**pred, "after_path": None}
+        return pred
 
     def _linear_for_blink(self, frame: dict):
         """Never substitute a small cached preview for a missing full-resolution original."""
@@ -1260,17 +1331,22 @@ class Engine:
             return np.clip(image ** 2.2, 0.0, 1.0)
         raise RuntimeError("Blink fix needs a preview or a RAW that decodes.")
 
-    def _preview_token(self, frame_id: str) -> str:
+    def _preview_token(self, frame_id: str, *, local_only: bool = False) -> str:
         pred = self.prediction(frame_id)
+        patch = self.db.query_one(
+            "SELECT id FROM blink_patches WHERE shoot_id=(SELECT shoot_id FROM frames WHERE id=?) "
+            "AND hero_frame_id=? AND undone_at IS NULL", (frame_id, frame_id))
         if not pred:
-            return "base"
+            return patch["id"] if patch else "base"
         payload = {
             "sliders": [(row.get("name"), row.get("value")) for row in pred.get("sliders") or []],
             "crop": pred.get("crop") if isinstance(pred.get("crop"), dict) else pred.get("crop_json"),
             "local": pred.get("local") if isinstance(pred.get("local"), dict) else pred.get("local_json"),
             "intensity": pred.get("intensity", 1.0),
-            "curves": self._curve_token(frame_id),
+            "curves": self._curve_token(frame_id, local_only=local_only),
         }
+        if patch:
+            payload["repair"] = patch["id"]
         return uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(payload, sort_keys=True, default=str)).hex[:12]
 
     def _grade(self, frame, image, *, review=False):
@@ -1287,11 +1363,11 @@ class Engine:
             return image
         return apply_color_pipeline(image, settings, frame["id"])
 
-    def _curve_token(self, frame_id: str):
+    def _curve_token(self, frame_id: str, *, local_only: bool = False):
         try:
             from aos_photo.routes_pro import load_curves
 
-            return load_curves(self, frame_id)
+            return load_curves(self, frame_id, local_only=local_only)
         except Exception:
             return None
 
@@ -1318,11 +1394,17 @@ class Engine:
         # An unedited grid tile needs only its existing JPEG. Avoid loading the
         # entire shoot or scheduling RAW decodes while scrolling a contact sheet.
         tile = self.db.query_one(
-            """SELECT f.preview_path, p.frame_id AS edited, p.after_path FROM frames f
-               LEFT JOIN predictions p ON f.id = p.frame_id WHERE f.id=?""", (frame_id,),
+            """SELECT f.preview_path, p.frame_id AS edited, p.after_path, b.id AS repair, b.proof_path
+               FROM frames f LEFT JOIN predictions p ON f.id = p.frame_id
+               LEFT JOIN blink_patches b ON b.shoot_id=f.shoot_id AND b.hero_frame_id=f.id AND b.undone_at IS NULL
+               WHERE f.id=?""", (frame_id,),
         )
         if not tile:
             return None
+        if tile["repair"]:
+            if not tile["edited"]:
+                return tile["proof_path"]
+            return (self.review_prediction(frame_id) or {}).get("after_path")
         screen = tile["preview_path"]
         # The editor already publishes a cropped, color-managed JPEG atomically.
         # A contact sheet should not run the full development pipeline again.
@@ -1369,13 +1451,76 @@ class Engine:
             return str(dest)
         return None
 
+    def original_preview(self, frame_id: str) -> str | None:
+        """Show the unpatched capture in Loupe, regardless of the edited thumbnail."""
+        frame = self.get_frame(frame_id)
+        if not frame:
+            return None
+        preview = frame.get("preview_path")
+        if preview and Path(preview).is_file():
+            return preview
+        return self._ensure_screen_preview(frame)
+
+    def _preview_file(self, frame: dict, long_side: int, *, local_only: bool = False) -> Path:
+        token = self._preview_token(frame["id"], local_only=local_only)
+        folder = self.root / "previews" / (frame.get("shoot_id") or "loose")
+        return folder / f"{frame['id']}-{long_side}-{token}.jpg"
+
+    @staticmethod
+    def _preview_size(path: Path) -> int:
+        # Check the JPEG boundaries without decoding it. A partial or evicted
+        # cache entry must not prevent a new render or count as offline-ready.
+        try:
+            with path.open("rb") as stream:
+                if stream.read(2) != b"\xff\xd8":
+                    return 0
+                size = stream.seek(-2, 2) + 2
+                return size if size > 32 and stream.read(2) == b"\xff\xd9" else 0
+        except OSError:
+            return 0
+
+    def detail_cached(self, frame_id: str) -> bool:
+        """A scheduling hint only. Never hydrate the source or its adjacent XMP."""
+        frame = self.db.query_one("SELECT id, shoot_id, preview_only FROM frames WHERE id=?", (frame_id,))
+        if not frame or frame["preview_only"]:
+            return False
+        return bool(self._preview_size(self._preview_file(frame, 2048, local_only=True)))
+
+    def prepare_detail(self, shoot_id: str, frame_id: str) -> dict:
+        """Prepare one review JPEG. The caller queues only confirmed photos."""
+        with self._preview_lock:
+            frame = self._frame_in_shoot(shoot_id, frame_id)
+            if frame.get("blink_patch") or frame.get("preview_only"):
+                return {"state": "unsupported"}
+            target = self._preview_file(frame, 2048)
+            size = self._preview_size(target)
+            if size:
+                return {"state": "cached", "bytes": size}
+            if shutil.disk_usage(self.root).free < 8 * 1024**3 + 32 * 1024**2:
+                return {"state": "low_space"}
+            if not Path(frame.get("path") or "").is_file():
+                return {"state": "offline"}
+            result = self._developed_preview(frame, long_side=2048, quality=90)
+            if result and Path(result) == self._preview_file(frame, 2048):
+                size = self._preview_size(Path(result))
+                if size:
+                    return {"state": "built", "bytes": size}
+            return {"state": "failed"}
+
     def full_preview(self, frame_id: str) -> str | None:
         """2048px developed JPEG. Falls back to the screen preview."""
         frame = self.get_frame(frame_id)
         if not frame:
             return None
-        raw = Path(frame.get("path") or "")
-        if raw.is_file() and not frame.get("preview_only"):
+        if frame.get("blink_patch"):
+            current = self.review_prediction(frame_id)
+            if not current:
+                return self.screen_preview(frame_id)
+            if not current.get("after_path"):
+                return None
+            return self._developed_preview(frame, long_side=2048, quality=90)
+        if not frame.get("preview_only"):
+            # Check the current edit's local JPEG before touching a disconnected RAW.
             rendered = self._developed_preview(frame, long_side=2048, quality=90)
             if rendered:
                 return rendered
@@ -1386,19 +1531,23 @@ class Engine:
         return fallback if fallback and Path(fallback).exists() else None
 
     def _developed_preview(self, frame: dict, *, long_side: int, quality: int) -> str | None:
-        shoot_id = frame.get("shoot_id") or "loose"
-        token = self._preview_token(frame["id"])
-        cache = self.root / "previews" / shoot_id / f"{frame['id']}-{long_side}-{token}.jpg"
-        if cache.exists() and cache.stat().st_size > 32:
+        cache = self._preview_file(frame, long_side)
+        if self._preview_size(cache):
             return str(cache)
         raw = Path(frame.get("path") or "")
-        pred = self.prediction(frame["id"])
         self._preview_lock.acquire()
         try:
-            if cache.exists() and cache.stat().st_size > 32:
+            # Another request or edit may have finished while we waited.
+            cache = self._preview_file(frame, long_side)
+            if self._preview_size(cache):
                 return str(cache)
+            if long_side == 2048 and not frame.get("blink_patch") and not raw.is_file():
+                return None
+            pred = self.prediction(frame["id"])
             cache.parent.mkdir(parents=True, exist_ok=True)
-            if raw.is_file() and not frame.get("preview_only"):
+            if frame.get("blink_patch"):
+                linear = self._repair_linear(frame, long_side)
+            elif raw.is_file() and not frame.get("preview_only"):
                 if long_side <= 1400:
                     cached = self._linear(frame)
                     linear = cached if cached is not None else normalize_raf(render_linear(raw, long_side=long_side), frame.get("raf_ev"))
@@ -1440,7 +1589,7 @@ class Engine:
                     frame.get("as_shot_tint") or 0,
                     camera=_render_camera(frame),
                 )
-            save_jpeg(developed, cache, quality=quality)
+            save_jpeg(developed, cache, quality=_review_quality(frame, developed, quality))
             return str(cache)
         except Exception as exc:
             self.log(f"preview failed {frame.get('filename')}: {exc}")
@@ -1655,17 +1804,21 @@ class Engine:
             if previous_local is None and preset["id"] in {"ey", "true-to-life-wedding"} and (
                 _render_camera(frame) == "JPEG" and any(f.get("main") for f in frame.get("faces") or [])
             ):
-                previous_local = dict(subject=0., background=0., skin=0., face_light=.78, auto_face=True)
+                previous_local = dict(subject=0., background=0., skin=0., face_light=.78, auto_face=True, face_version=2)
             if linear is not None:
                 as_shot = frame.get("as_shot_temp") or 5500
                 as_tint = frame.get("as_shot_tint") or 0
                 camera = _render_camera(frame)
                 before = apply_develop(linear, {"Exposure2012": 0, "Contrast2012": 0, "Temperature": as_shot, "Tint": as_tint}, as_shot, as_tint, camera=camera)
+                if frame.get("blink_patch"):
+                    linear = self._repair_linear(frame)
                 after = apply_develop(linear, {**{item["name"]: item["value"] for item in rows}, **(self._curve_token(frame["id"]) or {})}, as_shot, as_tint, camera=camera)
                 after = self._apply_local(after, {"local": previous_local, "intensity": look, "sliders": rows}, frame)
                 before_path = self.root / "renders" / shoot_id / f"{frame['id']}-before.jpg"
-                after_path = self.root / "renders" / shoot_id / f"{frame['id']}-after.jpg"
-                save_jpeg(before, before_path)
+                after_path = self._review_path(frame)
+                if frame.get("blink_patch"):
+                    save_jpeg(after, after_path.with_name(after_path.stem + "-plain.jpg"))
+                save_jpeg(before, before_path, quality=_review_quality(frame, before))
                 self._save_review(frame, apply_geometry(after, recipe), after_path)
             self.db.execute(
                 """INSERT INTO predictions (frame_id, shoot_id, prediction_id, preset, model_version, sliders_json, guardrails_json, crop_json, before_path, after_path, created_at, local_json, intensity)
@@ -1700,7 +1853,7 @@ class Engine:
     # Limit new working files without evicting existing offline edits.
     working_limit = 2 * 1024**3
 
-    def _linear(self, frame: dict):
+    def _linear(self, frame: dict, *, cache_only: bool = False):
         folder = self.root / "linear"
         raw = folder / f"{frame['id']}-sat15360-orient-rgbcam-f32.npy"
         jpeg = Path(frame["path"]).suffix.lower() in JPEG_SUFFIXES
@@ -1719,7 +1872,7 @@ class Engine:
                             return jpeg_linear(image)
                 except (ValueError, EOFError, OSError):
                     pass
-            if frame.get("preview_only"):
+            if cache_only or frame.get("preview_only"):
                 return None
             try:
                 if jpeg:
@@ -2198,6 +2351,7 @@ class Engine:
             return recipe
         if straighten.get("apply"):
             recipe["angle"] = float(straighten.get("angle") or 0)
+            recipe["constrain"] = True
         return normalize_recipe(recipe)
 
     def set_geometry(self, frame_id: str, body: dict) -> dict:
@@ -2207,10 +2361,13 @@ class Engine:
         if not frame or not pred:
             raise KeyError(frame_id)
         current = normalize_recipe(pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
+        previous_angle = current["angle"]
         for key in ("aspect", "portrait", "angle", "rotation", "flip_h", "flip_v", "crop", "spots"):
             if key in body:
                 current[key] = body[key]
         current["user"] = True
+        if current["angle"] != previous_angle and not current["crop"] and not current["spots"]:
+            current["constrain"] = True
         recipe = normalize_recipe(current)
         self.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
         self._rerender(frame_id)
@@ -2222,7 +2379,7 @@ class Engine:
         # Active color grades produce a separate array. Match print sampling
         # for those proofs while keeping ordinary review caches compact.
         graded = self._grade(frame, image, review=True)
-        save_jpeg(graded, path, quality=90 if graded is image else 95)
+        save_jpeg(graded, path, quality=_review_quality(frame, graded) if graded is image else 95)
 
     def _apply_local(self, image, pred: dict | None, frame=None):
         rows = (pred or {}).get("sliders")
@@ -2245,7 +2402,7 @@ class Engine:
         if local.get("auto_face"):
             strength *= parse_intensity(pred.get("intensity", 1.))
         if strength and frame:
-            image = balance_faces(image, frame.get("faces") or [], strength)
+            image = balance_faces(image, frame.get("faces") or [], strength, version=local.get("face_version", 1))
         if not any(settings[k] for k in ("subject", "background", "skin")):
             return image
         return apply_local_adjustments(image, settings)
@@ -2253,7 +2410,7 @@ class Engine:
     def _frame_display(self, frame: dict, *, edited: bool = False) -> np.ndarray:
         """Display-referred RGB for straighten, crop, match, and masks."""
         if edited:
-            pred = self.prediction(frame["id"])
+            pred = self.review_prediction(frame["id"])
             path = (pred or {}).get("after_path")
             if path and Path(path).is_file():
                 from aos_engine.raw_decode import load_display_image
@@ -2450,21 +2607,99 @@ class Engine:
     def set_local_adjust(self, shoot_id: str, frame_id: str, body: dict | None = None) -> dict:
         frame = self._frame_in_shoot(shoot_id, frame_id)
         self._ensure_prediction(frame)
-        recipe = normalize_local(body or {})
+        recipe = self._local_recipe(self.prediction(frame_id) or {}, body or {})
         self.db.execute("UPDATE predictions SET local_json=? WHERE frame_id=?", (json.dumps(recipe), frame_id))
         self._rerender(frame_id)
         pred = self.prediction(frame_id) or {}
         return {"frame_id": frame_id, "shoot_id": shoot_id, "local": recipe, "after_path": pred.get("after_path")}
 
+    @staticmethod
+    def _local_recipe(pred, body):
+        recipe = normalize_local(body)
+        # A manual move keeps the saved rendering version and leaves auto mode.
+        if (pred.get("local") or {}).get("face_version") == 2:
+            recipe["face_version"] = 2
+        return recipe
+
+    def adjustment_proof(self, frame_id: str, control: str, value: float) -> bytes | None:
+        """Render a single tentative change. Never queue proofs behind other work."""
+        if not np.isfinite(value):
+            raise ValueError("A finite adjustment is required.")
+        if not self._proof_lock.acquire(blocking=False):
+            return None
+        try:
+            if not self._preview_lock.acquire(blocking=False):
+                return None
+            try:
+                frame = self.get_frame(frame_id)
+                pred = self.prediction(frame_id)
+                if not frame or not pred:
+                    raise KeyError(frame_id)
+                # Only mutate this freshly decoded, private prediction. A preview
+                # must not enter edit history, training examples or export state.
+                if control == "intensity":
+                    pred["intensity"] = parse_intensity(value)
+                    apply_intensity_rows(pred["sliders"], pred["intensity"],
+                                         as_shot_temp=float(frame.get("as_shot_temp") or 5500),
+                                         as_shot_tint=float(frame.get("as_shot_tint") or 0))
+                elif control in {"face_light", "subject", "background", "skin"}:
+                    pred["local"] = self._local_recipe(pred, {**(pred.get("local") or {}), control: value})
+                elif control in SLIDER_ORDER and control != "CropAngle":
+                    row = next((s for s in pred["sliders"] if s["name"] == control), None)
+                    if not row or row.get("locked"):
+                        raise ValueError("This slider is unavailable.")
+                    lo, hi = RANGES[control]
+                    row["value"] = min(hi, max(lo, value))
+                    row["source"] = "manual-after"
+                else:
+                    raise ValueError("Unknown adjustment.")
+                # Do not fetch a cloud original, build new disk caches or decode
+                # a full-resolution repair in response to a pointer movement.
+                if frame.get("blink_patch"):
+                    if not self._repair_cache or self._repair_cache[0][0] != frame["blink_patch"]["id"]:
+                        return None
+                    linear = self._repair_linear(frame, cache_only=True)
+                else:
+                    linear = self._linear(frame, cache_only=True)
+            finally:
+                self._preview_lock.release()
+            if linear is None:
+                return None
+            # Rendering runs outside the write lock so a save can take priority.
+            developed = self._develop_review(frame, pred, linear)
+            pixels = apply_geometry(developed, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
+            graded = self._grade(frame, pixels)
+            quality = _review_quality(frame, graded) if graded is pixels else 95
+            with io.BytesIO() as out:
+                encode_jpeg(graded, out, quality)
+                return out.getvalue()
+        finally:
+            self._proof_lock.release()
+
     def _rerender(self, frame_id: str) -> bool:
+        with self._preview_lock:
+            return self._render_review(frame_id)
+
+    def _render_review(self, frame_id: str) -> bool:
         frame = self.get_frame(frame_id)
         pred = self.prediction(frame_id)
         if not frame or not pred:
             return False
-        linear = self._linear(frame)
+        linear = self.edit_linear(frame)
         if linear is None:
             return False
-        values = self._develop_values(frame_id, pred)
+        after = self._develop_review(frame, pred, linear)
+        after_path = self._review_path(frame)
+        plain_path = after_path.with_name(after_path.stem + "-plain.jpg")
+        save_jpeg(after, plain_path)
+        after = apply_geometry(after, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
+        self._save_review(frame, after, after_path)
+        self.db.execute("UPDATE predictions SET after_path=? WHERE frame_id=?", (str(after_path), frame_id))
+        self._invalidate_preview_cache(frame_id, frame.get("shoot_id"))
+        return True
+
+    def _develop_review(self, frame, pred, linear):
+        values = self._develop_values(frame["id"], pred)
         after = apply_develop(
             linear,
             values,
@@ -2472,15 +2707,7 @@ class Engine:
             frame.get("as_shot_tint") or 0,
             camera=_render_camera(frame),
         )
-        after = self._apply_local(after, pred, frame)
-        plain_path = self.root / "renders" / frame["shoot_id"] / f"{frame_id}-after-plain.jpg"
-        save_jpeg(after, plain_path)
-        after = apply_geometry(after, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
-        after_path = self.root / "renders" / frame["shoot_id"] / f"{frame_id}-after.jpg"
-        self._save_review(frame, after, after_path)
-        self.db.execute("UPDATE predictions SET after_path=? WHERE frame_id=?", (str(after_path), frame_id))
-        self._invalidate_preview_cache(frame_id, frame.get("shoot_id"))
-        return True
+        return self._apply_local(after, pred, frame)
 
     def reset_overrides(self, frame_id: str) -> dict:
         pred = self.prediction(frame_id)
@@ -3214,6 +3441,7 @@ class Engine:
         removed = freed = 0
         with self._preview_lock:
             self._working_bytes = None
+            self._repair_cache = None
             for folder in (("linear",) if linear_only else ("previews", "renders", "linear")):
                 for path in self._cache_files(folder):
                     try:

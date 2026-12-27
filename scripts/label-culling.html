@@ -2,103 +2,377 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Selection review</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Photo review</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#111214;color:#fafafa;font:14px/1.4 -apple-system,system-ui,sans-serif;padding:18px;min-height:100dvh;display:grid;grid-template-rows:auto 1fr;gap:16px}
-header,footer,nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-header{justify-content:space-between}strong{letter-spacing:-.04em;font-size:20px}
-small,span,p{color:#acb1b8;font-variant-numeric:tabular-nums}p{margin:0}
-main{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px}
-figure{margin:0;position:relative;background:#08090a;border-radius:10px;overflow:auto;min-height:360px}
-img{display:block;position:absolute;width:100%;height:100%;object-fit:contain;cursor:zoom-in}
-figure.full img{width:auto;height:auto;cursor:zoom-out}
-aside{display:flex;flex-direction:column;gap:20px;min-width:0}
-fieldset{display:grid;gap:6px;padding:0;border:0;min-width:0}legend,label{font-weight:550;padding:0 0 8px}
-button,input{background:#23262a;color:inherit;border:1px solid #393c40;padding:10px 12px;border-radius:8px;font:inherit}
-button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button:hover:enabled{background:#34383c}
-fieldset button{display:flex;justify-content:space-between}
-button[aria-pressed=true],#save{background:#c7efdd;color:#102219}
-button[aria-pressed=true] small{color:inherit}
-:focus-visible{outline:2px solid #9ee7e1;outline-offset:2px}
-input{width:100%;margin-top:8px}footer{margin-top:auto}footer button{flex:auto}
-@media(max-width:740px){body{padding:12px}main{grid-template-columns:1fr;gap:14px}figure{min-height:46dvh}aside{gap:14px}fieldset{grid-template-columns:repeat(3,minmax(0,1fr))}fieldset button{padding:8px;justify-content:center}small{display:none}header strong{font-size:17px}}
+:root{color-scheme:light dark;--paper:#fff;--ink:#202022;--muted:#65656a;--line:#e5e5e7;--soft:#f4f4f6;--hover:#eeeef1;--ring:#0072d5;--stage:#f4f4f5}
+@media(prefers-color-scheme:dark){
+ :root{--paper:#1b1b1e;--ink:#fafafa;--muted:#b3b3ba;--line:#343439;--soft:#28282c;--hover:#36363b;--ring:#7cc8ff;--stage:#101012}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;min-height:100vh;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);font-variant-numeric:tabular-nums}
+header,nav,footer,.row,button,#rail,.tools,.actions{display:flex;align-items:center;gap:8px}
+header{padding:14px 26px;gap:22px;border-bottom:1px solid var(--line)}
+h1,h2,p,figure{margin:0}
+h1{font-size:20px;letter-spacing:-.04em;font-weight:650}
+h2{font-size:24px;letter-spacing:-.045em;font-weight:630}
+small,#progress,p,.quiet{color:var(--muted);font-size:13px}
+button,input{background:transparent;color:inherit;border:0;padding:0;font:inherit}
+button{cursor:pointer;font-weight:550;min-height:36px;justify-content:center;border-radius:22px;padding:0 14px}
+button:disabled{opacity:.4;cursor:default}
+button:hover:enabled{background:var(--hover)}
+button[aria-pressed=true],#save,button[aria-pressed=true]:hover,#save:hover{background:var(--ink);color:var(--paper)}
+#save:hover{opacity:.89}
+:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.actions{margin-left:auto}
+#save{gap:4px}#warning:empty{display:none}
+#track{height:4px;background:var(--line);width:clamp(70px,11vw,200px);border-radius:4px;overflow:hidden}
+#bar{height:100%;background:var(--ink)}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(286px,23vw,334px);min-height:0}
+section{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;min-width:0;min-height:0;background:var(--stage)}
+nav{margin:12px 22px;justify-content:space-between}
+.tools{gap:4px}
+nav button,.round{background:var(--paper);border:1px solid var(--line);font-size:13px}
+.round{width:36px;padding:0}
+#position{font-weight:550;min-width:76px;text-align:center}
+#stage{display:flex;gap:10px;padding:0 20px;min-height:0}
+figure{flex:1;position:relative;overflow:hidden;min-width:0;border-radius:8px}
+[hidden]{display:none!important}
+figure img{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;cursor:zoom-in;user-select:none;-webkit-user-drag:none}
+figure img.full{width:auto;height:auto;max-width:none;cursor:grab;touch-action:none}
+figure img.full:active{cursor:grabbing}
+figure span{position:absolute;inset:45% 0 auto;text-align:center;color:var(--muted)}
+figcaption{position:absolute;left:10px;top:10px;padding:6px 12px;border-radius:18px;background:var(--paper);box-shadow:0 2px 12px #0002;font-size:12px;font-weight:600;pointer-events:none}
+#swap{position:absolute;top:10px;right:10px;background:var(--paper);box-shadow:0 2px 12px #0002;min-height:29px;font-size:12px}
+#rail{justify-content:center;height:104px;padding:0 12px;gap:8px}
+#rail button{border-radius:9px;min-width:0;position:relative;padding:0;width:84px;aspect-ratio:1.38;min-height:0}
+#rail img{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;object-fit:cover}
+#rail button:hover img{opacity:.82}
+#rail button[aria-current=true]{box-shadow:0 0 0 2px var(--stage),0 0 0 4px var(--ink)}
+#rail .done:after{content:"✓";position:absolute;bottom:4px;right:4px;background:#fff;color:#111;border-radius:50%;line-height:16px;width:16px;font-size:11px}
+aside{border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:auto;padding:26px;gap:24px;min-height:0}
+.row{justify-content:space-between}
+fieldset{display:grid;gap:6px;border:0;min-width:0;padding:0;margin:0}
+legend,label{font-weight:600;padding:0 0 10px;letter-spacing:-.01em}
+fieldset button{background:var(--soft);justify-content:space-between;border-radius:11px;min-height:41px;text-align:left}
+kbd{font:12px -apple-system,system-ui;color:var(--muted);border:1px solid var(--line);background:var(--paper);padding:2px;border-radius:5px;text-align:center;min-width:21px}
+[aria-pressed=true] kbd{color:inherit;background:transparent;border-color:currentColor}
+input{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-weight:400}
+input::placeholder{color:var(--muted)}
+#reuse{font-size:12px;text-decoration:underline;padding:0 2px;min-height:24px;margin-top:5px;max-width:100%;overflow-wrap:anywhere}
+footer{margin-top:auto;flex-direction:column;align-items:stretch;gap:10px}
+#missing{border:1px solid var(--line)}
+#warning{font-weight:560;color:var(--ink)}
+@media(min-width:761px) and (max-height:770px){
+ aside{padding:18px;gap:15px}fieldset button{min-height:34px}#rail{height:82px}
+}
+@media(max-width:760px){
+ body{height:auto;min-height:100dvh}header{gap:10px;padding:10px 12px}h1{font-size:17px}
+ #track,.desktop,kbd{display:none}#progress{font-size:12px}.actions{gap:2px}
+ button{padding:0 10px;font-size:13px}main{display:flex;flex-direction:column;min-width:0}
+ section{height:max(310px,50dvh)}nav{margin:8px 12px;gap:4px}#stage{padding:0 10px;gap:4px}
+ #rail{height:68px}#rail button{max-width:65px}#position{min-width:60px;font-size:12px}
+ nav .tools{gap:3px}nav button{padding:0 8px;gap:4px}figcaption{font-size:11px;padding:4px 6px;left:4px;top:4px}
+ #swap{top:auto;bottom:4px;right:4px}aside{padding:12px 16px;gap:12px;border:0}
+ h2{font-size:18px}fieldset{grid-template-columns:repeat(3,minmax(0,1fr))}
+ fieldset button{padding:0 4px;justify-content:center;min-height:38px}legend,label{padding-bottom:5px}
+ footer{gap:6px}#note{font-size:12px}
+}
+@media(max-width:420px){h1{font-size:15px}header{gap:6px}.actions button{padding:0 8px}button svg.optional{display:none}}
+@media(max-width:365px){
+ header{padding:8px;gap:4px}h1{font-size:14px}#progress{font-size:11px}nav{margin:8px}
+ .round{width:31px;min-height:32px}.actions button{padding:0 6px}nav button{padding:0 6px}
+}
 </style>
-<header><strong>Selection review</strong><span id="progress" role="status"></span><button id="save">Save labels</button></header>
+<header>
+ <h1>Photo review</h1>
+ <div class="tools"><div id="track"><div id="bar"></div></div><span id="progress" role="status"></span></div>
+ <div class="actions"><input hidden type="file" id="file" accept=".json,application/json">
+ <button id="resume">Resume</button>
+ <button id="save"><svg class="optional" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Save<span class="desktop">review</span></button></div>
+</header>
 <main>
-<figure><img alt="Current photograph"></figure>
+<section aria-label="Photographs">
+ <nav aria-label="Photo navigation">
+  <div class="tools">
+   <button class="round" id="prev" aria-label="Previous photo" title="Previous photo (←)"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg></button>
+   <span id="position"></span>
+   <button class="round" id="next" aria-label="Next photo" title="Next photo (→)"><svg viewBox="0 0 24 24"><path d="m10 5 7 7-7 7"/></svg></button>
+  </div>
+  <div class="tools">
+   <button id="compare" title="Compare nearby photos (C)"><svg class="optional" viewBox="0 0 24 24"><rect x="2" y="4" width="8" height="16" rx="2"/><rect x="14" y="4" width="8" height="16" rx="2"/></svg>Compare</button>
+   <button id="zoom" title="Toggle actual size (Z)"><svg class="optional" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></svg><span>100%</span></button>
+  </div>
+ </nav>
+ <div id="stage">
+  <figure id="active"><span></span><img alt="Current photo" draggable="false"><figcaption hidden></figcaption></figure>
+  <figure id="other" hidden><span></span><img alt="Nearby photo" draggable="false"><figcaption></figcaption><button id="swap">Review this</button></figure>
+ </div>
+ <div id="rail" role="group" aria-label="Nearby photos"></div>
+</section>
 <aside>
-<nav><button id="zoom">Actual size</button><button id="missing">Next unlabeled</button></nav>
-<fieldset id="eyes"><legend>Any distracting blink?</legend>
-<button value="clear">No<small>O</small></button><button value="blink">Yes<small>B</small></button><button value="unknown">Unsure<small>U</small></button></fieldset>
-<label>Required moment · optional<input id="moment" maxlength="100" placeholder="e.g. First kiss" autocomplete="off"></label>
-<fieldset id="label"><legend>Would you deliver this frame?</legend>
-<button value="must">Must keep<small>1</small></button><button value="acceptable">Usable<small>2</small></button><button value="reject">Reject<small>3</small></button></fieldset>
-<p id="note" role="status"></p>
-<footer><button id="prev">Previous</button><button id="next">Next</button></footer>
-</aside></main>
+ <div class="row"><h2 id="title" aria-live="polite"></h2>
+ <button class="round" id="undo" aria-label="Undo last change" title="Undo last change (⌘Z)"><svg viewBox="0 0 24 24"><path d="m9 4-6 6 6 6M3 10h11a7 7 0 0 1 7 7v2"/></svg></button></div>
+ <fieldset id="eyes"><legend>Any distracting blink?</legend>
+ <button value="clear">No<kbd>O</kbd></button><button value="blink">Yes<kbd>B</kbd></button><button value="unknown">Unsure<kbd>U</kbd></button></fieldset>
+ <fieldset id="label"><legend>Would you deliver it?</legend>
+ <button value="must">Must keep<kbd>1</kbd></button><button value="acceptable">Usable<kbd>2</kbd></button><button value="reject">Reject<kbd>3</kbd></button></fieldset>
+ <div><div class="row"><label for="moment">Moment <span class="quiet">· Optional</span></label></div>
+ <input id="moment" maxlength="100" placeholder="First kiss, for example" autocomplete="off">
+ <button id="reuse" hidden></button></div>
+ <footer><p id="warning" role="alert"></p><p id="note" role="status"></p><button id="missing">Next unfinished</button></footer>
+</aside>
+</main>
 <script>
-const session="__SESSION__",total=__COUNT__,$=s=>document.querySelector(s)
-const photo=$('img'),area=$('figure'),buttons=[...document.querySelectorAll('fieldset button')]
-let labels={},current=1,ticket=0,persistent=true
-try{labels=JSON.parse(localStorage.getItem(session))||{}}catch{persistent=false}
-const complete=n=>labels[n]?.label&&labels[n]?.eyes
-const numbers=Array.from({length:total},(_,i)=>i+1)
+'use strict'
+const session="__SESSION__", frames=__NAV__, total=frames.length
+const $=selector=>document.querySelector(selector), all=selector=>Array.from(document.querySelectorAll(selector))
+const numbers=frames.map((_,i)=>i+1), buttons=all('fieldset button')
+const fields={eyes:['clear','blink','unknown'],label:['must','acceptable','reject']}
+const sameShoot=(a,b)=>frames[a-1]?.[0]===frames[b-1]?.[0]
+const sameGroup=(a,b)=>sameShoot(a,b)&&frames[a-1]?.[1]===frames[b-1]?.[1]
+const complete=n=>!!(labels[n]?.label&&labels[n]?.eyes)
+const pending=()=>numbers.find(n=>n>current&&!complete(n))||numbers.find(n=>!complete(n))
+let labels={}, current=1, peer=0, ticket=0, ready=false, persistent=true, full=false, trail=[]
+let center=[.5,.5], drag=null, editing=false
+function valid(data){
+ if(!data||typeof data!=='object'||Array.isArray(data))return false
+ return Object.entries(data).every(([key,row])=>
+  String(+key)===key&&Number.isInteger(+key)&&+key>=1&&+key<=total&&
+  row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).length>0&&
+  Object.entries(row).every(([field,value])=>field==='moment'?
+   typeof value==='string'&&value.length<=100:
+   Object.hasOwn(fields,field)&&fields[field].includes(value)))
+}
+try{
+ const stored=JSON.parse(localStorage.getItem(session)??'{}')
+ if(!valid(stored))throw Error()
+ labels=stored
+}catch{persistent=false}
+function persist(){
+ if(persistent)try{localStorage.setItem(session,JSON.stringify(labels))}catch{persistent=false}
+}
+function adjacent(n){
+ const candidates=[n+1,n-1]
+ return candidates.find(i=>sameGroup(n,i))||candidates.find(i=>sameShoot(n,i))||0
+}
+function rail(){
+ const nearby=numbers.filter(n=>sameShoot(n,current))
+ const count=innerWidth<600?5:innerWidth<1000?7:9
+ const start=Math.max(0,Math.min(nearby.length-count,nearby.indexOf(current)-Math.floor(count/2)))
+ const focused=document.activeElement?.dataset.frame
+ const items=nearby.slice(start,start+count).map(n=>{
+  const button=document.createElement('button'),thumb=new Image()
+  button.dataset.frame=n
+  button.setAttribute('aria-current',String(n===current))
+  button.onclick=()=>show(n)
+  thumb.alt=''
+  thumb.src=n+'-thumb.jpg'
+  button.append(thumb)
+  return button
+ })
+ $('#rail').replaceChildren(...items)
+ if(focused)(items.find(b=>b.dataset.frame===focused)||items.find(b=>+b.dataset.frame===current)).focus({preventScroll:true})
+}
+// Mirror the scorer: a named moment must have a usable alternative in this shoot.
+function missingMoment(){
+ const groups=new Map()
+ for(const n of numbers){
+  const name=labels[n]?.moment?.trim()
+  if(!name)continue
+  const key=frames[n-1][0]+'/'+name
+  if(!groups.has(key))groups.set(key,{n,name,usable:false})
+  if(['must','acceptable'].includes(labels[n].label))groups.get(key).usable=true
+ }
+ return Array.from(groups.values()).find(group=>!group.usable)
+}
 function status(){
  const done=numbers.filter(complete).length
- $('#progress').textContent='Photo '+current+' / '+total+' · '+done+' labeled'
- $('#missing').disabled=done===total
+ $('#bar').style.width=(100*done/total)+'%'
+ $('#progress').textContent=done+' of '+total+' done'
+ const conflict=done===total&&missingMoment()
+ $('#missing').hidden=done===total&&!conflict
+ $('#missing').textContent=conflict?'Review moment':'Next unfinished'
+ $('#undo').disabled=!trail.length
+ $('#warning').textContent=persistent?'':'Autosave unavailable. Save before closing.'
+ $('#note').textContent=conflict?'Every photo in “'+conflict.name+'” was rejected. Check the name or include a usable alternative.':done===total?'All photos reviewed. Save your finished review.':
+  complete(current)?'Reviewed. You can still change either answer.':'Answer both questions to advance.'
  for(const b of buttons)b.setAttribute('aria-pressed',String(labels[current]?.[b.parentNode.id]===b.value))
- $('#note').textContent=done===total?'All labeled. Save your review.':'Choose eyes and delivery to advance. Use the same moment name across alternatives.'
- if(!persistent)$('#note').textContent+=' Save before closing this window.'
+ for(const b of $('#rail').children){
+  const n=+b.dataset.frame
+  b.classList.toggle('done',complete(n))
+  b.setAttribute('aria-label','Photo '+n+(complete(n)?', reviewed':', unfinished'))
+ }
+ const last=sameShoot(current,current-1)&&labels[current-1]?.moment?.trim()
+ $('#reuse').hidden=!last||last===labels[current]?.moment?.trim()
+ $('#reuse').textContent=last?'Use “'+last+'”':''
 }
-function zoom(full){
- area.classList.toggle('full',full)
- $('#zoom').textContent=full?'Fit photo':'Actual size'
- area.scrollTo((photo.clientWidth-area.clientWidth)/2,(photo.clientHeight-area.clientHeight)/2)
+function place(){
+ for(const photo of all('figure:not([hidden]) img')){
+  photo.classList.toggle('full',full)
+  const area=photo.parentElement
+  const offset=(size,box,point)=>size<=box?(box-size)/2:Math.min(0,Math.max(box-size,box/2-size*point))
+  photo.style.left=full?offset(photo.naturalWidth,area.clientWidth,center[0])+'px':''
+  photo.style.top=full?offset(photo.naturalHeight,area.clientHeight,center[1])+'px':''
+ }
+ $('#zoom span').textContent=full?'Fit':'100%'
+ $('#zoom').setAttribute('aria-pressed',String(full))
 }
-async function show(n){
- current=n
+function zoom(point=[.5,.5]){
+ center=point
+ full=!full
+ place()
+}
+for(const photo of all('figure img')){
+ photo.onpointerdown=e=>{
+  if(!ready||e.button!==0||drag)return
+  photo.setPointerCapture(e.pointerId)
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,center,moved:false}
+ }
+ photo.onpointermove=e=>{
+  if(drag?.id!==e.pointerId)return
+  const dx=drag.x-e.clientX,dy=drag.y-e.clientY
+  if(Math.hypot(dx,dy)>4)drag.moved=true
+  if(full&&drag.moved){
+   const clamp=x=>Math.min(1,Math.max(0,x))
+   center=[clamp(drag.center[0]+dx/photo.naturalWidth),clamp(drag.center[1]+dy/photo.naturalHeight)]
+   place()
+  }
+ }
+ photo.onpointercancel=()=>{drag=null}
+ photo.onpointerup=e=>{
+  if(drag?.id!==e.pointerId)return
+  const moved=drag.moved
+  drag=null
+  if(moved||!ready)return
+  const rect=photo.getBoundingClientRect()
+  const scale=Math.min(rect.width/photo.naturalWidth,rect.height/photo.naturalHeight)
+  const x=.5+(e.clientX-rect.left-rect.width/2)/(scale*photo.naturalWidth)
+  const y=.5+(e.clientY-rect.top-rect.height/2)/(scale*photo.naturalHeight)
+  if(full||(x>=0&&x<=1&&y>=0&&y<=1))zoom([x,y])
+ }
+}
+async function load(area,n,id){
+ const img=area.querySelector('img'),message=area.querySelector('span')
+ img.hidden=true
+ message.textContent='Loading…'
+ img.alt='Photo '+n
+ img.src=n+'.__EXT__'
+ try{
+  await img.decode()
+  if(ticket!==id)return false
+  message.textContent=''
+  img.hidden=false
+  return true
+ }catch{
+  if(ticket===id)message.textContent='Photo unavailable. Check the review folder.'
+  return false
+ }
+}
+function lock(value){
+ ready=!value
+ for(const control of [...buttons,$('#moment'),$('#zoom'),$('#reuse'),$('#swap')])control.disabled=value
+}
+async function show(n,neighbor=peer&&sameShoot(n,current)?adjacent(n):0){
+ if(!numbers.includes(n))return
  const id=++ticket
+ current=n
+ peer=neighbor
+ drag=null
+ full=false
+ editing=false
+ lock(true)
  $('#prev').disabled=n===1
  $('#next').disabled=n===total
+ $('#title').textContent='Photo '+n
+ $('#position').textContent=n+' / '+total
  $('#moment').value=labels[n]?.moment||''
- for(const control of [...buttons,$('#moment'),$('#zoom')])control.disabled=true
+ $('#other').hidden=!peer
+ $('#active figcaption').hidden=!peer
+ $('#active figcaption').textContent='Reviewing '+n
+ $('#other figcaption').textContent='Photo '+peer
+ $('#compare').disabled=!adjacent(n)
+ $('#compare').setAttribute('aria-pressed',String(!!peer))
+ rail()
  status()
- zoom(false)
- photo.src=n+'.png'
- try{
-  await photo.decode()
-  if(id!==ticket)return
-  for(const control of [...buttons,$('#moment'),$('#zoom')])control.disabled=false
- }catch{if(id===ticket)$('#note').textContent='Image unavailable. Check the review folder.'}
+ place()
+ const [active,other]=await Promise.all([load($('#active'),n,id),peer&&load($('#other'),peer,id)])
+ if(id!==ticket)return
+ lock(!active||!!peer&&!other)
+ if(!active||peer&&!other)$('#note').textContent=active?'Exit Compare to review this photo.':'Restore the missing photo to continue.'
 }
 function set(field,value){
+ if(!ready)return
+ if(!editing||field!=='moment')trail.push({n:current,previous:labels[current]})
+ editing=field==='moment'
  labels[current]={...labels[current],[field]:value}
- try{localStorage.setItem(session,JSON.stringify(labels))}catch{persistent=false}
+ persist()
  status()
 }
-for(const b of buttons)b.onclick=()=>{
- const wasComplete=complete(current)
- set(b.parentNode.id,b.value)
- if(!wasComplete&&complete(current)&&current<total)show(current+1)
+$('#moment').onblur=()=>{editing=false}
+$('#moment').oninput=e=>set('moment',e.target.value)
+$('#moment').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.target.blur()}
+$('#reuse').onclick=()=>{
+ const name=labels[current-1]?.moment?.trim()
+ if(name&&sameShoot(current,current-1)){
+  $('#moment').value=name
+  set('moment',name)
+  editing=false
+ }
 }
-$('#moment').oninput=e=>set('moment',e.target.value.trim())
-$('#zoom').onclick=()=>zoom(!area.classList.contains('full'))
-photo.onclick=()=>$('#zoom').click()
+$('#undo').onclick=()=>{
+ const {n,previous}=trail.pop()
+ if(previous)labels[n]=previous
+ else delete labels[n]
+ persist()
+ show(n)
+}
+for(const b of buttons)b.onclick=()=>{
+ const done=complete(current)
+ set(b.parentNode.id,b.value)
+ if(!done&&complete(current)&&pending())show(pending())
+}
+$('#zoom').onclick=()=>zoom()
+$('#compare').onclick=()=>show(current,peer?0:adjacent(current))
+$('#swap').onclick=()=>show(peer,current)
 $('#next').onclick=()=>show(current+1)
 $('#prev').onclick=()=>show(current-1)
-$('#missing').onclick=()=>show(numbers.find(n=>!complete(n))||1)
+$('#missing').onclick=()=>show(pending()||missingMoment()?.n)
 $('#save').onclick=()=>{
  const a=document.createElement('a')
- a.download='labels-'+session+'.json'
+ a.download='labels-'+session+(pending()||missingMoment()?'-partial':'')+'.json'
  a.href=URL.createObjectURL(new Blob([JSON.stringify({session,labels},null,2)],{type:'application/json'}))
  a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),5000)
 }
+$('#resume').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{
+ const file=e.target.files[0]
+ if(!file)return
+ e.target.value=''
+ try{
+  if(file.size>Math.max(1024*1024,2048*total))throw Error()
+  const data=JSON.parse(await file.text())
+  if(data.session!==session||!valid(data.labels)||!Object.keys(data.labels).length)throw Error()
+  if(Object.keys(labels).length&&!confirm('Replace your current answers with this saved review?'))return
+  labels=data.labels
+  trail=[]
+  persist()
+  show(numbers.find(n=>!complete(n))||1,0)
+ }catch{$('#note').textContent='Choose a saved file from this review. Your answers are unchanged.'}
+}
 document.onkeydown=e=>{
- if(e.target.tagName==='INPUT'||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return
- const action={1:buttons[3],2:buttons[4],3:buttons[5],o:buttons[0],b:buttons[1],u:buttons[2],z:$('#zoom'),arrowright:$('#next'),arrowleft:$('#prev')}[e.key.toLowerCase()]
+ if(e.target.tagName==='INPUT'||e.altKey||e.repeat||e.isComposing)return
+ const key=e.key.toLowerCase()
+ if(e.metaKey||e.ctrlKey){
+  if(key==='z'&&!e.shiftKey){e.preventDefault();$('#undo').click()}
+  return
+ }
+ const action={1:buttons[3],2:buttons[4],3:buttons[5],o:buttons[0],b:buttons[1],u:buttons[2],
+  c:$('#compare'),z:$('#zoom'),arrowright:$('#next'),arrowleft:$('#prev'),escape:full?$('#zoom'):peer?$('#compare'):null}[key]
  if(action){e.preventDefault();action.click()}
 }
+window.addEventListener('resize',()=>{rail();status();place()})
 show(numbers.find(n=>!complete(n))||1)
 </script></html>

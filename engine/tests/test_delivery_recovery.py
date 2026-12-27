@@ -136,3 +136,64 @@ def test_recovery_preserves_sidecar_fingerprint_across_two_crashes(sample):
     final = sample.get_job(retry["id"])["result"]
     assert not final["remaining"] and not final["sidecar_fingerprints"]
     assert final["files"] == [str(photo), str(sidecar)]
+
+
+def test_resumed_images_keep_original_credit_and_privacy(sample, client, monkeypatch):
+    import shutil
+
+    import numpy as np
+    from PIL import Image
+
+    from aos_photo import export_presets
+
+    if not shutil.which("exiftool"):
+        pytest.skip("ExifTool required")
+    body = {"preset_ids": ["print"], "iptc": {"creator": "First client"}, "include_source_metadata": False}
+    job, journal = begin(sample, "s")
+    monkeypatch.setattr(export_presets, "_render_developed", lambda *args: np.ones((32, 32, 3), dtype=np.float32))
+
+    class Interrupted(BaseException):
+        pass
+
+    def stop_after_first_image(*args, **kwargs):
+        result = write(*args, **kwargs)
+        assert result.exists()
+        raise Interrupted()
+
+    write = export_presets.export_image
+    with monkeypatch.context() as patch:
+        patch.setattr(export_presets, "export_image", stop_after_first_image)
+        with pytest.raises(Interrupted):
+            run_delivery(sample, "s", body, job_id=job, journal=journal)
+    crash(sample.db, job)
+    assert len(sample.get_job(job)["result"]["files"]) == 1
+    resumed = run_delivery(sample, "s", {"resume_job": job, "iptc": {"creator": "Second client"},
+                                        "include_source_metadata": True})
+    assert len(set(resumed["files"])) == 2
+    for path in resumed["files"]:
+        with Image.open(path) as image:
+            assert b"First client" in image.info["xmp"]
+            assert b"Second client" not in image.info["xmp"]
+
+
+def test_reject_bad_credit_before_queueing(sample, client):
+    response = client.post("/shoots/s/export/delivery", headers=AUTH, json={"iptc": {"rating": "5"}})
+    assert response.status_code == 400
+    assert not sample.db.query("SELECT id FROM jobs WHERE kind='export'")
+
+
+def test_replay_keeps_filename_to_frame_mapping_after_a_crash(sample):
+    job, journal = begin(sample, "s")
+    folder = sample.root / "exports/s/Proofs"
+    folder.mkdir(parents=True)
+    journal.start(dict(plan={"gallery": True}, order=["0", "1"], settings=[dict(name="Web")], files=[],
+                       gallery_code="a"*24, gallery_frames=[], sizes=[], identities=[],
+                       output_folder=str(folder), remaining=[["0", "web", None], ["1", "web", None]], total=2))
+    temp = folder / "work.tmp"
+    temp.write_bytes(b"jpeg")
+    path = publish_unique(temp, folder / "client.jpg", journal.before_link(("1", "web")))
+    temp.unlink()
+    crash(sample.db, job)
+    result = sample.get_job(job)["result"]
+    assert result["files"] == [str(path)] and result["gallery_frames"] == ["1"]
+    assert result["gallery_code"] == "a"*24 and result["remaining"] == [["0", "web", None]]

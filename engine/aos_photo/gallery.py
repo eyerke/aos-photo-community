@@ -1,24 +1,66 @@
-"""Portable proof sheet with no dependency on the catalog, app or network."""
+"""Portable proof gallery. Only an opaque delivery code and published names travel."""
 from html import escape
+import json
 from pathlib import Path
+import re
 from urllib.parse import quote
+
+from PIL import Image
 
 from aos_engine.exporting import publish_unique
 from aos_engine.pipeline import _atomic_image_path
+from aos_photo.gallery_page import PAGE
 
 
-def write_gallery(folder: Path, files: list[str], title: str) -> Path:
+def match_favorites(db, shoot_id: str, text: str) -> dict:
+    if not isinstance(text, str) or len(text) > 2_000_000:
+        raise ValueError("Use a Studio Y favorites list under two million characters.")
+    lines = [line.strip() for line in text.strip("\ufeff").splitlines() if line.strip()]
+    header = re.fullmatch(r"Studio Y favorites / ([0-9a-f]{24}) / ([1-9][0-9]{0,5})", lines[0] if lines else "")
+    if not header:
+        raise ValueError("Paste the complete list including the Studio Y favorites line.")
+    names = lines[1:]
+    if len(names) != int(header[2]) or len(set(names)) != len(names):
+        raise ValueError("The list has missing or repeated photos. Copy it again from the gallery.")
+    # Never match a bare filename across deliveries, even within one shoot.
+    rows = db.query(
+        """SELECT result_json FROM jobs WHERE shoot_id=? AND kind='export' AND status='done'
+           AND json_extract(result_json, '$.gallery_code')=?
+           AND json_extract(result_json, '$.gallery') IS NOT NULL LIMIT 2""",
+        (shoot_id, header[1]),
+    )
+    if len(rows) != 1:
+        raise ValueError("No matching gallery in this shoot. Open the shoot that exported it.")
+    receipt = json.loads(rows[0]["result_json"])
+    files, frames = receipt["files"], receipt["gallery_frames"]
+    lookup = {Path(path).name: fid for path, fid in zip(files, frames)}
+    if (len(lookup) != len(files) or len(set(frames)) != len(files) or len(frames) != len(files)
+            or any(name not in lookup for name in names)):
+        raise ValueError("The filenames don’t match this delivery. Copy the original list again.")
+    return {"matches": [{"id": lookup[name], "name": name} for name in names]}
+
+
+def write_gallery(folder: Path, files: list[str], title: str, *, code: str | None = None) -> Path:
     cards = []
     for name in files:
         path = Path(name)
         if path.parent != folder or path.suffix.lower() != ".jpg" or not path.is_file() or path.is_symlink():
             raise ValueError("A gallery image is missing or outside this delivery.")
-        src = quote(path.name)
-        cards.append(f'<button><img loading="lazy" decoding="async" src="{src}" alt="">'
-                     f'<span>{escape(path.stem)}</span></button>')
+        with Image.open(path) as image:
+            width, height = image.size
+        label = escape(path.stem)
+        cards.append(
+            f'<article data-name="{escape(path.name)}" data-ratio="{width / height:.6f}">'
+            f'<button class="view" aria-label="View {label}"><img loading="lazy" decoding="async" '
+            f'width="{width}" height="{height}" src="{quote(path.name)}" alt="">'
+            f'<span>{label}</span></button>'
+            f'<button class="heart" aria-label="Favorite {label}" aria-pressed="false">'
+            '<svg aria-hidden="true"><use href="#heart"/></svg></button></article>'
+        )
     if not cards:
         raise ValueError("No JPEGs to review.")
-    doc = _PAGE.replace("@count@", str(len(cards))).replace("@title@", escape(title)).replace("@cards@", "".join(cards))
+    content = {"title": escape(title), "code": escape(code or ""), "cards": "".join(cards)}
+    doc = re.sub(r"@(title|code|cards)@", lambda match: content[match[1]], PAGE)
     dest = folder / "Gallery.html"
     tmp = _atomic_image_path(dest)
     try:
@@ -26,54 +68,3 @@ def write_gallery(folder: Path, files: list[str], title: str) -> Path:
         return publish_unique(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
-
-
-_PAGE = """<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
-<title>@title@ · Studio—Y Photo</title>
-<style>
-*{box-sizing:border-box}body{background:#111313;color:#f6f3ef;margin:0;font:14px system-ui}
-header,main{max-width:1680px;padding:0 4vw;margin:auto}header{padding-top:5vh}
-small{letter-spacing:.16em;color:#b7c7c4;font-size:11px}
-h1{font:clamp(38px,5vw,78px) Georgia;margin:14px 0 26px;letter-spacing:-.04em;overflow-wrap:anywhere}
-nav,footer,dialog div{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-nav{padding-bottom:16px;color:#bdc5c3}input,button,a{border:1px solid #484c4b;background:transparent;color:inherit;border-radius:9px;padding:10px 14px;font:inherit;text-decoration:none}
-input{max-width:100%;background:#1d2020;color:white}a,button{cursor:pointer}
-button:hover,a:hover{background:#262a29} :focus-visible{outline:2px solid #8de3ce;outline-offset:3px}
-main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(42vw,245px),1fr));gap:20px 12px;padding-bottom:6vh}
-main button{padding:0;border:none;min-width:0;text-align:left}main img{width:100%;aspect-ratio:4/5;object-fit:contain;background:#090a0a;border-radius:6px}
-span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:9px 5px;color:#bec6c4;font-size:12px}
-dialog{width:100vw;height:100dvh;max-height:none;max-width:none;background:#0b0c0c;color:white;padding:0;border:0}
-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}dialog div,footer{padding:12px 3vw}
-dialog img{width:100%;height:100%;min-height:0;object-fit:contain}b{overflow-wrap:anywhere}body:has(dialog[open]){overflow:hidden}
-@media(max-width:520px){nav input{width:100%}button,a{font-size:12px;padding:10px}}
-</style>
-<header><small>Studio—Y Photo &nbsp; / &nbsp; PROOFS</small><h1>@title@</h1>
-<nav><output aria-live="polite">@count@ photos</output><input type="search" aria-label="Find a photo" placeholder="Find a photo"></nav></header>
-<main>@cards@</main>
-<dialog aria-labelledby="caption"><div><b id="caption" aria-live="polite"></b><button id="close">Close</button></div>
-<img alt="Selected photo"><footer><button id="prev">← Previous</button><a target="_blank" rel="noopener">Full JPEG ↗</a><button id="next">Next →</button></footer></dialog>
-<script>
-const q=s=>document.querySelector(s), cards=Array.from(document.querySelectorAll('main button')), dialog=q('dialog')
-let list=cards,index=0
-function show(i){
-  index=(i+list.length)%list.length
-  const card=list[index]
-  q('dialog img').src=q('a').href=card.querySelector('img').src
-  q('b').textContent=card.textContent+'  ·  '+(index+1)+' / '+list.length
-  if(!dialog.open)dialog.showModal()
-}
-cards.forEach(card=>card.onclick=()=>show(list.indexOf(card)))
-q('input').oninput=e=>{
-  const term=e.target.value.trim().toLowerCase()
-  for(const card of cards)card.hidden=!card.textContent.toLowerCase().includes(term)
-  list=cards.filter(c=>!c.hidden)
-  q('output').textContent=list.length?list.length+(list.length===1?' photo':' photos'):'No matching photos'
-}
-q('input').dispatchEvent(new Event('input'))
-q('#close').onclick=()=>dialog.close()
-q('#prev').onclick=()=>show(index-1)
-q('#next').onclick=()=>show(index+1)
-dialog.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();show(index+(e.key==='ArrowLeft'?-1:1))}}
-</script></html>"""

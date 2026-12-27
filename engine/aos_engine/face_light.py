@@ -5,7 +5,44 @@ import cv2
 import numpy as np
 
 
-def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.ndarray:
+def _portrait_finish(rgb: np.ndarray, corrected: np.ndarray, mask: np.ndarray, group: bool) -> np.ndarray:
+    """Keep color in sunlit skin while protecting whites and saturated light."""
+    r, g, b = rgb.transpose(2, 0, 1)
+    # Use the original channel relationships for the gate. A fill or local
+    # detail adjustment must never turn a neutral into a warm pixel.
+    warm = np.clip((r - g - .018) / .085, 0, 1) * np.clip((g - b + .025) / .065, 0, 1)
+    warm *= np.clip((r - b - .05) / .09, 0, 1)
+    weight = mask * warm * np.clip((.52 - (r-b)) / .20, 0, 1)
+    # Leave inky shadows and specular whites intact. A clipped red channel
+    # still has useful detail in green and blue.
+    weights = np.array([.2126, .7152, .0722], dtype=np.float32)
+    y = corrected @ weights
+    weight *= np.clip((y-.12) / .18, 0, 1) * np.clip((.95-y) / .12, 0, 1)
+    sun = np.clip((y-.60) / .18, 0, 1)
+    # A gain around encoded luma brightens saturated colors. Move the
+    # neutral pivot towards the highlights using the slope of the display
+    # transfer curve. The square-law approximation avoids three powers
+    # per pixel and reduces lightness drift in the shadows.
+    energy = np.square(corrected) @ weights
+    pivot = (energy + .055*y) / np.maximum(y + .055, .001)
+    floor = corrected.min(axis=2)
+    peak = corrected.max(axis=2)
+    shade = np.clip((.57-y)/.16, 0, 1)
+    if group:
+        # A sunlit partner and one in open shade can be meters apart.
+        # Keep the group's light relationship and avoid a second roll-off.
+        fill = np.clip((y-.45)/.12, 0, 1) * np.clip((.91-peak)/.14, 0, 1)
+        drop = weight * (.004*shade - .007*fill)
+    else:
+        drop = weight * (.036*sun + .002*shade)
+    drop = np.minimum(drop, np.maximum(0, floor))
+    gain = weight * (.025 + .09*shade + .23*sun)
+    gain = np.minimum(gain, np.maximum(0, .968 - peak + drop) / np.maximum(peak - pivot, .001))
+    gain = np.minimum(gain, np.maximum(0, floor - drop) / np.maximum(pivot - floor, .001))
+    return corrected - drop[..., None] + (corrected-pivot[..., None]) * gain[..., None]
+
+
+def balance_faces(image: np.ndarray, faces: list[dict], amount: float, *, version: int = 1) -> np.ndarray:
     """Meter each main face separately. Overlapping masks never add two lifts."""
     if not faces or not np.isfinite(amount) or amount <= 0:
         return image
@@ -164,6 +201,8 @@ def balance_faces(image: np.ndarray, faces: list[dict], amount: float) -> np.nda
             scale = np.minimum(.11*vivid, np.maximum(0, 1-corrected.max(axis=2)) / np.maximum(peak-luma, .001))
             scale = np.minimum(scale, np.maximum(0, corrected.min(axis=2)) / np.maximum(luma-peak+chroma, .001))
             corrected += (rgb-luma[..., None]) * scale[..., None]
+            if version == 2:
+                corrected = _portrait_finish(rgb, corrected, mask, group)
             output[start:stop, x0:x1][take] = np.clip(corrected[take], 0, 1)
             previous[take] = mask[take]
     return image if output is None else output

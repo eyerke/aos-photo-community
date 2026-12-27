@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -59,10 +60,16 @@ def launch(app, home, port):
         if len(owned) != 1:
             raise RuntimeError("Expected one child from the installed engine")
 
-        def api(path, body=None):
+        def api(path, body=None, *, head=False, pixels=False):
             req = Request(window[1] + "engine/" + path, None if body is None else json.dumps(body).encode(),
-                          {"Content-Type": "application/json"})
+                          {"Content-Type": "application/json"}, method="HEAD" if head else None)
             with urlopen(req, timeout=45) as response:
+                if head:
+                    return response.status
+                if pixels:
+                    with Image.open(io.BytesIO(response.read())) as image:
+                        assert image.format == "JPEG" and max(image.size) > 1400
+                        return image.size, hashlib.sha256(image.convert("RGB").tobytes()).digest()
                 return json.load(response)
 
         assert api("health")["ok"]
@@ -112,6 +119,13 @@ def verify(app, home):
         frames = f"shoots/{sid}/frames"
         ids = {r["id"] for r in api(frames)["frames"]}
         assert len(ids) == 3
+        prepared = {}
+        for fid in sorted(ids):
+            assert api(f"frames/{fid}/detail", head=True) == 204
+            result = api(f"{frames}/{fid}/prepare-detail", {})
+            assert result["state"] == "built" and result["bytes"] > 0
+            assert api(f"frames/{fid}/detail", head=True) == 200
+            prepared[fid] = api(f"frames/{fid}/preview?tier=full", pixels=True)
         job = api(f"shoots/{sid}/export/delivery", {"preset_ids": ["web"], "template": "Proof-{seq:04d}"})
         wait(api, job)
         receipt = f'export/delivery/jobs/{job["job_id"]}/share-files'
@@ -122,16 +136,30 @@ def verify(app, home):
             with Image.open(path) as image:
                 assert image.format == "JPEG"
                 image.verify()
-    with launch(app, home, port) as api:
-        assert ids == {r["id"] for r in api(frames)["frames"]}
-        assert api(receipt) == saved
-        assert all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in originals.items())
-        print("Three public RAWs and three JPEG delivery identities survived restart.", flush=True)
+    # Only move the temporary copies. Simulate a detached drive across
+    # restart, then check full decoded pixels through the desktop proxy.
+    away = home / "disconnected"
+    source.rename(away)
+    try:
+        with launch(app, home, port) as api:
+            assert ids == {r["id"] for r in api(frames)["frames"]}
+            assert api(receipt) == saved
+            for fid in sorted(ids):
+                assert api(f"frames/{fid}/detail", head=True) == 200
+                assert api(f"{frames}/{fid}/prepare-detail", {})["state"] == "cached"
+                assert api(f"frames/{fid}/preview?tier=full", pixels=True) == prepared[fid]
+            assert not any(p.exists() for p in originals)
+            print("Three offline detail previews matched the online RGB pixels after restart.", flush=True)
+    finally:
+        away.rename(source)
+    assert all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in originals.items())
+    print("Three public RAWs and three JPEG delivery identities survived restart.", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     args = parser.parse_args()
+    subprocess.run(["bash", Path(__file__).with_name("verify-mac-runtime.sh"), args.app], check=True)
     with tempfile.TemporaryDirectory(prefix="aos-host-") as folder:
         verify(args.app.resolve(strict=True), Path(folder).resolve())

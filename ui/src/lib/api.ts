@@ -45,7 +45,7 @@ export type Frame = {
   faces?: { main:boolean; person_key?:string|null; eyes_unmeasured?:boolean; eye_open_score?:number|null; bbox: [number,number,number,number] | null }[]
   blink_faces?: { face_idx?: number; person_key?: string | null; bbox?: number[]; eye_open_score?: number; donor_frame_id?: string | null }[] | null
   patchable?: boolean | number | null
-  blink_patch?: { id: string; donor_frame_id?: string | null; region?: number[] | null; regions?: number[][] | null; proof?: string } | null
+  blink_patch?: { id: string; sources?: {bbox:number[]; donor_frame_id:string}[]; donor_frame_id?: string | null; region?: number[] | null; regions?: number[][] | null; proof?: string } | null
   focus: number | null
   blur: number | null
   exposure_badge: string | null
@@ -92,6 +92,7 @@ export type Prediction = {
     aspect?: string
     portrait?: boolean
     angle?: number
+    constrain?: boolean
     rotation?: number
     flip_h?: boolean
     flip_v?: boolean
@@ -232,9 +233,9 @@ export async function apiMaybe<T>(path: string, init?: RequestInit): Promise<T |
   }
 }
 
-export function previewUrl(frameId: string, tier: "screen" | "full" = "screen", rev?: number | string | null): string {
+export function previewUrl(frameId: string, tier: "screen" | "full" | "original" = "screen", rev?: number | string | null): string {
   const params = new URLSearchParams()
-  if (tier === "full") params.set("tier", "full")
+  if (tier !== "screen") params.set("tier", tier)
   if (rev != null && rev !== "" && rev !== 0) params.set("v", String(rev))
   const query = params.toString()
   return query ? `/engine/frames/${frameId}/preview?${query}` : `/engine/frames/${frameId}/preview`

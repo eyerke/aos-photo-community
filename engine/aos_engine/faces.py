@@ -618,27 +618,48 @@ def load_preview_faces(path: str | None) -> tuple[str, list[dict]]:
 def link_faces(group: list[dict]) -> list[dict]:
     """Follow unambiguous motion inside a single burst, without identifying people."""
     ordered = sorted(group, key=lambda row: ((row.get("captured_at") or ""), row.get("filename") or "", row.get("id") or ""))
-    next_id = 1
-    previous = []
-    last_group = None
-    history = {}
+    if not ordered:
+        return ordered
+    groups = [frame.get("group_id") or "B0001" for frame in ordered]
+    boxes = []
     for frame in ordered:
-        group_name = frame.get("group_id") or "B0001"
-        faces = list(frame.get("faces") or [])
-        if last_group != group_name:
-            previous, history = [], {}
-        last_group = group_name
-        boxes = [_track_box(face, frame) for face in faces]
-        inherited = _track_pairs(previous, boxes, history)
-        for j, face in enumerate(faces):
-            if j in inherited:
-                face["person_key"] = previous[inherited[j]][0]
+        frame["faces"] = list(frame.get("faces") or [])
+        boxes.append([_track_box(face, frame) for face in frame["faces"]])
+
+    # Keep only plausible neighbors. All three passes use the same size and
+    # displacement gates, including when frames are visited in reverse.
+    edges = [_track_candidates(boxes[t], boxes[t+1]) if groups[t] == groups[t+1] else []
+             for t in range(len(ordered)-1)]
+
+    # Walk backwards once. At a proposed transition t → t+1 the evidence
+    # from t+2 onward is independent of the forward track and its mistakes.
+    future = [{} for _ in ordered]
+    for t in range(len(ordered)-2, 0, -1):
+        if edges[t]:
+            matches = _track_pairs(boxes[t], boxes[t+1], edges[t], None, future[t+1])
+            future[t] = {i: boxes[t+1][j] for j, i in matches.items()}
+
+    next_id = 1
+    history = {}
+    for t, frame in enumerate(ordered):
+        inherited = {}
+        if t and edges[t-1]:
+            left, right = boxes[t-1], boxes[t]
+            forward = _track_pairs(left, right, edges[t-1], history, None)
+            if history or future[t]:
+                inherited = _track_pairs(left, right, edges[t-1], history, future[t])
             else:
-                face["person_key"] = f"{group_name}:p{next_id}"
+                inherited = forward
+            # Never feed a future-assisted choice back into either prediction.
+            history = {j: left[i] for j, i in forward.items()}
+        else:
+            history = {}
+        for j, face in enumerate(frame["faces"]):
+            if j in inherited:
+                face["person_key"] = ordered[t-1]["faces"][inherited[j]]["person_key"]
+            else:
+                face["person_key"] = f"{groups[t]}:p{next_id}"
                 next_id += 1
-        frame["faces"] = faces
-        history = dict(previous)
-        previous = [(face["person_key"], box) for face, box in zip(faces, boxes)]
     return ordered
 
 
@@ -661,30 +682,50 @@ def _track_box(face, frame):
     return x+w/2, y+h/2, w, h
 
 
-def _track_pairs(previous, boxes, history):
-    """Require a clear nearest neighbor in both directions, allowing unmatched faces."""
-    choices = [[] for _ in previous]
-    reverse = [[] for _ in boxes]
-    for i, (key, old) in enumerate(previous):
-        if old is None:
+def _track_candidates(left, right):
+    candidates = []
+    for i, box in enumerate(left):
+        if not box:
             continue
-        x, y, w, h = old
-        prior = history.get(key)
-        # A damped one-step prediction helps when subjects approach each other.
-        dx = .9*(x-prior[0]) if prior else 0
-        dy = .9*(y-prior[1]) if prior else 0
-        for j, new in enumerate(boxes):
-            if new is None:
+        x, y, w, h = box
+        for j, new in enumerate(right):
+            if not new or abs(x-new[0]) >= .12 or abs(y-new[1]) >= .12:
                 continue
             u, v, a, b = new
             if math.hypot(x-u, y-v) >= .12 or not (.6 <= a/w <= 1/.6 and .6 <= b/h <= 1/.6):
                 continue
-            distance = math.hypot((u-x-dx)/((a+w)/2), (v-y-dy)/((b+h)/2))
-            if distance > 1.5:
-                continue
-            cost = distance + .5*(abs(math.log(a/w)) + abs(math.log(b/h)))
-            choices[i].append((cost, j))
-            reverse[j].append((cost, i))
+            size = .5*(abs(math.log(a/w)) + abs(math.log(b/h)))
+            candidates.append((i, j, size))
+    return candidates
+
+
+def _track_pairs(left, right, candidates, history, future):
+    """None disables a direction during seeding. Both directions vote in final matching."""
+    choices = [[] for _ in left]
+    reverse = [[] for _ in right]
+    final = history is not None and future is not None
+    for i, j, size in candidates:
+        x, y, w, h = left[i]
+        u, v, a, b = right[j]
+        sx, sy = (a+w)/2, (b+h)/2
+        prior = history.get(i) if history else None
+        following = future.get(j) if future else None
+        if prior:
+            distance = math.hypot((u-x-.9*(x-prior[0]))/sx, (v-y-.9*(y-prior[1]))/sy)
+        else:
+            distance = math.hypot((u-x)/sx, (v-y)/sy)
+        if following:
+            backward = math.hypot((u-x-.9*(following[0]-u))/sx, (v-y-.9*(following[1]-v))/sy)
+            # A crossing can spoil one trajectory. Prefer the better fit,
+            # but charge one quarter of the disagreement to that match.
+            distance = (min(distance, backward) + .25*abs(distance-backward)
+                        if prior else backward)
+        # Seed passes and pairs without velocity need room for movement.
+        # Once motion is predicted, reject large unexplained jumps.
+        radius = .8 if final and (prior or following) else 1.5
+        if distance <= radius:
+            choices[i].append((distance+size, j))
+            reverse[j].append((distance+size, i))
 
     def clear(options):
         if not options:
@@ -764,7 +805,9 @@ def hungarian(cost: np.ndarray) -> list[tuple[int, int]]:
 def assign_open_eye_alternates(group: list[dict]) -> None:
     """Fill blink donors, the open-eye alternate, and ``patchable``."""
     ranked = sorted(group, key=lambda row: float(row.get("rank_score") or 0), reverse=True)
-    donors: dict[str, str | None] = {}
+    keys = {face.get("person_key") for frame in group for face in frame.get("faces") or []
+            if face.get("main") and _stored_warning(face) == "closed"}
+    donors = BlinkSources(group, keys) if keys else None
     for frame in group:
         blinks = []
         for face in frame.get("faces") or []:
@@ -773,17 +816,14 @@ def assign_open_eye_alternates(group: list[dict]) -> None:
             if _stored_warning(face) != "closed":
                 continue
             key = face.get("person_key")
-            # Only a unique match can donate, so a blinking subject can never donate to itself.
-            if key and key not in donors:
-                donors[key] = _best_donor(group, key)
-            donor = donors.get(key) if key and _unique_subject(frame, key) else None
+            donor = next(donors.choices(frame, key), None) if donors and key else None
             blinks.append(
                 {
                     "face_idx": face.get("face_idx"),
                     "person_key": face.get("person_key"),
                     "bbox": face.get("bbox"),
                     "eye_open_score": face.get("eye_open_score"),
-                    "donor_frame_id": donor,
+                    "donor_frame_id": donor["id"] if donor else None,
                 }
             )
         frame["blink_faces"] = blinks
@@ -804,35 +844,90 @@ def _unique_subject(frame: dict, key: str) -> bool:
     return sum(f.get("person_key") == key for f in frame.get("faces") or []) == 1
 
 
-def _best_donor(group: list[dict], person_key: str) -> str | None:
-    best: tuple[float, str] | None = None
-    for frame in group:
-        if not frame.get("id") or frame.get("misfire") or frame.get("blur") or frame.get("duplicate_of"):
-            continue
-        if frame.get("locked_manual") and frame.get("pick") != 1:
-            continue
-        for face in frame.get("faces") or []:
-            if face.get("person_key") != person_key:
+def within_seconds(left: str | None, right: str | None, limit: float) -> bool:
+    from aos_engine.cull import _parse_time, capture_delta
+
+    return abs(capture_delta(_parse_time(left), _parse_time(right))) <= limit
+
+
+def stored_face(frame: dict, person_key: str | None) -> dict | None:
+    faces = frame.get("faces") or []
+    if person_key:
+        matches = [face for face in faces if face.get("person_key") == person_key]
+        return matches[0] if len(matches) == 1 else None
+    mains = [face for face in faces if face.get("main")]
+    return mains[0] if mains else (faces[0] if faces else None)
+
+
+def pose_close(hero: dict, donor: dict, person_key: str | None) -> bool:
+    left = stored_face(hero, person_key)
+    right = stored_face(donor, person_key)
+    if not left or not right:
+        return False
+    try:
+        return all(abs(float(left.get(axis) or 0) - float(right.get(axis) or 0)) < 12
+                   for axis in ("yaw", "pitch"))
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+class BlinkSources:
+    """Index a burst once. The best usable donor depends on the target photo."""
+
+    def __init__(self, frames, keys):
+        self.pool = {}
+        for frame in frames:
+            if not frame.get("id") or frame.get("misfire") or frame.get("blur") or frame.get("duplicate_of"):
                 continue
-            if _stored_warning(face) != "open" or float(face["eye_open_score"]) < .65 or not _unique_subject(frame, person_key):
+            if frame.get("locked_manual") and frame.get("pick") != 1:
                 continue
-            sharp = float(face.get("eye_sharpness") or 0)
-            if best is None or sharp > best[0]:
-                best = (sharp, str(frame.get("id")))
-    return None if best is None else best[1]
+            for face in frame.get("faces") or []:
+                key = face.get("person_key")
+                if not key or key not in keys or _stored_warning(face) != "open":
+                    continue
+                if float(face["eye_open_score"]) < .65 or not _unique_subject(frame, key):
+                    continue
+                if _track_box(face, frame) is None:
+                    continue
+                self.pool.setdefault(key, []).append((frame, face))
+        for candidates in self.pool.values():
+            candidates.sort(key=lambda pair: (-float(pair[1].get("eye_sharpness") or 0),
+                                              pair[0].get("filename") or "", pair[0]["id"]))
+
+    def choices(self, hero, key):
+        target = stored_face(hero, key)
+        if not key or not target or _track_box(target, hero) is None:
+            return
+        for frame, face in self.pool.get(key, ()):
+            if frame["id"] == hero.get("id") or frame.get("group_id") != hero.get("group_id"):
+                continue
+            if frame.get("shoot_id") != hero.get("shoot_id"):
+                continue
+            if not within_seconds(hero.get("captured_at"), frame.get("captured_at"), 1.5):
+                continue
+            if pose_close(hero, frame, key):
+                yield dict(id=frame["id"], filename=frame.get("filename"),
+                           box=face["bbox"], sharp=face.get("eye_sharpness") or 0)
 
 
 def _best_alternate(frame: dict, ranked: list[dict]) -> tuple[str | None, bool]:
-    people = [item.get("person_key") for item in frame.get("blink_faces") or [] if item.get("person_key")]
-    if not people:
+    # A partial measurement warrants comparison, never automatic repair.
+    partial = frame.get("eyes") == "partial"
+    if not frame.get("blink_faces") and not partial:
+        return None, False
+    mains = [f for f in frame.get("faces") or [] if f.get("main")]
+    if partial and not any(_stored_warning(face) == "partial" for face in mains):
         return None, False
     # An all-open frame with a missing partner must never replace a couple.
-    mains = [f for f in frame.get("faces") or [] if f.get("main")]
     required = {f.get("person_key") for f in mains}
     if not all(required) or len(required) != len(mains) or not all(_unique_subject(frame, k) for k in required):
         return None, False
     for other in ranked:
-        if other.get("id") == frame.get("id"):
+        if not other.get("id") or other.get("id") == frame.get("id"):
+            continue
+        if other.get("group_id") != frame.get("group_id") or other.get("shoot_id") != frame.get("shoot_id"):
+            continue
+        if other.get("eyes") not in (None, "open"):
             continue
         if other.get("misfire") or other.get("blur") or other.get("duplicate_of"):
             continue
@@ -843,8 +938,14 @@ def _best_alternate(frame: dict, ranked: list[dict]) -> tuple[str | None, bool]:
             continue
         # A partial match can donate individual eyes, but swapping the entire
         # frame would trade one person's blink for someone else's.
-        if _all_main_open(other):
-            return str(other["id"]), True
+        if not _all_main_open(other):
+            continue
+        if partial:
+            if not within_seconds(frame.get("captured_at"), other.get("captured_at"), 1.5):
+                continue
+            if any(float(f["eye_open_score"]) < .65 for f in other["faces"] if f.get("main")):
+                continue
+        return str(other["id"]), True
     return None, False
 
 
@@ -875,9 +976,10 @@ def prime_eye_features(group: list[dict]) -> None:
 
 
 def _mark_all_blink(group: list[dict]) -> None:
-    if sum(not f.get("duplicate_of") for f in group) > 1 and all((frame.get("eyes") or "") == "closed" for frame in group):
-        for frame in group:
-            frame["all_blink"] = True
+    all_closed = (sum(not f.get("duplicate_of") for f in group) > 1
+                  and all(frame.get("eyes") == "closed" for frame in group))
+    for frame in group:
+        frame["all_blink"] = all_closed
 
 
 def blink_signals(frame: dict) -> dict:

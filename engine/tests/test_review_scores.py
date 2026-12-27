@@ -350,6 +350,10 @@ def test_matched_tones_and_group_changes(tmp_path):
     assert not comparisons["chroma_plane"]["review"]
     paired = check([frame], tmp_path, output, tmp_path, output)
     assert paired["reference_trend"]["delta_e76"]["closer"] == 1
+    group = paired["group_reference"]
+    assert group["groups"] == 1 and group["faces"] == 2
+    assert group["baseline"] > 20 and group["candidate"] == 0
+    assert not group["review"] and name not in json.dumps(paired)
     assert paired["reference_by_face"]["group"]["lightness"]["faces"] == 2
     for bucket in ("dark", "bright"):
         result = paired["reference_by_face"][bucket]["delta_e76"]
@@ -365,6 +369,22 @@ def test_matched_tones_and_group_changes(tmp_path):
     Image.new("RGB", (20, 20)).save(output / name)
     with pytest.raises(ValueError, match="Baseline geometry"):
         check([frame], tmp_path, tmp_path, output)
+
+
+def test_group_reference_tracks_signed_face_errors_without_counting_singletons():
+    trend = runpy.run_path(str(SCRIPTS / "check-face-highlights.py"))["group_reference_trend"]
+    assert trend({1: [(1, 10)]}) == dict(groups=0, faces=0, baseline=None, candidate=None, review=[])
+    groups = {
+        1: [(1, -4), (1, 4)],  # equal absolute errors, opposite shifts
+        2: [(1, 10), (2, 11), (3, 12)],  # only global exposure changed
+        3: [(5, 0)],  # second face too small to measure
+        4: [(0, 1), (0, 4)],  # increased by more than 2
+    }
+    result = trend(groups)
+    assert result["groups"] == 3 and result["faces"] == 7
+    assert result["baseline"] == pytest.approx(2/3)
+    assert result["candidate"] == pytest.approx(13/3)
+    assert [r["frame"] for r in result["review"]] == [1, 4]
 
 
 def test_reference_comparison_weights_photos_equally():
@@ -480,3 +500,112 @@ def test_per_event_thresholds_expose_hidden_misses_and_unmeasured_moments():
     assert not small["candidate"]["recall_at_least_99_percent"]
     assert not small["candidate"]["zero_missed_moments"]
     assert small["reference"]["zero_missed_moments"]
+
+
+def test_preview_comparison_matches_normalized_faces_and_rejects_wrong_geometry(tmp_path):
+    import hashlib
+
+    check = runpy.run_path(str(SCRIPTS / "check-face-highlights.py"))["check"]
+    folder = tmp_path / "previews"
+    folder.mkdir()
+    name = "photo.jpg"
+    Image.new("RGB", (400, 200), "#705444").save(tmp_path / name, quality=100)
+    digest = hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+    frame = dict(filename=name, file_hash="sha256:" + digest, faces=[
+        dict(main=True, bbox=[0, 0, .5, 1]), dict(main=True, bbox=[.8, .8, .06, .06])])
+
+    def measure(w, h, color):
+        Image.new("RGB", (w, h), color).save(folder / name, quality=100)
+        return check([frame], tmp_path, tmp_path, previews=folder)["preview"]
+
+    same = measure(101, 50, "#705444")
+    assert same["photos"] == same["faces"] == same["small_skipped"] == 1
+    assert same["delta_e76"]["maximum"] < .1
+    assert not same["lightness"]["review"]
+    changed = measure(100, 50, "#d08060")
+    assert changed["delta_e76"]["review"][0]["face"] == 1
+    assert changed["lightness"]["maximum"] > 10
+    assert name not in json.dumps(changed)
+    with pytest.raises(ValueError, match="Preview geometry"):
+        measure(60, 100, "#705444")
+
+
+def test_motion_check_counts_wrong_and_out_of_window_sources_separately(monkeypatch):
+    evaluate = runpy.run_path(str(SCRIPTS / "benchmark-tracks.py"))["score_sources"]
+
+    def run(size, labels):
+        frames = [dict(filename=str(i), faces=[dict(bbox=[.25,.25,.2,.3])]) for i in range(size)]
+        return evaluate(frames, labels)
+
+    assert run(2, [[1], [1]])["correct"] == 1
+    assert run(2, [[1], [2]]) == dict(targets=1, possible=0, correct=0, wrong=1, expired=0, unavailable=0)
+    assert run(1, [[1]])["unavailable"] == 1
+
+    def force_distant(frames):
+        for row in frames:
+            row["blink_faces"] = []
+        frames[0]["blink_faces"] = [dict(face_idx=0, person_key=frames[0]["faces"][0]["person_key"],
+                                         donor_frame_id="9")]
+
+    monkeypatch.setitem(evaluate.__globals__, "assign_open_eye_alternates", force_distant)
+    assert run(10, [[1]]*10)["expired"] == 1
+
+
+def test_motion_offsets_partition_frame_numbers_including_partial_burst():
+    from io import BytesIO
+    from zipfile import ZipFile
+    bench = runpy.run_path(str(SCRIPTS / "benchmark-tracks.py"))
+    bench["LENGTH"][1] = 13
+    with ZipFile(BytesIO(), mode="w") as archive:
+        archive.writestr("HT21Labels/train/HT21-01/gt/gt.txt", "".join(
+            f"{i},{100+i},40,12,120,90,1,1\n" for i in range(1, 14)))
+        measured = []
+        for offset in range(5):
+            frames, labels = bench["sequence"](archive, 1, offset)
+            indices = [int(frame["filename"].split(".")[0]) for frame in frames]
+            assert indices == list(range(1+offset, 14, 5))
+            assert labels == [[100+i] for i in indices]
+            measured.extend(indices)
+        assert sorted(measured) == list(range(1, 14))
+        with pytest.raises(ValueError, match="Offset"):
+            bench["sequence"](archive, 1, 5)
+
+
+def test_compact_review_keeps_orientation_and_display_without_ratings(tmp_path):
+    import hashlib
+    import shutil
+
+    if not shutil.which("exiftool"):
+        pytest.skip("Compact JPEG review requires ExifTool")
+    kit = runpy.run_path(str(SCRIPTS / "label-culling.py"))
+    source = tmp_path / "untouched-private.jpg"
+    exif = Image.Exif()
+    exif[274], exif[315], exif[18246] = 6, "Secret Author", 5
+    Image.new("RGB", (640, 360), "blue").save(source, exif=exif, comment=b"Private pick")
+    original = source.read_bytes()
+    manifest = {source.name: dict(sha256=hashlib.sha256(original).hexdigest(),
+                                  group="private-group", shoot="private-shoot")}
+    out = tmp_path / "test"
+    kit["build"](tmp_path, manifest, out, compact=True)
+    assert source.read_bytes() == original
+    review = out / "Review"
+    assert "private" not in (review / "index.html").read_text()
+    for name in ("1.jpg", "1-thumb.jpg"):
+        assert b"Secret Author" not in (review / name).read_bytes()
+        with Image.open(review / name) as image:
+            assert 18246 not in image.getexif() and not image.info.get("comment")
+            if name == "1.jpg":
+                assert image.getexif()[274] == 6
+            else:
+                assert image.width < image.height <= 192
+
+
+def test_invalid_saved_review_cannot_be_scored():
+    decode = runpy.run_path(str(SCRIPTS / "label-culling.py"))["decode"]
+    key = dict(session="same", frames=[dict(id="1")])
+    for row in (None, [], "unknown", dict(eyes="clear", label="must", moment=4),
+                dict(eyes="clear", label="must", moment="x" * 101)):
+        with pytest.raises(ValueError):
+            decode(key, dict(session="same", labels={"1": row}))
+    with pytest.raises(ValueError):
+        decode(key, {})

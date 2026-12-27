@@ -1,27 +1,25 @@
-import {useEffect, useRef, useState} from "react"
+import {useEffect, useRef, useState, type CSSProperties} from "react"
 import {Link, useNavigate} from "react-router-dom"
-import {Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Flag, Search, X} from "lucide-react"
+import {LibraryPreview} from "./LibraryPreview.tsx"
+import {Expand,GalleryHorizontal, Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Flag, Search, X} from "lucide-react"
 import {api, previewUrl} from "../lib/api.ts"
 import {formatInt} from "../lib/format.ts"
-import {readPreference} from "../lib/library.ts"
+import {readPreference,storePreference,previewKey} from "../lib/library.ts"
 import {PhotoThumb} from "./PhotoThumb.tsx"
 import {Button} from "./ui/button.tsx"
 import "../styles/finder.css"
 
-type Filters = {text:string; stars:number; flag:string; label:string}
+import { blank, last, rememberSearch, type Filters, type PhotoSet } from "../lib/photoSearch.ts"
+
 type Photo = {
   id:string; shoot_id:string; filename:string; shoot:string; camera:string|null; lens:string|null
   personal_keywords?:string[]; rating:number|null; pick:number|null; label:string|null; captured_at:string|null
 }
 type Results = {total:number;offset:number;items:Photo[]}
-const blank:Filters = {text:"",stars:0,flag:"all",label:""}
 const flags = {all:"All flags",picked:"Picked",rejected:"Rejected",unflagged:"Unflagged"}
 const labels = ["Red","Yellow","Green","Blue","Purple"]
 const storageKey = "aos-photo-searches-v1"
 const pageSize = 48
-// Unsaved terms and the last visited photo stay in this session only.
-let last = {filters:blank,offset:0,photo:""}
-
 function savedSearches():Filters[] {
   try {
     const rows = JSON.parse(readPreference(storageKey) || "[]")
@@ -40,10 +38,12 @@ function same(a:Filters,b:Filters){
 }
 const pathFor = (photo:Photo)=>"/shoots/"+encodeURIComponent(photo.shoot_id)+"/loupe/"+encodeURIComponent(photo.id)
 
-export function PhotoFinder(){
+export function PhotoFinder({onSet}:{onSet:(set:PhotoSet)=>void}){
   const navigate=useNavigate()
   const search=useRef<HTMLInputElement>(null)
   const top=useRef<HTMLDivElement>(null)
+  const [preview,setPreview]=useState<string>()
+  const [pictures,setPictures]=useState(()=>readPreference("studio-photo-only")==="true")
   const [state,setState]=useState(last)
   const [saved,setSaved]=useState(savedSearches)
   const [problem,setProblem]=useState(false)
@@ -55,16 +55,20 @@ export function PhotoFinder(){
   const [failed,setFailed]=useState(false)
   const [retry,setRetry]=useState(0)
   const {filters,offset}=state
+  useEffect(()=>{
+    onSet(same(filters,{...blank,stars:5})?"five":same(filters,{...blank,flag:"picked"})?"picked":"all")
+  },[filters,onSet])
   const stored=saved.some(f=>same(f,filters))
   const active=!same(filters,blank)
   function change(patch:Partial<Filters>,page=0) {
     const now=performance.now()
     typing.current=!!patch.text && now-previousInput.current<180
     previousInput.current=patch.text ? now : -Infinity
+    setPreview(undefined)
     setPending(true)
     setFailed(false)
     setProblem(false)
-    last={filters:{...filters,...patch},offset:page,photo:""}
+    rememberSearch({filters:{...filters,...patch},offset:page,photo:""})
     setState(last)
   }
   function turn(page:number){
@@ -124,7 +128,7 @@ export function PhotoFinder(){
             if(e.nativeEvent.isComposing)return
             if(e.key==="Escape"){e.preventDefault();change(blank)}
             if(e.key==="Enter" && result?.total===1){
-              last={...state,photo:result.items[0].id}
+              rememberSearch({...state,photo:result.items[0].id})
               navigate(pathFor(result.items[0]),{state:{fromFinder:true}})
             }
           }}/>
@@ -157,15 +161,35 @@ export function PhotoFinder(){
         </Button>
       </>}
       {pager}
+      {!!result?.items.length && <button className="open-preview" onClick={event=>{
+        event.currentTarget.focus()
+        setPreview(result.items.find(f=>f.id===state.photo)?.id ?? result.items[0].id)
+      }}><Expand size={15}/>Preview</button>}
+      <button className="photos-only" aria-pressed={pictures} aria-label="Photos only"
+        title={pictures?"Show photo details":"Hide photo details"}
+        onClick={()=>{setPictures(!pictures);storePreference("studio-photo-only",String(!pictures))}}>
+        <GalleryHorizontal size={16}/><span>Photos only</span>
+      </button>
     </div>
     {failed && <Button onClick={()=>{setFailed(false);setRetry(n=>n+1)}}>Retry search</Button>}
     {result?.total===0 && <div className="studio-empty library-no-results"><Search size={22}/><strong>No matching photos</strong>
       <p>Try a filename, camera, shoot, lens, keyword or date like 2026-05.</p></div>}
-    <div className="finder-grid" inert={pending} aria-busy={pending&&!failed}>
-      {matches?.items.map((photo,i)=><Link key={photo.id} to={pathFor(photo)} state={{fromFinder:true}} aria-current={state.photo===photo.id || undefined}
-        onClick={()=>{last={filters,offset:matches.offset,photo:photo.id}}}
+    <div className="finder-grid" data-pictures={pictures} inert={pending} aria-busy={pending&&!failed}>
+      {matches?.items.map((photo,i)=><PhotoResult key={photo.id} photo={photo} preview={()=>setPreview(photo.id)} eager={i<8} current={state.photo===photo.id}
+        remember={()=>{rememberSearch({filters,offset:matches.offset,photo:photo.id})}}/>)}
+    </div>
+    {preview && result && <LibraryPreview items={result.items} initial={preview} close={()=>setPreview(undefined)}
+      remember={photo=>rememberSearch({filters,offset:result.offset,photo})}/>}
+  </div>
+}
+
+function PhotoResult({photo,eager,current,remember,preview}:{photo:Photo;preview:()=>void;eager:boolean;current:boolean;remember:()=>void}) {
+  const [aspect,setAspect]=useState(1)
+  return <div className="result-tile" style={{"--ratio":aspect} as CSSProperties}>
+    <Link to={pathFor(photo)} state={{fromFinder:true}} aria-current={current || undefined}
+        aria-keyshortcuts="Space" onKeyDown={e=>previewKey(e,preview)} onClick={remember}
         title={[photo.shoot,photo.filename,photo.camera,photo.lens,photo.captured_at,...(photo.personal_keywords||[])].filter(Boolean).join(" · ")}>
-        <PhotoThumb src={previewUrl(photo.id)} eager={i<8}/>
+        <PhotoThumb src={previewUrl(photo.id)} eager={eager} onNatural={({w,h})=>{if(w>0 && h>0)setAspect(Math.max(.48,Math.min(2.2,w/h)))}}/>
         <div className="finder-caption">
           <strong>{photo.filename}</strong>
           <span>{photo.shoot}</span>
@@ -177,7 +201,8 @@ export function PhotoFinder(){
             <time>{photo.captured_at?.slice(0,10)}</time>
           </div>
         </div>
-      </Link>)}
+      </Link>
+      <button className="photo-expand" title="Preview (Space)" aria-label={"Preview "+photo.filename}
+        onClick={e=>{e.currentTarget.focus();preview()}}><Expand size={15}/></button>
     </div>
-  </div>
 }

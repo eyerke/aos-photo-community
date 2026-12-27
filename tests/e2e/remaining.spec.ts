@@ -67,7 +67,10 @@ test("loupe key faces, write recovery, retouch, sources, and v2", async ({ page 
   await expect(page.getByTestId("v2")).toContainText("HSL")
 
   await page.goto(`/shoots/${shoot}/kickstart`)
-  await expect(page.getByTestId("kickstart")).toContainText("Edit these 20 photos in Lightroom")
+  const seeds = page.getByTestId("kickstart")
+  await expect(seeds.locator(".seed-photo").first()).toBeVisible()
+  await expect(seeds).toContainText(`of ${await seeds.locator(".seed-photo").count()} edited`)
+  await expect(seeds.locator(".seed-photo").first()).toHaveAttribute("href",new RegExp(`/shoots/${shoot}/edit/.`))
   await page.goto(`/shoots/${shoot}/before`)
   await expect(page.getByTestId("before-ai")).toContainText("Base adjustments")
   await expect(page.getByTestId("before-ai")).toContainText("Manual lock")

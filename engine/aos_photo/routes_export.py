@@ -15,6 +15,8 @@ from typing import Literal
 from fastapi import Response, APIRouter, Header, HTTPException, Query, Request
 
 from aos_engine import learning
+from aos_engine.exporting import delivery_metadata
+from aos_photo.gallery import match_favorites
 from aos_photo.delivery_recovery import Journal, validate_saved
 from aos_photo.export_presets import PresetStore, clear_progress, delivery_storage, get_progress, preview_name, run_delivery, set_progress
 
@@ -106,6 +108,22 @@ def name_preview(
     return {"filename": name, "template": body.get("template") or "{original}"}
 
 
+@router.post("/shoots/{shoot_id}/export/favorites")
+def preview_favorites(
+    shoot_id: str,
+    request: Request,
+    body: dict,
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Query(default=None),
+):
+    """Read a local receipt. Never open a path supplied by a client."""
+    _authorized(request, authorization, access_token)
+    try:
+        return match_favorites(_engine(request).db, shoot_id, body.get("text"))
+    except ValueError as exc:
+        raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
+
+
 @router.get("/shoots/{shoot_id}/export/unfinished")
 def unfinished_delivery(
     shoot_id: str,
@@ -143,6 +161,11 @@ def start_delivery(
         raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
     payload = body or {}
     resume = payload.get("resume_job")
+    if not resume:
+        try:
+            delivery_metadata(payload)
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
     if resume:
         last = engine.get_job(str(resume)) or {}
         result = last.get("result") or {}
@@ -155,6 +178,13 @@ def start_delivery(
             raise HTTPException(409, detail={"code": "E-EXP", "message": str(exc)}) from exc
     with engine.db.transaction() as conn:
         if resume:
+            scope = set(result.get("order") or [])
+            repairs = {row["hero_frame_id"]: row["id"] for row in conn.execute(
+                "SELECT hero_frame_id, id FROM blink_patches WHERE shoot_id=? AND undone_at IS NULL", (shoot_id,))
+                if row["hero_frame_id"] in scope}
+            if repairs != result.get("repairs", {}):
+                raise HTTPException(409, detail={"code": "E-EXP", "message":
+                    "Eye repairs changed. Start a new export to keep the set consistent."})
             latest = conn.execute("SELECT id FROM jobs WHERE kind='export' AND shoot_id=? ORDER BY rowid DESC LIMIT 1",
                                   (shoot_id,)).fetchone()
             if not latest or latest["id"] != resume:
@@ -460,7 +490,7 @@ def social_preview(
     if mode not in ("smart", "center", "fit"):
         raise HTTPException(400, "Unknown framing option.")
     engine = _engine(request)
-    pred = engine.prediction(frame_id) or {}
+    pred = engine.review_prediction(frame_id) or {}
     frame = engine.get_frame(frame_id)
     if not frame or not pred.get("after_path"):
         raise HTTPException(404, "Edit this photo to preview its framing.")

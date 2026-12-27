@@ -221,6 +221,8 @@ def test_eye_zoom_keeps_normalized_boxes_and_pixel_landmarks(tmp_path, monkeypat
                              _frame_display=lambda frame, edited: rgb)
     data = routes_pro.build_eye_zoom(engine, "sample")
     assert data["crops"][0]["bbox"] == list(face.bbox)
+    assert data["crops"][0]["face_window"] == [218/400, 38/200, 124/400, 124/200]
+    assert data["crops"][0]["eye_window"] == [251/400, 56/200, 58/400, 58/200]
     for kind in ("face", "eye"):
         with Image.open(tmp_path / "eye-zoom" / "sample" / f"{kind}-0.jpg") as crop:
             assert crop.getpixel((128, 128))[0] > 170
@@ -352,3 +354,13 @@ def test_camera_tone_rejects_flat_mismatched_and_already_matched_previews():
     np.testing.assert_array_equal(original, apply_tone_curves(base, curves))
     np.testing.assert_array_equal(proposed, apply_tone_curves(base, {**curves, "ToneCurvePV2012": points}))
     assert curves == {**identity_curves(), "ToneCurvePV2012Blue": [[0, 0], [128, 134], [255, 255]]}
+
+def test_proof_projection_keeps_padded_face_center():
+    from aos_photo.routes_pro import _square_crop
+
+    rgb = np.zeros((300, 200, 3), dtype=np.uint8)
+    rgb[0:20, 0:15] = 255
+    crop, bounds = _square_crop(rgb, 5, 10, 20)
+    assert crop.shape == (256, 256, 3)
+    assert bounds == [-15/200, -10/300, 40/200, 40/300]
+    assert crop[0, 0, 0] == 255

@@ -122,9 +122,9 @@ def test_banded_develop_has_no_seams_or_portrait_radius_change():
     from aos_engine.pipeline import _develop_strip
 
     sliders = {"Temperature": 6100, "Tint": -9, "Shadows2012": 57, "Highlights2012": -34,
-               "Clarity2012": 42, "Vibrance": 29, "ToneCurvePV2012": [[0, 0], [128, 114], [255, 255]]}
+               "Texture": 83, "Clarity2012": 42, "Vibrance": 29, "ToneCurvePV2012": [[0, 0], [128, 114], [255, 255]]}
     rng = np.random.default_rng(108)
-    for h, w in [(2371, 1300), (1300, 2371)]:
+    for h, w in [(2371, 1300), (1300, 2371), (1365, 2048), (2048, 1365)]:
         pixels = rng.random((h, w, 3), dtype=np.float32)
         expected = _develop_strip(pixels, sliders, 5500, 0, None, round(max(h, w)/80))
         actual = apply_develop(pixels, sliders)
@@ -168,3 +168,15 @@ def test_texture_changes_fine_detail_but_preserves_flat_color():
     assert softer[detail].std() < neutral[detail].std() < sharper[detail].std()
     for altered in (softer, sharper):
         np.testing.assert_allclose(altered[:10], neutral[:10], atol=1e-6)
+
+
+def test_review_point_adjustments_preserve_every_band_and_input():
+    from aos_engine.pipeline import _develop_strip
+
+    rng = np.random.default_rng(526)
+    pixels = rng.random((1423, 1303, 3), dtype=np.float32)
+    pixels.flags.writeable = False
+    for sliders in ({}, {"Temperature": 6280, "Tint": 9, "Exposure2012": -.43, "Contrast2012": 22}):
+        expected = _develop_strip(pixels, sliders, 5500, 0, None, round(max(pixels.shape)/80))
+        actual = apply_develop(pixels, sliders)
+        np.testing.assert_array_equal(actual, expected)

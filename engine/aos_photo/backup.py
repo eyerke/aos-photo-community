@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from aos_engine.activity import activity
+from .backup_drives import drive_check
 from aos_engine.raw_decode import JPEG_SUFFIXES, RAW_SUFFIXES
 
 MEDIA = RAW_SUFFIXES | JPEG_SUFFIXES | {".xmp"}
@@ -140,10 +141,11 @@ def plan(source, destinations):
     for base, output in zip(roots, outputs):
         if needed[base.stat().st_dev] > output["free"]:
             raise BackupError(f"Not enough free space · {base}")
-    manifest = json.dumps([list(map(str, paths)), identity, files], ensure_ascii=True)
+    drives = drive_check(volumes)
+    manifest = json.dumps([list(map(str, paths)), identity, files, drives], ensure_ascii=True)
     summary = dict(source=str(source), destinations=list(map(str, roots)), outputs=outputs,
                    count=len(files), size=sum(s[2] for _, s in files), ignored=ignored,
-                   same_volume=len(set(volumes)) < 3,
+                   same_volume=len(set(volumes)) < 3, drive_check=drives,
                    token=hashlib.sha256(manifest.encode()).hexdigest())
     return summary, files, identity
 
@@ -386,7 +388,7 @@ def _audit_plan(db, run, destinations):
     summary.pop("rebuild_of", None)
     summary.update(audit_of=summary.get("audit_of", run), destinations=list(map(str, roots)),
                    outputs=[dict(path=str(root / folder), bytes=0, existing=len(names), free=0) for root in roots],
-                   same_volume=devices[0] == devices[1])
+                   same_volume=devices[0] == devices[1], drive_check=drive_check(devices))
     return summary, [(name, *files[name, 0]) for name in names]
 
 
@@ -467,7 +469,7 @@ def _rebuild_plan(db, run, destinations):
         summary["outputs"][i].update(bytes=required, existing=len(files)-missing, free=free)
     if not missing:
         raise BackupError("No missing files. Use Check without card to verify both copies.")
-    manifest = json.dumps([run, summary["destinations"], identities, files, inventory], sort_keys=True)
+    manifest = json.dumps([run, summary["destinations"], identities, files, inventory, summary["drive_check"]], sort_keys=True)
     summary["token"] = hashlib.sha256(manifest.encode()).hexdigest()
     return summary, files, (identities, inventory)
 

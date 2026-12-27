@@ -28,6 +28,12 @@ export type ExportPreset = {
   builtin?: boolean
 }
 
+const publicationFields = [
+  ["creator", "Creator", 256], ["rights", "Copyright", 512],
+  ["title", "Title", 256], ["city", "City", 128],
+  ["caption", "Caption", 4000], ["keywords", "Keywords", 2048],
+] as const
+
 type StorageInfo = { free_bytes: number | null; reserve_bytes: number }
 
 type DeliveryJob = {
@@ -113,14 +119,14 @@ function previewFilename(
 }
 
 function describePreset(item: ExportPreset) {
-  if (item.format === "xmp") return "Lightroom sidecar, no pixel rewrite"
-  const edge = item.percent ? `${item.percent}%` : item.long_edge ? `${item.long_edge}px long edge` : item.short_edge ? `${item.short_edge}px short edge` : "full resolution"
+  if (item.format === "xmp") return "Separate files with edits and ratings"
+  const edge = item.percent ? `${item.percent}%` : item.long_edge ? `${item.long_edge} px long edge` : item.short_edge ? `${item.short_edge} px short edge` : "Full size"
   const quality = item.format === "tiff" ? "16-bit TIFF" : `JPEG ${item.quality}`
-  const extra = [item.sharpen && item.sharpen !== "off" && item.sharpen !== 0 ? "screen sharpen" : "", item.aspect ? item.aspect : "", item.xmp ? "with XMP" : ""]
+  const extra = [item.sharpen && item.sharpen !== "off" && item.sharpen !== 0 ? "Screen sharpen" : "", item.aspect ? item.aspect : "", item.xmp ? "with XMP" : ""]
     .filter(Boolean)
-    .join(", ")
+    .join(" · ")
   const profile = item.icc === "display-p3" ? "Display P3" : "sRGB"
-  return `${quality}, ${profile}, ${edge}${extra ? `, ${extra}` : ""}`
+  return [quality + ", " + profile, item.builtin && item.long_edge ? item.long_edge + " px" : edge, extra].filter(Boolean).join(" · ")
 }
 
 function formatSize(bytes: number) {
@@ -228,7 +234,7 @@ function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
     </div>
     {job.result?.gallery && <div data-testid="gallery-receipt" className="delivery-gallery">
       <GalleryHorizontalEnd size={19} aria-hidden />
-      <div><strong>Gallery.html is ready</strong><p>Keep the JPEGs and gallery together. Open Gallery.html in a browser to review the photos offline.</p></div>
+      <div><strong>Gallery.html is ready</strong><p>Keep Gallery.html and the JPEGs together. Open a returned list in Proof sheet → Client favorites.</p></div>
     </div>}
     {job.result?.gallery_error && <p role="alert" className="text-[var(--warn)]">JPEGs saved. Gallery unavailable. {job.result.gallery_error}</p>}
     {active !== null && position >= 0 ? <section ref={viewer} aria-label="Saved image preview" className="mb-3"
@@ -393,6 +399,26 @@ export function ExportDialog({
 
   const chosen = selected.flatMap(id => [...builtin, ...custom].filter(item => item.id === id))
   const source = chosen.length === 1 ? chosen[0] : null
+  const [includeSource, setIncludeSource] = useState(true)
+  const [credit, setCredit] = useState<Record<string, string>>({})
+  // Never render the previous client's fields for a new shoot or selection.
+  const deliveryKey = open ? storageKey : null
+  const [creditKey, setCreditKey] = useState(deliveryKey)
+  if (creditKey !== deliveryKey) {
+    setCreditKey(deliveryKey)
+    setIncludeSource(true)
+    setCredit({})
+  }
+  const iptc = Object.fromEntries(Object.entries(credit).filter(([, value]) => value.trim()))
+  const fieldCount = Object.keys(iptc).length
+  const hasImage = chosen.some(p => p.format !== "xmp")
+  const sidecars = chosen.some(p => p.format === "xmp" || p.xmp)
+  const metadataIssue = sidecars && !includeSource
+    ? "Remove XMP sidecars or include source details. Sidecars can contain private tags."
+    : fieldCount && !hasImage
+    ? "Choose a JPEG or TIFF preset or clear the IPTC fields."
+    : iptc.keywords && !iptc.keywords.split(",").some(word => word.trim())
+    ? "Enter a keyword or clear the field." : ""
   const social = chosen.some(item => item.aspect === "4:5")
   const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
   const includeGallery = canGallery && gallery
@@ -560,6 +586,7 @@ export function ExportDialog({
       onError("Choose a photo to export.")
       return
     }
+    if (!resume && metadataIssue) return
     if (!resume && !selected.length) {
       onError("Choose at least one export preset.")
       return
@@ -591,6 +618,8 @@ export function ExportDialog({
           frame_ids: frameIds,
           preset_ids: selected,
           gallery: includeGallery,
+          ...(!includeSource ? {include_source_metadata: false} : {}),
+          ...(fieldCount ? {iptc} : {}),
           ...(social ? { framing, framing_overrides: overrides } : {}),
           template,
           ...(numbered && startAt!==1 ? {sequence_start:startAt} : {}),
@@ -645,7 +674,11 @@ export function ExportDialog({
       footer={
         <div className={`flex flex-wrap items-center justify-between gap-2 ${finished ? "delivery-receipt-actions" : ""}`}>
           <div className="min-w-0 flex-1" data-testid="export-progress">
-            {finished && <Button variant="ghost" size="sm" disabled={sharing || adding} onClick={() => { setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
+            {finished && <Button variant="ghost" size="sm" disabled={sharing || adding} onClick={() => { setCredit({}); setIncludeSource(true); setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
+            {!busy && !job && !recovered && !disconnected && <div className="export-summary" role="status">
+              {fileCount>0 ? <><strong>{fileCount} {fileCount===1?"file":"files"}{includeGallery?" + gallery":""}</strong>
+                <span>{chosen.map(preset=>compact && preset.id==="web"?"Compact JPEG":preset.name).join(" · ")}</span></> : "Choose an export preset"}
+            </div>}
             {!finished && (busy || job) && (
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
@@ -697,7 +730,7 @@ export function ExportDialog({
                 void api(`/export/delivery/jobs/${job.job_id}/reveal`, { method: "POST" })
                   .catch(() => setLoadError("Finder couldn't open this folder. Check the folder location below."))
               }}><FolderOpen size={16} aria-hidden />Open in Finder</Button>}
-            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || savingPreset || checking || badLimit || badStart || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
+            </> : <Button variant="primary" data-testid="export-confirm" disabled={busy || savingPreset || checking || !!metadataIssue || badLimit || badStart || invalidWidth || photos.length !== frameIds.length || !selected.length || chosen.length !== selected.length || invalidSize || !frameIds.length} onClick={() => void confirm()}>
               {busy ? "Exporting…" : chosen.length > 1 ? `Export ${fileCount} files` : `Export ${frameIds.length}`}
             </Button>}
           </div>
@@ -767,7 +800,7 @@ export function ExportDialog({
               {compact ? "Switch to full resolution" : "Smaller JPEGs · 1600 px"}
             </button>}
           </div>
-          <div className="mt-1.5 grid gap-1.5">
+          <div className="delivery-formats mt-1.5 grid gap-1.5">
             {builtin.map((item) => (
               <label
                 key={item.id}
@@ -832,11 +865,12 @@ export function ExportDialog({
         {social && frameIds.length > 0 && <SocialFraming ids={frameIds} mode={framing} overrides={overrides}
           onMode={setFraming} onOverrides={setOverrides} />}
         <section className="grid min-w-0 content-start gap-3">
+          <h3 className="text-[var(--ink)]">Options</h3>
           <label className="delivery-gallery">
             <input data-testid="export-gallery" type="checkbox" disabled={!canGallery} checked={includeGallery}
               onChange={e => setGallery(e.target.checked)} />
             <span><strong>Offline gallery</strong>
-              <span>{canGallery ? "Save Gallery.html and the JPEGs together in a new folder. No upload." : "Choose one JPEG preset without sidecars to include a gallery."}</span>
+              <span>{canGallery ? "Let clients choose favorites offline. No upload." : "Choose one JPEG preset without sidecars to include a gallery."}</span>
             </span>
           </label>
           <div className="delivery-naming">
@@ -941,6 +975,35 @@ export function ExportDialog({
             </div>
           </div>
           </details>
+          {(hasImage || !includeSource || fieldCount > 0) && (
+            <details className="studio-disclosure delivery-metadata" data-testid="delivery-metadata">
+              <summary>Metadata <span>{includeSource ? "Camera & credit" : "No source details"}{fieldCount ? " · " + fieldCount + (fieldCount === 1 ? " field" : " fields") : ""}</span></summary>
+              <label className="source-credit">
+                <input type="checkbox" checked={includeSource} onChange={e => setIncludeSource(e.target.checked)} />
+                Include camera, date and original credit
+              </label>
+              <p>JPEGs and TIFFs exclude GPS, ratings and private tags.</p>
+              <div className="publication-title">
+                <strong>IPTC for this delivery</strong>
+                {fieldCount > 0 && <button type="button" onClick={() => setCredit({})}>Clear fields</button>}
+              </div>
+              <p>Applies to every image. Entered credits replace existing ones.</p>
+              <div className="publication-fields">
+                {publicationFields.map(([key, label, max]) => (
+                  <label key={key}>{label}
+                    {key === "caption" ?
+                      <textarea rows={2} maxLength={max} autoComplete="off" value={credit[key] ?? ""}
+                        onChange={e => setCredit({...credit, [key]: e.target.value})} /> :
+                      <Input maxLength={max} autoComplete="off" value={credit[key] ?? ""}
+                        placeholder={key === "keywords" ? "Separate with commas" : undefined}
+                        onChange={e => setCredit({...credit, [key]: e.target.value})} />}
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
+          {metadataIssue ? <p role="alert" className="text-xs text-[var(--warn)]">{metadataIssue}</p> :
+            sidecars && <p className="text-xs text-[var(--muted)]">Separate XMP files can contain ratings and private tags. Delivery credits only apply to JPEGs and TIFFs.</p>}
           <details className="studio-disclosure"><summary>Watermark{text.trim() ? " · On" : ""}</summary><div className="grid gap-3">
           <Input data-testid="watermark-text" className="h-8" value={text} placeholder="Optional text" onChange={(event) => setText(event.target.value)} />
           <select

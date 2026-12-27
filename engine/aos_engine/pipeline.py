@@ -552,7 +552,8 @@ def _finite_slider(sliders: dict, name: str, default: float) -> float:
 
 
 # Share a bounded pool across exports. Each worker only owns one strip of pixels.
-_RENDER_POOL = ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1), thread_name_prefix="develop")
+_RENDER_WORKERS = min(6, os.cpu_count() or 1)
+_RENDER_POOL = ThreadPoolExecutor(max_workers=_RENDER_WORKERS, thread_name_prefix="develop")
 
 
 def apply_develop(
@@ -582,13 +583,24 @@ def apply_develop(
     """
     h, w = linear.shape[:2]
     radius = max(2, int(round(max(h, w) / 80)))
-    if h * w < 3_000_000:
+    if h * w < 1_800_000:
         return _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius, retain_negative)
 
-    # Both spatial filters need neighboring rows. The tone radius must be
-    # computed from the entire photograph, even for portrait-oriented images.
-    overlap = radius + 8
-    rows = max(256, 2_000_000 // w)
+    # Chained tone, texture and clarity blurs need their *combined* reach.
+    # Keep the full photo's tone radius even for portrait-oriented strips.
+    overlap = radius + 2 + 8
+    # Spread a 2048px inspection preview across the existing pool too.
+    # Larger exports use wider bands to limit overlap and scheduling costs.
+    strip_pixels = 450_000 if max(h, w) <= 2048 else 2_000_000
+    rows = max(192, strip_pixels // w)
+    if max(h, w) <= 2048 and not any(
+        _finite_slider(sliders, key, 0)
+        for key in ("Highlights2012", "Shadows2012", "Texture", "Clarity2012")
+    ):
+        # Without local filters each pixel is independent. Avoid reprocessing
+        # overlapping bands and a short tail after the first parallel pass.
+        overlap = 0
+        rows = (h + _RENDER_WORKERS - 1) // _RENDER_WORKERS
     result = np.empty(linear.shape, dtype=np.float32)
 
     def process(start):
@@ -603,14 +615,16 @@ def apply_develop(
 
 
 def _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius, retain_negative=False):
-    x = np.maximum(linear.astype(np.float32), 0)
+    x = np.maximum(np.asarray(linear, dtype=np.float32), 0)
     temp = _finite_slider(sliders, "Temperature", as_shot_temp)
     tint = _finite_slider(sliders, "Tint", as_shot_tint)
     gains = _wb_gains(float(as_shot_temp or 5500), temp, float(as_shot_tint or 0), tint)
-    x = x * gains.reshape(1, 1, 3)
+    if not np.all(gains == 1):
+        x *= gains.reshape(1, 1, 3)
 
     ev = float(np.clip(_finite_slider(sliders, "Exposure2012", 0), -5, 5)) + PROFILE_BASELINE_EV
-    x = x * np.float32(2.0**ev)
+    if ev:
+        x *= np.float32(2.0**ev)
 
     shadows = _finite_slider(sliders, "Shadows2012", 0) / 100.0
     highlights = _finite_slider(sliders, "Highlights2012", 0) / 100.0
@@ -769,21 +783,28 @@ def _drop_temp(path: Path) -> None:
         pass
 
 
+def encode_jpeg(encoded: np.ndarray, destination, quality: int = 90) -> None:
+    """Use the same JPEG encoding for temporary proofs and persisted previews."""
+    image = Image.fromarray(linear_to_uint8(encoded), mode="RGB")
+    options = dict(format="JPEG", quality=quality, icc_profile=srgb_icc(),
+                   subsampling=0 if quality >= 95 else 2)
+    try:
+        image.save(destination, optimize=True, **options)
+    except OSError as exc:
+        # Pillow may exhaust its optimized buffer on a high-entropy 4:4:4 image.
+        if exc.errno is not None or "broken data stream" not in str(exc):
+            raise
+        if hasattr(destination, "seek"):
+            destination.seek(0)
+            destination.truncate()
+        image.save(destination, optimize=False, **options)
+
+
 def save_jpeg(encoded: np.ndarray, path, quality: int = 90) -> None:
     path = Path(path)
     tmp = _atomic_image_path(path)
     try:
-        image = Image.fromarray(linear_to_uint8(encoded), mode="RGB")
-        options = dict(format="JPEG", quality=quality, icc_profile=srgb_icc(),
-                       subsampling=0 if quality >= 95 else 2)
-        try:
-            image.save(tmp, optimize=True, **options)
-        except OSError as exc:
-            # High-entropy 4:4:4 images can exceed Pillow's optimized output
-            # buffer. Retry with standard Huffman tables at the same quality.
-            if exc.errno is not None or "broken data stream" not in str(exc):
-                raise
-            image.save(tmp, optimize=False, **options)
+        encode_jpeg(encoded, tmp, quality)
         os.replace(tmp, path)
     except Exception:
         _drop_temp(tmp)

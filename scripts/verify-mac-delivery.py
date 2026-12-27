@@ -206,6 +206,7 @@ def main():
         args.frames = len(CAMERA_SAMPLES)
     if args.frames < 3:
         parser.error("Use at least three frames.")
+    subprocess.run(["bash", Path(__file__).with_name("verify-mac-runtime.sh"), args.app], check=True)
     app = args.app.resolve()
     subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
     resources = app / "Contents/Resources"
@@ -312,7 +313,13 @@ def main():
             print("Verified selected XMP in staging and beside the original", flush=True)
             verify_catalog(root, request, sid, target, resources / "exiftool/exiftool")
             checked = set()
-            for fmt, selected in (("jpeg", frames), ("tiff", frames[:1])):
+            # The public A7R II facade has detail at all four corners.
+            # A rotated, expanded black canvas used to pass the size check.
+            facade = None
+            if not dimensions and args.frames == 3:
+                facade = next(f for f in frames if f["filename"].endswith("a7rii-12bit-compressed.ARW"))
+            corners_checked = set()
+            for fmt, selected in (("jpeg", frames), ("tiff", [facade] if facade else frames[:1])):
                 for i in range(0, len(selected), 6):
                     batch = selected[i:i+6]
                     result = request("/export", {"shoot_id": sid, "format": fmt, "frame_ids": [f["id"] for f in batch]})
@@ -325,7 +332,17 @@ def main():
                                 raise RuntimeError(f"Invalid full resolution {fmt}")
                             if fmt == "tiff" and image.tag_v2[258] != (16, 16, 16):
                                 raise RuntimeError("Invalid TIFF bit depth")
+                            if facade and Path(path).stem == Path(facade["filename"]).stem:
+                                w, h = image.size
+                                for xy in ((0, 0), (w-1, 0), (0, h-1), (w-1, h-1)):
+                                    if max(image.getpixel(xy)) < 10:
+                                        raise RuntimeError(f"Black fill at {xy} in straightened {fmt}")
+                                corners_checked.add(fmt)
                         checked.add(path)
+            if facade:
+                if corners_checked != {"jpeg", "tiff"}:
+                    raise RuntimeError("Missing straightened sample in print or archive")
+                print("Verified four populated corners in the A7R II JPEG and TIFF", flush=True)
             exported = time.monotonic()
             if args.camera_folder or (not args.jpeg_folder and args.frames == 3):
                 pair_job = request(f"/shoots/{sid}/export/delivery", {

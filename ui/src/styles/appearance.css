@@ -1,0 +1,91 @@
+/* Leave image pixels, mattes and controls drawn over photographs alone. */
+:root[data-theme=light] {
+  color-scheme: light;
+  --base: #f6f6f8;
+  --panel: #fff;
+  --raised: #f3f3f6;
+  --card: #fff;
+  --hover: #e5e6ea;
+  --line: #dedee3;
+  --line-strong: #c2c3ca;
+  --ink: #1d1d20;
+  --muted: #50515a;
+  --faint: #666772;
+  --accent: #14766c;
+  --accent-soft: #d9efea;
+  --accent-tint: #00685f;
+  --good: #186643;
+  --warn: #895008;
+  --bad: #b42e28;
+  --info: #155eaa;
+  --toolbar: #f4f4f6;
+  --control: #fff;
+  --segment: #fff;
+  --well: #e8e8ec;
+  --keyline: 0 0 0 .5px #0001, 0 1px 3px #0002;
+}
+[data-theme=light] {
+  .studio-head { background: linear-gradient(#fafafa,var(--toolbar)); border-color: var(--line); }
+  .studio-brand:hover > svg, .studio-actions > *, .studio-head .studio-actions > :is([aria-expanded=true],a.active),
+  .studio-editbar .studio-actions > [aria-expanded=true] { color: var(--ink); }
+  .studio-head .studio-actions > :is([aria-expanded=true],a.active), .studio-editbar .studio-actions > [aria-expanded=true],
+  .studio-head nav, .studio-views, .review-zoom, .review-flags, .light-switch,
+  .appearance-picker [role=group] { background: #15152810; }
+  .studio-head nav a, .studio-views button, .review-zoom button, .review-flags button,
+  .light-switch button { color: var(--muted); }
+  .studio-head nav a:not(.current):hover, .studio-views button:hover,
+  .library-sidebar :is(button,a):hover, .sidebar-toggle:hover { background: #1515280b; }
+  .studio-head nav a.current, .studio-views button[aria-pressed=true],
+  .review-zoom button[aria-pressed=true], .light-switch button[aria-pressed=true],
+  .darkroom-filters [data-testid=v2-state-filters] button[aria-pressed=true] {
+    color: var(--ink); background: var(--segment); box-shadow: var(--keyline);
+  }
+  [data-control=primary], .review-links .review-edit, .strip-selected,
+  .review-cell[data-selecting=true] [aria-pressed=true] .tile-selection { color: white; }
+  [data-control=outline]:enabled:hover, a[data-control=outline]:hover,
+  .toolbar-btn:hover, .studio-grid .library-meta .studio-resume:last-child:hover { background: var(--hover); }
+  .studio-input, .studio-import .studio-input, .library-controls .studio-search,
+  .darkroom-filters :is(.frame-search,select,.refine-toggle), .toolbar-btn, .more-popover, .job-progress {
+    background: var(--panel); border-color: var(--line);
+  }
+  [role=dialog][data-presentation] {
+    background: var(--panel); border-color: #0002;
+    box-shadow: 0 12px 48px #1616272b, 0 2px 6px #0001;
+  }
+  .tool-list > hr { background: var(--line); }
+  .tool-list svg { color: var(--muted); }
+  [data-presentation=popover] .tool-list > :is(button,a):is(:hover,:focus-visible) {
+    background: var(--hover); color: var(--ink);
+  }
+  .studio-cullbar, .studio-editbar, .review-head, .studio-inspector,
+  .edit-strip, .edit-strip .filmstrip { background: var(--panel); border-color: var(--line); }
+  .studio-slider > span:first-child { color: var(--ink); }
+  .studio-inspector .studio-slider > span:nth-child(2) > span:first-child { background-color: #d5d5db; }
+  .studio-slider .adjustment-value { background: var(--raised); }
+  .studio-slider .adjustment-value:enabled:hover { background: var(--hover); }
+  .studio-inspector .studio-tools button[aria-pressed=true],
+  .eye-tools .blink-actions button:enabled:hover { background: var(--accent-soft); }
+  .edit-feedback { background: var(--panel); }
+  .library-sidebar { background: #ededf0; border-color: var(--line); }
+  .library-sidebar button[aria-pressed=true], .library-sidebar .library-filters button[aria-pressed=true] {
+    color: var(--ink); background: #15152812;
+  }
+  .resume-section .library-continue, .studio-grid article, .studio-import:not(.import-running) > fieldset,
+  .review-cell [data-testid=cull-tile]:not([data-focused=true]) {
+    border-color: var(--line); box-shadow: 0 2px 5px #22223007;
+  }
+  .resume-section .library-continue, .studio-grid .library-meta .studio-resume:last-child {
+    color: var(--ink); background: var(--raised);
+  }
+  .library-list article { border-color: var(--line); }
+}
+.appearance-picker button { white-space: nowrap; flex-basis: auto; }
+[data-theme=light] {
+  input[class~="bg-black/30"], select[class~="bg-black/30"] { background: var(--raised); }
+  .review-cell [data-testid=cull-state-pill][data-pick=true], .strip-badges > svg:not(.strip-reject) { color: #85e2cf; }
+  .compare-name[aria-pressed=true], .retry-preview, .wipe-line:is(:hover,:focus-visible) svg { color: white; }
+  .review-trigger .is-reject { color: var(--bad); }
+  .review-links .review-edit:enabled:hover { color: white; background: #005149; }
+  .studio-editbar .studio-actions > [data-testid=favorite-edit][aria-pressed=true] { color: #c12f55; }
+  .studio-inspector [data-testid=histogram] { color: var(--ink); }
+}

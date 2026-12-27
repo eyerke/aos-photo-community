@@ -1,4 +1,10 @@
+import {comparePartner} from "../cull/compare.ts"
+import {useComparePair, type ComparePair} from "../cull/useComparePair.ts"
+import { useStripVisibility } from "../cull/useStripVisibility.tsx"
+import {ProofSwitch} from "../cull/ProofReview.tsx"
+import {useProofReview, type ProofReview} from "../cull/useProofReview.ts"
 import {GroupRepair} from "../cull/GroupRepair.tsx"
+import {PreparePreviews} from "../cull/PreparePreviews.tsx"
 import {RenameOriginals} from "../cull/RenameOriginals.tsx"
 import {CameraSync} from "../cull/CameraSync.tsx"
 import {ShortlistReview, type Shortlist} from "../cull/ShortlistReview.tsx"
@@ -9,8 +15,9 @@ import {ReviewFilters} from "../cull/ReviewFilters.tsx"
 import {ReviewDock} from "../cull/PhotoDecision.tsx"
 import {usePhotoDecision, useAutoAdvance, useDecisionSession, type DecisionResult} from "../cull/usePhotoDecision.tsx"
 import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex,unpickedBursts} from "../cull/review.ts"
-import { useLibraryPlace } from "../lib/library.ts"
-import { Star, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { PanelDivider } from "../components/PanelDivider.tsx"
+import { useLibraryPlace, readPreference, storePreference } from "../lib/library.ts"
+import { HardDriveDownload, GalleryVerticalEnd, ArrowLeftRight, Undo2, WandSparkles, Star, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router-dom"
@@ -31,7 +38,7 @@ import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
-import { burstItems, eyeLabel, reviewFaces, sameBox, gridTarget, type ZoomMode } from "../cull/geometry.ts"
+import { burstItems, eyeLabel, linkedBox, reviewFaces, sameBox, gridTarget, type ZoomMode } from "../cull/geometry.ts"
 import { prefetchUrls } from "../cull/prefetch.ts"
 import { copy } from "../copy.ts"
 import { friendlyCamera } from "../lib/camera.ts"
@@ -120,7 +127,18 @@ export function CullPage() {
     setV2Filter("all")
     setRefine({})
   }
-  const [columns, setColumns] = useState(() => review?.columns ?? (window.matchMedia("(max-width: 640px)").matches ? 2 : 3))
+  const [pictures,setPictures]=useState(()=>readPreference("studio-cull-pictures")==="true")
+  const [columns, setColumns] = useState(() => {
+    const saved=Number(readPreference("studio-grid-columns"))
+    return review?.columns ?? (Number.isInteger(saved) && saved>=2 && saved<=12 ? saved :
+      window.innerWidth<640 ? 2 : Math.max(3,Math.min(7,Math.round(window.innerWidth/290))))
+  })
+  // Window size determines the initial density until the photographer changes it.
+  const previousColumns=useRef(columns)
+  useEffect(()=>{
+    if(previousColumns.current!==columns)storePreference("studio-grid-columns",String(columns))
+    previousColumns.current=columns
+  },[columns])
   const [stacking, setStacking] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
@@ -133,12 +151,13 @@ export function CullPage() {
   const [info, setInfo] = useState(false)
   const [autoAdvance, setAutoAdvance] = useState(review?.autoAdvance ?? false)
   const [zoomMode, setZoomMode] = useState<ZoomMode>("fit")
-  const [customZoom, setCustomZoom] = useState({ scale: 1, panX: 0, panY: 0 })
+  const [customZoom, setCustomZoom] = useState({ scale: 1, x: .5, y: .5 })
   const [zoomToken, setZoomToken] = useState(0)
   const [nudge, setNudge] = useState<{ factor: number; id: number } | null>(null)
   const [compareNote, setCompareNote] = useState<string | null>(null)
   const [blinkNote, setBlinkNote] = useState<string | null>(null)
   const [blinkfixOn, setBlinkfixOn] = useState(false)
+  const [preparation, setPreparation] = useState<{photos:Frame[];scope:string}>()
   const [renameOpen,setRenameOpen]=useState(false)
   const [clockOpen,setClockOpen]=useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -276,6 +295,7 @@ export function CullPage() {
   }, [groups])
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
+  const pair = useComparePair(view==="compare",visible,selected,setSelectedIds,setFocusId)
   const selecting = view==="grid" && selectionMode
   const chosenIds = useMemo(()=>visible.filter(f=>selected.has(f.id)).map(f=>f.id),[visible,selected])
   const hiddenCount = Math.max(0,selected.size-chosenIds.length)
@@ -363,7 +383,7 @@ export function CullPage() {
         setSelectionMode(false)
         return
       }
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="z" && lastDecision && view==="grid") {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase()==="z" && lastDecision && (view==="grid" || view==="compare")) {
         event.preventDefault()
         if(!event.repeat) undoDecision()
         return
@@ -424,7 +444,7 @@ export function CullPage() {
         setZoomMode("fit")
         return
       }
-      if (event.repeat && ["pick","reject","unflag","rate","label"].includes(command.type)) return
+      if (event.repeat && ["pick","reject","unflag","rate","label","pin"].includes(command.type)) return
       runCommand(command)
     }
     window.addEventListener("aos-shortcut", onShortcut)
@@ -444,7 +464,8 @@ export function CullPage() {
 
   function moveFocus(delta: number) {
     if (visible.length === 0) return
-    const pool = view==="compare" ? visible.filter(f=>selected.has(f.id)) : navigation
+    if (pair.referenceId) return pair.move(delta)
+    const pool = view==="compare" ? pair.frames : navigation
     const index = Math.max(0, pool.findIndex(f=>f.id===activeId))
     const next = pool[Math.min(pool.length - 1, Math.max(0, index + delta))]
     if (next) setFocusId(next.id)
@@ -476,7 +497,13 @@ export function CullPage() {
     setFocusId(id)
   }
 
-  const afterGridDecision=useAutoAdvance(activeId,autoAdvance,navigation)
+  // Undo normally returns to the rated photo. A pinned comparison can
+  // replace it before the response arrives. Never focus an offscreen frame.
+  const comparedIds=useRef<string[]|null>(null)
+  useLayoutEffect(()=>{
+    comparedIds.current=view==="compare" ? pair.frames.map(item=>item.id) : null
+  })
+  const afterGridDecision=useAutoAdvance(activeId,autoAdvance,view==="compare" ? "compare:"+pair.referenceId : navigation)
   function flagFrame(id:string, body:{pick?:number;rating?:number;label?:string;undo?:string}, advance:boolean, success?:string) {
     if(job) return
     setDecisionBusy(true)
@@ -492,7 +519,9 @@ export function CullPage() {
         const message = success || action+" · "+frame.filename
         setLastDecision(token ? {id,token,message} : next_undo ? {...next_undo,message} : undefined)
         setToast(message)
-        if(body.undo) setFocusId(id)
+        if(body.undo) {
+          if(!comparedIds.current || comparedIds.current.includes(id)) setFocusId(id)
+        }
         else onSaved()
       } catch(err) {
         setToast(err instanceof Error ? err.message : "Couldn’t save the decision. Try again.")
@@ -513,6 +542,10 @@ export function CullPage() {
   }
 
   function runCommand(command: CullCommand) {
+    if (command.type === "pin") {
+      if(activeId) pair.toggle(activeId)
+      return
+    }
     if (command.type === "columns") {
       setColumns((current) => Math.min(12, Math.max(2, current + command.delta)))
       return
@@ -537,7 +570,7 @@ export function CullPage() {
       }
       if (chosen.length < 2 && focused) {
         const index = visible.findIndex((frame) => frame.id === focused.id)
-        const pair = [focused, visible[index + 1] || visible[index - 1]].filter(Boolean) as Frame[]
+        const pair = [focused, comparePartner(visible,index,eyeSwap.alternate)].filter(Boolean) as Frame[]
         if (pair.length >= 2) {
           chosen = pair
           const shown = new Set(visible.map(f=>f.id))
@@ -565,6 +598,8 @@ export function CullPage() {
     }
     if (command.type === "next") return moveFocus(1)
     if (command.type === "prev") return moveFocus(-1)
+    if (pair.referenceId && (command.type === "next-group" || command.type === "prev-group"))
+      return pair.jumpBurst(command.type === "next-group" ? 1 : -1)
     if (command.type === "next-group") return view==="compare"?moveFocus(1):stepGroup(1)
     if (command.type === "prev-group") return view==="compare"?moveFocus(-1):stepGroup(-1)
     if (command.type === "zoom") {
@@ -689,6 +724,18 @@ export function CullPage() {
           <button aria-label="Compare" title="Compare" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
           <button aria-label="Survey" title="Survey" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
         </div>
+        <div className="eye-tools empty:hidden" data-testid="cull-summary">
+          {!selecting && frames && focused && (
+            <BlinkControls
+              frame={focused}
+              eyeSwap={eyeSwap}
+              shootId={shootId}
+              enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)}
+              onPatch={(id,patch)=>setFrames(current=>current && mergePatch(current,id,patch))}
+              onNote={setBlinkNote}
+            />
+          )}
+        </div>
         {selecting ? <div className="selection-actions ml-auto" data-testid="selection-actions">
           <output aria-live="polite">
             <strong>{chosenIds.length} selected</strong>
@@ -698,6 +745,10 @@ export function CullPage() {
             onClick={()=>selectVisible(true)}>All</button>
           <button title="Deselect visible photos (⌘D)" aria-label="Deselect visible photos" disabled={!chosenIds.length}
             onClick={()=>selectVisible(false)}>Clear</button>
+          <button className="preview-launch" title="Prepare previews for offline review" aria-label="Prepare previews" disabled={!chosenIds.length || !!job || decisionBusy}
+            onClick={()=>setPreparation({photos:visible.filter(f=>selected.has(f.id)),scope:"Visible selection"})}>
+            <HardDriveDownload size={16}/><span>Previews</span>
+          </button>
           <Keywords shoot={shootId} ids={chosenIds} hidden={hiddenCount} disabled={!!job||decisionBusy}/>
           <button title="Leave selection mode (Esc)" onClick={()=>setSelectionMode(false)}>Done</button>
           <Button size="sm" variant="primary" data-testid="edit-selection" disabled={!chosenIds.length || !!job || decisionBusy}
@@ -714,6 +765,8 @@ export function CullPage() {
           <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
         </div>}
       </div>
+      {preparation && <PreparePreviews shoot={shootId} name={shootName} {...preparation} close={()=>setPreparation(undefined)}
+        review={()=>openLoupe(preparation.photos[0]?.id)}/>}
       {renameOpen && <RenameOriginals shoot={shootId} ids={filtered.map(f=>f.id)} close={()=>setRenameOpen(false)} refresh={load}/>}
       {clockOpen && frames && <CameraSync shoot={shootId} frames={frames} close={()=>setClockOpen(false)} refresh={load}/>}
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
@@ -725,6 +778,10 @@ export function CullPage() {
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
               <Button size="sm" disabled={!!job||decisionBusy} onClick={()=>{setMoreOpen(false);setClockOpen(true)}}>Sync camera clocks</Button>
+              <Button size="sm" disabled={!visible.length || !!job || decisionBusy} onClick={()=>{
+                setMoreOpen(false)
+                setPreparation({photos:visible,scope:visible.length===frames?.length?"Entire shoot":"Current review"})
+              }}>Prepare previews…</Button>
               <Button size="sm" disabled={!!job||decisionBusy||selecting} onClick={()=>{setMoreOpen(false);setRenameOpen(true)}}>Rename originals…</Button>
             </div>
             {lastDecision && <Button disabled={decisionBusy || !!job} size="sm" onClick={undoDecision}>Undo last decision</Button>}
@@ -737,7 +794,7 @@ export function CullPage() {
             <button className="review-advance grid-advance" data-testid="auto-advance" aria-pressed={autoAdvance}
               title="Move to the next photo after a keyboard rating, flag or color label"
               onClick={()=>setAutoAdvance(current=>!current)}>
-              Auto-advance after keyboard decisions <kbd>Caps Lock</kbd><span/>
+              Auto-advance after keyboard or review bar decisions <kbd>Caps Lock</kbd><span/>
             </button>
             <label className="mt-3 flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]" title="Lower keeps a moment together. Higher splits sooner.">
               Grouping sensitivity
@@ -786,7 +843,7 @@ export function CullPage() {
             </div>
           </div>
       </Modal>
-      <div className="darkroom-filters">
+      {view!=="compare" && <div className="darkroom-filters">
         {frames && culled && (
           <div className="ml-2 flex items-center gap-1" data-testid="v2-state-filters">
             {V2_FILTERS.map((item) => {
@@ -852,6 +909,12 @@ export function CullPage() {
           {!filtersOpen && (summary || query.trim() || filter!=="all" || v2Filter!=="all") &&
             <button className="clear-review" title="Clear all filters" aria-label="Clear all filters"
               onClick={()=>{clearFilters();refineButton.current?.focus()}}><X size={14}/></button>}
+          {view==="grid" && <button className="refine-toggle picture-toggle"
+            aria-label="Photos only" aria-pressed={pictures}
+            title={pictures?"Show filenames and ratings":"Photos only"}
+            onClick={()=>{storePreference("studio-cull-pictures",String(!pictures));setPictures(!pictures)}}>
+            <GalleryVerticalEnd size={16}/>
+          </button>}
           {view === "grid" && <label className="grid-scale" title="Thumbnail size">
             <LayoutGrid size={12}/><input aria-label="Thumbnail size" type="range" min={2} max={12} value={14-columns} onChange={e=>setColumns(14-Number(e.target.value))}/><LayoutGrid size={17}/>
           </label>}
@@ -860,8 +923,8 @@ export function CullPage() {
           onChange={e=>changeFlag(e.target.value as typeof filter)}>
           {FILTERS.map(item=><option key={item.id} value={item.id}>{item.id === "all" ? "All flags" : item.label}</option>)}
         </select>}
-      </div>
-      {frames && filtersOpen && <ReviewFilters missingBursts={missingBursts.size} value={refine} change={changeRefinement} clear={clearFilters}
+      </div>}
+      {view!=="compare" && frames && filtersOpen && <ReviewFilters missingBursts={missingBursts.size} value={refine} change={changeRefinement} clear={clearFilters}
         close={()=>{setFiltersOpen(false);refineButton.current?.focus()}}
         count={filtered.length} total={frames.length}/>}
       {infantMode && (
@@ -870,20 +933,20 @@ export function CullPage() {
           data-testid="infant-review-banner"
         >
           <div>
-            <span className="font-semibold text-[#E8C97A]">Infant shoot · review only</span>
+            <span className="font-semibold text-[var(--warn)]">Infant shoot · review only</span>
             <span className="ml-2 text-[var(--ink)]">
               Studio—Y Photo never auto-culls infant shoots. Nothing is picked, ranked or rejected for you. Every frame waits for your call.
             </span>
           </div>
-          <span className="num text-[11px] text-[#E8C97A]">{frames?.length || 0} to review</span>
+          <span className="num text-[11px] text-[var(--warn)]">{frames?.length || 0} to review</span>
         </div>
       )}
 
       {scoringOpen && focused && focusedV2 && (
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] bg-[#141416] px-4 py-2.5 text-[12px]" data-testid="scoring-drawer">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] bg-[var(--panel)] px-4 py-2.5 text-[12px]" data-testid="scoring-drawer">
           <div className="flex flex-wrap items-center gap-3">
             <span className="font-semibold text-[var(--ink)]">{focused.filename}</span>
-            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium" style={{ color: V2_STATE_META[focusedV2.state].textColor }}>
+            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-tint)]">
               {V2_STATE_META[focusedV2.state].label} · {focusedV2.reasonChip}
             </span>
             <span className="text-[var(--muted)]">
@@ -897,7 +960,7 @@ export function CullPage() {
       )}
 
       {abCompareOpen && closeCallPair && (
-        <div className="border-b border-[#1F7A7A]/40 bg-[#13191a] px-4 py-3 text-[12px]" data-testid="ab-compare-sheet">
+        <div className="border-b border-[#1F7A7A]/40 bg-[var(--accent-soft)] px-4 py-3 text-[12px]" data-testid="ab-compare-sheet">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="font-semibold text-[var(--ink)]">Which would you deliver?</span>
@@ -909,7 +972,7 @@ export function CullPage() {
           </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {closeCallPair.map((candidate, idx) => (
-              <div key={candidate.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-[#141416] p-2.5">
+              <div key={candidate.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-[var(--panel)] p-2.5">
                 <div className="flex items-center gap-3">
                   <div className="h-16 w-16 shrink-0 overflow-hidden rounded">
                     <PhotoThumb src={previewUrl(candidate.id)} className="h-full w-full" />
@@ -947,18 +1010,7 @@ export function CullPage() {
             {blinkNote}
           </p>
         )}
-        <div className="flex items-center gap-3 px-4 text-xs text-[var(--muted)] empty:hidden" data-testid="cull-summary">
-          {focused && (
-            <BlinkControls
-              frame={focused}
-              eyeSwap={eyeSwap}
-              shootId={shootId}
-              enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)}
-              onPatch={(id,patch)=>setFrames(current=>current && mergePatch(current,id,patch))}
-              onNote={setBlinkNote}
-            />
-          )}
-        </div>
+
         </>
       )}
       {job && job.status === "running" && (
@@ -971,7 +1023,7 @@ export function CullPage() {
         />
       )}
       {error && (
-        <div className="mx-4 my-2 rounded-xl border border-[var(--line)] bg-[#121214] p-4" role="alert" data-testid="cull-error">
+        <div className="mx-4 my-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-4" role="alert" data-testid="cull-error">
           <p className="text-[13px] font-semibold">{copy["E-CUL-01"]}</p>
           <p className="mt-1 text-[12px] text-[var(--muted)]">{copy["E-CUL-01b"]}</p>
           <Button className="mt-3" onClick={() => void runCull()}>
@@ -990,7 +1042,7 @@ export function CullPage() {
       {toast && (
         <p
           role="status" data-testid="cull-toast"
-          className="fixed bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-[#34343a] bg-[#19191c] px-4 py-2 text-[13px] shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
+          className="fixed bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-[var(--line-strong)] bg-[var(--panel)] px-4 py-2 text-[13px] shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
         >
           <span className="truncate">{toast}</span>
           {lastDecision?.message===toast && <button data-testid="undo-decision" disabled={decisionBusy || !!job} onClick={undoDecision}>Undo</button>}
@@ -1008,15 +1060,16 @@ export function CullPage() {
             <p>{refine.noBurstPick && !missingBursts.size ? (groups.length ? "Every burst has a pick." : "No bursts in this shoot.") : summary ? "No photos match these filters." : query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
             <Button size="sm" onClick={clearFilters}>Show all photos</Button>
           </div>}
-          {focus.missing && (
+          {focus.missing && !focus.anchor && (
             <p className="px-3 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
               No face box on this frame.
             </p>
           )}
           {visible.length > 0 && view === "grid" && (
-            <div className="relative min-h-0 flex-1">
+            <div className="relative min-h-0 flex-1" data-clean-grid={pictures}>
               {info && focused && <InfoOverlay frame={focused} />}
               <CullGrid
+                pictures={pictures}
                 selecting={selecting}
                 groupLookup={groupLookup}
                 items={gridItems}
@@ -1041,9 +1094,11 @@ export function CullPage() {
           )}
           {visible.length > 0 && view === "compare" && (
             <CompareView
-              controls={<FaceNavigator focus={focus}/>}
+              faceSource={focus.anchor?.frame}
+              controls={<FaceNavigator focus={focus} compare/>}
               activeId={activeId} onFocus={setFocusId}
-              frames={visible.filter((frame) => selected.has(frame.id)).slice(0, 4)}
+              frames={pair.frames} pair={pair}
+              candidateNav={<CandidateNav pair={pair} frames={visible}/>}
               mode={zoomMode}
               custom={customZoom}
               onCustom={setCustomZoom}
@@ -1051,7 +1106,7 @@ export function CullPage() {
               zoomToken={zoomToken}
               nudge={nudge}
               info={info}
-              faceBox={focus.box}
+              faceBox={focus.anchor?.box ?? focus.box}
             />
           )}
           {visible.length > 0 && view === "survey" && focused && (
@@ -1068,9 +1123,18 @@ export function CullPage() {
               />
             </div>
           )}
+          {focused && (view==="compare" || (view==="grid" && !selecting && activeItem?.kind!=="stack")) && (
+            <div className="grid-decisions">
+              <ReviewDock frame={focused} auto={autoAdvance} toggleAuto={()=>setAutoAdvance(v=>!v)}
+                flag={body=>flagFrame(focused.id,body,true)}
+                decision={{pending:decisionBusy?1:0, undo:undoDecision, last:lastDecision}}
+                disabled={!!job || decisionBusy || applying}
+                navigation={view==="grid" ? {index:activeIndex,count:navigation.length,move:moveFocus} : undefined}/>
+            </div>
+          )}
           {eyeZoomOn && focused && view === "grid" && (
             <div className="border-t border-[var(--line)] p-2">
-              <EyeZoomStrip frameId={focused.id} compact />
+              <EyeZoomStrip frameId={focused.id} compact capture={!!focused.blink_patch} />
             </div>
           )}
           {(view === "compare" || view === "survey") && visible.length > 0 && (
@@ -1078,7 +1142,8 @@ export function CullPage() {
               frames={visible}
               activeId={focused?.id || visible[0].id}
               selected={selected}
-              onOpen={id=>{if(view==="compare" && !selected.has(id)) setView("grid");setFocusId(id)}}
+              referenceId={pair.referenceId}
+              onOpen={id=>{if(pair.referenceId) return pair.visit(id);if(view==="compare" && !selected.has(id)) setView("grid");setFocusId(id)}}
               onMeta={id=>{if(view==="compare") setView("grid");toggleSelected(id)}}
             />
           )}
@@ -1159,6 +1224,16 @@ export function CullPage() {
   )
 }
 
+// Keep explicit selections and filters intact. A single warning can open
+// straight onto the matching open-eye photo, even across a long burst.
+function CandidateNav({pair,frames}:{pair:ComparePair;frames:Frame[]}) {
+  return <>
+    <button aria-label="Previous candidate" title="Previous candidate (←) · Previous burst (⌥←)" disabled={!pair.previous} onClick={()=>pair.move(-1)}><ChevronLeft/></button>
+    <PhotoJump frames={frames} position={pair.index} visit={pair.visit}/>
+    <button aria-label="Next candidate" title="Next candidate (→) · Next burst (⌥→)" disabled={!pair.next} onClick={()=>pair.move(1)}><ChevronRight/></button>
+  </>
+}
+
 function useEyeSwap(shootId: string, frame: Frame | undefined | null, frames: Frame[] | null,
   blocked: boolean, note: (value: string | null) => void, apply: (before: Frame[], after: Frame[]) => void) {
   const running = useRef(false)
@@ -1207,6 +1282,7 @@ function mergePatch(frames:Frame[], id:string, patch:Frame["blink_patch"]) {
 }
 
 function BlinkControls({
+  reviewProof,
   frame,
   eyeSwap,
   shootId,
@@ -1215,6 +1291,7 @@ function BlinkControls({
   onNote,
 }: {
   frame: Frame
+  reviewProof?: ProofReview
   eyeSwap: ReturnType<typeof useEyeSwap>
   shootId: string
   enabled: boolean
@@ -1274,10 +1351,10 @@ function BlinkControls({
           data-testid="swap-open-eye"
           size="sm"
           disabled={busy}
-          title={`Swap flags and ratings with ${showSwap.filename} (Shift+S)`}
+          title={`Swap flags and ratings with ${showSwap.filename} (Shift+S). Press C to compare first.`}
           onClick={() => void eyeSwap.swap()}
         >
-          {eyeSwap.busy ? "Swapping…" : "Swap with open eyes"}
+          <ArrowLeftRight aria-hidden="true" size={15}/><span>{eyeSwap.busy ? "Swapping…" : "Swap with open eyes"}</span>
         </Button>
       )}
       {showFix && (
@@ -1288,10 +1365,12 @@ function BlinkControls({
           title={group ? "Keep this photo and choose open eyes from the burst" : enabled ? "Fix blink from the burst donor" : "Turn on Fix Blink in Settings"}
           disabled={busy} onClick={()=>group ? setReview(frame.id) : void repair()}
         >
-          {working===frame.id ? "Checking eyes…" : group ? "Repair eyes…" : "Fix Blink"}
+          <WandSparkles aria-hidden="true" size={15}/><span>{working===frame.id ? "Checking eyes…" : group ? "Repair eyes…" : "Fix Blink"}</span>
         </Button>
       )}
-      {frame.blink_patch && <span role="status">Blink repaired</span>}
+      {frame.blink_patch && (reviewProof && frame.blink_patch.proof
+        ? <ProofSwitch review={reviewProof}/>
+        : <span role="status">Eyes repaired</span>)}
       {frame.blink_patch && (
         <Button
           data-testid="undo-blink"
@@ -1299,7 +1378,7 @@ function BlinkControls({
           variant="outline"
           disabled={busy} onClick={()=>void repair()}
         >
-          {working===frame.id ? "Undoing…" : "Undo fix"}
+          <Undo2 aria-hidden="true" size={15}/><span>{working===frame.id ? "Undoing…" : "Undo fix"}</span>
         </Button>
       )}
     </div>
@@ -1307,36 +1386,48 @@ function BlinkControls({
 }
 
 function useFaceFocus(frame:Frame|null|undefined, mode:ZoomMode, setMode:(m:ZoomMode)=>void) {
-  const [chosen,setChosen] = useState<{id:string;box:number[]|null}>()
+  const [chosen,setChosen] = useState<{frame:Frame;box:number[]|null}>()
   const faces = useMemo(()=>frame ? reviewFaces(frame) : [],[frame])
-  const current = chosen?.id===frame?.id ? chosen?.box : null
-  const box = mode==="face" ? current ?? faces[0]?.box ?? null : null
+  // Grid can open Loupe directly on a face before its frame data arrives.
+  if (mode==="face" && !chosen && frame && faces.length) setChosen({frame,box:faces[0].box})
+  // Keep the initial track even when the active tile has no unique match.
+  // A missing face must not silently replace the subject with someone else.
+  const anchor = mode==="face" && chosen?.box ? {frame:chosen.frame,box:chosen.box} : null
+  const box = mode!=="face" || !frame ? null : !anchor ? faces[0]?.box ?? null :
+    anchor.frame.id===frame.id ? anchor.box : linkedBox(anchor.frame,anchor.box,frame)
   const index = box ? faces.findIndex(f=>sameBox(f.box,box)) : -1
   function choose(next:number[]) {
     if (!frame) return
-    setChosen({id:frame.id,box:next})
+    setChosen({frame,box:next})
     setMode("face")
   }
   function step(reverse=false) {
     if (!frame) return
     if (!faces.length) {
-      setChosen({id:frame.id,box:null})
+      if (!anchor) setChosen({frame,box:null})
       return
     }
     const i = index<0 ? reverse ? faces.length-1 : 0 : (index+(reverse?-1:1)+faces.length)%faces.length
     choose(faces[i].box)
   }
-  return {faces,index,box,step,choose,fit:()=>setMode("fit"),
-    missing:!!frame && !faces.length && (mode==="face" || chosen?.id===frame.id && !chosen.box)}
+  return {faces,index,box,anchor,step,choose,fit:()=>setMode("fit"),
+    missing:!!frame && !faces.length && (mode==="face" || chosen?.frame.id===frame.id && !chosen.box)}
 }
 
-function FaceNavigator({focus}:{focus:ReturnType<typeof useFaceFocus>}) {
+function FaceNavigator({focus,proof,compare}:{focus:ReturnType<typeof useFaceFocus>;proof?:boolean;compare?:boolean}) {
   const {faces,index,box,step,fit} = focus
+  if (focus.anchor && !box) return <div className="face-navigator cinema-hide" role="group" aria-label="Face review">
+    <span role="status">No matching face</span>
+    {!!faces.length && <button title="Start a new face review (F)" onClick={()=>step()}>Review faces</button>}
+    <button aria-label="End face review" title="Fit photo (Esc)" onClick={fit}><X/></button>
+  </div>
   if (!faces.length && !box) return null
+  const status = proof ? "Repair preview" : ["Closed","Partial","Uncertain","Open"][faces[index]?.priority]
   return <div className="face-navigator cinema-hide" role="group" aria-label="Face review">
     {!box ? <button title="Review detected faces (F)" onClick={()=>step()}><ScanEye/> {faces.length===1?"Review face":`Review ${faces.length} faces`}</button> : <>
       {faces.length>1 && <button aria-label="Previous face" title="Previous face (Shift F)" onClick={()=>step(true)}><ChevronLeft/></button>}
-      <span role="status">{index<0?"Face":`Face ${index+1} of ${faces.length} · ${["Closed","Partial","Uncertain","Open"][faces[index].priority]}`}</span>
+      <span role="status">{index<0 ? "Face" :
+        <>Face {index+1} of {faces.length}<span className={compare ? "sr-only" : undefined}> · {status}</span></>}</span>
       {faces.length>1 && <button aria-label="Next face" title="Next face (F)" onClick={()=>step()}><ChevronRight/></button>}
       <button aria-label="End face review" title="Fit photo (Esc)" onClick={fit}><X/></button>
     </>}
@@ -1359,7 +1450,11 @@ function ReviewSession() {
   const [queue, setQueue] = useState<Set<string>>()
   const frames = useMemo(()=>queue ? allFrames.filter(f=>queue.has(f.id)) : allFrames,[queue,allFrames])
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
-  const [inspector, setInspector] = useState(() => window.matchMedia("(min-width: 900px)").matches)
+  const film=useStripVisibility("review")
+  const [inspector, setInspector] = useState(() => {
+    const setting=readPreference("studio-loupe-details")
+    return setting ? setting==="open" : window.innerWidth>=900
+  })
   const [issue, setIssue] = useState("")
   const [loaded, setLoaded] = useState(false)
   const decision = usePhotoDecision(shootId, updated =>
@@ -1372,21 +1467,20 @@ function ReviewSession() {
   const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
   const inspect = useLocation().state?.inspect === true
   const [zoomMode, setZoomMode] = useState<ZoomMode>(inspect ? "face" : "fit")
-  const [customZoom, setCustomZoom] = useState({ scale: 1, panX: 0, panY: 0 })
+  const [customZoom, setCustomZoom] = useState({ scale: 1, x: .5, y: .5 })
   const [zoomToken, setZoomToken] = useState(0)
   const [nudge, setNudge] = useState<{ factor: number; id: number } | null>(null)
   const [compareNote, setCompareNote] = useState<string | null>(null)
-  const [fullFor, setFullFor] = useState<string | null>(null)
   const [blinkNote, setBlinkNote] = useState<string | null>(null)
   const [blinkfixOn, setBlinkfixOn] = useState(false)
-  const [holdBefore, setHoldBefore] = useState(false)
-  const [showRegion, setShowRegion] = useState(false)
   const [eyeHot, setEyeHot] = useState(false)
   const [previousId, setPreviousId] = useState(frameId)
   if (previousId !== frameId) {
     setPreviousId(frameId)
     setBlinkNote(null)
-    if (zoomMode==="custom" || zoomMode==="face") setZoomMode("fit")
+    const group = frames.find(f=>f.id===previousId)?.group_id
+    const sameBurst = group && frames.find(f=>f.id===frameId)?.group_id===group
+    if (view!=="compare" && (zoomMode==="custom" || (zoomMode==="face" && !sameBurst))) setZoomMode("fit")
   }
 
   useEffect(() => {
@@ -1432,6 +1526,7 @@ function ReviewSession() {
 
   const index = frameId ? frames.findIndex(frame => frame.id === frameId) : 0
   const frame = frames[index]
+  const preview = useProofReview(view==="loupe" ? frame?.blink_patch : null)
   const eyeSwap = useEyeSwap(shootId, frame, allFrames, decision.pending > 0, setBlinkNote,
     (before, after) => setFrames(current=>mergeSwap(current, before, after)))
   const libraryIndex = queue ? allFrames.indexOf(frame) : index
@@ -1443,18 +1538,8 @@ function ReviewSession() {
 
   useEffect(() => {
     if (!frame) return
-    const full = previewUrl(frame.id, "full")
-    const image = new Image()
-    let live = true
-    image.onload = () => {
-      if (live) setFullFor(frame.id)
-    }
-    image.src = full
     const neighbors = [frames[index + 1], frames[index + 2], frames[index - 1]].filter(Boolean) as Frame[]
     prefetchUrls(neighbors.map((item) => previewUrl(item.id)))
-    return () => {
-      live = false
-    }
   }, [frame, frames, index])
 
   useLayoutEffect(() => {
@@ -1482,14 +1567,9 @@ function ReviewSession() {
         if (!event.repeat) void eyeSwap.swap()
         return
       }
-      if (event.code === "Space" && frame.blink_patch && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "m" || event.key === "M") && preview.regions.length) {
         event.preventDefault()
-        if (!event.repeat) setHoldBefore(true)
-        return
-      }
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && (event.key === "m" || event.key === "M") && frame.blink_patch) {
-        event.preventDefault()
-        setShowRegion((current) => !current)
+        if (!event.repeat) preview.outline(current=>!current)
         return
       }
       const command = cullCommand(
@@ -1505,6 +1585,15 @@ function ReviewSession() {
       if (command.type === "grid") {
         if (view !== "loupe") setView("loupe")
         else backToGrid()
+        return
+      }
+      if (command.type === "pin") {
+        if(!event.repeat) pair.toggle(frame.id)
+        return
+      }
+      if (pair.referenceId && ["prev","prev-group","next","next-group"].includes(command.type)) {
+        if (command.type.endsWith("-group")) pair.jumpBurst(command.type === "next-group" ? 1 : -1)
+        else pair.move(command.type === "prev" ? -1 : 1)
         return
       }
       if (command.type === "next") {
@@ -1563,22 +1652,20 @@ function ReviewSession() {
     function onShortcut(event: Event) {
       if ((event as CustomEvent<string>).detail === "loupe-toggle") backToGrid()
     }
-    function onUp(event: KeyboardEvent) {
-      if (event.code === "Space") setHoldBefore(false)
-    }
     window.addEventListener("keydown", onKey)
-    window.addEventListener("keyup", onUp)
     window.addEventListener("aos-shortcut", onShortcut)
     return () => {
       window.removeEventListener("keydown", onKey)
-      window.removeEventListener("keyup", onUp)
       window.removeEventListener("aos-shortcut", onShortcut)
     }
   })
 
   const compared = frames.filter(item=>selected.has(item.id)).slice(0,4)
-  const navigation = view==="compare" ? compared : frames
+  const pair=useComparePair(view==="compare",frames,selected,setSelectedIds,showPhoto)
+  const navigation = view==="compare" && !pair.referenceId ? pair.frames : frames
   const position = navigation.findIndex(f=>f.id===frame?.id)
+  const visit = pair.referenceId ? pair.visit : showPhoto
+  const nextPhoto = pair.referenceId ? pair.next : navigation[position+1]
   function toggleSurvey() {
     setCompareNote(null)
     if(view==="survey") return setView("loupe")
@@ -1591,19 +1678,19 @@ function ReviewSession() {
     const chosen = frames.filter(f=>selected.has(f.id))
     if(chosen.length>4) return setCompareNote("Select up to four photos in the filmstrip to compare.")
     if(chosen.length<2) {
-      const other = frames[index+1] ?? frames[index-1]
+      const other = comparePartner(frames,index,eyeSwap.alternate)
       if(!other) return setCompareNote("Compare needs two photos.")
-      setSelectedIds([frame.id,other.id])
+      const shown = new Set(frames.map(f=>f.id))
+      setSelectedIds(ids=>[...ids.filter(id=>!shown.has(id)),frame.id,other.id])
     } else if(!selected.has(frame.id)) showPhoto(chosen[0].id)
-    setZoomMode("fit")
+    if (zoomMode!=="face" || !focus.box) setZoomMode("fit")
     setView("compare")
   }
 
-  const afterLoupeDecision=useAutoAdvance(frame?.id,autoAdvance,view)
+  const afterLoupeDecision=useAutoAdvance(frame?.id,autoAdvance,view+":"+pair.referenceId)
   function flag(body: { pick?: number; rating?: number; label?: string }) {
-    const next = navigation[position+1]
     decision.save(frame,body,afterLoupeDecision(()=>{
-      if (next) showPhoto(next.id)
+      if (nextPhoto) visit(nextPhoto.id)
     }))
   }
 
@@ -1616,18 +1703,20 @@ function ReviewSession() {
   const v2 = frameV2Meta(frame, groupFrames.length ? groupFrames : [frame], false)
   const stMeta = V2_STATE_META[v2.state]
 
-  const original = fullFor === frame.id ? previewUrl(frame.id, "full") : previewUrl(frame.id)
-  const proof = frame.blink_patch?.proof && !holdBefore ? `/engine${frame.blink_patch.proof}` : null
+  const original = frame.blink_patch ? previewUrl(frame.id,"original") : previewUrl(frame.id, "full")
+  const proof = preview.src
+  const sources = frame.blink_patch?.sources?.map(source=>({
+    bbox:source.bbox, filename:allFrames.find(f=>f.id===source.donor_frame_id)?.filename,
+  }))
   const src = proof || original
   const boxes: OverlayBox[] = []
-  if (eyeHot) {
+  if (eyeHot && !proof) {
     for (const [index, face] of (frame.blink_faces || []).entries()) {
       if (face.bbox && face.bbox.length >= 4) boxes.push({ id: `blink-${index}`, bbox: face.bbox, color: "#e06a5f" })
     }
   }
-  if (showRegion && frame.blink_patch?.region && frame.blink_patch.region.length >= 4) {
-    const regions=frame.blink_patch.regions ?? [frame.blink_patch.region]
-    regions.forEach((bbox,i)=>boxes.push({id:"patch-"+i,bbox,color:"#e6c07b"}))
+  if (preview.outlined) {
+    preview.regions.forEach((bbox,i)=>boxes.push({id:"patch-"+i,bbox,color:"#e6c07b"}))
   }
   const stage = {
     mode: zoomMode,
@@ -1646,9 +1735,11 @@ function ReviewSession() {
       <header className="review-head cinema-hide">
         <div className="review-jump">
           <button title={fromFinder?"Photo results (G)":"Grid (G)"} aria-label={fromFinder?"Back to photo results":"Back to grid"} onClick={()=>backToGrid()}><LayoutGrid/></button>
-          <button aria-label="Previous photo" disabled={!navigation[position-1]} onClick={()=>showPhoto(navigation[position-1].id)}><ChevronLeft/></button>
-          <PhotoJump frames={navigation} position={position} visit={showPhoto}/>
-          <button aria-label="Next photo" disabled={!navigation[position+1]} onClick={()=>showPhoto(navigation[position+1].id)}><ChevronRight/></button>
+          {pair.referenceId ? <CandidateNav pair={pair} frames={frames}/> : <>
+            <button aria-label="Previous photo" disabled={!navigation[position-1]} onClick={()=>showPhoto(navigation[position-1].id)}><ChevronLeft/></button>
+            <PhotoJump frames={navigation} position={position} visit={showPhoto}/>
+            <button aria-label="Next photo" disabled={!navigation[position+1]} onClick={()=>showPhoto(navigation[position+1].id)}><ChevronRight/></button>
+          </>}
         </div>
         <div className="review-modes">
           <button aria-label="Loupe" aria-pressed={view==="loupe"} title="Loupe" onClick={()=>{setView("loupe");setCompareNote(null)}}><Maximize2/><span>Loupe</span></button>
@@ -1657,24 +1748,29 @@ function ReviewSession() {
         </div>
         {view!=="survey" && <div className="review-zoom" role="group" aria-label="Zoom">
           {(["fit", "fill", "100", "200"] as const).map(preset=>
-            <button key={preset} aria-pressed={zoomMode===preset} onClick={()=>setZoomMode(preset)}>
+            <button key={preset} aria-pressed={zoomMode===preset || (zoomMode==="custom" && String(Math.round(customZoom.scale*100))===preset)}
+              onClick={()=>setZoomMode(preset)}>
               {preset==="fit"?"Fit":preset==="fill"?"Fill":preset+"%"}
             </button>)}
         </div>}
         <div className="review-links">
+          {film.toggle}
           {view==="loupe" && <Keywords key={frame.id} shoot={shootId} ids={[frame.id]} filename={frame.filename}/>}
-          {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(v=>!v)}><PanelRight/></button>}
+          {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>{storePreference("studio-loupe-details",inspector?"closed":"open");setInspector(v=>!v)}}><PanelRight/></button>}
           <button className="review-edit" title="Edit photo (D)" onClick={()=>developPhoto(frame.id)}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight/></button>
         </div>
       </header>
       {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}
-      <BlinkControls frame={frame} eyeSwap={eyeSwap} shootId={shootId} enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)} onPatch={(id,patch)=>setFrames(current=>mergePatch(current,id,patch))} onNote={setBlinkNote}/>
+      <div className={view==="compare" ? "compare-tools" : "contents"}>
+        {view==="compare" && <FaceNavigator focus={focus} compare/>}
+        <BlinkControls reviewProof={view==="loupe" ? preview : undefined} frame={frame} eyeSwap={eyeSwap} shootId={shootId} enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)} onPatch={(id,patch)=>setFrames(current=>mergePatch(current,id,patch))} onNote={setBlinkNote}/>
+      </div>
       {compareNote && (
         <p className="px-4 py-1 text-[12px]" data-testid="compare-note">
           {compareNote}
         </p>
       )}
-      {focus.missing && (
+      {focus.missing && !focus.anchor && (
         <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="face-note">
           No face box on this frame.
         </p>
@@ -1685,7 +1781,8 @@ function ReviewSession() {
         </p>
       )}
       {view === "compare" && compared.length >= 2 ? (
-        <CompareView controls={<FaceNavigator focus={focus}/>} frames={compared} activeId={frame.id} onFocus={showPhoto} {...stage} />
+        <CompareView frames={pair.frames} pair={pair} activeId={frame.id} onFocus={showPhoto} {...stage}
+          faceSource={focus.anchor?.frame} faceBox={focus.anchor?.box ?? faceBox}/>
       ) : view === "survey" ? (
         <div className="flex min-h-0 flex-1" data-testid="survey-view">
           <BurstSurvey
@@ -1703,9 +1800,12 @@ function ReviewSession() {
         <div className="review-stage flex min-h-0 flex-1 flex-col md:flex-row">
           <div className="relative min-h-0 min-w-0 flex-1 bg-black" data-photo-stage="" data-frame-id={frame.id}>
             <ZoomStage
-              src={src || previewUrl(frame.id)}
+              detailId={frame.id}
+              src={src}
+              thumbnail={proof || frame.blink_patch ? undefined : previewUrl(frame.id)}
               alt={frame.filename}
               testId="loupe-image"
+              onProof={proof ? preview.loaded : undefined}
               imageW={frame.width}
               imageH={frame.height}
               mode={zoomMode}
@@ -1717,10 +1817,27 @@ function ReviewSession() {
               boxes={boxes}
               faceBox={faceBox}
             />
-            {info && <InfoOverlay frame={frame} />}
-            <FaceNavigator focus={focus} />
+            {info && <InfoOverlay frame={frame} proof={!!proof} />}
+            <FaceNavigator focus={focus} proof={!!proof} />
           </div>
+          {inspector && <PanelDivider side="review"/>}
           <aside id="review-details" hidden={!inspector} className="review-details cinema-hide" data-testid="key-faces">
+            <section className="review-overview">
+            {proof ? <>
+              <div className="review-summary">
+                <span>{preview.image===null ? "Preview unavailable" : "Review repair"}</span>
+                <span>{preview.regions.length>1 ? preview.regions.length+" faces" : ""}</span>
+              </div>
+              {preview.image===null
+                ? <p role="alert">Retry the preview or view the original.</p>
+                : <p>Hold Space to see the original.</p>}
+            </> : frame.blink_patch ? <>
+              <div className="review-summary">
+                <span>Original photo</span>
+                <span title={decisionSummary(frame)}>{stMeta.label}</span>
+              </div>
+              <p data-testid="eye-badge">{[frame.eyes && eyeLabel(frame),frame.blur!=null && (frame.blur ? "Soft" : "In focus")].filter(Boolean).join(" · ")}</p>
+            </> : <>
             <div className="review-summary">
               <span data-testid="loupe-state-pill" style={{color:stMeta.textColor}}>{stMeta.label}</span>
               <span>{v2.groupSize > 1 ? v2.rankLabel : null}</span>
@@ -1730,7 +1847,9 @@ function ReviewSession() {
               {frame.eyes && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame)}</span>}
               {frame.blur != null && <span>{frame.blur ? "Soft" : "In focus"}</span>}
             </div>
-            {inspector && <EyeZoomStrip frameId={frame.id} selected={focus.box} onFocusFace={focus.choose}/>}
+            </>}
+            </section>
+            {inspector && <EyeZoomStrip proof={proof ? preview : undefined} sources={sources} frameId={frame.id} selected={focus.box} onFocusFace={focus.choose}/>}
             <div className="review-meta">
               <span data-testid="loupe-camera">{friendlyCamera(frame.camera)}</span>
               {frame.iso != null && <span>ISO {frame.iso}</span>}
@@ -1751,13 +1870,14 @@ function ReviewSession() {
       {view!=="survey" && <ReviewDock frame={frame} flag={flag} decision={decision}
         auto={autoAdvance} toggleAuto={()=>setAutoAdvance(v=>!v)}/>}
       </div>
-      <Filmstrip
+      {film.visible && <Filmstrip
         frames={frames}
         activeId={frame.id}
         selected={selected}
-        onOpen={id=>{if(view==="compare" && !selected.has(id)) setView("loupe");showPhoto(id)}}
+        referenceId={pair.referenceId}
+        onOpen={id=>{if(pair.referenceId) return pair.visit(id);if(view==="compare" && !selected.has(id)) setView("loupe");showPhoto(id)}}
         onMeta={id=>{if(view==="compare") setView("loupe");setSelectedIds(current=>current.includes(id)?current.filter(item=>item!==id):[...current,id])}}
-      />
+      />}
     </div>
   )
 }

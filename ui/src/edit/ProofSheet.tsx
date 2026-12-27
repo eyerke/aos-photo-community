@@ -1,9 +1,13 @@
-import { useMemo, useEffect, useRef, useState } from "react"
-import { Check, ChevronLeft, ChevronRight, CircleAlert, Columns2, Expand, Flag, ScanEye, SquareSplitHorizontal, Undo2 } from "lucide-react"
-import { api, previewUrl, renderUrl } from "../lib/api.ts"
+import { useCallback, useMemo, useEffect, useRef, useState } from "react"
+import { ClientFavorites } from "./ClientFavorites.tsx"
+import { Heart, Check, ChevronLeft, ChevronRight, CircleAlert, Columns2, Expand, Flag, ScanEye, SquareSplitHorizontal, Undo2 } from "lucide-react"
+import { api, previewUrl, renderUrl, type Frame, type Prediction } from "../lib/api.ts"
 import { Modal } from "../components/ui/dialog.tsx"
 import { DevelopCanvas, type ViewMode } from "./DevelopCanvas.tsx"
-import type { Inspection } from "../cull/geometry.ts"
+import { usableBox, type Inspection } from "../cull/geometry.ts"
+import { FaceCompare, type FaceBox } from "./FaceCompare.tsx"
+import { useFaceFraming } from "./useFaceFraming.ts"
+import { type CropRecipe, recipeFrom } from "./recipe.ts"
 import "../styles/proof.css"
 import { Button } from "../components/ui/button.tsx"
 
@@ -17,6 +21,8 @@ type Proof = {
   highlights: number | null
   shadows: number | null
 }
+const hasRepair = (p: Proof) => p.issues.includes("Review eye repair")
+const needsEyes = (p: Proof) => hasRepair(p) || p.issues.includes("Check eyes")
 const filters = ["All", "Picks", "Selected", "Review", "Blocked"] as const
 const matches = (p: Proof, filter: string) => {
   if (filter === "Picks") return p.pick === 1
@@ -52,6 +58,7 @@ export function ProofSheet({
   deliver: (ids: string[]) => void
   sidecars: (ids:string[]) => void
 }) {
+  const [favorites, setFavorites] = useState(false)
   const [openingDraft] = useState(draft)
   const [rows, setRows] = useState<Proof[]>()
   const [error, setError] = useState("")
@@ -103,7 +110,7 @@ export function ProofSheet({
   const search = query.trim().toLowerCase()
   const results = search ? all.filter((p) => p.filename.toLowerCase().includes(search)) : all
   const visible = results.filter((p) => filter === "Selected"
-    ? chosen.has(p.id) && (reviewOnly === "eyes" ? p.issues.includes("Check eyes") : !reviewOnly || p.issues.length > 0)
+    ? chosen.has(p.id) && (reviewOnly === "eyes" ? needsEyes(p) : !reviewOnly || p.issues.length > 0)
     : matches(p, filter))
   const active = viewer?.frames[viewer.index]
   function step(delta: number) {
@@ -114,7 +121,7 @@ export function ProofSheet({
   }
   const possible = visible.filter((p) => !p.blocked)
   const checked = possible.length > 0 && possible.every((p) => chosen.has(p.id))
-  const eyes = all.filter((p) => chosen.has(p.id) && p.issues.includes("Check eyes")).length
+  const eyes = all.filter((p) => chosen.has(p.id) && needsEyes(p)).length
   const flagged = all.filter((p) => chosen.has(p.id) && p.issues.length).length
   function commit(next:Set<string>, undo=false) {
     setPrevious(undo ? undefined : chosen)
@@ -167,6 +174,14 @@ export function ProofSheet({
         </div>
       ) : (
         <>
+          {favorites && <ClientFavorites shootId={shootId} photos={all} scoped={!!scope}
+            close={()=>setFavorites(false)} apply={ids=>{
+              commit(ids)
+              setFilter("Selected")
+              setReviewOnly(null)
+              setQuery("")
+              setFavorites(false)
+            }}/>}
           <div className="proof-controls" ref={grid}>
           <div className="proof-filters flex flex-wrap items-center gap-2 border-b border-[var(--line-strong)] pb-3">
             <div className="flex flex-wrap gap-2">
@@ -190,9 +205,12 @@ export function ProofSheet({
             </Button>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Button size="sm" disabled={!visible.length} onClick={() => setViewer({frames: visible, index: 0})}>
                 <Expand size={14} /> Review large
+              </Button>
+              <Button size="sm" variant="ghost" onClick={()=>setFavorites(true)}>
+                <Heart size={14} aria-hidden/> Client favorites
               </Button>
               {reviewOnly ? <button className="text-[var(--warn)]" onClick={() => setReviewOnly(null)}>{reviewOnly === "eyes" ? "Eyes only" : "Warnings only"} ×</button>
                 : eyes > 0 ? <button className="inline-flex items-center gap-1 text-[var(--warn)]" onClick={() => {setQuery(""); setFilter("Selected"); setReviewOnly("eyes")}}>
@@ -268,7 +286,7 @@ export function ProofSheet({
             ))}
           </div>
           {viewer && active && (
-            <ProofViewer active={active} rev={rev} initialBefore={before}
+            <ProofViewer photos={all} active={active} rev={rev} initialBefore={before}
               index={viewer.index} total={viewer.frames.length} step={step}
               included={chosen.has(active.id)} toggle={()=>toggle([active], !chosen.has(active.id))}
               undo={previous ? ()=>commit(previous,true) : undefined}
@@ -280,14 +298,51 @@ export function ProofSheet({
   )
 }
 
-function ProofViewer({active,rev,initialBefore,index,total,step,included,toggle,undo,close,edit}:{
-  active: Proof; rev:number; initialBefore:boolean; index:number; total:number
+function ProofViewer({photos,active,rev,initialBefore,index,total,step,included,toggle,undo,close,edit}:{
+  photos: Proof[]; active: Proof; rev:number; initialBefore:boolean; index:number; total:number
   step:(delta:number)=>void; included:boolean; toggle:()=>void; undo?:(()=>void)
   close:()=>void; edit:()=>void
 }) {
   const [mode,setMode] = useState<ViewMode>(initialBefore ? "before" : "after")
   const [scale,setScale] = useState<Inspection["scale"]>(0)
   const [peek,setPeek] = useState(false)
+  const [targets,setTargets] = useState<{id:string;boxes:FaceBox[];names:string[];recipe:CropRecipe}>()
+  const [face,setFace] = useState<number>()
+  // Keep donor labels in capture order even if a crop removes an earlier face.
+  useEffect(()=>{
+    if(!hasRepair(active) || !active.rendered) return
+    const request = new AbortController()
+    api<Frame & {prediction:Prediction|null}>("/frames/"+active.id,{signal:request.signal}).then(frame=>{
+      if(request.signal.aborted || !frame.prediction) return
+      const boxes:FaceBox[] = []
+      const names:string[] = []
+      for(const source of frame.blink_patch?.sources ?? []) {
+        if(!usableBox(source.bbox)) continue
+        boxes.push(source.bbox)
+        const donor = photos.find(photo=>photo.id===source.donor_frame_id)
+        names.push(donor ? "Eyes from "+donor.filename : "Eyes repaired")
+      }
+      if(boxes.length) setTargets({id:active.id,boxes,names,recipe:recipeFrom(frame.prediction.crop)})
+    }).catch(()=>{ /* Full-size comparison remains available. */ })
+    return ()=>request.abort()
+  },[active,photos])
+  const sources = targets?.id===active.id ? targets : undefined
+  const framed=useFaceFraming(active.id,sources?.boxes ?? [],sources?.recipe)
+  const repairs = sources && framed.boxes.length ? framed : undefined
+  const inspecting = !!repairs && face!=null
+  const moveFace = useCallback((delta:number)=>{
+    if(repairs) setFace(i=>((i ?? 0)+delta+repairs.boxes.length)%repairs.boxes.length)
+  },[repairs])
+  const changePhoto = useCallback((delta:number)=>{
+    if(total<2) return
+    setFace(undefined)
+    setTargets(undefined)
+    step(delta)
+  },[step,total])
+  function chooseView(next:ViewMode) {
+    setFace(undefined)
+    setMode(next)
+  }
   useEffect(()=>{
     const release=()=>setPeek(false)
     function onUp(e:KeyboardEvent) { if(e.key==="\\") release() }
@@ -295,12 +350,15 @@ function ProofViewer({active,rev,initialBefore,index,total,step,included,toggle,
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
       if (e.key==="ArrowLeft" || e.key==="ArrowRight") {
         e.preventDefault()
-        step(e.key==="ArrowLeft" ? -1 : 1)
+        const delta=e.key==="ArrowLeft" ? -1 : 1
+        if(inspecting) moveFace(delta)
+        else changePhoto(delta)
       }
       if(e.repeat) return
       if(e.key==="\\" && active.rendered) setPeek(true)
-      if(e.key.toLowerCase()==="z") setScale(n=>n ? 0 : 1)
-      if(e.key.toLowerCase()==="c" && active.rendered) setMode(m=>m==="side" ? "after" : "side")
+      if(e.key.toLowerCase()==="f" && repairs) setFace(inspecting ? undefined : 0)
+      if(e.key.toLowerCase()==="z") {setFace(undefined); setScale(n=>n ? 0 : 1)}
+      if(e.key.toLowerCase()==="c" && active.rendered) chooseView(mode==="side" ? "after" : "side")
       if(e.key.toLowerCase()==="i" && !active.blocked) toggle()
     }
     window.addEventListener("keydown",onKey)
@@ -311,16 +369,18 @@ function ProofViewer({active,rev,initialBefore,index,total,step,included,toggle,
       window.removeEventListener("keyup",onUp)
       window.removeEventListener("blur",release)
     }
-  },[active,step,toggle])
+  },[active,changePhoto,toggle,inspecting,repairs,mode,moveFace])
   const view = peek || !active.rendered ? "before" : mode
   const original = active.rendered ? renderUrl(active.id,"before",rev) : previewUrl(active.id)
-  return <Modal open xl title={active.filename} testId="proof-viewer" onOpenChange={open=>{if(!open) close()}}
+  return <Modal open xl title={active.filename} testId="proof-viewer"
+    onEscapeKeyDown={event=>{if(inspecting){event.preventDefault();setFace(undefined)}}}
+    onOpenChange={open=>{if(!open) close()}}
     footer={<div className="proof-navigation">
       <Button size="sm" onClick={close}>Back to grid</Button>
       <div className="proof-step">
-        <button aria-label="Previous photo" disabled={total===1} onClick={()=>step(-1)}><ChevronLeft size={17}/></button>
+        <button aria-label="Previous photo" disabled={total===1} onClick={()=>changePhoto(-1)}><ChevronLeft size={17}/></button>
         <span aria-live="polite">{index+1} / {total}</span>
-        <button aria-label="Next photo" disabled={total===1} onClick={()=>step(1)}><ChevronRight size={17}/></button>
+        <button aria-label="Next photo" disabled={total===1} onClick={()=>changePhoto(1)}><ChevronRight size={17}/></button>
       </div>
       <div className="proof-actions">
         {undo && <button className="proof-undo" aria-label="Undo proof selection" title="Undo proof selection" onClick={undo}><Undo2 size={15}/></button>}
@@ -333,18 +393,24 @@ function ProofViewer({active,rev,initialBefore,index,total,step,included,toggle,
     </div>}>
     <div className="proof-tools">
       <div role="group" aria-label="Comparison">
-        <button disabled={!active.rendered} aria-pressed={view==="after"} onClick={()=>setMode("after")}>After</button>
-        <button aria-pressed={view==="before"} onClick={()=>setMode("before")}>Before</button>
-        <button disabled={!active.rendered} aria-label="Split" title="Drag to compare" aria-pressed={view==="split"} onClick={()=>setMode("split")}><SquareSplitHorizontal size={16}/></button>
-        <button disabled={!active.rendered} aria-label="Side by side" title="Side by side (C)" aria-pressed={view==="side"} onClick={()=>setMode("side")}><Columns2 size={16}/></button>
+        <button disabled={!active.rendered} aria-pressed={(!inspecting || peek) && view==="after"} onClick={()=>chooseView("after")}>After</button>
+        <button aria-pressed={(!inspecting || peek) && view==="before"} onClick={()=>chooseView("before")}>Before</button>
+        <button disabled={!active.rendered} aria-label="Split" title="Drag to compare" aria-pressed={(!inspecting || peek) && view==="split"} onClick={()=>chooseView("split")}><SquareSplitHorizontal size={16}/></button>
+        <button disabled={!active.rendered} aria-label="Side by side" title="Side by side (C)" aria-pressed={(!inspecting || peek) && view==="side"} onClick={()=>chooseView("side")}><Columns2 size={16}/></button>
       </div>
+      {repairs && <button className="proof-repair" aria-pressed={inspecting} aria-label="Check repair"
+        title="Check repaired faces (F)" onClick={()=>setFace(inspecting ? undefined : 0)}>
+        <ScanEye size={15}/><span>{inspecting ? "Full photo" : "Check repair"}</span>
+      </button>}
       <div role="group" aria-label="Zoom">
-        {([0,1,2] as const).map(level=><button key={level} aria-pressed={scale===level}
-          onClick={()=>setScale(level)}>{level ? level*100+"%" : "Fit"}</button>)}
+        {([0,1,2] as const).map(level=><button key={level} aria-pressed={!inspecting && scale===level}
+          onClick={()=>{setFace(undefined);setScale(level)}}>{level ? level*100+"%" : "Fit"}</button>)}
       </div>
     </div>
     <div className="proof-stage">
-      <DevelopCanvas key={active.id} frame={active.id} hidden={false} peek={peek && active.rendered}
+      {repairs && face!=null && !peek && <FaceCompare repairsOnly key={"repairs-"+active.id} id={active.id} rev={rev}
+        projection={repairs.projection} boxes={repairs.boxes} index={face} repairLabel={sources?.names[repairs.indices[face]]} move={moveFace} close={()=>setFace(undefined)}/>}
+      <DevelopCanvas key={active.id} repaired={hasRepair(active)} frame={active.id} hidden={inspecting && !peek} peek={peek && active.rendered}
         before={original} after={active.rendered ? renderUrl(active.id,"after",rev) : original}
         mode={view} scale={scale} onScale={setScale}/>
     </div>

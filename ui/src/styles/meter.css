@@ -1,0 +1,33 @@
+:root[data-theme=light] .photo-meter {--meter-theme:light}
+.studio-inspector .photo-meter canvas,.meter-retry {display:block;width:100%;height:49px}
+.meter-controls,.clip-dismiss,.clip-shadow,.clip-highlight {display:flex;align-items:center;gap:6px}
+.meter-controls {justify-content:space-between;margin-bottom:3px;font-variant-numeric:tabular-nums}
+.meter-controls button,.meter-retry {color:var(--muted);font-size:11px;font-weight:500}
+.meter-controls button {min-height:22px;border-radius:7px;padding-inline:6px}
+.meter-controls button:not(:disabled):hover {background:var(--hover);color:var(--ink)}
+.meter-controls button[aria-pressed=true] {background:var(--accent-soft);color:var(--ink)}
+.clip-shadow::before,.clip-highlight::before {content:"";width:8px;height:8px;border-radius:50%;background:var(--warning-color);box-shadow:0 0 0 1px #80808024}
+.clip-shadow {--warning-color:#357cf9}
+.clip-highlight {--warning-color:#ff3947}
+.meter-controls .clip-highlight {flex-direction:row-reverse}
+.meter-controls [aria-pressed=false]::before {background:transparent;box-shadow:inset 0 0 0 1.5px var(--warning-color)}
+.clip-dismiss {position:absolute;bottom:23px;left:50%;transform:translateX(-50%);z-index:3;
+  padding:7px 11px;gap:12px;border-radius:20px;color:#fff;background:#161619d9;backdrop-filter:blur(14px);
+  font-size:11px;font-weight:500;box-shadow:0 1px 6px #0002,inset 0 0 0 1px #ffffff26}
+.clip-dismiss:hover {background:#242428}
+
+/* Keep the graph in sight while adjusting the last controls on a Mac. */
+.meter-header {display:contents}
+@media(min-width:1024px) and (min-height:680px) {
+  .studio-inspector .meter-header:has(.photo-meter + [data-adjusting=true]) {
+    display:block;position:sticky;top:0;z-index:5;background:var(--inspector-well);
+    box-shadow:0 -16px 0 var(--inspector-well),0 5px 0 var(--inspector-well);
+  }
+  :root[data-theme] .studio-inspector .meter-header:has(.photo-meter) .studio-tools {position:static;box-shadow:none}
+  .studio-inspector:has(.photo-meter + [data-adjusting=true]) {scroll-padding-top:168px}
+}
+@media(max-width:799px) and (min-height:541px) {
+  :root .studio-inspector .meter-header [data-testid=histogram] {display:block;padding-bottom:4px}
+  :root .studio-inspector .photo-meter canvas {height:32px}
+  .meter-controls button {min-height:28px}
+}

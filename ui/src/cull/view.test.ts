@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, linkedBox, reviewFaces, hasEyeWarning, eyeLabel, uncertainEyes, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
+import { moveReview, reviewCenter, reviewWheelFactor, visibleCenter, inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, linkedBox, reviewFaces, hasEyeWarning, eyeLabel, uncertainEyes, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
 import { cullCommand } from "./keys.ts"
+import { faceProjection, projectedFaces } from "../edit/faceFraming.ts"
+import { emptyRecipe } from "../edit/recipe.ts"
 
 test("columns stay between 2 and 12", () => {
   assert.equal(clampColumns(1), 2)
@@ -100,6 +102,9 @@ test("cull keys match the Photo Mechanic map", () => {
   assert.deepEqual(cullCommand({ key: "Escape" }, "compare"), { type: "grid" })
   assert.deepEqual(cullCommand({ key: "z" }, "loupe"), { type: "zoom" })
   assert.deepEqual(cullCommand({ key: "c" }, "grid"), { type: "compare" })
+  assert.deepEqual(cullCommand({key:"r"},"compare"),{type:"pin"})
+  for(const place of ["loupe","grid"] as const) assert.equal(cullCommand({key:"r"},place),null)
+  for(const modifier of ["shift","ctrl","meta","alt"]) assert.equal(cullCommand({key:"r",[modifier]:true},"compare"),null)
   assert.deepEqual(cullCommand({ key: "f" }, "loupe"), { type: "face-focus" })
   assert.deepEqual(cullCommand({ key: "F" }, "grid"), { type: "face-focus" })
   assert.deepEqual(cullCommand({ key: "n" }, "grid"), { type: "survey" })
@@ -214,4 +219,89 @@ test("scrubbing drops stale previews, retries errors and revisits evicted photos
   finish(3)
   warm(["a","b","999"])
   assert.deepEqual(urls(),["a","b","999","b","a"])
+})
+
+test("pan with independent subject positions and discard offsets for displaced photos",()=>{
+  const center={x:.5,y:.5,scale:1}
+  const aligned=moveReview(center,{x:.75,y:.25},1,"a",["a","b"],true)
+  assert.deepEqual(reviewCenter(aligned,"a"),{x:.75,y:.25})
+  assert.deepEqual(reviewCenter(aligned,"b"),{x:.5,y:.5})
+  const moved=moveReview(aligned,{x:.5,y:.5},2,"a",["a","b"])
+  assert.deepEqual(reviewCenter(moved,"b"),{x:.25,y:.75})
+  const next=moveReview(moved,{x:.5,y:.5},1,"b",["b","c"])
+  assert.deepEqual(reviewCenter(next,"a"),reviewCenter(next,"c"))
+  assert.equal(visibleCenter(400,800,200),.25)
+  assert.equal(visibleCenter(400,800,-900),.75)
+  assert.equal(visibleCenter(400,200,230),.5)
+})
+
+test("trackpad zoom is gradual, reciprocal and limited per paint",()=>{
+  assert.ok(reviewWheelFactor(-1)>1 && reviewWheelFactor(-1)<1.003)
+  assert.ok(reviewWheelFactor(-500)<1.25)
+  assert.ok(Math.abs(reviewWheelFactor(-90)*reviewWheelFactor(90)-1)<1e-9)
+})
+
+test("face crops stay registered across preview sizes, framing and photo edges",()=>{
+  const face:[number,number,number,number]=[.45,.4,.1,.2]
+  const close=inspectionBox(420,500,1800,1200,{face,portrait:false})
+  for(const portrait of [false,true]){
+    const a=inspectionBox(420,500,1800,1200,{face,portrait})
+    const b=inspectionBox(420,500,900,600,{face,portrait})
+    assert.equal(a.width,b.width)
+    assert.equal(a.top,b.top)
+    assert.equal(a.left,b.left)
+    assert.equal(a.left+a.width*.5,210)
+    assert.equal(a.width<close.width,portrait)
+    const edge=inspectionBox(420,500,1800,1200,{face:[.94,-.02,.08,.08],portrait})
+    assert.equal(edge.left+edge.width,420)
+    assert.equal(edge.top,0)
+  }
+})
+
+test("face projections match centered, rotated and straightened preview dimensions",()=>{
+  const base=emptyRecipe()
+  const p=faceProjection(239,101,{...base,aspect:"3:2"})
+  assert.deepEqual([p.width,p.height,p.matrix[4]],[152,101,-43])
+  const turned=faceProjection(239,101,{...base,rotation:90,aspect:"2:3"})
+  assert.deepEqual([turned.width,turned.height],[101,152])
+  const constrained=faceProjection(1400,933,{...base,angle:-8,constrain:true})
+  assert.deepEqual([constrained.width,constrained.height],[1166,777])
+  const legacy=faceProjection(1400,933,{...base,angle:-8})
+  assert.ok(legacy.width>1400 && legacy.height>933)
+})
+
+test("mirror and crop keep original indices for repairs and retain edge masks",()=>{
+  const transform=faceProjection(1600,1000,{...emptyRecipe(),aspect:"free",flip_h:true,crop:{left:0,top:0,right:.5,bottom:1}})
+  const {boxes,indices,masks}=projectedFaces([[.1,.2,.1,.2],[.7,.4,.1,.2]],transform)
+  assert.deepEqual(indices,[1])
+  assert.equal(masks.length,2)
+  assert.ok(Math.abs(boxes[0][0]-.4)<1e-9)
+  assert.equal(boxes[0][2],.2)
+})
+
+import {comparePartner, nextBurst} from "./compare.ts"
+
+test("Compare keeps the current burst at a scene boundary and across interleaved cameras", () => {
+  const rows = ["A","A","B","A","C",null,null].map((group_id,i)=>({group_id,id:String(i)}))
+  assert.equal(comparePartner(rows,1),rows[0])
+  assert.equal(comparePartner(rows,3),rows[1])
+  assert.equal(comparePartner(rows,1,rows[3]),rows[3])
+  assert.equal(comparePartner(rows,1,rows[2]),rows[0])
+  assert.equal(comparePartner(rows.slice(0,3),1,rows[3]),rows[0])
+  assert.equal(comparePartner(rows,5),rows[6])
+  assert.equal(comparePartner(rows,6),rows[5])
+  assert.equal(comparePartner(rows,-1),undefined)
+  assert.equal(comparePartner([rows[0]],0),undefined)
+  const patched = rows.map((row,i)=>({...row,blink_patch:i===1?{}:null}))
+  assert.equal(comparePartner(patched,1,patched[3]),patched[0])
+  assert.equal(comparePartner([rows[0],rows[1],rows[3]],1),rows[3])
+})
+
+test("pinned burst navigation skips the reference, respects bounds and handles singletons", () => {
+  const rows = ["A","A","B","C",null,null].map((group_id,i)=>({group_id,id:String(i)}))
+  assert.equal(nextBurst(rows,0,1,"2"),rows[3])
+  assert.equal(nextBurst(rows,3,-1,"2"),rows[1])
+  assert.equal(nextBurst(rows,4,1,"0"),rows[5])
+  assert.equal(nextBurst(rows,5,1,"0"),undefined)
+  assert.equal(nextBurst(rows,1,-1,"2"),undefined)
 })

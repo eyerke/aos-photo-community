@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ChevronLeft, ChevronRight, ClipboardCopy, X } from "lucide-react"
+import { ArrowRight, ChevronLeft, ChevronRight, ClipboardCopy, X } from "lucide-react"
 import { lookGroups, standardGroups, allGroups, SYNC_GROUPS, type SyncGroupId } from "./groups.ts"
 import { Button } from "../components/ui/button.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
@@ -13,6 +13,7 @@ export type Transfer = {
   source:Frame
   targets:Frame[]
   groups:Groups
+  reference?:boolean
 }
 
 const titles = {copy:"Copy settings",sync:"Sync settings",paste:"Paste settings",update:"Copied settings"}
@@ -27,6 +28,7 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
   srcFor:(frame:Frame)=>string
 }) {
   const {source,mode,targets}=plan
+  const single=plan.reference && mode==="paste" && targets.length===1
   const [groups,setGroups]=useState(plan.groups)
   const [excluded,setExcluded]=useState(new Set<string>())
   const [query,setQuery]=useState("")
@@ -62,7 +64,7 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
   }
   const action=mode==="update"?"Update settings":copying?"Copy settings":
     (mode==="sync"?"Sync to ":"Paste to ")+chosen+(chosen===1?" photo":" photos")
-  return <Modal open title={titles[mode]} testId="selective-sync-sheet" wide={!copying}
+  return <Modal open title={single?"Copy from reference":titles[mode]} testId="selective-sync-sheet" wide={!copying}
     onOpenChange={open=>{if(!open && !busy) close()}}
     footer={<div className="transfer-footer">
       {error && <p role="alert">{error}</p>}
@@ -72,13 +74,23 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
         {busy ? "Working…" : action}
       </Button>
     </div>}>
-    <div className="transfer-source">
+    {single ? <div className="match-transfer">
+      <figure>
+        <PhotoThumb eager src={srcFor(source)}/>
+        <figcaption>Reference<strong title={source.filename}>{source.filename}</strong></figcaption>
+      </figure>
+      <ArrowRight size={18} aria-hidden="true"/>
+      <figure>
+        <PhotoThumb eager src={srcFor(targets[0])}/>
+        <figcaption>Apply to<strong title={targets[0].filename}>{targets[0].filename}</strong></figcaption>
+      </figure>
+    </div> : <div className="transfer-source">
       <PhotoThumb eager src={srcFor(source)} fallbackSrc={previewUrl(source.id)}/>
       <div><small>Source</small><strong title={source.filename}>{source.filename}</strong>
         <p>{copying ? "Paste uses this photo’s latest edits while Develop stays open." : "Only checked photos receive these settings. The source stays unchanged."}</p>
       </div>
-    </div>
-    <div className="transfer-body" data-targets={!copying}>
+    </div>}
+    <div className="transfer-body" data-targets={!copying && !single}>
       <section>
         <div className="sync-choices">
           <span>{count} of {SYNC_GROUPS.length} groups</span>
@@ -101,7 +113,7 @@ export function SelectiveSyncModal({plan,busy,error,close,confirm,srcFor}:{
           <p className="transfer-caution">Check framing before applying crops, masks or healing to other photos.</p>}
         {!copying && <p className="transfer-note">This replaces slider history on affected photos. Undo the latest paste or sync from Photo actions, even after reopening.</p>}
       </section>
-      {!copying && <section className="transfer-targets">
+      {!copying && !single && <section className="transfer-targets">
         <div className="sync-choices">
           <span>{chosen} of {targets.length} photos</span>
           <button disabled={busy || !results.length} onClick={()=>toggle(results,!checked)}>

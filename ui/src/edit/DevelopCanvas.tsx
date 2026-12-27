@@ -1,3 +1,5 @@
+import { PreviewMap } from "../components/PreviewMap.tsx"
+import type {Warnings} from "./meter.ts"
 import type {LivePreview} from "./livePreview.ts"
 import {LiveAfter,type LiveSettings} from "./LiveAfter.tsx"
 import type {SliderRow} from "../lib/api.ts"
@@ -10,12 +12,15 @@ import "../styles/inspection.css"
 export type ViewMode = "after" | "before" | "split" | "side"
 
 type Props = {
+  warnings?: Warnings
+  repaired?: boolean
   settings?: LiveSettings
   preview?: LivePreview
   rows?: SliderRow[]
   onRetry?: () => void
   hidden: boolean
   subject?: [number,number,number,number]
+  reference?:{src:string;name:string;target:string}
   before: string
   after: string
   frame: string
@@ -60,49 +65,20 @@ function Divider({box,value,change}:{box:FitPlacement;value:number;change:(n:num
   </div>
 }
 
-function PreviewMap({box,src,move}:{box:FitPlacement;src:string;move:(center:{x:number;y:number})=>void}) {
-  if(box.width<=box.viewW && box.height<=box.viewH) return null
-  const x=Math.max(0,-box.left/box.width)
-  const y=Math.max(0,-box.top/box.height)
-  const w=Math.min(1,box.viewW/box.width)
-  const h=Math.min(1,box.viewH/box.height)
-  const bounded=(n:number)=>Math.min(1,Math.max(0,n))
-  function jump(e:PointerEvent<HTMLButtonElement>) {
-    const r=e.currentTarget.getBoundingClientRect()
-    move({x:bounded((e.clientX-r.left)/r.width),y:bounded((e.clientY-r.top)/r.height)})
-  }
-  return <button className="preview-map" data-testid="preview-map" aria-label="Navigate zoomed photo"
-    title="Click or drag to move · Arrow keys to pan · Enter to center"
-    style={{aspectRatio:box.width/box.height,"--map-ratio":box.width/box.height} as CSSProperties}
-    onPointerDown={e=>{
-      if(e.button!==0 || !e.isPrimary) return
-      e.stopPropagation()
-      e.currentTarget.setPointerCapture(e.pointerId)
-      jump(e)
-    }}
-    onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)) jump(e)}}
-    onDoubleClick={e=>e.stopPropagation()}
-    onKeyDown={e=>{
-      const step=e.shiftKey ? .4 : .12
-      const delta:Record<string,number[]>={ArrowLeft:[-w,0],ArrowRight:[w,0],ArrowUp:[0,-h],ArrowDown:[0,h]}
-      const dir=delta[e.key]
-      if(!dir) return
-      e.stopPropagation()
-      e.preventDefault()
-      move({x:bounded(x+w/2+dir[0]*step),y:bounded(y+h/2+dir[1]*step)})
-    }}
-    onClick={e=>{if(!e.detail) move({x:.5,y:.5})}}>
-    <img src={src} alt="" draggable={false}/>
-    <span style={{left:x*100+"%",top:y*100+"%",width:w*100+"%",height:h*100+"%"}}/>
-  </button>
-}
-
 // Both panes share a normalized center, never a translation of the toolbar or divider.
-export function DevelopCanvas({settings,preview,rows,onRetry,hidden,subject,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
+export function DevelopCanvas({warnings,repaired,settings,preview,rows,onRetry,hidden,subject,reference,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
   const [attempt,retry]=useState(0)
   const [box,setBox]=useState<FitPlacement|null>(null)
   const [editedBox,setEditedBox]=useState<FitPlacement|null>(null)
   const [failure,setFailure]=useState("")
+  const [referenceError,setReferenceError]=useState("")
+  const [referenceAttempt,retryReference]=useState(0)
+  const [referenceAspect,setReferenceAspect]=useState(1)
+  // Width-limited photos occupy width² / aspect. Share the space by area
+  // without cropping either image or changing the pan coordinates.
+  const share=editedBox && reference
+    ? Math.min(.65,Math.max(.35,1/(1+Math.sqrt(editedBox.naturalW/editedBox.naturalH/referenceAspect))))
+    : .5
   const drag=useRef<{id:number;x:number;y:number;cx:number;cy:number;w:number;h:number}|null>(null)
   const [split,setSplit] = useState(50)
   const [anchor,setCenter] = useState<{x:number;y:number}>()
@@ -122,15 +98,19 @@ export function DevelopCanvas({settings,preview,rows,onRetry,hidden,subject,befo
   const release=()=>{drag.current=null}
   const failedBefore = failure===before && mode!=="after"
   const failedAfter = failure===after && mode!=="before" && !geometry
+  const showRepair = repaired && !failedAfter && !peek && !geometry && !!editedBox
   const mapBefore = mode==="before" || failedAfter
   const mapBox = mapBefore ? box : editedBox
+  // Preserve pan, zoom and divider state, but let the visible face panes
+  // exclusively own the live transform, proof request and histogram feed.
+  if(hidden) return null
   const original=<FitPhoto key={"before"+attempt} src={before} alt="Before" testId="before-image" focus={zoom}
     onPlacement={setBox} onError={()=>setFailure(before)}/>
-  const edited=geometry || (preview && settings && rows && preview.frame===frame ? <LiveAfter key={"after"+attempt} src={after} settings={settings} rows={rows} preview={preview} focus={zoom}
+  const edited=geometry || (preview && settings && rows && preview.frame===frame ? <LiveAfter warnings={warnings} key={"after"+attempt} src={after} settings={settings} rows={rows} preview={preview} focus={zoom}
     onPlacement={setEditedBox} onError={()=>setFailure(after)}/> :
     <FitPhoto key={"after"+attempt} src={after} alt="After" testId="after-image" focus={zoom}
       onPlacement={setEditedBox} onError={()=>setFailure(after)}/>)
-  return <div hidden={hidden} className="inspection" data-testid="view-mode" data-view={mode} data-scale={zoom?.scale ?? 0} data-geometry={!!geometry}
+  return <div className="inspection" data-testid="view-mode" data-view={mode} data-scale={zoom?.scale ?? 0} data-geometry={!!geometry}
     data-frame-id={frame}
     onDoubleClick={e=>{
       if(!zoom) return
@@ -158,15 +138,25 @@ export function DevelopCanvas({settings,preview,rows,onRetry,hidden,subject,befo
       setCenter({x:clamp((d.cx+d.x-e.clientX)/d.w),y:clamp((d.cy+d.y-e.clientY)/d.h)})
     }}
     onPointerCancel={release} onPointerUp={release} onLostPointerCapture={release}>
-    {side ? <div className="inspection-pair" data-testid="side-by-side">
+    {reference ? <div className="inspection-pair match-pair" data-testid="reference-pair"
+      style={{"--reference-width":share+"fr","--editing-width":(1-share)+"fr"} as CSSProperties}>
+      <figure className="inspection-pane" data-photo-stage="">
+        <FitPhoto key={reference.src+":"+referenceAttempt} src={reference.src} alt={reference.name} testId="reference-image"
+          focus={zoom} onPlacement={box=>{if(box)setReferenceAspect(box.naturalW/box.naturalH)}} onError={()=>setReferenceError(reference.src)}/>
+        <figcaption>Reference · {reference.name}</figcaption>
+        {referenceError===reference.src && <button className="retry-reference" onClick={()=>{setReferenceError("");retryReference(n=>n+1)}}>Retry reference</button>}
+      </figure>
+      <figure className="inspection-pane" data-photo-stage="">{edited}<figcaption>Editing · {reference.target}</figcaption></figure>
+    </div> : side ? <div className="inspection-pair" data-testid="side-by-side">
       <figure className="inspection-pane" data-photo-stage="">{original}<figcaption>Before</figcaption></figure>
-      <figure className="inspection-pane" data-photo-stage="">{edited}<figcaption>After</figcaption></figure>
+      <figure className="inspection-pane" data-photo-stage="">{edited}<figcaption>{showRepair ? "After · Eyes repaired" : "After"}</figcaption></figure>
     </div> : <div className="inspection-pane" data-photo-stage="">
       {original}
       <div hidden={mode==="before"} className="inspection-layer" data-testid={wipe?"split-after":undefined}
         style={wipe && !failedBefore ? {clipPath:`inset(0 calc(100% - ${cut}px) 0 0)`} : undefined}>{edited}</div>
       {wipe && !failedBefore && !failedAfter && box && <Divider box={box} value={split} change={n=>setSplit(Math.max(0,Math.min(100,n)))}/>}
       {peek && <span className="inspection-peek">Before</span>}
+      {showRepair && mode==="after" && <span className="inspection-peek">Eyes repaired</span>}
     </div>}
     {!!zoom?.scale && mapBox && <PreviewMap box={mapBox} src={mapBefore?before:after} move={setCenter}/>}
     {(failedBefore || failedAfter) && <button className="retry-preview" onClick={()=>{setFailure("");retry(n=>n+1);onRetry?.()}}>

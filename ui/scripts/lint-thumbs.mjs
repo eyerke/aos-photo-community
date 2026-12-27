@@ -17,7 +17,7 @@ async function files(dir) {
 const hits = []
 for (const path of await files(root)) {
   const text = await readFile(path, "utf8")
-  if (text.includes("object-cover") || text.includes("object-fill") || text.includes("objectFit: \"fill\"") || text.includes("object-fit: fill") || text.includes("object-fit:fill")) {
+  if (text.includes("object-cover") || text.includes("object-fill") || /(?:objectFit|object-fit)\s*:\s*["']?(?:fill|cover)\b/.test(text)) {
     hits.push(path)
   }
 }

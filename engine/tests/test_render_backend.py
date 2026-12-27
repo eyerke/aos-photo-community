@@ -166,3 +166,70 @@ def test_raf_sensor_bias_is_scoped_and_preserves_signed_gamut():
     assert raf_exposure_offset(Path("photo.RAF"), {"XMP:RawExposureBias": .28}) == 0
     for legacy in (0, None, 999):
         np.testing.assert_array_equal(normalize_raf(pixels.copy(), legacy), pixels)
+
+
+def test_review_color_matches_full_matrix_including_last_partial_band():
+    from aos_engine.raw_decode import _review_color
+
+    rng = np.random.default_rng(116)
+    rgb = rng.integers(0, 65536, size=(817, 733, 3), dtype=np.uint16)
+    rgb.flags.writeable = False
+    gains = np.array([1.91, 1.0, 1.37], dtype=np.float32)
+    matrix = np.array([[1.6, -.4, -.2], [-.18, 1.2, -.02], [.06, -.16, 1.10]], dtype=np.float32)
+    work = np.maximum(rgb.astype(np.float32) / 65535.0 * gains.reshape(1, 1, 3), 0)
+    expected = np.maximum(np.tensordot(work, matrix, axes=([2], [1])), 0)
+    actual = _review_color(rgb, gains, matrix)
+    assert actual.dtype == np.float32
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=5e-7)
+
+
+@pytest.mark.parametrize("turns", [0, 1])
+def test_parallel_float_resize_matches_serial_planes(turns):
+    from PIL import Image
+
+    from aos_engine.raw_decode import _resize_linear
+
+    source = np.random.default_rng(135).normal(size=(1111, 987, 3)).astype(np.float32)
+    pixels = np.rot90(source, turns)
+    pixels.flags.writeable = False
+    h, w = pixels.shape[:2]
+    scale = 771 / max(h, w)
+    size = (round(w * scale), round(h * scale))
+    expected = np.stack([
+        np.asarray(Image.fromarray(np.ascontiguousarray(plane)).resize(size, Image.Resampling.BOX))
+        for plane in np.moveaxis(pixels, -1, 0)
+    ], axis=-1)
+    np.testing.assert_array_equal(_resize_linear(pixels, 771), np.maximum(expected, 0))
+
+
+def test_review_orientation_reuses_import_then_rechecks_replacements(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from aos_engine import raw_decode as raw
+
+    original, second = tmp_path / "raw.ARW", tmp_path / "other.ARW"
+    original.write_bytes(b"one")
+    second.write_bytes(b"two")
+    batch = [{"SourceFile": str(path), "File:FileType": "ARW", "IFD0:Orientation": code}
+             for path, code in [(original, 8), (second, 3)]]
+    monkeypatch.setattr(raw.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=json.dumps(batch)))
+    assert len(raw.batch_exif([original, second])) == 2
+    reads = []
+
+    def fresh(path):
+        reads.append(path)
+        if len(reads) == 1:
+            raise OSError("temporarily disconnected")
+        return {"IFD0:Orientation": 6}
+
+    monkeypatch.setattr(raw, "read_exif", fresh)
+    assert raw._review_orientation(original) == 8
+    assert raw._review_orientation(second) == 3
+    assert reads == []
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"new")
+    replacement.replace(original)
+    assert raw._review_orientation(original) == 1
+    assert raw._review_orientation(original) == 6
+    assert raw._review_orientation(original) == 6
+    assert reads == [original, original]

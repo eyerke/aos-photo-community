@@ -6,12 +6,52 @@ import json
 from pathlib import Path
 import runpy
 import secrets
+import shutil
+import subprocess
 import tempfile
 
 
-def build(folder, manifest, output, exclude=()):
+def pixel_hash(image):
+    digest = hashlib.sha256(f"{image.width}x{image.height}:RGB:".encode())
+    digest.update(image.tobytes())
+    return digest.hexdigest()
+
+
+def compact_copy(raw, target, display, expected):
+    # Keep the JPEG scan data. Only the orientation and color profile are
+    # needed to reproduce the original rendering. Never edit the source.
+    subprocess.run(["exiftool", "-all=", "-tagsFromFile", "@", "-ICC_Profile",
+                    "-IFD0:Orientation", "-o", str(target.resolve()), "-"],
+                   input=raw, check=True, capture_output=True, timeout=60)
+    with display(target) as check:
+        if pixel_hash(check) != expected:
+            raise ValueError(f"Compact copy changed the displayed pixels of {target.name}")
+
+
+def write_page(review, session, manifest, compact):
+    # Anonymous ordinal pairs only. Do not include user-supplied strings in HTML.
+    navigation = []
+    shoot = group = 0
+    previous = None
+    for row in manifest.values():
+        new_shoot = previous is None or row.get("shoot") != previous.get("shoot")
+        if new_shoot:
+            shoot += 1
+        if new_shoot or not row.get("group") or row["group"] != previous.get("group"):
+            group += 1
+        navigation.append((shoot, group))
+        previous = row
+    html = Path(__file__).with_suffix(".html").read_text()
+    (review / "index.html").write_text(html.replace("__NAV__", json.dumps(navigation))
+                                     .replace("__EXT__", "jpg" if compact else "png")
+                                     .replace("__SESSION__", session))
+
+
+def build(folder, manifest, output, exclude=(), compact=False):
     if not isinstance(manifest, dict) or not manifest or output.exists():
         raise ValueError("Use a nonempty filename manifest and a new output folder")
+    if compact and not shutil.which("exiftool"):
+        raise ValueError("Install ExifTool for compact reviews or omit --compact to use PNG")
     display = runpy.run_path(str(Path(__file__).with_name("blind-review.py")))["display_image"]
     grouped = any("shoot" in row for row in manifest.values())
     if grouped and any(not isinstance(row.get("shoot"), str) or not row["shoot"].strip()
@@ -61,11 +101,16 @@ def build(folder, manifest, output, exclude=()):
             if url:
                 known_urls.add(url)
             with display(io.BytesIO(raw)) as image:
-                pixels = hashlib.sha256(f"{image.width}x{image.height}:RGB:".encode() + image.tobytes()).hexdigest()
+                pixels = pixel_hash(image)
                 if pixels in known_pixels:
                     raise ValueError(f"Duplicate displayed pixels at frame {number}")
                 known_pixels.add(pixels)
-                image.save(review / f"{number}.png", compress_level=2)
+                if not compact:
+                    image.save(review / f"{number}.png", compress_level=2)
+                image.thumbnail((280, 192))
+                image.save(review / f"{number}-thumb.jpg", quality=86)
+            if compact:
+                compact_copy(raw, review / f"{number}.jpg", display, pixels)
             entry = {"id": name, "sha256": digest, "rgb_sha256": pixels}
             if url:
                 entry["url"] = url
@@ -73,12 +118,13 @@ def build(folder, manifest, output, exclude=()):
                 entry["shoot"] = row["shoot"]
             rows.append(entry)
         (root / "key.json").write_text(json.dumps(dict(session=session, frames=rows), indent=2))
-        html = Path(__file__).with_suffix(".html").read_text()
-        (review / "index.html").write_text(html.replace("__COUNT__", str(len(rows))).replace("__SESSION__", session))
+        write_page(review, session, manifest, compact)
         root.rename(output)
 
 
 def decode(key, ballot):
+    if not isinstance(ballot, dict) or "labels" not in ballot or "session" not in ballot:
+        raise ValueError("Expected a saved review")
     frames, labels = key["frames"], ballot["labels"]
     if (key["session"] != ballot["session"] or not frames or len({f["id"] for f in frames}) != len(frames)
             or not isinstance(labels, dict) or set(labels) != {str(i+1) for i in range(len(frames))}):
@@ -86,12 +132,14 @@ def decode(key, ballot):
     result = []
     for index, frame in enumerate(frames, 1):
         row = labels[str(index)]
-        if row.get("label") not in ("must", "acceptable", "reject") or row.get("eyes") not in ("clear", "blink", "unknown"):
+        if (not isinstance(row, dict) or row.get("label") not in ("must", "acceptable", "reject")
+                or row.get("eyes") not in ("clear", "blink", "unknown")
+                or not isinstance(row.get("moment", ""), str) or len(row.get("moment", "")) > 100):
             raise ValueError(f"Check label and eyes for frame {index}")
         labeled = dict(id=frame["id"], label=row["label"], eyes=row["eyes"])
         if "shoot" in frame:
             labeled["shoot"] = frame["shoot"]
-        if row.get("moment"):
+        if row.get("moment", "").strip():
             labeled["moment"] = row["moment"].strip()
         result.append(labeled)
     return result
@@ -105,12 +153,14 @@ if __name__ == "__main__":
         make.add_argument(name, type=Path)
     make.add_argument("--exclude-key", type=Path, action="append", default=[],
                       help="Prior label kit key to exclude from this cohort. Repeat for multiple sets.")
+    make.add_argument("--compact", action="store_true",
+                      help="Use ExifTool to strip JPEGs without recompression and verify display hashes.")
     read = tasks.add_parser("decode")
     read.add_argument("key", type=Path)
     read.add_argument("ballot", type=Path)
     args = cli.parse_args()
     if args.action == "build":
         build(args.folder, json.loads(args.manifest.read_text()), args.output,
-              [json.loads(path.read_text()) for path in args.exclude_key])
+              [json.loads(path.read_text()) for path in args.exclude_key], args.compact)
     else:
         print(json.dumps(decode(json.loads(args.key.read_text()), json.loads(args.ballot.read_text())), indent=2))

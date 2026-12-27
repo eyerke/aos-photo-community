@@ -14,6 +14,8 @@ mod bookmarks;
 mod engine;
 mod error;
 #[cfg(target_os = "macos")]
+mod finder;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 mod photos;
@@ -31,6 +33,7 @@ fn stop_photos() {}
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 fn photos_progress() -> usize { 0 }
+mod appearance;
 mod menu;
 mod paths;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -166,7 +169,8 @@ fn main() {
     engine::install_panic_hook();
     tauri::Builder::default()
         .menu(menu::native_menu)
-        .invoke_handler(tauri::generate_handler![add_to_photos, photos_progress, stop_photos, share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
+        .on_menu_event(menu::handle_menu)
+        .invoke_handler(tauri::generate_handler![appearance::photo_appearance, add_to_photos, photos_progress, stop_photos, share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
         .setup(|app| {
             if let Err(err) = launch(app) {
                 eprintln!("Studio—Y Photo startup failed: {err}");
@@ -320,7 +324,18 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
     eprintln!("Studio—Y Photo window {window_url}");
 
     let parsed = Url::parse(&window_url).map_err(|err| Msg::new(format!("window url: {err}")))?;
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
+    #[cfg(target_os = "macos")]
+    finder::listen(app.handle());
+    appearance::apply(app.handle(), &data_dir);
+    app.manage(DataDir(data_dir));
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed));
+    // Keep AppKit’s actual window buttons. Align them with the 54pt workspace toolbar.
+    #[cfg(target_os = "macos")]
+    let window = window
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 20.0));
+    window
         .title("Studio—Y Photo")
         .inner_size(1440.0, 900.0)
         .min_inner_size(1100.0, 720.0)
@@ -329,7 +344,6 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
         .build()
         .map_err(|err| Msg::new(err.to_string()))?;
 
-    app.manage(DataDir(data_dir));
     app.manage(ShellState {
         engine: Mutex::new(engine),
         proxy: Mutex::new(proxy),

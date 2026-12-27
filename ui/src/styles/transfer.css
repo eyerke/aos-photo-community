@@ -74,3 +74,22 @@
 .sync-choices {flex-wrap:wrap}
 .transfer-hidden:disabled {opacity:.55}
 .transfer-hidden:enabled:hover {text-decoration:underline}
+
+/* For one reference and one destination the confirmation itself is the scope. */
+.match-transfer {display:grid;grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr);gap:12px;align-items:center}
+.match-transfer figure {min-width:0}
+.match-transfer .photo-thumb {height:clamp(85px,20vh,215px);width:100%;background:#101012;border-radius:14px}
+.match-transfer figcaption {font-size:12px;color:var(--muted);margin:7px 1px 0}
+.match-transfer strong {display:block;font-size:14px;font-weight:590;color:var(--ink);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+:root .match-transfer+.transfer-body .sync-options {grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+:root .transfer-body .sync-options label {border-radius:12px}
+:root .transfer-body .sync-options label:has(input:checked) {color:var(--ink);background:var(--tray);border-color:var(--ink)}
+:root .transfer-body .sync-choices {flex-wrap:wrap;gap:6px}
+:root .transfer-body .sync-choices button {border-radius:18px;padding-inline:12px;background:var(--tray);color:var(--ink)}
+:root .transfer-body .sync-choices button:hover {background:var(--tint)}
+:root [data-testid=selective-sync-sheet]>h2 {font-size:21px}
+@media(max-width:700px) {
+  :root .match-transfer+.transfer-body .sync-options {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .match-transfer {gap:6px}
+  :root .transfer-body .sync-choices button {padding-inline:7px}
+}

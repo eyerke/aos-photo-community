@@ -499,6 +499,15 @@ def fill_iptc(text: str, values: dict) -> tuple[str, int, int]:
     return _serialize(root), fields, words
 
 
+def publication_packet(values: dict) -> bytes:
+    """Serialize approved IPTC values in a fresh XMP packet for rendered images."""
+    text, _, _ = fill_iptc(_serialize(_blank()), values)
+    packet = text.encode("utf-8")
+    if len(packet) > 60000:
+        raise ValueError("Shorten the IPTC fields to fit in the image.")
+    return packet
+
+
 def render_xmp(sliders: dict, cull: dict, preset_ref: str, prediction_id: str, process_version: str = "15.4") -> str:
     """A new sidecar. White balance defaults to Custom when temperature is set."""
     root = _blank()

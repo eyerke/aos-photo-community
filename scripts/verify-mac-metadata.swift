@@ -24,6 +24,18 @@ func packet(_ path: String) throws -> CGImageMetadata {
 
 do {
     let args = CommandLine.arguments
+    if args.count == 4 && args[1] == "--delivery" {
+        for path in args.dropFirst(2) {
+            guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+                  let image = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else {
+                throw VerificationError.unreadable("delivered image")
+            }
+            try verify(image, ["dc:title": "Garden study", "dc:description": "Café & garden",
+                               "dc:rights": "© Studio Y", "photoshop:City": "Lyon"])
+        }
+        print("Apple ImageIO read the embedded title, caption, copyright and city in JPEG and TIFF.")
+        exit(0)
+    }
     if args.count == 4 && args[1] == "--effects" {
         let expected = try JSONDecoder().decode([String: Int].self, from: Data(args[3].utf8))
         guard expected.count == 28 else { throw VerificationError.mismatch("effect count") }

@@ -13,7 +13,7 @@ ENDPOINT = "https://api.openai.com/v1/responses"
 
 
 def preview(engine, frame_id: str) -> dict:
-    prediction = engine.prediction(frame_id) or {}
+    prediction = engine.review_prediction(frame_id) or {}
     path = Path(prediction.get("after_path") or "").resolve()
     if not path.is_relative_to((engine.root / "renders").resolve()) or not path.is_file():
         raise HTTPException(404, "Edit this photo before requesting feedback.")

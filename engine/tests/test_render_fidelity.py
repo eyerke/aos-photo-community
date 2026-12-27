@@ -458,3 +458,74 @@ def test_print_preserves_fine_color_detail_without_growing_web_previews(tmp_path
             assert image.info["icc_profile"]
             if sampling == 0:
                 assert np.abs(np.asarray(image) / 255 - pixels).mean() < 0.015
+
+
+def test_prepare_detail_survives_disconnected_drive_and_rechecks_edits(client, tmp_path, monkeypatch):
+    from shutil import copyfile
+    from types import SimpleNamespace
+
+    engine = client.app.state.engine
+    auth = {"Authorization": "Bearer test-token"}
+    raw = tmp_path / "original.ARW"
+    copyfile(A7III, raw)
+    screen = tmp_path / "screen.jpg"
+    Image.new("RGB", (64, 40), (10, 15, 20)).save(screen)
+    fid = _seed_engine(engine, raw, screen)
+    hint = f"/frames/{fid}/detail"
+    url = f"/shoots/sht_r/frames/{fid}/prepare-detail"
+    full = f"/frames/{fid}/preview?tier=full"
+    before = engine.prediction(fid)
+    assert client.head(hint).status_code == client.post(url).status_code == 401
+    assert client.post(url.replace("sht_r", "wrong"), headers=auth).status_code == 404
+    with monkeypatch.context() as m:
+        # Preview hints must not stat the RAW or its cloud sidecar.
+        is_file = Path.is_file
+        probed = []
+
+        def check(path):
+            if path in (raw, raw.with_suffix(".xmp")):
+                probed.append(path)
+            return is_file(path)
+        m.setattr(Path, "is_file", check)
+        assert client.head(hint, headers=auth).status_code == 204
+        assert not probed
+    assert not list((engine.root / "previews").rglob("*.jpg"))
+    monkeypatch.setattr("aos_engine.service.shutil.disk_usage", lambda _: SimpleNamespace(free=12 * 1024**3))
+    with monkeypatch.context() as m:
+        m.setattr("aos_engine.service.shutil.disk_usage", lambda _: SimpleNamespace(free=8 * 1024**3))
+        assert client.post(url, headers=auth).json() == {"state": "low_space"}
+    result = client.post(url, headers=auth).json()
+    assert result["state"] == "built"
+    assert client.head(hint, headers=auth).status_code == 200
+    jpeg = client.get(full, headers=auth).content
+    assert len(jpeg) == result["bytes"]
+    assert max(Image.open(io.BytesIO(jpeg)).size) == 2048
+    assert raw.read_bytes() == A7III.read_bytes()
+    raw.rename(tmp_path / "disconnected.ARW")
+    assert client.post(url, headers=auth).json() == {"state": "cached", "bytes": len(jpeg)}
+    assert client.get(full, headers=auth).content == jpeg
+    assert engine.prediction(fid) == before
+    engine.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", ('{"aspect":"1:1"}', fid))
+    assert client.head(hint, headers=auth).status_code == 204
+    assert client.post(url, headers=auth).json() == {"state": "offline"}
+    assert client.get(full, headers=auth).content != jpeg
+
+
+def test_detail_rejects_truncated_or_unsupported_previews(client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("aos_engine.service.shutil.disk_usage", lambda _: SimpleNamespace(free=12 * 1024**3))
+    engine = client.app.state.engine
+    preview = tmp_path / "screen.jpg"
+    Image.new("RGB", (64, 40)).save(preview)
+    fid = _seed_engine(engine, A7III, preview)
+    target = engine._preview_file(engine.get_frame(fid), 2048)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(preview.read_bytes()[:-2])
+    assert not engine.detail_cached(fid)
+    assert engine.prepare_detail("sht_r", fid)["state"] == "built"
+    assert engine.detail_cached(fid)
+    engine.clear_preview_cache()
+    assert not engine.detail_cached(fid)
+    engine.db.execute("UPDATE frames SET preview_only=1 WHERE id=?", (fid,))
+    assert engine.prepare_detail("sht_r", fid)["state"] == "unsupported"

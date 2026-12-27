@@ -1,19 +1,35 @@
+import { QuickOpen } from "./components/QuickOpen.tsx"
+import { ShortcutBrowser } from "./components/ShortcutBrowser.tsx"
 import { FrameFocus, StatusContext, type ReviewFocus } from "./status.ts"
-import { Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react"
+import { isTauri } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
+import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from "react"
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom"
 
 import { Modal } from "./components/ui/dialog.tsx"
-import { Keyboard, Settings2, ChevronLeft, Ellipsis } from "lucide-react"
+import { Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive, LayoutGrid, SlidersHorizontal, PanelsTopLeft } from "lucide-react"
 import { api, type Shoot } from "./lib/api.ts"
 import { cn } from "./lib/cn.ts"
-import { emitShortcut, nativeAccelerator, SHORTCUTS, typingTarget } from "./shortcuts.tsx"
+import { emitShortcut, nativeAccelerator, typingTarget } from "./shortcuts.tsx"
+
+function titleForReturn(path:string) {
+  if (path.includes("/edit")) return "Editor"
+  if (path.includes("/loupe") || path.includes("/cull")) return "Cull"
+  if (path.includes("/consistency")) return "Consistency"
+  if (path.startsWith("/styles")) return "Presets"
+  if (path === "/import") return "Import"
+  if (path === "/onboarding") return "Personal style"
+  return "Library"
+}
+
+const macWindow = isTauri() && /Mac/.test(navigator.platform)
 
 const TABS = [
-  { id: "shoots", label: "Shoots" },
-  { id: "cull", label: "Cull" },
-  { id: "edit", label: "Edit" },
-  { id: "consistency", label: "Consistency" },
-  { id: "presets", label: "Presets" },
+  { id: "shoots", label: "Library", icon: Images },
+  { id: "cull", label: "Cull", icon: LayoutGrid },
+  { id: "edit", label: "Edit", icon: SlidersHorizontal },
+  { id: "consistency", label: "Consistency", icon: PanelsTopLeft },
+  { id: "presets", label: "Presets", icon: Layers },
 ] as const
 
 export function Shell() {
@@ -25,6 +41,7 @@ export function Shell() {
   const [shoots, setShoots] = useState<Shoot[]>([])
   const [more, setMore] = useState(false)
   const [statusText, setStatusText] = useState("")
+  const [searchOpen,setSearchOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [focus, setFocus] = useState<ReviewFocus | null>(null)
   const inEditor = useMatch("/shoots/:shootId/edit/:frameId")
@@ -39,9 +56,42 @@ export function Shell() {
     setCinema(false)
   }
 
+  const settingsReturn = location.pathname === "/settings" && location.state?.settingsReturn
+  const settingsState = {settingsReturn: titleForReturn(location.pathname)}
+  const runCommand = useEffectEvent((command: string) => {
+    // Moving between workspaces must never dismiss an active sheet or lose an entry.
+    if (document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return
+    if (command === "keys") return setShortcutsOpen(true)
+    if (command === "cinema") return setCinema(value => !value)
+    if (typingTarget(document.activeElement)) return
+    switch (command) {
+      case "settings": if (location.pathname !== "/settings") navigate("/settings",{state:settingsState}); break
+      case "import": navigate("/import"); break
+      case "library": navigate("/shoots"); break
+      case "presets": navigate("/styles"); break
+    }
+  })
+  useEffect(() => {
+    if (!isTauri()) return
+    let disposed = false
+    const subscription = listen<string>("studio-command", ({payload}) => {
+      if (!disposed) runCommand(payload)
+    }).catch(() => undefined)
+    return () => {
+      disposed = true
+      void subscription.then(remove => remove?.())
+    }
+  }, [])
+
   useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (typingTarget(event.target) || document.querySelector('[role="dialog"]')) return
+      if (document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]') || event.isComposing) return
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code==="KeyK") {
+        event.preventDefault()
+        setSearchOpen(true)
+        return
+      }
+      if (typingTarget(event.target)) return
       if (nativeAccelerator(event)) return
       if (event.key === "?" || (event.shiftKey && event.key === "/")) {
         event.preventDefault()
@@ -63,9 +113,19 @@ export function Shell() {
       const onLoupe = path.includes("/loupe")
       const onEdit = path.includes("/edit")
       const meta = event.metaKey || event.ctrlKey
+      if (meta && !event.shiftKey && event.altKey && event.code === "KeyL") {
+        event.preventDefault()
+        runCommand("library")
+        return
+      }
+      if (meta && !event.shiftKey && !event.altKey && event.code === "KeyI") {
+        event.preventDefault()
+        runCommand("import")
+        return
+      }
       if (meta && event.key === ",") {
         event.preventDefault()
-        navigate("/settings")
+        runCommand("settings")
         return
       }
       if (meta && event.shiftKey && !event.altKey) {
@@ -197,8 +257,8 @@ export function Shell() {
   const currentId = shootId || shoots[0]?.id
   const active = useMemo(() => {
     const path = location.pathname
-    if (path.startsWith("/styles")) return "presets"
-    if (path.includes("/edit")) return "edit"
+    if (path.startsWith("/styles") || path === "/onboarding") return "presets"
+    if (path.includes("/edit") || path.endsWith("/write") || path.endsWith("/before") || path.endsWith("/kickstart")) return "edit"
     if (path.includes("/consistency")) return "consistency"
     if (path.includes("/cull") || path.includes("/loupe")) return "cull"
     return path === "/shoots" ? "shoots" : null
@@ -215,6 +275,8 @@ export function Shell() {
     return `/shoots/${currentId}/${id}`
   }
 
+  const targetFrame = currentFrame || focus?.id
+  const targetEdit = `/shoots/${currentId}/edit${shootId && targetFrame ? "/"+targetFrame : ""}`
   const emptySelection = active==="cull" && focus?.review?.batch?.length===0
   const title = shoots.find((s) => s.id === shootId)?.name
   const tabs = TABS.filter((tab) =>
@@ -227,24 +289,43 @@ export function Shell() {
         data-cinema={cinema ? "true" : "false"}
       >
         {cinema && <button className="exit-cinema" onClick={() => setCinema(false)}>Exit cinema · Esc</button>}
-        <header className="studio-head cinema-hide">
-          <NavLink to={fromFinder?"/shoots?view=photos":"/shoots"} title={fromFinder?"Back to photo results":"Back to shoots"} aria-label="Studio—Y Photo library" className="studio-brand">
+        {cinema && macWindow && <div data-tauri-drag-region="" className="cinema-titlebar" aria-hidden="true"/>}
+        <header className="studio-head cinema-hide" data-workspace={shootId?"shoot":"library"} data-mac-window={macWindow} data-tauri-drag-region="deep">
+          {settingsReturn ? <button className="studio-brand back-to-work" onClick={()=>navigate(-1)}>
+            <ChevronLeft size={17}/>Back to {settingsReturn}
+          </button> : <NavLink to={fromFinder?"/shoots?view=photos":"/shoots"} title={fromFinder?"Back to photo results":"Back to shoots"} aria-label="Studio—Y Photo library" className="studio-brand">
             {shootId ? <ChevronLeft size={16} /> : null}
-            <img src="/mark.svg" alt="" width={24} height={24} />
-            <span className="truncate">{title || "Studio—Y Photo"}</span>
-          </NavLink>
-          <nav aria-label="Workspace">
+            {title ? <span className="truncate">{title}</span> : <strong className="wordmark">Studio—Y <span>Photo</span></strong>}
+          </NavLink>}
+          <nav aria-label="Workspace" onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.metaKey || event.altKey || event.ctrlKey) return
+            const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('a:not([aria-disabled=true])'))
+            const i = links.indexOf(document.activeElement as HTMLAnchorElement)
+            if (i < 0) return
+            event.preventDefault()
+            event.stopPropagation()
+            const next = event.key === "Home" ? 0 : event.key === "End" ? links.length - 1 :
+              (i + (event.key === "ArrowLeft" ? -1 : 1) + links.length) % links.length
+            links[next].focus()
+          }}>
             {tabs.map((tab) => (
               <NavLink key={tab.id} to={href(tab.id)}
+                aria-current={active === tab.id ? "page" : undefined}
                 aria-disabled={tab.id==="edit" && emptySelection || undefined}
                 onClick={event=>{if(tab.id==="edit" && emptySelection) event.preventDefault()}}
                 state={active==="cull" && tab.id==="edit" && focus?.id ? {review:focus.review}
                 : (tab.id==="cull" || tab.id==="edit") ? location.state : undefined} className={cn(active === tab.id && "current")}>
-                {tab.label}
+                <tab.icon aria-hidden="true" size={15} />{tab.label}
               </NavLink>
             ))}
           </nav>
           <div className="studio-actions">
+            <button className="open-search" title="Search library (⌘K)" aria-label="Search library" aria-keyshortcuts="Meta+k Control+k" onClick={()=>setSearchOpen(true)}>
+              <Search size={16}/><span>Search</span><kbd>⌘K</kbd>
+            </button>
+            {shootId && <button title="Cinema mode (⇧Tab)" aria-label="Cinema mode" onClick={() => setCinema(true)}>
+              <Maximize size={16}/>
+            </button>}
             <button
               title="Keyboard shortcuts (?)"
               aria-label="Keyboard shortcuts"
@@ -253,10 +334,10 @@ export function Shell() {
             >
               <Keyboard size={17} />
             </button>
-            <NavLink title="Settings" aria-label="Settings" to="/settings">
-              <Settings2 size={17} />
+            <NavLink title="Settings (⌘,)" aria-label="Settings" to="/settings" replace={location.pathname==="/settings"} state={location.pathname==="/settings"?location.state:settingsState}>
+              <Settings size={17} />
             </NavLink>
-            <button title="More tools" aria-label="More tools" onClick={() => setMore(true)}>
+            <button title="More tools" aria-label="More tools" aria-haspopup="dialog" aria-expanded={more} onClick={event => { event.currentTarget.focus(); setMore(true) }}>
               <Ellipsis size={18} />
             </button>
           </div>
@@ -275,50 +356,42 @@ export function Shell() {
         <span className="sr-only" role="status" data-testid="status-bar">
           {statusText}
         </span>
-        <Modal open={more} onOpenChange={setMore} title="Workspace">
-          <nav className="tool-list" onClick={() => setMore(false)}>
-            <NavLink to="/shoots">Shoots</NavLink>
-            <NavLink to="/import">Import photos</NavLink>
-            <NavLink to="/styles">Presets & personal style</NavLink>
-            {currentId && <NavLink to={`/shoots/${currentId}/retouch`}>Retouch</NavLink>}
-            {currentId && (
-              <NavLink data-testid="footer-curves" to={`/shoots/${currentId}/edit?panel=curves`}>
-                Tone curves
+        <Modal open={more} onOpenChange={setMore} title="Workspace" anchored>
+          <nav className="tool-list" onClick={() => setMore(false)} onKeyDown={event => {
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return
+            event.preventDefault()
+            const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("a,button"))
+            const index = items.indexOf(document.activeElement as HTMLElement)
+            const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+              (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length
+            items[next].focus()
+          }}>
+            <div className="menu-quick">
+              <NavLink to="/shoots"><Images/>Shoots</NavLink>
+              <button onClick={()=>setSearchOpen(true)}><Search/>Search</button>
+              <NavLink to="/import" aria-label="Import photos"><FolderPlus/>Import</NavLink>
+            </div>
+
+            <NavLink to="/styles"><Layers/>Presets &amp; personal style</NavLink>
+            <NavLink to="/sources"><HardDrive/>Sources</NavLink>
+            {currentId && <>
+              <hr/>
+              <NavLink to={targetEdit+"?panel=portrait"}><WandSparkles/>Retouch</NavLink>
+              <NavLink data-testid="footer-curves" to={targetEdit+"?panel=curves"}>
+                <ChartSpline/>Tone curves
               </NavLink>
-            )}
-            <NavLink to="/sources">Sources</NavLink>
-            <NavLink to="/settings">Settings & privacy</NavLink>
-            <button onClick={() => setCinema(true)}>Cinema mode</button>
-            <button onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</button>
+            </>}
+            <hr/>
+            <button onClick={() => setCinema(true)}><Maximize/>Cinema mode<kbd aria-hidden="true">⇧⇥</kbd></button>
+            <button onClick={() => setShortcutsOpen(true)}><Keyboard/>Keyboard shortcuts<kbd aria-hidden="true">?</kbd></button>
+            <NavLink to="/settings" replace={location.pathname==="/settings"} state={location.pathname==="/settings"?location.state:settingsState}><Settings/>Settings &amp; privacy<kbd aria-hidden="true">⌘,</kbd></NavLink>
           </nav>
         </Modal>
+        <Modal open={searchOpen} onOpenChange={setSearchOpen} title="Search library" testId="quick-open">
+          <QuickOpen close={()=>setSearchOpen(false)}/>
+        </Modal>
         <Modal open={shortcutsOpen} onOpenChange={setShortcutsOpen} title="Shortcuts" xl testId="shortcut-sheet">
-          <p>Keys are ignored while a field is focused. Hold \ to see the original. Shift+Tab on the canvas toggles Cinema.</p>
-          <div className="mt-3 grid gap-4 md:grid-cols-3">
-            {(["Cull", "View", "Edit"] as const).map((group) => (
-              <div key={group} className="min-w-0">
-                <h2 className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--faint)]">{group}</h2>
-                <ul className="mt-1.5 space-y-0.5">
-                  {SHORTCUTS.filter((row) => row.group === group).map((row) => (
-                    <li
-                      key={`${group}-${row.keys}-${row.action}`}
-                      className="grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-2 text-[11px] leading-4"
-                    >
-                      <span className="num whitespace-nowrap text-[var(--muted)]">{row.keys}</span>
-                      <span className="min-w-0 text-[var(--ink)]">
-                        {row.action}
-                        <span
-                          className={`ml-1 text-[10px] ${row.bound === "Not bound" ? "text-[var(--faint)]" : "text-[var(--accent-tint)]"}`}
-                        >
-                          {row.bound}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
+          <ShortcutBrowser/>
         </Modal>
       </div>
     </StatusContext.Provider>

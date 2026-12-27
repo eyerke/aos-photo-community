@@ -3,13 +3,53 @@
 .review-modes,.burst-layout {gap:2px;background:var(--base);padding:3px;border:1px solid var(--line);border-radius:10px}
 .review-head .review-modes button {height:26px;padding-inline:10px}
 .review-modes button[aria-pressed=true],.burst-layout button[aria-pressed=true] {color:var(--accent-tint);background:var(--accent-soft)}
-.compare-tile {position:relative;min-height:0;min-width:0;overflow:hidden;background:black;border:2px solid var(--line)}
-.compare-tile[data-active=true] {border-color:var(--accent-tint)}
-.compare-name {position:absolute;bottom:10px;left:10px;max-width:calc(100% - 20px);display:flex;align-items:center;gap:10px;padding:7px 12px;background:#101013e8;border-radius:6px;color:white;font-size:12px}
+.compare-panes {background:#0c0c0e;padding:7px;gap:5px;grid-auto-rows:minmax(0,1fr)}
+.compare-tile {position:relative;min-height:0;min-width:0;overflow:hidden;background:black;border-radius:9px;container-type:inline-size}
+.compare-tile[data-active=true]::after {content:"";position:absolute;inset:0;border:2px solid #84dfcf;border-radius:inherit;pointer-events:none}
+.compare-name,.compare-eyes,.compare-actions {
+  display:flex;align-items:center;gap:8px;padding:6px 10px;line-height:18px;
+  font-size:12px;font-weight:500;color:white;font-variant-numeric:tabular-nums;
+  border-radius:10px;border:1px solid #ffffff25;background:#121214d9;backdrop-filter:blur(14px);max-width:calc(100% - 24px)
+}
+.compare-caption {
+  position:absolute;inset:auto 12px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  pointer-events:none
+}
+.compare-caption > * {pointer-events:auto}
+.compare-caption .compare-name {min-width:0}
+.compare-caption .compare-actions {flex:none;padding:2px;gap:0;max-width:none;min-height:32px}
+.compare-actions button {display:flex;align-items:center;justify-content:center;gap:5px;height:28px;min-width:30px;border-radius:7px}
+.compare-actions button:hover:not(:disabled) {background:#ffffff25}
+.compare-actions button:disabled {opacity:.35}
+.compare-actions button:focus-visible {outline:2px solid white;outline-offset:-2px}
+.compare-actions svg {width:15px;height:15px}
+.compare-actions .jump-trigger {gap:2px}
+.compare-actions .jump-trigger svg {display:block;width:12px;height:12px}
+.compare-actions .num {font-size:11px;white-space:nowrap;padding-inline:2px}
+.compare-actions .compare-pin[aria-pressed=true] {color:#99efdc;padding-inline:8px}
+.compare-actions button + .compare-pin {margin-left:3px;box-shadow:-1px 0 #ffffff2b}
+@container (max-width:330px) {
+  .compare-caption {inset:auto 7px 7px;gap:5px}
+  .compare-actions span,.compare-caption .compare-stars {display:none}
+  .compare-actions button {min-width:27px}
+}
+@container (max-width:205px) {
+  .compare-caption {flex-direction:column-reverse;align-items:start}
+}
+.compare-name[aria-pressed=true]::before {content:"";flex:none;width:7px;height:7px;border-radius:50%;background:#84dfcf}
+.compare-name:hover {background:#29292cee}
 .compare-name span,.burst-caption span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.compare-name small {flex:none;color:var(--warn)}
-.compare-name[aria-pressed=true] {background:var(--accent-tint);color:#092b26}
-.compare-name[aria-pressed=true] small {color:inherit}
+.compare-name svg {flex:none}
+.compare-stars {flex:none;display:flex;align-items:center;gap:3px;color:#ffda91;font-size:inherit}
+.compare-eyes {position:absolute;top:12px;right:12px;pointer-events:none}
+.compare-eyes small {font-size:11px;color:#e5e5e7;border-right:1px solid #ffffff40;padding-right:8px}
+.compare-eyes strong {font-weight:550}
+.compare-eyes[data-priority="3"] strong,.compare-name svg[aria-label=Pick] {color:#99efdc}
+.compare-eyes:is([data-priority="0"],[data-priority="1"]) strong,.compare-name svg[aria-label=Reject] {color:#ffb3a9}
+@container (max-width:325px) {
+  .compare-name,.compare-eyes {gap:5px;font-size:11px;padding:4px 7px}
+  .compare-eyes small {display:none}
+}
 .burst-review {flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;color:var(--muted);font-size:12px}
 .burst-review button {cursor:pointer}
 .burst-review button:disabled {cursor:default;opacity:.44}

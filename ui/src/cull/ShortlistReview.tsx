@@ -22,7 +22,7 @@ export function ShortlistReview({plan,frames,overrides,change,escapeRef}:{
   const [limit,setLimit]=useState(24)
   const [detail,setDetail]=useState("")
   const [mode,setMode]=useState<ZoomMode>("fit")
-  const [custom,setCustom]=useState({scale:1,panX:0,panY:0})
+  const [custom,setCustom]=useState({scale:1,x:.5,y:.5})
   const [faceIndex,setFaceIndex]=useState(0)
   function inspect(id:string) {
     setDetail(id)
@@ -110,7 +110,7 @@ export function ShortlistReview({plan,frames,overrides,change,escapeRef}:{
       }
     }}>
       <div className="short-stage">
-        <ZoomStage key={current.id} src={previewUrl(current.id,"full")} thumbnail={previewUrl(current.id)}
+        <ZoomStage detailId={current.id} src={previewUrl(current.id,"full")} thumbnail={previewUrl(current.id)}
           alt={current.filename} mode={mode} onMode={setMode} custom={custom} onCustom={setCustom}
           zoomToken={0} nudge={null} faceBox={face?.box} testId="shortlist-preview"/>
         {(faces.length>0 || mode!=="fit") && <div className="short-face-controls">

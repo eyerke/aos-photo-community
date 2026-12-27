@@ -73,14 +73,31 @@ def distance_trend(distances):
                 review=[row for row in distances if row["candidate"] - row["baseline"] > 2])
 
 
-def check(frames, source, delivery, baseline=None, reference=None):
+def group_reference_trend(residuals):
+    """Compare within-photo lightness relationships, independent of a global exposure offset."""
+    groups = []
+    for frame, faces in residuals.items():
+        if len(faces) < 2:
+            continue
+        baseline, candidate = np.ptp(np.asarray(faces), axis=0)
+        groups.append(dict(frame=frame, faces=len(faces), baseline=float(baseline),
+                           candidate=float(candidate), change=float(candidate-baseline)))
+    return dict(groups=len(groups), faces=sum(g["faces"] for g in groups),
+                baseline=float(np.mean([g["baseline"] for g in groups])) if groups else None,
+                candidate=float(np.mean([g["candidate"] for g in groups])) if groups else None,
+                review=[g for g in groups if g["candidate"] > 5 or g["change"] > 2])
+
+
+def check(frames, source, delivery, baseline=None, reference=None, previews=None):
     if reference is not None and baseline is None:
         raise ValueError("A reference requires a baseline")
-    cohorts = {}
+    cohorts, residuals = {}, {}
     distances = {key: [] for key in ("lightness", "chroma_plane", "delta_e76")}
     comparisons = {key: [] for key in ("bright_neutral", "shadow", "face_peak", "lightness",
                                         "chroma_plane", "group_lightness_spread")}
     seen, rows, small = set(), [], 0
+    proof_gaps = []
+    proof_skipped = 0
     for frame in frames:
         name = frame["filename"]
         if Path(name).name != name or Path(name).suffix.lower() not in (".jpg", ".jpeg"):
@@ -95,6 +112,14 @@ def check(frames, source, delivery, baseline=None, reference=None):
         a, b = jpeg_display_pixels(original), jpeg_display_pixels(output)
         if a.shape != b.shape:
             raise ValueError(f"Geometry changed at frame {len(seen)}")
+        if previews is not None:
+            proof = jpeg_display_pixels(previews/target)
+            # Match normalized locations. A thumbnail may round its short side
+            # by one pixel. Reject mismatched aspect ratios. Inputs must be uncropped.
+            ph, pw = proof.shape[:2]
+            h, w = b.shape[:2]
+            if abs(ph*w - pw*h) > max(w, h):
+                raise ValueError(f"Preview geometry changed at frame {len(seen)}")
         group = []
         if baseline is not None:
             ref = jpeg_display_pixels(baseline/target)
@@ -114,6 +139,15 @@ def check(frames, source, delivery, baseline=None, reference=None):
             if count < 10:
                 small += 1
                 continue
+            if previews is not None:
+                pbox, pmask = region(proof.shape, face["bbox"])
+                if pmask.sum() < 10:
+                    proof_skipped += 1
+                else:
+                    error = lab_mean(proof[pbox][pmask]) - lab_mean(b[bounds][mask])
+                    proof_gaps.append(dict(frame=len(seen), face=i,
+                                           lightness=float(abs(error[0])),
+                                           delta_e76=float(np.linalg.norm(error))))
             before, after = (float(np.mean(image[bounds][mask].max(axis=1) >= 254)*100)
                              for image in (a, b))
             if baseline is not None:
@@ -124,6 +158,10 @@ def check(frames, source, delivery, baseline=None, reference=None):
                 if reference is not None:
                     anchor = lab_mean(benchmark[bounds][mask])
                     source_lab = lab_mean(a[bounds][mask])
+                    # A darker partner and a lighter partner can have the same
+                    # absolute error but differ by twice that in relative light.
+                    residuals.setdefault(len(seen), []).append(
+                        (prior[0]-anchor[0], current[0]-anchor[0]))
                     buckets = ["bright" if source_lab[0] >= 70 else "dark" if source_lab[0] < 40 else "mid"]
                     if np.linalg.norm(source_lab[1:]) > 35:
                         buckets.append("strong_color")
@@ -151,6 +189,12 @@ def check(frames, source, delivery, baseline=None, reference=None):
                 source_mean_pct=float(np.mean([r["source"] for r in rows])),
                 output_mean_pct=float(np.mean([r["output"] for r in rows])),
                 flags=[r for r in rows if r["output"] - r["source"] > 2])
+    if previews is not None:
+        report["preview"] = dict(
+            photos=len({r["frame"] for r in proof_gaps}), faces=len(proof_gaps),
+            small_skipped=proof_skipped,
+            **{key: summarize([dict(row, change=row[key]) for row in proof_gaps], 2)
+               for key in ("lightness", "delta_e76")})
     if baseline is not None:
         report["comparison"] = {
             key: summarize(values, 2 if key in ("bright_neutral", "shadow", "face_peak") else 5)
@@ -164,6 +208,7 @@ def check(frames, source, delivery, baseline=None, reference=None):
                      for key, pairs in measures.items()}
             for bucket, measures in cohorts.items()
         }
+        report["group_reference"] = group_reference_trend(residuals)
         report["reference_trend"] = {key: distance_trend(values) for key, values in distances.items()}
     return report
 
@@ -173,8 +218,9 @@ if __name__ == "__main__":
     for arg in ("frames", "source", "delivery"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("--baseline", type=Path, help="Matched full-size JPEGs from an earlier delivery")
+    parser.add_argument("--previews", type=Path, help="Matched uncropped Edit previews with the same stems")
     parser.add_argument("--reference", type=Path, help="Fixed external renders for measuring both deliveries")
     args = parser.parse_args()
     data = json.loads(args.frames.read_text())
     print(json.dumps(check(data["frames"] if isinstance(data, dict) else data,
-                           args.source, args.delivery, args.baseline, args.reference), indent=2))
+                           args.source, args.delivery, args.baseline, args.reference, args.previews), indent=2))

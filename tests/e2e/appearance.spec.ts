@@ -1,0 +1,66 @@
+import {expect, test} from "@playwright/test"
+
+test("follow the Mac, keep an override across reloads, then rejoin the system", async ({page}) => {
+  await page.setViewportSize({width:1100,height:720})
+  await page.emulateMedia({colorScheme:"light"})
+  await page.goto("/settings")
+  const root = page.locator("html")
+  const picker = page.getByRole("group", {name:"Appearance"})
+  const choice = (name:string) => picker.getByRole("button",{name,exact:true})
+  const check = async (selection:string,theme:string) => {
+    await expect(choice(selection)).toHaveAttribute("aria-pressed","true")
+    await expect(picker.locator("[aria-pressed=true]")).toHaveCount(1)
+    await expect(root).toHaveAttribute("data-theme", theme)
+    await expect(root).toHaveCSS("color-scheme", theme)
+  }
+  await check("System","light")
+  await page.emulateMedia({colorScheme:"dark"})
+  await check("System","dark")
+  await choice("Light").press("Enter")
+  await check("Light","light")
+  await page.reload()
+  await check("Light","light")
+  await choice("Dark").click()
+  await page.emulateMedia({colorScheme:"light"})
+  await check("Dark","dark")
+  await choice("System").click()
+  await check("System","light")
+  await page.setViewportSize({width:390,height:720})
+  await expect(choice("Dark")).toBeInViewport()
+  expect(await picker.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
+})
+
+test("return to the same library view and search the shortcut sheet by action or key",async ({page})=>{
+  await page.goto("/shoots?view=photos")
+  await page.getByRole("link",{name:"Settings",exact:true}).click()
+  await page.getByRole("button",{name:"Back to Library"}).click()
+  await expect(page).toHaveURL(/shoots\?view=photos$/)
+  const open=page.getByTestId("open-shortcuts")
+  await open.click()
+  const sheet=page.getByTestId("shortcut-sheet")
+  const search=sheet.getByRole("searchbox")
+  await search.fill("Copy adjustments")
+  await expect(sheet.getByRole("listitem")).toHaveCount(1)
+  await sheet.getByRole("button",{name:"Cull",exact:true}).click()
+  await expect(sheet.getByRole("status")).toContainText("No matching")
+  await sheet.getByRole("button",{name:"Clear search"}).click()
+  await search.fill("Cmd + Shift + C")
+  await expect(sheet).toContainText("Copy adjustments")
+  await sheet.getByRole("button",{name:"Close shortcuts"}).click()
+  await expect(sheet).toBeHidden()
+})
+
+test("editing a lock retains the shoot’s custom base, other rules and sample photos",async ({page})=>{
+  const initial={base:{Saturation:-3},locks:{Tint:{mode:"lock"},Texture:{mode:"limit",max:5}},seed_ids:["sample"]}
+  let saved: unknown
+  await page.route("**/shoots/lock-test/constraints",async route=>{
+    if(route.request().method()==="PUT")saved=route.request().postDataJSON()
+    await route.fulfill({json:saved??initial})
+  })
+  await page.goto("/shoots/lock-test/before")
+  await expect(page.getByRole("checkbox",{name:"Tint"})).toBeChecked()
+  await page.getByRole("checkbox",{name:"Exposure"}).check()
+  await page.getByRole("button",{name:"Save locks"}).click()
+  await expect(page.getByRole("status").filter({hasText:"Locks saved"})).toBeVisible()
+  expect(saved).toEqual({...initial,locks:{...initial.locks,Exposure2012:{mode:"lock"}}})
+})

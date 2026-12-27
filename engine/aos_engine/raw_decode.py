@@ -11,8 +11,11 @@ import hashlib
 import json
 import os
 import subprocess
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -130,6 +133,41 @@ def file_identity(path: Path) -> tuple[int, ...]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
+# Keep only the orientation and file identity, never a camera's complete EXIF.
+# Each RAW review re-stats its source. Replacing or modifying it forces a read.
+_orientations: OrderedDict[tuple[Path, tuple[int, ...]], int] = OrderedDict()
+_orientation_lock = Lock()
+_decode_pool = ThreadPoolExecutor(max_workers=min(os.cpu_count() or 1, 6), thread_name_prefix="raw")
+
+
+def _remember_orientation(path: Path, identity: tuple[int, ...], tags: dict) -> int:
+    try:
+        orientation = _first_int(_pick(tags, "Orientation"))
+    except (ValueError, OverflowError):
+        return 1
+    if orientation not in range(1, 9) or _pick(tags, "Error"):
+        return 1
+    key = (path.absolute(), identity)
+    with _orientation_lock:
+        _orientations[key] = orientation
+        _orientations.move_to_end(key)
+        if len(_orientations) > 16384:
+            _orientations.popitem(last=False)
+    return orientation
+
+
+def _review_orientation(path: Path) -> int:
+    try:
+        identity = file_identity(path)
+        with _orientation_lock:
+            known = _orientations.get((path.absolute(), identity))
+        if known is not None:
+            return known
+        return _remember_orientation(path, identity, read_exif(path))
+    except Exception:
+        return 1
+
+
 def batch_exif(paths: list[Path]) -> dict:
     """Only use exact source matches. A missing or changed file falls back to a fresh read."""
     identities = {}
@@ -153,6 +191,7 @@ def batch_exif(paths: list[Path]) -> dict:
             source = tags.get("SourceFile")
             if isinstance(source, str) and source in identities and _pick(tags, "FileType") and not _pick(tags, "Error"):
                 result[source] = (identities[source], tags)
+                _remember_orientation(Path(source), identities[source], tags)
         return result
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
@@ -559,11 +598,13 @@ def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
     LibRaw even when the Mac render path is CIRAWFilter, which does not
     expose the mosaic.
     """
-    size = path.stat().st_size
+    identity = file_identity(path)
+    size = identity[2]
     if size <= 0:
         raise RuntimeError("empty file")
     if tags is None:
         tags = read_exif(path)
+        _remember_orientation(path, identity, tags)
     camera = _pick(tags, "Model")
     white_sr2 = _first_int(_pick(tags, "WhiteLevel", prefer="SR2"))
     white_sub = _first_int(_pick(tags, "WhiteLevel", prefer="SubIFD"))
@@ -782,6 +823,28 @@ def render_full(path: Path) -> np.ndarray:
     return render_scene_linear(path, full_resolution=True, long_side=None)
 
 
+def _review_color(rgb: np.ndarray, gains: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+    """Convert disjoint bands with the same float32 operations as a full render."""
+    linear = np.empty(rgb.shape, dtype=np.float32)
+    # Keep the WB scratch space local to each worker. Output is never shared
+    # between bands. A 3x3 camera matrix operates independently at each pixel.
+    rows = max(1, 262144 // rgb.shape[1])
+
+    def convert(top):
+        band = slice(top, top + rows)
+        work = rgb[band].astype(np.float32)
+        work /= np.float32(65535)
+        work *= gains
+        np.maximum(work, 0, out=work)
+        target = linear[band]
+        np.dot(work.reshape(-1, 3), matrix.T, out=target.reshape(-1, 3))
+        np.maximum(target, 0, out=target)
+
+    for _ in _decode_pool.map(convert, range(0, rgb.shape[0], rows)):
+        pass
+    return linear
+
+
 def _render_rawpy(path: Path, *, half_size: bool, retain_negative: bool = False) -> np.ndarray:
     """LibRaw with as-shot white balance in the fitted linear sRGB basis.
 
@@ -800,6 +863,8 @@ def _render_rawpy(path: Path, *, half_size: bool, retain_negative: bool = False)
     with rawpy.imread(str(path)) as raw:
         # postprocess clears sizes.flip (a portrait Sony file goes from 5 to 0).
         flip = int(getattr(raw.sizes, "flip", 0) or 0)
+        # An uncatalogued file can read orientation while LibRaw unpacks.
+        check = _decode_pool.submit(_review_orientation, path) if half_size and flip in (0, 1) else None
         matrix = camera_to_srgb_matrix(getattr(raw, "rgb_xyz_matrix", None))
         gains = _as_shot_wb_gains(getattr(raw, "camera_whitebalance", None))
         common = dict(
@@ -827,18 +892,24 @@ def _render_rawpy(path: Path, *, half_size: bool, retain_negative: bool = False)
                 output_color=rawpy.ColorSpace.raw,
                 **common,
             )
-            linear = np.ascontiguousarray(rgb.astype(np.float32) / 65535.0)
-            linear = np.maximum(linear * gains.reshape(1, 1, 3), 0)
-            linear = np.tensordot(linear, matrix, axes=([2], [1])).astype(np.float32)
-            if not retain_negative:
-                linear = np.maximum(linear, 0)
+            if half_size and not retain_negative:
+                linear = _review_color(rgb, gains, matrix)
+            else:
+                linear = np.ascontiguousarray(rgb.astype(np.float32) / 65535.0)
+                linear = np.maximum(linear * gains.reshape(1, 1, 3), 0)
+                linear = np.tensordot(linear, matrix, axes=([2], [1])).astype(np.float32)
+                if not retain_negative:
+                    linear = np.maximum(linear, 0)
     oriented = apply_libraw_flip(linear, flip)
     if flip in (0, 1) and oriented is linear:
-        try:
-            tags = read_exif(path)
-            orientation = _first_int(_pick(tags, "Orientation")) or 1
-        except Exception:
-            orientation = 1
+        if check is not None:
+            orientation = check.result()
+        else:
+            try:
+                tags = read_exif(path)
+                orientation = _first_int(_pick(tags, "Orientation")) or 1
+            except Exception:
+                orientation = 1
         if orientation not in (0, 1):
             oriented = apply_exif_orientation_array(oriented, orientation)
     return oriented
@@ -853,8 +924,15 @@ def _resize_linear(linear: np.ndarray, long_side: int) -> np.ndarray:
     new_w = max(1, int(round(width * scale)))
     new_h = max(1, int(round(height * scale)))
     out = np.empty((new_h, new_w, linear.shape[2]), dtype=np.float32)
-    for channel in range(linear.shape[2]):
+
+    def resize(channel):
         image = Image.fromarray(np.ascontiguousarray(linear[..., channel]), mode="F")
         resized = image.resize((new_w, new_h), Image.Resampling.BOX)
-        out[..., channel] = np.asarray(resized, dtype=np.float32)
-    return np.maximum(out, 0)
+        return np.asarray(resized, dtype=np.float32)
+
+    channels = range(linear.shape[2])
+    # Limit concurrent scratch buffers on unusually large sensor rasters.
+    mapper = _decode_pool.map if 1_000_000 <= height * width <= 16_000_000 else map
+    for channel, plane in enumerate(mapper(resize, channels)):
+        np.maximum(plane, 0, out=out[..., channel])
+    return out

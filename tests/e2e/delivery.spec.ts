@@ -1,3 +1,5 @@
+import { pathToFileURL } from "node:url"
+import { readFile } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
 
 test.beforeAll(async ({request})=>{
@@ -31,7 +33,10 @@ test("preview multiple formats and reconnect to the same export after reload", a
   await page.keyboard.press("Escape")
   await expect(t("open-export")).toBeFocused()
   await t("open-export").click()
+  const summary=t("export-progress").getByRole("status")
+  await expect(summary.locator("strong")).toHaveText("1 file")
   await t("export-preset-archive").click()
+  await expect(summary.locator("strong")).toHaveText("2 files")
   await expect(t("delivery-count")).toHaveText("1 photo · 2 files")
   await t("export-template").fill("{seq:999999999d}")
   await expect(t("export-confirm")).toBeDisabled()
@@ -301,8 +306,27 @@ test("inspect group faces by warning and follow a unique burst match",async({pag
     return Math.round(100*(p.left+p.width/2-r.left)/r.width)
   }))
   await expect.poll(centers).toEqual([70,50])
+  const names=page.locator(".compare-name")
+  const detail=page.getByTestId("active-face")
+  await expect(page.locator(".compare-eyes strong")).toHaveText(["Eyes uncertain","Eyes open"])
+  await names.last().click()
+  await expect(names.last()).toHaveAttribute("aria-pressed","true")
+  await expect(detail).toHaveCount(2)
+  await expect.poll(centers).toEqual([70,50])
+  await page.keyboard.press("ArrowLeft")
+  await expect(names.first()).toHaveAttribute("aria-pressed","true")
+  await expect.poll(centers).toEqual([70,50])
   await bar.getByLabel("Next face").click()
   await expect(page.getByText("No match · Fit")).toBeVisible()
+  await expect.poll(centers).toEqual([25,50])
+  // The second photo has a face, but the selected person is absent.
+  await page.keyboard.press("ArrowRight")
+  await expect(names.last()).toHaveAttribute("aria-pressed","true")
+  await expect(bar).toContainText("No matching face")
+  await expect(detail).toHaveCount(1)
+  await expect.poll(centers).toEqual([25,50])
+  await names.first().click()
+  await expect(bar).toContainText("Face 2 of 2")
   await expect.poll(centers).toEqual([25,50])
   await bar.getByLabel("End face review").click()
   await expect.poll(centers).toEqual([50,50])
@@ -516,6 +540,8 @@ test("compact batch delivery previews the sequence and writes three JPEGs",async
 })
 
 test("adjustments change edited pixels during a drag and save once on release",async({page})=>{
+  // Exercise the immediate estimate without depending on the render being slow.
+  await page.route("**/adjustment-proof?**",route=>route.fulfill({status:204}))
   test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires a disposable edited sample")
   const {shoots}=await (await page.request.get("/engine/shoots")).json()
   const sample=shoots.find((s:{frame_count:number;status:string})=>s.status==="edited"&&s.frame_count>2)
@@ -536,7 +562,11 @@ test("adjustments change edited pixels during a drag and save once on release",a
     await gate
     await route.continue()
   })
+  const meter=t("histogram")
+  const graph=()=>meter.locator("canvas").evaluate((c:HTMLCanvasElement)=>c.toDataURL())
+  await expect(meter.getByRole("img")).toHaveAccessibleName(/RGB and luminance/)
   const drag=async(name:string)=>{
+    const priorBins=await graph()
     const control=page.locator('[data-slider="'+name+'"]')
     const slider=control.getByRole("slider")
     await control.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}))
@@ -548,6 +578,9 @@ test("adjustments change edited pixels during a drag and save once on release",a
     await page.mouse.down()
     await page.mouse.move(end,thumb.y+thumb.height/2,{steps:8})
     await expect.poll(()=>after.evaluate(el=>getComputedStyle(el).filter),{message:name,timeout:3500}).not.toBe("none")
+    await expect(meter).toContainText("Live estimate")
+    await expect(meter).toBeInViewport({ratio:.95})
+    await expect.poll(graph,{message:name}).not.toBe(priorBins)
   }
   const original=await before.screenshot()
   const previous=await after.screenshot()
@@ -559,7 +592,9 @@ test("adjustments change edited pixels during a drag and save once on release",a
   await page.mouse.up()
   await expect.poll(()=>writes.length).toBe(1)
   expect(writes).toEqual(["Exposure2012"])
-  expect(await after.evaluate(el=>getComputedStyle(el).filter)).toContain("brightness")
+  // Keep the camera response active until the saved image is ready.
+  expect(await after.evaluate(el=>getComputedStyle(el).filter)).toContain("url(")
+  await expect(meter).toContainText("Live estimate")
   resume()
   await expect(after).not.toHaveAttribute("src",src!)
   await ready()
@@ -586,6 +621,7 @@ test("adjustments change edited pixels during a drag and save once on release",a
     if(await toggle.getAttribute("aria-expanded")==="false") await toggle.click()
   }
   for(const name of ["Highlights2012","Shadows2012","Whites2012","Blacks2012","Temperature","Tint","Texture","Clarity2012","Vibrance","Saturation"]){
+    const priorBins=await graph()
     const count=rejected
     const committed=await after.screenshot()
     await drag(name)
@@ -594,6 +630,8 @@ test("adjustments change edited pixels during a drag and save once on release",a
     await page.mouse.up()
     await expect.poll(()=>rejected).toBe(count+1)
     await expect(after).toHaveCSS("filter","none")
+    await expect(meter).toContainText("Clipping")
+    await expect.poll(graph,{message:name}).toBe(priorBins)
     await expect(after).toHaveAttribute("src",committedSrc!)
   }
   const moveRange=async(id:string)=>{
@@ -618,6 +656,8 @@ test("adjustments change edited pixels during a drag and save once on release",a
     const id="local-"+key
     const prior=await after.getAttribute("src")
     await moveRange(id)
+    await expect(meter).toContainText("Live estimate")
+    await expect(meter).toBeInViewport({ratio:.95})
     await expect(t("local-proof")).toBeVisible()
     expect(localWrites).toHaveLength(Object.keys(expected).length)
     expected[key]=Number(await t(id).inputValue())/100
@@ -631,4 +671,227 @@ test("adjustments change edited pixels during a drag and save once on release",a
   await page.getByText("Smart tools & local adjustments").click()
   for(const [key,value] of Object.entries(expected))
     await expect(t("local-"+key)).toHaveValue(String(Math.round(value*100)))
+})
+
+test("Compare finds the open-eye group even when another photo comes next", async ({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires a disposable sample library")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const path = "/shoots/"+shoots.find((s:{frame_count:number})=>s.frame_count===3).id
+  const {frames} = await (await page.request.get("/engine"+path+"/frames?review=true")).json()
+  const [base, adjacent, best] = frames
+  Object.assign(base,{eyes:"partial", group_id:"pair", open_eye_alternate_id:best.id, blink_patch:null})
+  Object.assign(best,{eyes:"open", group_id:"pair", locked_manual:0, misfire:0, blur:0, duplicate_of:null})
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
+  const clear = ()=>page.evaluate(id=>sessionStorage.removeItem("aos-select:"+id),base.shoot_id)
+  for(const url of ["/loupe/"+base.id, "/cull?focus="+base.id]) {
+    if(page.url()!=="about:blank") await clear()
+    await page.goto(path+url)
+    await expect(page.getByTestId("swap-open-eye")).toBeVisible()
+    await page.getByRole("button",{name:"Compare",exact:true}).click()
+    await expect(page.locator(".compare-name span")).toHaveText([base.filename,best.filename])
+    const decisions=page.getByTestId("review-dock")
+    await expect(decisions).toHaveAccessibleName("Review "+base.filename)
+    await page.locator(".compare-name").last().click()
+    await expect(decisions).toHaveAccessibleName("Review "+best.filename)
+    await expect(page.getByLabel("Refine photos")).toHaveCount(0)
+    await page.keyboard.press("c")
+    if(url.includes("/cull")) await expect(page.getByLabel("Refine photos")).toBeVisible()
+  }
+  best.locked_manual=1
+  best.pick=-1
+  await page.goto(path+"/loupe/"+base.id)
+  await expect(page.getByTestId("loupe-filename")).toHaveText(base.filename)
+  await expect(page.getByTestId("swap-open-eye")).toHaveCount(0)
+  // The previous comparison is still selected. Keep it until explicitly cleared.
+  await page.keyboard.press("c")
+  await expect(page.locator(".compare-name span")).toHaveText([base.filename,best.filename])
+  await clear()
+  await page.reload()
+  await expect(page.getByTestId("loupe-filename")).toHaveText(base.filename)
+  await page.keyboard.press("c")
+  await expect(page.locator(".compare-name span")).toHaveText([base.filename,adjacent.filename])
+})
+
+test("repair reviews each person and recovers from missing previews without losing choices",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Requires a disposable sample library")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const path = "/shoots/"+shoots.find((s:{frame_count:number})=>s.frame_count===3).id
+  const {frames} = await (await page.request.get("/engine"+path+"/frames?review=true")).json()
+  const base = frames[0]
+  const box = [.15,.2,.3,.5]
+  Object.assign(base,{eyes:"closed",blink_faces:[{person_key:"left"},{person_key:"right"}],blink_patch:null})
+  const choices = Array.from({length:120},(_,i)=>({id:"source-"+i,filename:"Photo "+(i+1)+".jpg",box}))
+  const people = [{key:"left",box,choices},{key:"right",box:[.55,.2,.3,.5],choices}]
+  await page.route("**/engine/settings",route=>route.fulfill({json:{blinkfix_enabled:true}}))
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
+  let online=false
+  const plans:unknown[]=[]
+  await page.route("**/engine"+path+"/frames/"+base.id+"/blinkfix",route=>{
+    if(route.request().method()==="GET") return !online
+      ? route.fulfill({status:503,json:{detail:"Try later"}})
+      : route.fulfill({json:{people}})
+    plans.push(route.request().postDataJSON())
+    return route.fulfill({json:{job_id:"test-match"}})
+  })
+  await page.route("**/engine/jobs/test-match",route=>route.fulfill({json:{status:"done",result:{ok:false,message:"Review again"}}}))
+  const source=await (await page.request.get("/engine/frames/"+frames[1].id+"/preview")).body()
+  await page.route("**/engine/frames/source-*/preview*",route=>{
+    if(route.request().url().endsWith("source-119/preview"))return route.fulfill({status:503,body:"failed"})
+    return route.fulfill({body:source,contentType:"image/jpeg"})
+  })
+  await page.goto(path+"/loupe/"+base.id)
+  const dialog=page.getByTestId("repair-sheet")
+  const next=dialog.getByRole("button",{name:"Next person"})
+  const repair=dialog.getByRole("button",{name:"Repair eyes"})
+  await page.getByTestId("fix-blink").click()
+  await expect(dialog.getByText("Try again")).toBeVisible()
+  online=true
+  await dialog.getByText("Try again").click()
+  await expect(next).toBeEnabled()
+  await expect(dialog.getByRole("radio")).toHaveCount(5)
+  await page.keyboard.press("End")
+  await expect(dialog.getByRole("radio",{checked:true})).toHaveAccessibleName("Photo 120.jpg")
+  await expect(dialog.getByText("Retry")).toBeVisible()
+  await expect(next).toBeDisabled()
+  await dialog.getByText("Retry").click()
+  await expect(next).toBeEnabled()
+  await next.click()
+  await expect(dialog).toContainText("Person 2 of 2")
+  await expect(repair).toBeEnabled()
+  await page.keyboard.press("ArrowRight")
+  await expect(dialog.getByRole("radio",{checked:true})).toHaveAccessibleName("Photo 2.jpg")
+  await dialog.getByRole("button",{name:"Back"}).click()
+  await expect(dialog.getByRole("radio",{checked:true})).toHaveAccessibleName("Photo 120.jpg")
+  await next.click()
+  await expect(dialog.getByRole("radio",{checked:true})).toHaveAccessibleName("Photo 2.jpg")
+  await page.setViewportSize({width:390,height:680})
+  await expect(dialog.getByRole("radio")).toHaveCount(5)
+  expect(await dialog.evaluate(el=>Array.from(el.querySelectorAll(".repair-pager,.repair-actions")).every(
+    row=>row.scrollWidth<=row.clientWidth+1))).toBeTruthy()
+  await repair.click()
+  await expect.poll(()=>plans).toEqual([{left:"source-119",right:"source-1"}])
+})
+
+test("delivery credits stay with one export and private source details can be omitted", async ({page}) => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const sample = shoots.find((s: {status:string}) => s.status === "edited")
+  const t = (id: string) => page.getByTestId(id)
+  await page.goto("/shoots/" + sample.id + "/edit")
+  await t("open-export").click()
+  const panel = t("delivery-metadata")
+  await panel.locator("summary").click()
+  const camera = panel.getByRole("checkbox")
+  await expect(camera).toBeChecked()
+  await camera.uncheck()
+  await panel.getByLabel("Creator").fill("Studio Y")
+  await panel.getByLabel("Keywords").fill(", ,")
+  await expect(t("export-confirm")).toBeDisabled()
+  await panel.getByRole("button", {name:"Clear fields"}).click()
+  await expect(panel.getByLabel("Creator")).toHaveValue("")
+  await t("export-preset-xmp").click()
+  await expect(t("export-confirm")).toBeDisabled()
+  await expect(page.getByText(/Remove XMP sidecars/)).toBeVisible()
+  await t("export-preset-xmp").click()
+  await page.setViewportSize({width:320,height:568})
+  await panel.getByLabel("Caption").fill("Café & garden")
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+  await expect(t("export-confirm")).toBeInViewport({ratio:1})
+  const sent = page.waitForRequest(req => req.url().endsWith("/export/delivery") && req.method() === "POST")
+  await t("export-confirm").click()
+  expect((await sent).postDataJSON()).toMatchObject({
+    include_source_metadata:false, iptc:{caption:"Café & garden"},
+  })
+  await expect(t("export-summary")).toBeVisible({timeout:90000})
+  await page.setViewportSize({width:1280,height:800})
+  await page.getByRole("button",{name:"New export"}).click()
+  await panel.locator("summary").click()
+  await expect(camera).toBeChecked()
+  await expect(panel.getByLabel("Caption")).toHaveValue("")
+  await panel.getByLabel("Creator").fill("First client")
+  await page.keyboard.press("Escape")
+  await t("open-export").click()
+  await panel.locator("summary").click()
+  await expect(panel.getByLabel("Creator")).toHaveValue("")
+})
+
+test("offline gallery returns renamed favorites to the proof sheet without changing ratings", async ({page,browser}) => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires a disposable sample gallery")
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const sample = shoots.find((s: {status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const base = "/engine/shoots/"+sample.id
+  const frames = async () => (await (await page.request.get(base+"/frames")).json()).frames as
+    {id:string;filename:string;pick:number;rating:number}[]
+  const before=await frames()
+  const job=await (await page.request.post(base+"/export/delivery", {data:{
+    gallery:true,template:"Client-{seq:04d}",preset_ids:["web"],frame_ids:before.map(f=>f.id),
+  }})).json()
+  const receipt = async () => (await (await page.request.get("/engine/export/delivery/jobs/"+job.job_id)).json())
+  await expect.poll(async ()=>(await receipt()).status,{timeout:90000}).toBe("done")
+  const {gallery}= (await receipt()).result
+  const html=await readFile(gallery,"utf8")
+  expect(html).not.toContain(before[0].id)
+  expect(html).not.toContain(before[0].filename)
+  const client=await browser.newPage({offline:true,viewport:{width:375,height:812},colorScheme:"dark"})
+  const requests:string[]=[]
+  client.on("request",req=>{if(/^https?:/.test(req.url()))requests.push(req.url())})
+  let text=""
+  try {
+    await client.addInitScript(()=>{
+      Object.defineProperty(window, "localStorage", {get(){throw new Error("Storage unavailable")}})
+      Object.defineProperty(navigator, "clipboard", {value:undefined})
+    })
+    await client.goto(pathToFileURL(gallery).href)
+    const cards=client.locator("article:visible")
+    await expect(cards).toHaveCount(3)
+    await cards.first().locator(".heart").click()
+    await cards.last().locator(".view").click()
+    await client.keyboard.press("f")
+    await client.keyboard.press("ArrowRight")
+    await expect(client.locator("#caption")).toHaveText("Client-0001.jpg")
+    await client.keyboard.press("Escape")
+    await client.getByRole("button",{name:"Favorites 2"}).click()
+    await expect(cards).toHaveCount(2)
+    const search=client.getByRole("searchbox")
+    await search.fill("0002")
+    await expect(client.getByText("No matching photos")).toBeVisible()
+    await search.fill("0001")
+    await expect(cards).toHaveCount(1)
+    await client.getByRole("button",{name:"Share favorites"}).click()
+    text=await client.getByLabel("Favorites list").inputValue()
+    expect(text.split("\n").slice(1)).toEqual(["Client-0001.jpg","Client-0003.jpg"])
+    await client.getByRole("button",{name:"Copy list"}).click()
+    await expect(client.getByText(/Use Copy on the selected text/)).toBeVisible()
+    expect(await client.locator("textarea").evaluate(el=>el.selectionStart===0 && el.selectionEnd===el.value.length)).toBe(true)
+    const download=client.waitForEvent("download")
+    await client.getByRole("button",{name:"Save text file"}).click()
+    expect(await readFile(await (await download).path(),"utf8")).toBe(text)
+    expect(requests).toEqual([])
+    expect(await client.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  } finally { await client.close() }
+
+  await page.goto("/shoots/"+sample.id+"/edit")
+  const t=(id:string)=>page.getByTestId(id)
+  await t("open-proof").click()
+  const sheet=t("proof-sheet")
+  await expect(sheet.getByRole("checkbox")).toHaveCount(3)
+  const selectAll=sheet.getByRole("button",{name:"Select visible",exact:true})
+  if (await selectAll.isVisible()) await selectAll.click()
+  await expect(t("proof-export")).toHaveText("Export 3…")
+  await sheet.getByRole("button",{name:"Client favorites"}).click()
+  const preview=t("client-favorites")
+  await preview.getByRole("textbox").fill(text.replace("Client-0003","Client-0999"))
+  await preview.getByRole("button",{name:"Preview matches"}).click()
+  await expect(preview.getByRole("alert")).toBeVisible()
+  await expect(t("proof-export")).toHaveText("Export 3…")
+  await preview.locator('input[type=file]').setInputFiles({name:"Favorites.txt",mimeType:"text/plain",buffer:Buffer.from(text)})
+  await expect(preview.getByRole("listitem")).toHaveCount(2)
+  for (const frame of [before[0],before[2]]) await expect(preview).toContainText(frame.filename)
+  await preview.getByRole("button",{name:"Select 2 photos"}).click()
+  await expect(t("proof-export")).toHaveText("Export 2…")
+  await expect(sheet.getByRole("checkbox")).toHaveCount(2)
+  await sheet.getByRole("button",{name:"Undo proof selection"}).click()
+  await expect(t("proof-export")).toHaveText("Export 3…")
+  const decisions=(rows:typeof before)=>rows.map(({id,pick,rating})=>({id,pick,rating}))
+  expect(decisions(await frames())).toEqual(decisions(before))
 })

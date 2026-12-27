@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import Response, FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
 from aos_engine import __version__
 from aos_engine.catalog import CatalogError, inventory
@@ -339,7 +339,10 @@ def create_app(root: Path | None = None) -> FastAPI:
         preset = engine.presets.get(preset_id)
         if not frame or not preset:
             raise HTTPException(404, detail="Photo or preset unavailable")
-        linear = engine._linear(frame)
+        try:
+            linear = engine.edit_linear(frame)
+        except OSError:
+            raise HTTPException(409, "Repair unavailable. Restore or undo it in Cull.") from None
         if linear is None:
             raise HTTPException(422, detail="No photo preview available")
         camera = _render_camera(frame)
@@ -1182,6 +1185,20 @@ def create_app(root: Path | None = None) -> FastAPI:
         row["favorite_token"] = favorite["token"] if favorite else None
         return row
 
+    @app.head("/frames/{frame_id}/detail")
+    def detail_ready(frame_id: str, authorization: str | None = Header(default=None)):
+        guard(authorization)
+        return Response(status_code=200 if engine.detail_cached(frame_id) else 204,
+                        headers={"Cache-Control": "no-store"})
+
+    @app.post("/shoots/{shoot_id}/frames/{frame_id}/prepare-detail")
+    def prepare_detail(shoot_id: str, frame_id: str, authorization: str | None = Header(default=None)):
+        guard(authorization)
+        try:
+            return engine.prepare_detail(shoot_id, frame_id)
+        except KeyError:
+            raise HTTPException(404, detail="Photo not found in this shoot.")
+
     @app.get("/frames/{frame_id}/preview")
     def preview(
         frame_id: str,
@@ -1190,10 +1207,30 @@ def create_app(root: Path | None = None) -> FastAPI:
         access_token: str | None = Query(default=None),
     ):
         guard(authorization, access_token)
-        path = engine.full_preview(frame_id) if tier == "full" else engine.screen_preview(frame_id)
+        if tier == "original":
+            path = engine.original_preview(frame_id)
+        else:
+            path = engine.full_preview(frame_id) if tier == "full" else engine.screen_preview(frame_id)
         if not path or not Path(path).exists():
             raise HTTPException(404, detail={"code": "T-THM-01", "message": "Preview isn't available."})
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/frames/{frame_id}/adjustment-proof")
+    def adjustment_proof(frame_id: str, control: str, value: float,
+                         authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        headers = {"Cache-Control": "no-store"}
+        try:
+            proof = engine.adjustment_proof(frame_id, control, value)
+        except KeyError:
+            raise HTTPException(404, detail="No saved edit for this photo.")
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc))
+        except OSError:
+            proof = None
+        if proof is None:
+            return Response(status_code=204, headers=headers)
+        return Response(content=proof, media_type="image/jpeg", headers=headers)
 
     @app.get("/frames/{frame_id}/render")
     def render(
@@ -1204,18 +1241,17 @@ def create_app(root: Path | None = None) -> FastAPI:
         access_token: str | None = Query(default=None),
     ):
         guard(authorization, access_token)
-        pred = engine.prediction(frame_id)
+        pred = engine.prediction(frame_id) if which == "before" else engine.review_prediction(frame_id)
         if not pred:
             raise HTTPException(404, detail={"code": "EM-EDT-01", "message": "This shoot hasn't been edited yet."})
         path = pred.get("before_path") if which == "before" else pred.get("after_path")
-        if which != "before" and str(geometry) in {"0", "false", "plain"}:
-            frame = engine.get_frame(frame_id) or {}
-            plain = engine.root / "renders" / str(frame.get("shoot_id") or "") / f"{frame_id}-after-plain.jpg"
+        if path and which != "before" and str(geometry) in {"0", "false", "plain"}:
+            plain = Path(path).with_name(Path(path).stem + "-plain.jpg")
             if plain.is_file():
                 path = str(plain)
         if not path or not Path(path).exists():
             raise HTTPException(404, detail={"code": "E-EDT-01", "message": "Editing didn't complete. No changes were saved."})
-        return FileResponse(path, media_type="image/jpeg")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
     @app.post("/shoots/{shoot_id}/write-plan")
     def write_plan(shoot_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

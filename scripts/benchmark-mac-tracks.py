@@ -17,6 +17,8 @@ from benchmark import free_port, http_call, stop_engine, wait_healthy, wait_job
 LABELS = "824e94f1f94af75321103f12d0fc77eb83bde86abb2422c365c3ab0c53161a96"
 VIDEOS = {
     "55ee46d11a1423a68a96a7ae5f7dd145b438997744046043b53e6a629498bce4": (1, 86),
+    "52656f0310db9bddb67b9c9cd1936bdc2ae72eb871af1634e5a6355e8c2e3083": (2, 663),
+    "3b81ccc3cfbe5d327e4eeb3bf73be1c20cf5f22772f0e98e776115bfb291bf96": (3, 200),
     "0f395edf968048307e810ca3fd7b20a34e9c873d01d9c226e88de1f86eaabfaa": (4, 200),
 }
 
@@ -65,7 +67,7 @@ def measure(labels, index, frames):
 
 def verify(app, labels, video, root):
     if digest(labels) != LABELS or digest(video) not in VIDEOS:
-        raise ValueError("Expected original HT21Labels.zip and HT21-01 or HT21-04 raw sequence video")
+        raise ValueError("Expected original HT21Labels.zip and a supported HT21 raw sequence video")
     index, count = VIDEOS[digest(video)]
     photos = root / "photos"
     photos.mkdir()
@@ -76,7 +78,7 @@ def verify(app, labels, video, root):
     stamps = root/"timestamps"
     with stamps.open("w") as output:
         for i, path in enumerate(sorted(photos.glob("*.jpg"))):
-            print("-overwrite_original", f"-DateTimeOriginal=2026:01:01 12:00:{i//5:02d}",
+            print("-overwrite_original", f"-DateTimeOriginal=2026:01:01 12:{i//300:02d}:{i//5%60:02d}",
                   f"-SubSecTimeOriginal={i%5*2}00", path, "-execute", sep="\n", file=output)
     subprocess.run([resources/"exiftool/exiftool", "-@", stamps], stdout=subprocess.DEVNULL, check=True)
     originals = {p.name: digest(p) for p in photos.glob("*.jpg")}

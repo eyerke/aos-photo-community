@@ -599,7 +599,9 @@ def xmp_tags_to_settings(tags: Mapping[str, Any] | None, photo_id: str | None = 
 
 def source_preview_path(engine: Any, photo_id: str) -> Path | None:
     """Pick an existing developed JPEG or preview. Never writes a RAW."""
-    pred = engine.prediction(photo_id) if hasattr(engine, "prediction") else None
+    pred = engine.review_prediction(photo_id) if hasattr(engine, "review_prediction") else None
+    if pred and not pred.get("after_path") and (engine.get_frame(photo_id) or {}).get("blink_patch"):
+        return None
     candidates: list[str | None] = []
     if pred:
         if pred.get("after_path"):

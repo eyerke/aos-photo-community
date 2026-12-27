@@ -1,18 +1,21 @@
 import { LABEL_COLOR, checkEyes } from "./review.ts"
 import "../styles/darkroom.css"
-import { Check, X, ScanEye, Star } from "lucide-react"
+import type {ComparePair} from "./useComparePair.ts"
+import { Check, X, ScanEye, Star, Pin } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 
+import { PreviewMap } from "../components/PreviewMap.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
 import { friendlyCamera } from "../lib/camera.ts"
 import { previewUrl, type Frame } from "../lib/api.ts"
 import { readNaturalSize } from "../lib/image.ts"
-import { boundedOffset, type BurstItem, containNormBox, eyeLabel, linkedBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
+import { moveReview, reviewCenter, visibleCenter, reviewWheelFactor, fitScale, type ReviewZoom } from "./geometry.ts"
+import { boundedOffset, type BurstItem, containNormBox, eyeLabel, linkedBox, reviewFaces, sameBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
 import { prefetchUrls } from "./prefetch.ts"
 
 
-export function InfoOverlay({ frame }: { frame: Frame }) {
+export function InfoOverlay({ frame, proof }: { frame: Frame; proof?: boolean }) {
   const reason = decisionSummary(frame)
   return (
     <div
@@ -33,6 +36,7 @@ export function InfoOverlay({ frame }: { frame: Frame }) {
         {" · "}
         {frame.focal != null ? `${frame.focal}mm` : "—"}
       </p>
+      {proof ? <p className="mt-1">Eye repair preview</p> : <>
       <p className="mt-1">
         Score {frame.cull_score != null ? frame.cull_score.toFixed(2) : "—"}
         {" · "}
@@ -42,6 +46,7 @@ export function InfoOverlay({ frame }: { frame: Frame }) {
         {eyeLabel(frame)}
       </p>
       <p className="mt-1 text-[var(--muted)]">{reason}</p>
+      </>}
     </div>
   )
 }
@@ -49,14 +54,17 @@ export function InfoOverlay({ frame }: { frame: Frame }) {
 export type OverlayBox = { id: string; bbox: number[]; color: string }
 
 type ZoomProps = {
+  onProof?: (image: HTMLImageElement | null) => void
   active?: boolean
+  peers?: readonly string[]
   thumbnail?: string
+  detailId?: string
   src: string
   alt: string
   testId?: string
   mode: ZoomMode
-  custom: { scale: number; panX: number; panY: number }
-  onCustom: (next: { scale: number; panX: number; panY: number }) => void
+  custom: ReviewZoom
+  onCustom: (next: ReviewZoom) => void
   onMode: (mode: ZoomMode) => void
   zoomToken: number
   nudge: { factor: number; id: number } | null
@@ -66,17 +74,70 @@ type ZoomProps = {
   faceBox?: number[] | null
 }
 
-export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceBox }: ZoomProps) {
+// Keep the scheduler mounted per pane and reset geometry per photograph.
+// Opening a pane starts at once. While stepping, show the screen JPEG now
+// and wait a beat before asking the engine to develop a different RAW.
+export function ZoomStage(props: ZoomProps) {
+  const {src, thumbnail, zoomToken, nudge, mode, detailId} = props
+  // Remember URLs only. Backtracking to a recently loaded photo can
+  // revalidate immediately without retaining decoded photos in JavaScript.
+  const recent = useRef(new Set<string>())
+  const remember = useCallback((url:string) => {
+    const seen = recent.current
+    seen.delete(url)
+    seen.add(url)
+    if (seen.size > 24) seen.delete(seen.values().next().value!)
+  }, [])
+  const [detail, setDetail] = useState(src)
+  const pending = !!thumbnail && src !== thumbnail && detail !== src
+  useLayoutEffect(() => {
+    if (!pending) return
+    if (recent.current.has(src)) return setDetail(src)
+    const request = new AbortController()
+    // Race the delay with a read-only local check. A cache miss or an
+    // unavailable engine must never add a second wait to a cold render.
+    const timer = window.setTimeout(() => setDetail(src), 110)
+    if (detailId) {
+      void fetch("/engine/frames/"+encodeURIComponent(detailId)+"/detail", {
+        method:"HEAD", cache:"no-store", signal:request.signal,
+      }).then(response => {
+        if (response.status === 200 && !request.signal.aborted) setDetail(src)
+      }).catch(() => undefined)
+    }
+    return () => {
+      request.abort()
+      window.clearTimeout(timer)
+    }
+  }, [pending, src, detailId])
+
+  // A deliberate inspection command takes priority over the navigation timer.
+  const previous = useRef({zoomToken, nudge, mode})
+  useLayoutEffect(() => {
+    const last = previous.current
+    previous.current = {zoomToken, nudge, mode}
+    if (pending && (last.zoomToken !== zoomToken || last.nudge !== nudge || last.mode !== mode)) {
+      setDetail(src)
+    }
+  }, [pending, src, zoomToken, nudge, mode])
+
+  return <PhotoStage key={src} {...props} pending={pending} remember={remember}/>
+}
+
+function PhotoStage({ onProof, detailId, peers=[], active=true, thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceBox, pending, remember }: ZoomProps & {
+  pending:boolean
+  remember:(url:string)=>void
+}) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
   const cursor = useRef<{x:number;y:number}|null>(null)
   const seen = useRef({zoomToken,nudge})
-  const drag = useRef<{ x: number; y: number; panX: number; panY: number; scale: number } | null>(null)
+  const drag = useRef<{ x: number; y: number; panX: number; panY: number; scale: number; independent:boolean; moved:boolean } | null>(null)
   const [view, setView] = useState({ w: 800, h: 600 })
   // Sensor width/height are often landscape even when the preview JPEG is portrait.
   // Placement waits for the decoded pixels so a portrait frame is never forced into a landscape box.
   const [natural, setNatural] = useState({ w: 0, h: 0 })
-  const [failed, setFailed] = useState(false)
+  const [screen, setScreen] = useState<{w:number;h:number}|null>(null)
+  const [failure, setFailure] = useState<"fallback" | "missing" | null>(null)
 
   useEffect(() => {
     const node = box.current
@@ -90,26 +151,54 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
     return () => observer.disconnect()
   }, [])
 
-  useEffect(() => {
-    setNatural({ w: 0, h: 0 })
-    setFailed(false)
+  const fallback = failure && thumbnail && thumbnail !== src ? thumbnail : undefined
+  const source = pending ? undefined : fallback || src
+  useLayoutEffect(() => {
     const image = photo.current
-    const size = readNaturalSize(image)
-    if (size) setNatural(size)
-    else if (image) {
-      void image.decode().then(() => {
-        const next = readNaturalSize(image)
-        if (next) setNatural(next)
-      }).catch(() => undefined)
+    if (!image || !source) return
+    let current = true
+    // Cached images can miss load. Wait for drawable pixels before
+    // removing the screen preview, including when moving back a frame.
+    const unavailable = () => {
+      if (current) setFailure(source === src && thumbnail && thumbnail !== src ? "fallback" : "missing")
     }
-  }, [src])
+    void image.decode().then(() => {
+      if (!current) return
+      const size = readNaturalSize(image)
+      if (!size) return unavailable()
+      setNatural(size)
+      if (source === src) remember(src)
+    }, unavailable)
+    return () => {current = false}
+  }, [source, src, remember, thumbnail])
+
+  useLayoutEffect(()=>{
+    const image = photo.current
+    if (!image || !onProof) return
+    let current = true
+    // WebKit can dispatch load before an asynchronously decoded image is
+    // drawable. Ignore late decodes after a frame or preview switch.
+    void image.decode().then(()=>{
+      if (current) onProof(image)
+    },()=>{
+      if (current) onProof(null)
+    })
+    return ()=>{current=false}
+  },[src,onProof])
 
   const ready = natural.w > 0 && natural.h > 0
-  // Recompute when the full preview arrives or the inspector changes the viewport.
-  const face = mode==="face" && ready && faceBox ? faceZoom(view.w,view.h,natural.w,natural.h,faceBox) : null
-  const position = face ?? custom
+  // A face uses normalized coordinates, so keep the same person framed
+  // while detail loads. Pixel zoom still waits for the real detail size.
+  const dimensions = ready ? natural : screen
+  const face = mode==="face" && dimensions && faceBox ? faceZoom(view.w,view.h,dimensions.w,dimensions.h,faceBox) : null
+  const center=reviewCenter(custom,detailId)
+  const position = face ?? {
+    scale:custom.scale,
+    panX:view.w/2-center.x*(dimensions?.w ?? 1)*custom.scale,
+    panY:view.h/2-center.y*(dimensions?.h ?? 1)*custom.scale,
+  }
   const raw = placedImage(face ? "custom" : mode, position.scale, position.panX, position.panY,
-    view.w, view.h, ready ? natural.w : 1, ready ? natural.h : 1)
+    view.w, view.h, dimensions?.w ?? 1, dimensions?.h ?? 1)
 
   const placed = {
     ...raw,
@@ -117,51 +206,84 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
     panY:boundedOffset(view.h,raw.height,raw.panY),
   }
 
+  const movable=placed.width>view.w+.5 || placed.height>view.h+.5
+  const fitView=mode==="fit" || (mode==="face" && !face)
+  function moveTo(point:{x:number;y:number},scale:number, independent=false) {
+    const base = mode==="custom" ? custom : {x:.5,y:.5,scale}
+    onCustom(moveReview(base,point,scale,detailId,peers,independent))
+    onMode("custom")
+  }
+  function pan(next:{scale:number;panX:number;panY:number},independent=false) {
+    moveTo({
+      x:visibleCenter(view.w,natural.w*next.scale,next.panX),
+      y:visibleCenter(view.h,natural.h*next.scale,next.panY),
+    },next.scale,independent)
+  }
+
   useEffect(() => {
     if (seen.current.zoomToken===zoomToken) return
+    if (active && !ready) return
+    const toggles = zoomToken - seen.current.zoomToken
     seen.current.zoomToken=zoomToken
-    if (!active || !ready) return
+    if (!active || toggles % 2 === 0) return
     if (mode === "100" || (mode === "custom" && Math.abs(custom.scale - 1) < 0.02)) {
       onMode("fit")
       return
     }
     const ratio = 1 / (placed.scale || 1)
     const next = zoomToward(placed.scale, placed.panX, placed.panY, cursor.current?.x ?? view.w/2, cursor.current?.y ?? view.h/2, ratio)
-    onCustom({ scale: 1, panX: next.panX, panY: next.panY })
-    onMode("custom")
-    // The token is the trigger. placed is read at the moment Z is pressed.
+    pan(next)
+    // Consume the token when we know the dimensions of this photograph.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoomToken])
+  }, [zoomToken, ready, active])
 
   useEffect(() => {
     if (seen.current.nudge===nudge) return
+    if (active && !ready) return
     seen.current.nudge=nudge
-    if (!active || !ready || !nudge) return
+    if (!active || !nudge) return
     const x = cursor.current?.x ?? view.w/2
     const y = cursor.current?.y ?? view.h/2
     const next = zoomToward(placed.scale, placed.panX, placed.panY, x, y, nudge.factor)
-    onCustom(next)
-    onMode("custom")
+    pan(next)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nudge])
+  }, [nudge, ready, active])
 
-  useEffect(() => {
-    const node = box.current
-    if (!node) return
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault()
-      const rect = node.getBoundingClientRect()
-      const x = event.clientX - rect.left
-      const y = event.clientY - rect.top
-      cursor.current = { x, y }
-      const factor = event.deltaY < 0 ? 1.1 : 0.9
-      const next = zoomToward(placed.scale, placed.panX, placed.panY, x, y, factor)
-      onCustom(next)
-      onMode("custom")
+  const scrollZoom=useEffectEvent((x:number,y:number,pixels:number)=>{
+    if (!ready || !pixels) return
+    const factor=reviewWheelFactor(pixels)
+    const next=zoomToward(placed.scale,placed.panX,placed.panY,x,y,factor)
+    if (pixels>0 && next.scale<=fitScale(view.w,view.h,natural.w,natural.h)) {
+      if (mode!=="fit") onMode("fit")
+      return
     }
-    node.addEventListener("wheel", onWheel, { passive: false })
-    return () => node.removeEventListener("wheel", onWheel)
-  }, [onCustom, onMode, placed.panX, placed.panY, placed.scale])
+    pan(next)
+  })
+  useEffect(() => {
+    const node=box.current
+    if (!node || !ready) return
+    let frame=0, pixels=0, x=0, y=0
+    const onWheel=(event:WheelEvent)=>{
+      if (!event.deltaY || (event.target as Element).closest(".preview-map")) return
+      event.preventDefault()
+      const rect=node.getBoundingClientRect()
+      x=event.clientX-rect.left
+      y=event.clientY-rect.top
+      cursor.current={x,y}
+      const unit=event.deltaMode===1 ? 18 : event.deltaMode===2 ? rect.height : 1
+      pixels+=event.deltaY*unit*(event.ctrlKey ? 5 : 1)
+      if (!frame) frame=requestAnimationFrame(()=>{
+        scrollZoom(x,y,pixels)
+        frame=0
+        pixels=0
+      })
+    }
+    node.addEventListener("wheel",onWheel,{passive:false})
+    return ()=>{
+      node.removeEventListener("wheel",onWheel)
+      cancelAnimationFrame(frame)
+    }
+  },[ready])
 
   return (
     <div
@@ -169,50 +291,65 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
       data-photo-stage=""
       className="photo-stage relative h-full min-h-0 w-full overflow-hidden bg-black"
       style={{ touchAction: "none" }}
-      onDoubleClick={() => onMode("fit")}
+      data-gesture={!ready ? undefined : fitView ? "zoom" : movable ? "pan" : undefined}
+      onDoubleClick={event=>{
+        if (!ready) return
+        if (!fitView) return onMode("fit")
+        const bounds=photo.current!.getBoundingClientRect()
+        const x=(event.clientX-bounds.left)/bounds.width
+        const y=(event.clientY-bounds.top)/bounds.height
+        if (x<0 || x>1 || y<0 || y>1) return
+        moveTo({x,y},placed.scale<1 ? 1 : Math.min(8,placed.scale*2))
+      }}
       onPointerDown={(event) => {
-        if (event.button !== 0 || !event.isPrimary || !ready) return
-        drag.current = { x: event.clientX, y: event.clientY, panX: placed.panX, panY: placed.panY, scale: placed.scale }
+        if (event.button !== 0 || !event.isPrimary || !ready || !movable) return
+        drag.current = { x: event.clientX, y: event.clientY, panX: placed.panX, panY: placed.panY, scale: placed.scale, independent:event.altKey, moved:false }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={(event) => {
         const rect = box.current?.getBoundingClientRect()
         if (rect) cursor.current = { x: event.clientX - rect.left, y: event.clientY - rect.top }
-        if (!drag.current) return
-        onCustom({
+        if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+        if (!drag.current.moved && Math.hypot(event.clientX-drag.current.x,event.clientY-drag.current.y)<3) return
+        drag.current.moved=true
+        pan({
           scale: drag.current.scale,
           panX: drag.current.panX + (event.clientX - drag.current.x),
           panY: drag.current.panY + (event.clientY - drag.current.y),
-        })
-        onMode("custom")
+        },drag.current.independent)
       }}
       onLostPointerCapture={() => {drag.current = null}}
       onPointerLeave={()=>{cursor.current=null}}
       onPointerCancel={() => {drag.current = null}}
       onPointerUp={() => {drag.current = null}}
     >
-      {thumbnail && !ready && !failed && <img alt="" src={thumbnail} className="absolute inset-0 h-full w-full object-contain" />}
+      {thumbnail && !ready && !failure && <img alt="" src={thumbnail} draggable={false}
+        className="loupe-photo absolute left-0 top-0 object-contain"
+        onLoad={event => setScreen(readNaturalSize(event.currentTarget))}
+        style={face || (screen && mode==="fill")
+          ? {transform: `translate(${placed.panX}px, ${placed.panY}px)`, width: placed.width, height: placed.height}
+          : {width:"100%", height:"100%"}}/>}
       <img
         ref={photo}
-        src={src}
+        src={source}
         alt={alt}
         data-testid={testId}
         data-photo-img=""
         draggable={false}
         decoding="async"
-        className={`loupe-photo absolute left-0 top-0 ${failed ? "invisible" : ""}`}
+        className={`loupe-photo absolute left-0 top-0 ${!ready ? "invisible" : ""}`}
         style={
           ready
             ? { transform: `translate(${placed.panX}px, ${placed.panY}px)`, width: placed.width, height: placed.height, objectFit: "contain" }
             : { inset: 0, width: "100%", height: "100%", objectFit: "contain" }
         }
-        onLoad={(event) => {
-          const size = readNaturalSize(event.currentTarget)
-          if (size) setNatural(size)
-        }}
-        onError={() => setFailed(true)}
       />
-      {failed && (
+      {active && ready && movable && mode!=="face" && photo.current &&
+        <PreviewMap image={photo.current} linked={peers.length>1}
+          box={{width:placed.width,height:placed.height,left:placed.panX,top:placed.panY,viewW:view.w,viewH:view.h}}
+          move={(point,independent)=>moveTo(point,placed.scale,independent)}/>}
+      {fallback && ready && <span role="status" className="preview-quality">Screen preview</span>}
+      {failure === "missing" && (
         <span className="photo-missing" data-testid="photo-missing">
           Preview isn't available.
         </span>
@@ -248,6 +385,7 @@ export function ZoomStage({ active=true, thumbnail, src, alt, testId, mode, cust
 type GridProps = {
   items: BurstItem<Frame>[]
   selecting: boolean
+  pictures: boolean
   groupLookup: ReadonlyMap<string,Frame[]>
   frames: Frame[]
   columns: number
@@ -274,6 +412,7 @@ function tileActions(cell: Element) {
 
 export function CullGrid({
   items,
+  pictures,
   selecting,
   groupLookup,
   frames,
@@ -323,7 +462,13 @@ export function CullGrid({
   const columns = Math.min(preferredColumns, Math.max(1, Math.floor((width - 12) / 152)))
 
   const cell = Math.max(100, (width - 12 * (columns - 1) - 24) / columns)
-  const rowHeight = Math.round(Math.min(cell * 2/3, Math.max(160,viewport - 72)) + 54)
+  // A fixed stride keeps offscreen keyboard navigation exact. Estimate the
+  // contact sheet orientation from metadata, never from late image loads.
+  const sample = items.slice(0, 24).map(item => item.kind === "stack" ? item.frames[0] : item.frame)
+  const vertical = sample.filter(f => f.width && f.height && f.height > f.width).length
+  const heightRatio = vertical > sample.length / 2 ? 1.12 : 2/3
+  const reserve = pictures ? 16 : 54
+  const rowHeight = Math.round(Math.min(cell * heightRatio, Math.max(160,viewport - reserve - 18)) + reserve)
   const pageRows = Math.max(1,Math.floor((viewport-12)/rowHeight))
   useLayoutEffect(()=>onGridSize?.(columns,pageRows),[columns,pageRows,onGridSize])
   const activeRow = Math.floor(activeIndex/columns)
@@ -430,7 +575,7 @@ export function CullGrid({
                       className="h-full w-full overflow-hidden rounded-lg border border-[var(--line)] bg-[#141416] text-left"
                       onClick={() => onToggleStack(item.groupId)}
                     >
-                      <div style={{height:rowHeight-66}}><PhotoThumb className="h-full" src={previewUrl(cover.id)} eager /></div>
+                      <div style={{height:Math.max(60,rowHeight-66)}}><PhotoThumb className="h-full" src={previewUrl(cover.id)} eager /></div>
                       <div className="px-2.5 py-2 text-[12px]">
                         <span className="num">{item.frames.length}</span> in this burst
                         <span className="mt-1 block text-[11px] text-[var(--faint)]">Expand</span>
@@ -487,11 +632,11 @@ export function CullGrid({
                     }}
                     onDoubleClick={selecting ? undefined : () => onOpen(frame.id)}
                   >
-                    <span className="relative block" style={{ opacity: stMeta.opacity, height: rowHeight - 54 }}>
+                    <span className="relative block" style={{ opacity: selecting ? 1 : stMeta.opacity, height: rowHeight - reserve }}>
                       <PhotoThumb className="h-full" src={previewUrl(frame.id)} eager={focused} />
-                      {!unscored && <span
+                      {!selecting && !unscored && <span
                         className="absolute left-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-[#F4F4F6] backdrop-blur-sm"
-                        data-testid="cull-state-pill"
+                        data-testid="cull-state-pill" data-pick={v2.state==="picked"} title={stMeta.label}
                       >
                         <span
                           className="h-1.5 w-1.5 rounded-full"
@@ -501,7 +646,7 @@ export function CullGrid({
                               : { background: stMeta.dotColor }
                           }
                         />
-                        {stMeta.label}
+                        {v2.state === "picked" ? <><Check aria-hidden="true" size={14} strokeWidth={2.6}/><span className="sr-only">{stMeta.label}</span></> : stMeta.label}
                       </span>}
                       {selecting && <span aria-hidden="true" className="tile-selection">{picked && <Check size={15}/>}</span>}
                       {!selecting && v2.groupSize > 1 && <span
@@ -543,6 +688,7 @@ export function CullGrid({
                         </span>
                       )}
                     </span>
+                    {pictures && eyeWarning && <span className="tile-eye-alert" title="Check eyes"><ScanEye size={15}/></span>}
                     <span className="tile-caption">
                       <span className="truncate" title={frame.filename} data-testid="cull-filename">{frame.filename}</span>
                       {!unscored && (!v2.positiveReason || v2.groupSize > 1) && <span className="tile-reason" title={v2.reasonChip}
@@ -585,8 +731,8 @@ type StripEvent = {metaKey:boolean;ctrlKey:boolean;shiftKey:boolean}
 
 // Keep unchanged thumbnails mounted without rebuilding every badge and button
 // when a single frame changes or an editor slider moves.
-const StripSlot = memo(function StripSlot({item,index,active,selected,multiple,editFrames,src,activate}:{
-  item:Frame;index:number;active:boolean;selected:boolean;multiple:boolean;editFrames?:boolean
+const StripSlot = memo(function StripSlot({item,index,active,selected,reference,multiple,editFrames,src,activate}:{
+  item:Frame;index:number;active:boolean;selected:boolean;reference:boolean;multiple:boolean;editFrames?:boolean
   src:string;activate:(id:string,index:number,event:StripEvent)=>void
 }) {
   return (
@@ -594,7 +740,7 @@ const StripSlot = memo(function StripSlot({item,index,active,selected,multiple,e
       type="button"
       title={item.filename}
       aria-label={item.filename}
-      aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",item.label,selected?"Selected":""].filter(Boolean).join(", ")}
+      aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",item.label,selected?"Selected":"",reference?"Reference":""].filter(Boolean).join(", ")}
       aria-current={active ? "true" : undefined}
       data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
       data-selected={selected ? "true" : "false"}
@@ -603,6 +749,7 @@ const StripSlot = memo(function StripSlot({item,index,active,selected,multiple,e
       onClick={event=>activate(item.id,index,event)}
     >
       <PhotoThumb src={src} className="h-full w-full" eager={active} />
+      {reference && <span className="strip-reference" aria-hidden="true"><Pin size={11} fill="currentColor"/></span>}
       <span className="strip-badges" aria-hidden="true">
         {editFrames && selected && (multiple || !active) && <i className="strip-selected"><Check size={11}/></i>}
         {item.pick===1 ? <Check/> : item.pick===-1 ? <X className="strip-reject"/> : null}
@@ -625,6 +772,7 @@ export function Filmstrip({
   onOpen,
   onMeta,
   editFrames,
+  referenceId,
   srcFor,
 }: {
   frames: Frame[]
@@ -633,6 +781,7 @@ export function Filmstrip({
   onOpen: (id: string, index: number, event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void
   onMeta: (id: string) => void
   editFrames?: boolean
+  referenceId?: string
   srcFor?: (frame: Frame) => string
 }) {
   const handlers = useRef({onOpen,onMeta})
@@ -690,7 +839,7 @@ export function Filmstrip({
       {start > 0 && <span aria-hidden="true" style={{flex:`0 0 ${start*range.stride-6}px`}}/>}
       {frames.slice(start,end).map((item, offset) => (
         <StripSlot key={item.id} item={item} index={start+offset} active={item.id===activeId}
-          selected={selected.has(item.id)} multiple={selected.size>1} editFrames={editFrames}
+          selected={selected.has(item.id)} reference={referenceId===item.id} multiple={selected.size>1} editFrames={editFrames}
           src={srcFor ? srcFor(item) : previewUrl(item.id)} activate={activate}/>
       ))}
       {end < frames.length && <span aria-hidden="true" style={{flex:`0 0 ${(frames.length-end)*range.stride-6}px`}}/>}
@@ -701,8 +850,8 @@ export function Filmstrip({
 type StageProps = {
   frames: Frame[]
   mode: ZoomMode
-  custom: { scale: number; panX: number; panY: number }
-  onCustom: (next: { scale: number; panX: number; panY: number }) => void
+  custom: ReviewZoom
+  onCustom: (next: ReviewZoom) => void
   onMode: (mode: ZoomMode) => void
   zoomToken: number
   nudge: { factor: number; id: number } | null
@@ -710,19 +859,29 @@ type StageProps = {
   faceBox?: number[] | null
 }
 
-export function CompareView({ frames, controls, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceBox, activeId, onFocus }: StageProps & {controls?:React.ReactNode;activeId:string|null;onFocus:(id:string)=>void}) {
-  const active = frames.find(f=>f.id===activeId)
-  return (
-    <div className={`grid min-h-0 flex-1 ${frames.length > 2 ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`} data-testid="compare-view">
+export function CompareView({ frames, pair, candidateNav, controls, faceSource, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceBox, activeId, onFocus }: StageProps & {pair:ComparePair;candidateNav?:React.ReactNode;controls?:React.ReactNode;faceSource?:Frame;activeId:string|null;onFocus:(id:string)=>void}) {
+  const peers=frames.map(frame=>frame.id)
+  const source = faceSource ?? frames.find(f=>f.id===activeId)
+  return (<>
+    {controls && <div className="compare-tools">{controls}</div>}
+    <div className={`compare-panes grid min-h-0 flex-1 ${frames.length > 2 ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`} data-testid="compare-view">
       {frames.map((frame, index) => {
-        const target = mode!=="face" || !active || !faceBox ? null :
-          active===frame ? faceBox : linkedBox(active,faceBox,frame)
-        return <div key={frame.id} className="compare-tile" data-active={activeId===frame.id} data-photo-stage=""
-          onPointerDownCapture={()=>{if(activeId!==frame.id) onFocus(frame.id)}}>
+        const target = mode!=="face" || !source || !faceBox ? null :
+          source.id===frame.id ? faceBox : linkedBox(source,faceBox,frame)
+        const priority = target ? reviewFaces(frame).find(face=>sameBox(face.box,target))?.priority : undefined
+        const status = priority==null ? null : ["Eyes closed","Partial blink","Eyes uncertain","Eyes open"][priority]
+        const pinned=frame.id===pair.referenceId
+        const browsing=!!pair.referenceId && !pinned
+        return <div key={index} className="compare-tile" data-reference={pinned} data-active={activeId===frame.id} data-photo-stage=""
+          onPointerDownCapture={event=>{
+            if(activeId!==frame.id && event.currentTarget.contains(event.target as Node) && !(event.target as Element).closest("button")) onFocus(frame.id)
+          }}>
           <ZoomStage
+            detailId={frame.id}
+            peers={peers}
             active={frame.id===activeId}
-            thumbnail={previewUrl(frame.id)}
-            src={previewUrl(frame.id, "full")}
+            thumbnail={previewUrl(frame.id, frame.blink_patch ? "original" : "screen")}
+            src={previewUrl(frame.id, frame.blink_patch ? "original" : "full")}
             alt={frame.filename}
             testId={index === 0 ? "loupe-image" : undefined}
             imageW={frame.width}
@@ -736,17 +895,30 @@ export function CompareView({ frames, controls, info, mode, custom, onCustom, on
             faceBox={target}
           />
           {info && <InfoOverlay frame={frame} />}
-          {activeId===frame.id && controls}
+          <div className="compare-caption">
           <button className="compare-name" aria-pressed={activeId===frame.id} onClick={()=>onFocus(frame.id)}>
             <span>{frame.filename}</span>
-            {mode==="face" && <small>{target ? active===frame ? "Face" : "Burst match" : "No match · Fit"}</small>}
-            {!!frame.rating && <small>{frame.rating} ★</small>}
-            {frame.pick===1?"Pick":frame.pick===-1?"Reject":""}
+            {!!frame.rating && <small className="compare-stars">{frame.rating} <Star size={11} fill="currentColor" aria-label="stars"/></small>}
+            {frame.pick===1 ? <Check size={15} aria-label="Pick"/> : frame.pick===-1 ? <X size={14} aria-label="Reject"/> : null}
           </button>
+          {pair.canPin && <div className="compare-actions" role="group" aria-label={"Compare "+frame.filename}>
+            {browsing && candidateNav}
+            <button className="compare-pin" aria-pressed={pinned} aria-label={"Pin "+frame.filename}
+              aria-keyshortcuts={activeId===frame.id ? "R" : undefined}
+              title={pinned ? "Unpin reference" : "Pin this photo and browse the other with ← →"}
+              onClick={()=>pair.toggle(frame.id)}>
+              <Pin fill={pinned?"currentColor":"none"}/>{pinned && <span>Reference</span>}
+            </button>
+          </div>}
+          </div>
+          {mode==="face" && <div className="compare-eyes" data-priority={priority}>
+            {target && source?.id!==frame.id && <small>Burst match</small>}
+            <strong>{target ? status ?? "Face" : "No match · Fit"}</strong>
+          </div>}
         </div>
       })}
     </div>
-  )
+  </>)
 }
 
 function setZoomModeSafe(onMode: (mode: ZoomMode) => void) {
@@ -775,7 +947,7 @@ function BurstThumb({ frame, onOpen }: { frame: Frame; onOpen: (id: string) => v
   return (
     <button type="button" className="min-w-0 overflow-hidden rounded border border-[var(--line)] text-left" onClick={() => onOpen(frame.id)}>
       <span ref={host} className="relative block min-h-0 min-w-0 overflow-hidden">
-        <PhotoThumb src={previewUrl(frame.id)} onNatural={setNatural} />
+        <PhotoThumb src={previewUrl(frame.id, frame.blink_patch ? "original" : "screen")} onNatural={setNatural} />
         {hot &&
           natural.w > 0 &&
           blinks.map((face, index) => {
@@ -824,7 +996,7 @@ export function SurveyView({ frames, active, onOpen, boxes, ...stage }: StagePro
     <div className="flex min-h-0 flex-1 flex-col" data-testid="survey-view">
       <div className="relative min-h-0 flex-1" data-photo-stage="">
         <ZoomStage
-          src={previewUrl(active.id, "full")}
+          src={previewUrl(active.id, active.blink_patch ? "original" : "full")}
           alt={active.filename}
           testId="loupe-image"
           mode="fit"

@@ -60,6 +60,12 @@ export function containNormBox(cellW: number, cellH: number, imageW: number, ima
   }
 }
 
+// Accumulate trackpad travel per paint. A one-pixel gesture should never
+// have the same impact as a full click of a mouse wheel.
+export function reviewWheelFactor(pixels:number) {
+  return Math.exp(-Math.max(-120,Math.min(120,pixels))/540)
+}
+
 /** Keep the image point under the cursor fixed while the scale changes. */
 export function zoomToward(
   scale: number,
@@ -117,7 +123,7 @@ type FaceSource = {
   blink_faces?: {bbox?: number[]; person_key?:string|null}[] | null
 }
 
-function usableBox(box?:number[]|null): box is number[] {
+export function usableBox(box?:number[]|null): box is [number,number,number,number] {
   return !!box && box.length===4 && box.every(Number.isFinite) &&
     box[0]<1 && box[1]<1 && box[2]>0 && box[3]>0 && box[0]+box[2]>0 && box[1]+box[3]>0
 }
@@ -241,7 +247,50 @@ export function boundedOffset(view: number, size: number, offset: number) {
   return size <= view ? (view-size)/2 : Math.min(0, Math.max(view-size, offset))
 }
 
-export function inspectionBox(w:number, h:number, imageW:number, imageH:number, focus?:Inspection) {
+type Center = { x:number; y:number }
+export type ReviewZoom = Center & { scale:number; offsets?:Record<string,Center> }
+
+// Each pane has its own JPEG dimensions and available space. Share the point
+// in the photograph, never pixel offsets from the edge of another pane.
+export function reviewCenter(zoom:ReviewZoom, id?:string):Center {
+  const offset=id ? zoom.offsets?.[id] : undefined
+  return {x:zoom.x+(offset?.x ?? 0),y:zoom.y+(offset?.y ?? 0)}
+}
+
+export function moveReview(zoom:ReviewZoom, center:Center, scale:number,
+                           id:string|undefined, peers:readonly string[], independent=false):ReviewZoom {
+  if (!id || peers.length<2) return {...center,scale}
+  // Only retain manual alignment for photos still on screen.
+  const offsets:Record<string,Center>={}
+  for (const key of peers) {
+    const shift=zoom.offsets?.[key]
+    if (shift) offsets[key]=shift
+  }
+  if (independent) {
+    offsets[id]={x:center.x-zoom.x,y:center.y-zoom.y}
+    return {...zoom,scale,offsets}
+  }
+  return {x:center.x-(offsets[id]?.x ?? 0),y:center.y-(offsets[id]?.y ?? 0),scale,offsets}
+}
+
+export function visibleCenter(view:number, size:number, pan:number) {
+  return size>0 ? (view/2-boundedOffset(view,size,pan))/size : .5
+}
+
+export type PhotoFocus = Inspection | { face:[number,number,number,number]; portrait:boolean }
+
+export function inspectionBox(w:number, h:number, imageW:number, imageH:number, focus?:PhotoFocus) {
+  if (focus && "face" in focus) {
+    const [x,y,fw,fh]=focus.face
+    const framing=focus.portrait ? 3.6 : 1.85
+    // Work in normalized coordinates so a smaller proof still frames the same
+    // eyes. Include shoulders in the wider view and stop at the photo edges.
+    const scale=Math.max(Math.min(w/imageW,h/imageH),Math.min(w/(Math.max(.02,fw)*imageW),h/(Math.max(.02,fh)*imageH))/framing)
+    const width=imageW*scale, height=imageH*scale
+    return {width,height,scale,
+      left:boundedOffset(w,width,w/2-(x+fw/2)*width),
+      top:boundedOffset(h,height,h/2-(y+fh*(focus.portrait ? .85 : .5))*height)}
+  }
   if (!focus?.scale) return containBox(w,h,imageW,imageH)
   const width = imageW * focus.scale
   const height = imageH * focus.scale

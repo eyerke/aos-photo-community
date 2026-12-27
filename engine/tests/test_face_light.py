@@ -74,6 +74,7 @@ def test_face_light_survives_render_and_resets(client, tmp_path, monkeypatch):
     engine.edit(sid, "ey", None, job["id"])
     pred = engine.prediction(fid)
     assert pred["local"]["auto_face"]
+    assert pred["local"]["face_version"] == 2
     preview = np.asarray(Image.open(pred["after_path"]), dtype=float)
     export = run_delivery(engine, sid, {"preset_ids": ["print"]})
     jpeg = np.asarray(Image.open(export["files"][0]), dtype=float)
@@ -85,6 +86,12 @@ def test_face_light_survives_render_and_resets(client, tmp_path, monkeypatch):
     engine.set_local_adjust(sid, fid, manual)
     engine.edit(sid, "ey", None, job["id"])
     assert engine.prediction(fid)["local"]["face_light"] == .26
+    assert engine.prediction(fid)["local"]["face_version"] == 2
+    # Old edits have no version field. Moving a mask must not upgrade them.
+    engine.db.execute("UPDATE predictions SET local_json=? WHERE frame_id=?",
+                      ('{"face_light":0.26}', fid))
+    engine.set_local_adjust(sid, fid, dict(manual, face_version=2, enabled=False))
+    assert "face_version" not in engine.prediction(fid)["local"]
 
 
 def test_bright_face_recovers_without_dimming_white_background():
@@ -127,3 +134,62 @@ def test_mixed_group_shade_lift_protects_catchlights_and_black_detail():
     np.testing.assert_array_equal(result[160:165], 1)
     np.testing.assert_array_equal(result[180:185], 0)
     np.testing.assert_array_equal(result, balance_faces(image, [RIGHT, LEFT], .78))
+
+
+def test_new_portrait_finish_preserves_saved_rendering_and_hue():
+    image = np.full((160, 320, 3), [.96, .77, .63], dtype=np.float32)
+    engine = object.__new__(Engine)
+    settings = dict(face_light=.78, auto_face=True, subject=0, skin=0, background=0)
+    frame = {"faces": [LEFT]}
+    prior = engine._apply_local(image, {"local": settings}, frame)
+    np.testing.assert_array_equal(prior, balance_faces(image, [LEFT], .78, version=1))
+    current = engine._apply_local(image, {"local": dict(settings, face_version=2)}, frame)
+    a, b = prior[80, 80], current[80, 80]
+    # Diffuse highlights roll off without rotating hue or clipping channels.
+    luma = [.2126, .7152, .0722]
+    assert 0 < (a-b) @ luma < .035
+    assert np.ptp(a) < np.ptp(b) < 1.25*np.ptp(a)
+    np.testing.assert_allclose(np.diff(a)/np.ptp(a), np.diff(b)/np.ptp(b), atol=1e-6)
+    assert current.dtype == image.dtype
+    np.testing.assert_array_equal(current[:, 200:], image[:, 200:])
+
+
+def test_portrait_finish_protects_neutral_fabric_casts_and_extremes():
+    image = np.empty((400, 800, 3), dtype=np.float32)
+    image[:, :400] = [.95, .77, .66]
+    image[:, 400:] = [.45, .32, .26]
+    for row, color in enumerate(([1]*3, [0]*3, [.8]*3, [.09, .04, .03],
+                                 [.88, .31, .16], [.54, .29, .73], [.44, .75, .94])):
+        image[170+row*7:177+row*7] = color
+    old = balance_faces(image, [LEFT, RIGHT], .78)
+    new = balance_faces(image, [LEFT, RIGHT], .78, version=2)
+    np.testing.assert_array_equal(new[170:219], old[170:219])
+    assert np.isfinite(new).all() and 0 <= new.min() <= new.max() <= 1
+    np.testing.assert_array_equal(new, balance_faces(image, [RIGHT, LEFT, LEFT], .78, version=2))
+
+
+def test_small_face_review_keeps_print_sampling_only_when_needed(tmp_path):
+    from PIL import Image, JpegImagePlugin
+    from aos_engine.pipeline import save_jpeg
+    from aos_engine.service import _review_quality
+
+    engine = Engine(tmp_path)
+    image = np.random.default_rng(22).random((200, 400, 3), dtype=np.float32)
+    frame = dict(id="review", shoot_id="small", faces=[LEFT])
+    review, delivery = tmp_path / "proof.jpg", tmp_path / "print.jpg"
+    for face in (dict(main=False, bbox=[0, 0, .05, .1]), dict(main=True, bbox=None),
+                 dict(main=True, bbox=[0, 0, "bad", .1]), dict(main=True, bbox=[0, 0, 0, 0])):
+        frame["faces"].append(face)
+    assert _review_quality(frame, image, 88) == 88
+    engine._save_review(frame, image, review)
+    with Image.open(review) as compact:
+        assert JpegImagePlugin.get_sampling(compact) == 2
+    frame["faces"].append(dict(main=True, bbox=[.6, .2, .1, .25]))
+    assert _review_quality(frame, image, 98) == 98
+    assert _review_quality(frame, image, 88) == 95
+    assert _review_quality(frame, np.repeat(image, 2, axis=1)) == 90
+    engine._save_review(frame, image, review)
+    save_jpeg(image, delivery, quality=95)
+    with Image.open(review) as proof, Image.open(delivery) as expected:
+        assert JpegImagePlugin.get_sampling(proof) == 0
+        assert proof.tobytes() == expected.tobytes()

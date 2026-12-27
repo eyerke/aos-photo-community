@@ -69,13 +69,17 @@ def main():
                     job = request("/shoots", {"path": str(samples), "workflow": "edit"})
                     sid = wait_job(port, token, job["job_id"], 600)["shoot_id"]
                     prefix = f"/shoots/{sid}/export"
-                    plan = {"preset_ids": ["web", "print"], "template": "Proof-{seq:04d}"}
+                    plan = {"preset_ids": ["web", "print"], "template": "Proof-{seq:04d}",
+                            "include_source_metadata": False,
+                            "iptc": {"creator": "Original credit", "caption": "Café & garden"}}
                 else:
                     state = request(prefix + "/unfinished")
                     if not state.get("interrupted") or state["saved"] != len(saved) or state["remaining"] != 6-len(saved):
                         raise RuntimeError(f"Invalid restart state: {state}")
                     shortcut("interrupted")
-                    plan = {"resume_job": state["job_id"]}
+                    # A stale request must not apply new client settings to the rest of a job.
+                    plan = {"resume_job": state["job_id"], "include_source_metadata": True,
+                            "iptc": {"creator": "Other client"}}
                 job_id = request(prefix + "/delivery", plan)["job_id"]
                 if attempt:
                     request(prefix + "/delivery", plan, expected=409)
@@ -119,6 +123,15 @@ def main():
                     for photo in saved:
                         with Image.open(photo) as image:
                             image.load()
+                    fields = json.loads(subprocess.check_output([
+                        "exiftool", "-j", "-Creator", "-Description", "-Make", "-Model", "-Artist",
+                        "-Copyright", "-DateTimeOriginal", "-GPS:all", "-ImageDescription",
+                        "-Rating", "-Label", "-Subject", *saved,
+                    ], env=env))
+                    if len(fields) != 6 or any({k: v for k, v in row.items() if k != "SourceFile"} !=
+                            {"Creator": "Original credit", "Description": "Café & garden"} for row in fields):
+                        raise RuntimeError("Credit or source metadata changed across restart")
+                    print("Verified consistent credit, caption and omitted source details on six recovered JPEGs.")
                     if any(stamp(p) != value for p, value in originals.items()):
                         raise RuntimeError("An original changed")
                     print("Verified two forced stops, duplicate rejection, exact share list and unchanged originals.")

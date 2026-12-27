@@ -1,4 +1,4 @@
-# Studio—Y Photo v1.3.0 launch checklist
+# Studio—Y Photo v1.4.0 launch checklist
 
 Copy-paste runbook for the public MIT release. Do these steps in order.
 
@@ -8,7 +8,7 @@ Copy-paste runbook for the public MIT release. Do these steps in order.
 bash scripts/prepare-public-release.sh
 ```
 
-This writes nothing. It checks MIT `LICENSE`, version `1.3.0`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
+This writes nothing. It checks MIT `LICENSE`, version `1.4.0`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
 
 ## 2. Keep community history separate
 
@@ -29,7 +29,7 @@ The Pages workflow uses manual dispatch. Check the download links under `site/` 
 The [cask](../packaging/homebrew/aos-photo.rb) tracks the published binary. It targets Apple Silicon and macOS 14 or later. After each approved release, download both assets into a fresh folder and verify them together.
 
 ```bash
-gh release download v1.3.0 --repo eyerke/aos-photo-community --pattern 'Studio-Y-Photo-macOS-arm64-notarized.dmg' --pattern SHA256SUMS-notarized.txt
+gh release download v1.4.0 --repo eyerke/aos-photo-community --pattern 'Studio-Y-Photo-macOS-arm64-notarized.dmg' --pattern SHA256SUMS-notarized.txt
 shasum -a 256 -c SHA256SUMS-notarized.txt
 ```
 
@@ -68,3 +68,11 @@ python scripts/verify-mac-upgrade.py "$previous_app" "$staged_app"
 ```
 
 The test copies three public RAWs into a temporary workspace, applies decisions and a manual exposure edit in the previous app, then opens the same catalog twice with the staged app. It checks the edit settings and decisions, saves and removes a favorite and compares the original file hashes. Repeat with the installed app as the previous version if it differs from the public release. Preserve the old app and a consistent catalog backup before replacing either.
+
+For Mac builds that support group repair, also test an active repair. Use the same public fixture as the browser test. The folder must contain a controlled blink in `base.jpg` and a nearby open-eye source in `donor.jpg`.
+
+```bash
+python scripts/verify-mac-upgrade.py "$previous_app" "$staged_app" --blink-pair "$AOS_PUBLIC_BLINK_FIXTURE"
+```
+
+The second catalog starts with a saved repair in the previous build. The first proof read in the new build must show an updated After image while Before stays unchanged. Reproduce the repaired print pixels, undo the repair and verify both previews and print pixels after restarting. When face positions are available the test also reports mean absolute RGB differences between the edited preview and the resized print for each repaired face. That number measures preview fidelity on the fixture only. A pixel difference requires review before signing off on compatibility.

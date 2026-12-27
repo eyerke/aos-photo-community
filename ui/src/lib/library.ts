@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react"
+import { useLayoutEffect, type KeyboardEvent } from "react"
 
 type Place = { shootId: string; frameId: string; mode: "loupe" | "edit"; position: number }
 
@@ -45,4 +45,10 @@ export function useLibraryPlace(shootId: string, frameId: string | undefined, mo
       storePreference("aos-library-place", JSON.stringify({shootId, frameId, mode, position}))
     }
   }, [shootId, frameId, mode, index, review])
+}
+
+export function previewKey(event:KeyboardEvent<HTMLAnchorElement>,open:()=>void){
+  if(event.key!==" " || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing)return
+  event.preventDefault()
+  if(!event.repeat)open()
 }

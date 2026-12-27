@@ -348,6 +348,8 @@ def recipe_with_straighten(recipe: dict | None, straighten: dict) -> dict[str, A
     current = normalize_recipe(recipe)
     if straighten.get("apply"):
         current["angle"] = float(straighten.get("angle") or 0)
+        if not current["crop"] and not current["spots"]:
+            current["constrain"] = True
         current["user"] = True
     return normalize_recipe(current)
 

@@ -137,15 +137,22 @@ def start_engine(python: Path, data: Path, port: int, token: str) -> subprocess.
 def stop_engine(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
+    # A packaged engine may be launched directly by a test without its own
+    # session. In that case only signal our child, never the caller's group.
+    def send(sig):
+        try:
+            if hasattr(os, "getpgid") and os.getpgid(proc.pid) == proc.pid:
+                os.killpg(proc.pid, sig)
+            else:
+                proc.send_signal(sig)
+        except ProcessLookupError:
+            pass  # Already exiting. Still reap it below.
+
+    send(signal.SIGTERM)
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline and proc.poll() is None:
-        time.sleep(0.05)
-    if proc.poll() is None:
-        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        send(signal.SIGKILL)
         proc.wait(timeout=3)
 
 

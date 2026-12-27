@@ -13,6 +13,7 @@ export type CropRecipe = {
   aspect: string
   portrait: boolean
   angle: number
+  constrain?: boolean
   rotation: number
   flip_h: boolean
   flip_v: boolean
@@ -45,6 +46,12 @@ const ASPECT_RATIO: Record<string, [number, number] | null> = {
 
 export type CropBox = { left: number; top: number; right: number; bottom: number }
 
+export function cropAspect(recipe: CropRecipe) {
+  const ratio = ASPECT_RATIO[recipe.aspect]
+  if (!ratio) return null
+  return recipe.portrait ? ratio[1] / ratio[0] : ratio[0] / ratio[1]
+}
+
 export function cropBoxOf(recipe: CropRecipe, width: number, height: number): CropBox {
   const w = Math.max(1, width)
   const h = Math.max(1, height)
@@ -56,15 +63,8 @@ export function cropBoxOf(recipe: CropRecipe, width: number, height: number): Cr
       bottom: clamp(recipe.crop.bottom, 0, 1),
     }
   }
-  const ratio = ASPECT_RATIO[recipe.aspect]
-  if (!ratio) return { left: 0, top: 0, right: 1, bottom: 1 }
-  let rw = ratio[0]
-  let rh = ratio[1]
-  if (recipe.portrait) {
-    rw = ratio[1]
-    rh = ratio[0]
-  }
-  const target = rw / rh
+  const target = cropAspect(recipe)
+  if (!target) return { left: 0, top: 0, right: 1, bottom: 1 }
   const current = w / h
   if (current > target) {
     const cropW = target / current
@@ -89,6 +89,11 @@ export function emptyRecipe(): CropRecipe {
   }
 }
 
+// Face detections use coordinates from the uncropped capture.
+export function preservesFacePositions(recipe: CropRecipe) {
+  return !recipe.crop && !recipe.angle && !recipe.rotation && !recipe.flip_h && !recipe.flip_v && recipe.aspect==="original"
+}
+
 export function recipeFrom(raw: Prediction["crop"]): CropRecipe {
   const base = emptyRecipe()
   if (!raw || typeof raw !== "object") return base
@@ -96,7 +101,7 @@ export function recipeFrom(raw: Prediction["crop"]): CropRecipe {
   const rotation = [0, 90, 180, 270].includes(Number(raw.rotation)) ? Number(raw.rotation) : 0
   const crop = raw.crop
   const box =
-    crop && crop.right - crop.left > 0.02 && crop.bottom - crop.top > 0.02
+    crop && crop.right - crop.left > 0.01 && crop.bottom - crop.top > 0.01
       ? {
           left: clamp(crop.left, 0, 1),
           top: clamp(crop.top, 0, 1),
@@ -116,6 +121,7 @@ export function recipeFrom(raw: Prediction["crop"]): CropRecipe {
   return {
     aspect,
     portrait: Boolean(raw.portrait),
+    constrain: raw.constrain === true,
     angle: clamp(Number(raw.angle) || 0, -45, 45),
     rotation,
     flip_h: Boolean(raw.flip_h),

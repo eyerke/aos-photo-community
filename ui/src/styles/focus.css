@@ -1,0 +1,203 @@
+/* Review and develop share the same control scale and selection treatment. */
+:root[data-theme] :is(.studio-cullbar,.studio-editbar,.review-head) {
+  background:var(--page);color:var(--ink);border-color:var(--separator)
+}
+:root[data-theme] :is(.studio-cullbar,.studio-editbar) .studio-views,
+:root[data-theme] :is(.review-head .review-zoom,.review-modes,.burst-layout,.look-switch) {
+  background:var(--tray);border:0;padding:3px;gap:2px;border-radius:24px
+}
+:root[data-theme] :is(.studio-cullbar,.studio-editbar) .studio-views button,
+:root[data-theme] :is(.review-head,.burst-layout,.look-switch) button {
+  border-radius:20px;font-weight:520;letter-spacing:-.01em
+}
+:root[data-theme] :is(.studio-cullbar,.studio-editbar) .studio-views button[aria-pressed=true],
+:root[data-theme] :is(.review-modes,.review-head .review-zoom,.burst-layout,.look-switch) button[aria-pressed=true] {
+  background:var(--paper);color:var(--ink);box-shadow:0 1px 3px #0002,0 0 0 1px #00000008;border-radius:20px
+}
+:root[data-theme=dark] :is(.studio-cullbar,.studio-editbar,.review-modes,.review-head .review-zoom,.burst-layout,.look-switch) button[aria-pressed=true] {
+  background:var(--selected);color:var(--ink)
+}
+:root .review-head .review-links .review-edit {background:var(--primary);color:var(--on-primary);padding-inline:16px}
+:root .review-head .review-links .review-edit:hover {opacity:.85}
+:root .review-head .review-links {gap:5px}
+:root .review-head .review-links button[aria-expanded=true]:not(.film-toggle) {background:var(--tray);color:var(--ink)}
+:root .studio-editbar .studio-actions>button,:root .studio-cullbar .studio-actions>button {border-radius:19px}
+:root .studio-editbar .review-trigger {border-radius:19px;background:var(--tray);padding-inline:12px}
+:root .studio-cullbar [data-testid=run-cull][data-control=outline] {background:transparent;border-color:transparent;box-shadow:none;color:var(--muted)}
+:root .studio-cullbar [data-testid=run-cull][data-control=outline]:hover {background:var(--tray);color:var(--ink)}
+@media(min-width:1100px) {
+  :root .studio-cullbar,:root .review-head,:root .studio-editbar {min-height:54px;padding-inline:18px}
+  :root .studio-cullbar .studio-views button,:root .review-head .review-modes button {min-height:30px;padding-inline:13px;gap:7px}
+  :root .studio-cullbar .studio-views button svg {width:15px;height:15px}
+  :root .studio-cullbar .studio-views button span,:root .review-head .review-modes button span {font-size:13px}
+}
+:root[data-theme] .darkroom-filters {
+  background:var(--page);border:0;min-height:54px;padding-block:9px;gap:8px
+}
+:root[data-theme] .darkroom-filters [data-testid=v2-state-filters] {gap:6px}
+:root[data-theme] .darkroom-filters :is(.eye-filter,[data-testid=v2-state-filters]>button,.refine-toggle,.frame-search,select) {
+  border-radius:18px;min-height:32px;font-weight:510;letter-spacing:-.01em;font-size:12px
+}
+:root .darkroom-filters .eye-filter {padding-inline:11px;background:color-mix(in srgb,var(--warn) 9%,var(--page))}
+:root[data-theme] .darkroom-filters [data-testid=v2-state-filters]>button[aria-pressed=true],
+:root[data-theme] .darkroom-filters .eye-filter[aria-pressed=true] {
+  background:var(--primary);color:var(--on-primary);box-shadow:none
+}
+:root[data-theme] .darkroom-filters select {padding-inline:11px;background-color:var(--tray);border-color:transparent}
+:root .grid-refine .picture-toggle {width:33px;justify-content:center}
+:root .grid-refine .picture-toggle[aria-pressed=true] {background:var(--primary);color:var(--on-primary)}
+:root .grid-refine .grid-scale {gap:7px;margin-inline:3px}
+:root .grid-refine .grid-scale input {width:clamp(60px,6vw,110px)}
+:root .review-cell [data-testid=cull-tile][data-focused=true] {border-color:var(--accent-tint);box-shadow:0 0 0 1.5px var(--accent-tint)}
+:root .review-cell .tile-caption {padding-inline:8px;font-weight:510}
+:root .review-cell .tile-stars {font-variant-numeric:tabular-nums}
+:root .review-cell .tile-controls {border-radius:20px;box-shadow:var(--elevation)}
+:root .review-cell .tile-controls button {border-radius:50%}
+:root [data-clean-grid=true] .tile-caption {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+:root [data-clean-grid=true] [data-testid=cull-tile] {display:block;position:relative;padding:0}
+:root [data-clean-grid=true] .tile-eye-alert {
+  position:absolute;bottom:8px;left:8px;display:grid;place-items:center;color:#ffdaa1;background:#151515d6;
+  height:25px;width:25px;border-radius:50%
+}
+:root [data-clean-grid=true] [data-testid=cull-tile]:not([data-focused=true]):not(:hover) [data-pick=true] {opacity:0}
+:root [data-testid=cull-toast] {bottom:76px;max-width:90%;border-radius:23px;box-shadow:var(--elevation)}
+/* The action row stays in the layout so that the last photo is always reachable. */
+.grid-decisions {flex:none}
+:root .decision-bar.review-dock {
+  background:var(--page);border-color:var(--separator);color:var(--ink);
+  font-size:12px;letter-spacing:-.01em;flex:none
+}
+:root .review-dock .review-flags {border:0;gap:2px;border-radius:22px;padding:3px;background:var(--tray)}
+:root .review-dock button {border-radius:20px}
+:root .review-dock .review-flags button[aria-pressed=true] {
+  background:var(--paper);box-shadow:0 1px 4px #0001;color:var(--accent-tint);font-weight:600
+}
+:root .review-dock .review-flags button[aria-pressed=true][data-testid=reject] {color:var(--bad)}
+:root .review-dock .review-stars button[data-lit=true] {color:var(--warn)}
+:root .review-dock .grid-step {gap:3px;font-size:12px;min-width:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+:root .grid-step .truncate {margin-left:5px;color:var(--muted)}
+:root .grid-step button {width:30px;min-width:30px;background:var(--tray)}
+:root .grid-step button:disabled {opacity:.4}
+:root .grid-step span:first-of-type {text-align:center;min-width:56px}
+:root .review-dock .grid-step span {font-weight:510}
+@media(min-width:900px) {
+  :root .decision-bar.review-dock {padding-block:8px}
+  :root .review-dock fieldset {
+    padding:4px 9px;gap:9px;border-radius:26px;box-shadow:0 1px 2px #0001,0 4px 14px #00000008,inset 0 0 0 1px var(--separator);
+    background:var(--paper)
+  }
+  :root .review-dock .review-stars button {min-width:30px}
+  :root .review-dock .review-stars svg {width:17px;height:17px}
+  :root .review-dock .review-advance {gap:8px}
+}
+@media(max-width:1030px) {
+  :root .grid-step .truncate {display:none}
+}
+@media(max-width:767px) {
+  :root .review-dock .grid-step {display:none}
+  :root .review-dock .review-flags {gap:0;padding:1px}
+  :root .grid-decisions .review-dock {min-height:42px}
+}
+@media(max-width:540px) {
+  :root .review-dock .review-flags button {min-width:25px;padding-inline:4px}
+  :root .darkroom-filters {min-height:45px;padding-block:5px}
+}
+/* Put face evidence beside the image, with a separate, quiet decision summary. */
+.panel-divider.review {margin-right:-10px;background:var(--paper-soft)}
+:root[data-theme] .review-details {background:var(--paper-soft);padding:15px 13px 16px 18px;border:0}
+@media(min-width:1024px){
+  :root .review-stage .review-details {width:var(--panel-width,312px)}
+}
+@media(max-width:1023px){.panel-divider.review {display:none}}
+:root .review-details .review-overview,:root .review-details [data-testid=eye-zoom-strip] {
+  background:var(--paper);padding:15px;border-radius:18px;box-shadow:0 1px 3px #00000009;border:none
+}
+:root[data-theme=dark] .review-details :is(.review-overview,[data-testid=eye-zoom-strip]) {background:#303033}
+:root .review-details .review-summary {font-size:18px;font-weight:620;letter-spacing:-.035em}
+:root .review-details .review-summary span:first-child {color:var(--ink)!important}
+:root .review-details .review-summary span:last-child {font-size:12px;font-weight:500;letter-spacing:0}
+:root .review-details .review-overview p {font-size:13px;margin-block:4px 11px;line-height:1.45}
+:root .review-details .review-tags span,:root .review-details [data-testid=eye-zoom-face] span {
+  border-radius:14px;padding:4px 8px;font-size:11px;font-weight:500
+}
+:root .review-details .review-tags span {background:var(--tray);color:var(--ink)}
+:root .review-details [data-testid=eye-zoom-strip] {margin-top:12px;padding:14px}
+:root .review-details [data-testid=eye-zoom-face] {padding:0}
+:root .review-details [data-testid=eye-zoom-face] figure {border-radius:12px}
+:root .review-details [data-testid=eye-zoom-strip] h2 {font-size:15px;letter-spacing:-.02em}
+:root .review-details .review-meta {border:0;margin-top:4px}
+:root .review-details .review-meta:has(>span:only-child:empty) {display:none}
+:root .review-head .film-toggle,.edit-strip>.film-toggle {
+  display:grid;place-items:center;border-radius:50%;width:31px;height:31px;min-width:31px;align-self:center;
+  color:var(--muted);background:var(--tray);margin-inline:4px
+}
+:root .review-head .film-toggle[aria-expanded=true],.edit-strip>.film-toggle[aria-expanded=true] {color:var(--ink);background:var(--tray)}
+:root .film-toggle:hover {box-shadow:inset 0 0 0 1px var(--muted)}
+.film-rest {flex:1}
+:root .edit-strip[data-folded=true] .strip-nav {display:flex;gap:10px;align-items:center}
+:root .edit-strip[data-folded=true] {min-height:44px}
+:root .filmstrip .filmstrip-slot {border-radius:10px}
+@media(max-width:700px) {
+  :root .edit-strip[data-folded=true] .strip-nav>span {display:none}
+  .edit-strip>.film-toggle {margin-inline:0}
+  :root .review-head .review-links {gap:1px}
+}
+:root[data-theme] .filmstrip,:root[data-theme] .edit-strip {background:var(--page);border-color:var(--separator)}
+:root[data-theme] .filmstrip .filmstrip-slot {background:var(--mat)}
+:root .filmstrip .filmstrip-slot[data-active=true] {box-shadow:0 0 0 1px var(--page),0 0 0 3px var(--accent-tint)}
+:root .filmstrip .filmstrip-slot[data-selected=true]:not([data-active=true]) {box-shadow:0 0 0 1px var(--accent)}
+:root .edit-strip>.film-toggle {margin-left:8px}
+:root .studio-inspector .adjustment-toolbar .preview-looks {font-weight:540;color:var(--ink);background:var(--tray);padding-inline:9px;gap:5px}
+:root .studio-inspector .adjustment-toolbar .preview-looks:hover {background:var(--tint)}
+:root .studio-inspector .adjustment-toolbar [role=status] {padding:0}
+:root .studio-inspector {container-type:inline-size}
+@container (max-width:320px) {
+  :root .studio-inspector .adjustment-toolbar .preview-looks span {display:none}
+  :root .studio-inspector .adjustment-toolbar .preview-looks {padding-inline:0}
+}
+@container (max-width:285px) {
+  :root .studio-inspector .adjustment-toolbar {gap:1px}
+  :root .studio-inspector .adjustment-toolbar .look-jump {padding-inline:5px;gap:4px}
+}
+/* Visual proofing uses the existing per-photo look render, separate from applying AI. */
+:root[data-theme] [data-testid=look-picker] {padding:24px;border-radius:25px;background:var(--page);width:min(1050px,100vw - 38px)}
+:root [data-testid=look-picker]>h2 {font-size:23px;letter-spacing:-.037em;font-weight:630}
+.look-switch,.look-switch button,.look-actions,.look-workspace figcaption {display:flex;align-items:center}
+.look-switch {position:absolute;right:24px;top:23px}
+.look-switch button {gap:6px;color:var(--muted);height:29px;font-size:12px;padding-inline:13px}
+.look-choices {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 14px;padding:5px}
+.look-choices button {position:relative;display:flex;flex-direction:column;gap:9px;color:var(--ink);font-weight:560;font-size:14px;letter-spacing:-.017em}
+.look-choices .look-option>span:not(.photo-thumb) {width:100%;padding:0 3px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font-size:14px}
+.look-choices .look-option .look-cover {width:100%;aspect-ratio:1.45;height:auto;border-radius:16px;background:var(--mat)}
+.look-choices button>svg {position:absolute;right:11px;top:11px;border-radius:50%;padding:5px;width:24px;height:24px;background:var(--primary);color:var(--on-primary);box-shadow:var(--elevation)}
+.look-workspace[data-compare=true] {display:grid;grid-template-columns:minmax(0,1fr) 232px;gap:18px;margin-top:9px}
+.look-workspace[data-compare=true] .look-choices {display:flex;flex-direction:column;overflow:auto;max-height:clamp(222px,54vh,590px);gap:5px;padding:1px 2px;scrollbar-width:thin}
+.look-workspace[data-compare=true] .look-option {
+  flex-direction:row;align-items:center;border-radius:15px;gap:9px;padding:8px;flex:none
+}
+.look-workspace[data-compare=true] .look-option:hover {background:var(--tray)}
+.look-workspace[data-compare=true] .look-option[aria-pressed=true] {background:var(--tray);color:var(--ink)}
+.look-workspace[data-compare=true] .look-option .look-cover {width:68px;height:65px;flex:none;box-shadow:none;border-radius:10px}
+.look-workspace[data-compare=true] .look-option>span:not(.photo-thumb) {white-space:normal;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.look-workspace[data-compare=true] .look-option>svg {width:16px;height:16px;position:static;flex:none;background:none;color:var(--ink);padding:0;box-shadow:none}
+.look-workspace figure {min-width:0}
+.look-workspace .look-wipe {height:clamp(222px,54vh,590px);border-radius:16px;background:#111}
+.look-workspace .look-wipe .photo-thumb {background:#111}
+.look-workspace figcaption {margin:9px 3px 0;justify-content:space-between;font-size:13px;gap:10px}
+.look-workspace figcaption strong {font-weight:570;color:var(--ink);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.look-actions {gap:9px;justify-content:flex-end}
+.look-actions p {font-size:13px;margin-right:auto;color:var(--muted)}
+@media(max-width:760px) {
+  :root[data-theme] [data-testid=look-picker] {padding:16px;border-radius:19px;width:calc(100vw - 24px)}
+  .look-switch {position:static;width:max-content;margin-bottom:10px}
+  .look-choices {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .look-workspace[data-compare=true] {display:flex;flex-direction:column;gap:7px}
+  .look-workspace[data-compare=true] .look-choices {flex-direction:row;max-height:none}
+  .look-workspace[data-compare=true] .look-option {width:110px;flex-direction:column;padding:6px;gap:5px}
+  .look-workspace[data-compare=true] .look-option .look-cover {height:48px;width:100%}
+  .look-workspace[data-compare=true] .look-option>svg {position:absolute;top:6px;right:4px;background:var(--ink);color:var(--page);padding:2px}
+  .look-workspace[data-compare=true] .look-option>span:not(.photo-thumb) {font-size:12px;text-align:center}
+  .look-workspace .look-wipe {height:clamp(148px,32dvh,360px)}
+  .look-actions {flex-wrap:wrap;gap:6px}
+  .look-actions p {width:100%;font-size:12px}
+}

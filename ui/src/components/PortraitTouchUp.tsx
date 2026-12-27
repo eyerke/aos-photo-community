@@ -43,7 +43,7 @@ export function TouchUpStage({
 
   return (
     <div
-      className="absolute inset-0 overflow-hidden rounded-[4px] border border-[#2b2d3a] bg-[#0c0d12]"
+      className="absolute inset-0 overflow-hidden rounded-[4px] border border-[var(--line)] bg-[#0c0d12]"
       style={{ position: "absolute", inset: 0 }}
       data-testid="touchup-stage"
       data-photo-stage=""
@@ -78,18 +78,18 @@ export function TouchUpStage({
             />
           )
         })}
-      <div className="pointer-events-none absolute left-4 top-4 rounded-[4px] border border-[#2b2d3a] bg-[#111218]/85 px-[10px] py-[5px] font-mono text-[10px] font-medium tracking-wide text-[#f2f0ec]">
+      <div className="pointer-events-none absolute left-4 top-4 rounded-[4px] border border-[var(--line)] bg-[var(--well)]/85 px-[10px] py-[5px] font-mono text-[10px] font-medium tracking-wide text-[var(--ink)]">
         {state.compare ? "Original · Before RAW" : "Portrait Touch-Up"}
       </div>
       {!state.compare && (
-        <div className="pointer-events-none absolute right-4 top-4 rounded-[4px] border border-[#3fb2a8] bg-[#12302f]/90 px-[10px] py-[5px] font-mono text-[10px] font-medium tracking-wide text-[#3fb2a8]">
+        <div className="pointer-events-none absolute right-4 top-4 rounded-[4px] border border-[#3fb2a8] bg-[var(--accent-soft)]/90 px-[10px] py-[5px] font-mono text-[10px] font-medium tracking-wide text-[var(--accent-tint)]">
           ✨ TOUCHED UP · {smoothSummary} · ZERO-SEAM
         </div>
       )}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-[10px] whitespace-nowrap rounded-full border border-[#2b2d3a] bg-[#111218]/90 px-[14px] py-[6px] font-mono text-[11px]">
-        <span className="font-medium text-[#f2f0ec]">Hold [ \ ] Before/After</span>
-        <span className="text-[#6e6c68]">·</span>
-        <span className="font-medium text-[#3fb2a8]">16-bit Zero-Seam Feather</span>
+      <div className="pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-[10px] whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--well)]/90 px-[14px] py-[6px] font-mono text-[11px]">
+        <span className="font-medium text-[var(--ink)]">Hold [ \ ] Before/After</span>
+        <span className="text-[var(--faint)]">·</span>
+        <span className="font-medium text-[var(--accent-tint)]">16-bit Zero-Seam Feather</span>
       </div>
     </div>
   )
@@ -106,14 +106,14 @@ export function TouchUpPanel({
 
   return (
     <section
-      className="flex flex-col gap-[10px] rounded-[6px] border border-[#2b2d3a] bg-[#181920] p-[14px] text-[#f2f0ec]"
+      className="flex flex-col gap-[10px] rounded-[6px] border border-[var(--line)] bg-[var(--panel)] p-[14px] text-[var(--ink)]"
       data-testid="touchup-panel"
     >
       <div>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-[6px]">
-            <h2 className="text-[15px] font-semibold leading-tight text-[#f2f0ec]">Portrait Touch-Up</h2>
-            <span className="inline-flex items-center justify-center rounded-full bg-[#12302f] px-[8px] py-[2px] text-[10px] font-medium text-[#3fb2a8]">
+            <h2 className="text-[15px] font-semibold leading-tight text-[var(--ink)]">Portrait Touch-Up</h2>
+            <span className="inline-flex items-center justify-center rounded-full bg-[var(--accent-soft)] px-[8px] py-[2px] text-[10px] font-medium text-[var(--accent-tint)]">
               5 Controls
             </span>
           </div>
@@ -121,12 +121,12 @@ export function TouchUpPanel({
             type="button"
             data-testid="touchup-reset"
             onClick={() => state.setRecipe(DEFAULT_RECIPE)}
-            className="text-[11px] font-medium text-[#3fb2a8] transition hover:text-[#5ad0c6]"
+            className="text-[11px] font-medium text-[var(--accent-tint)] transition hover:text-[#5ad0c6]"
           >
             Reset All
           </button>
         </div>
-        <p className="mt-1 text-[11px] text-[#9e9b95]">Hold \ or Space to compare with the original.</p>
+        <p className="mt-1 text-[11px] text-[var(--muted)]">Hold \ or Space to compare with the original.</p>
       </div>
 
       {state.faces.length > 1 && (
@@ -137,7 +137,7 @@ export function TouchUpPanel({
             className={`rounded-full px-[10px] py-[5px] text-[11px] transition ${
               state.face === "all"
                 ? "bg-[#1f7a7a] font-semibold text-white"
-                : "border border-[#2b2d3a] bg-[#1e2029] font-medium text-[#f2f0ec] hover:border-[#3fb2a8]"
+                : "border border-[var(--line)] bg-[var(--raised)] font-medium text-[var(--ink)] hover:border-[#3fb2a8]"
             }`}
           >
             All Faces ({state.faces.length})
@@ -152,7 +152,7 @@ export function TouchUpPanel({
                 className={`rounded-full px-[10px] py-[5px] text-[11px] transition ${
                   active
                     ? "bg-[#1f7a7a] font-semibold text-white"
-                    : "border border-[#2b2d3a] bg-[#1e2029] font-medium text-[#f2f0ec] hover:border-[#3fb2a8]"
+                    : "border border-[var(--line)] bg-[var(--raised)] font-medium text-[var(--ink)] hover:border-[#3fb2a8]"
                 }`}
               >
                 Face {index + 1}
@@ -162,7 +162,7 @@ export function TouchUpPanel({
         </div>
       )}
 
-      {state.loading && <p className="text-[12px] text-[#9e9b95]">Preparing touch-up layers…</p>}
+      {state.loading && <p className="text-[12px] text-[var(--muted)]">Preparing touch-up layers…</p>}
       {state.ready && state.faces.every((face) => face.detected === false) && (
         <p className="text-[12px] text-[var(--warn)]" data-testid="touchup-no-face" role="status">
           No face detected on this frame. Touch-up still runs on the full photo, and the original stays untouched.
@@ -191,13 +191,13 @@ export function TouchUpPanel({
 
         <div
           data-testid="smooth-skin"
-          className="flex flex-col gap-[6px] rounded-[6px] border border-[#2b2d3a] bg-[#1e2029] px-[10px] py-[8px]"
+          className="flex flex-col gap-[6px] rounded-[6px] border border-[var(--line)] bg-[var(--raised)] px-[10px] py-[8px]"
         >
           <div className="flex items-center justify-between text-[12px]">
-            <span className="font-medium text-[#f2f0ec]">Smooth Skin</span>
-            <span className="num font-mono text-[11px] font-medium text-[#3fb2a8]">{state.recipe.smooth.amount}%</span>
+            <span className="font-medium text-[var(--ink)]">Smooth Skin</span>
+            <span className="num font-mono text-[11px] font-medium text-[var(--accent-tint)]">{state.recipe.smooth.amount}%</span>
           </div>
-          <div className="grid grid-cols-4 gap-1 rounded-[5px] border border-[#2b2d3a] bg-[#111218] p-[3px]">
+          <div className="grid grid-cols-4 gap-1 rounded-[5px] border border-[var(--line)] bg-[var(--well)] p-[3px]">
             {PRESETS.map((preset) => {
               const active = smoothPreset === preset.id
               return (
@@ -206,7 +206,7 @@ export function TouchUpPanel({
                   type="button"
                   data-testid={`smooth-${preset.id}`}
                   className={`rounded-[4px] px-[6px] py-[3px] text-center text-[10px] whitespace-nowrap transition ${
-                    active ? "bg-[#1f7a7a] font-semibold text-white" : "font-medium text-[#9e9b95] hover:text-[#f2f0ec]"
+                    active ? "bg-[#1f7a7a] font-semibold text-white" : "font-medium text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                   onClick={() => state.patch("smooth", { amount: preset.amount, enabled: preset.amount > 0 })}
                 >
@@ -259,15 +259,15 @@ export function TouchUpPanel({
         />
       </div>
 
-      <div className="flex flex-col gap-[4px] rounded-[6px] border border-[#2b2d3a] bg-[#111218] px-[10px] py-[8px]">
+      <div className="flex flex-col gap-[4px] rounded-[6px] border border-[var(--line)] bg-[var(--well)] px-[10px] py-[8px]">
         <div className="flex items-start justify-between gap-2">
-          <span className="text-[11px] font-medium text-[#f2f0ec]">Non-Destructive Virtual Copy + Sidecar XMP</span>
-          <span className="font-mono text-[10px] font-medium text-[#35a873]">LOCAL</span>
+          <span className="text-[11px] font-medium text-[var(--ink)]">Non-Destructive Virtual Copy + Sidecar XMP</span>
+          <span className="font-mono text-[10px] font-medium text-[var(--good)]">LOCAL</span>
         </div>
-        <p className="text-[10px] text-[#9e9b95]">Saves a new copy alongside your original photo</p>
+        <p className="text-[10px] text-[var(--muted)]">Saves a new copy alongside your original photo</p>
       </div>
 
-      <div className="flex flex-col gap-[8px] border-t border-[#2b2d3a] pt-[10px]">
+      <div className="flex flex-col gap-[8px] border-t border-[var(--line)] pt-[10px]">
         <Button
           data-testid="save-retouched-copy"
           variant="primary"
@@ -300,12 +300,12 @@ function Control({
   return (
     <div
       data-testid={testId}
-      className="flex flex-col gap-[6px] rounded-[6px] border border-[#2b2d3a] bg-[#1e2029] px-[10px] py-[8px]"
+      className="flex flex-col gap-[6px] rounded-[6px] border border-[var(--line)] bg-[var(--raised)] px-[10px] py-[8px]"
     >
       <label className="flex cursor-pointer items-center justify-between gap-2 text-[12px]">
-        <span className="font-medium text-[#f2f0ec]">{label}</span>
+        <span className="font-medium text-[var(--ink)]">{label}</span>
         <span className="flex items-center gap-[8px]">
-          <span className={`num font-mono text-[11px] font-medium ${enabled ? "text-[#3fb2a8]" : "text-[#6e6c68]"}`}>
+          <span className={`num font-mono text-[11px] font-medium ${enabled ? "text-[var(--accent-tint)]" : "text-[var(--faint)]"}`}>
             {amount}%
           </span>
           <input
@@ -317,10 +317,10 @@ function Control({
           <span
             aria-hidden="true"
             className={`flex h-[15px] w-[28px] shrink-0 items-center rounded-full px-[2px] transition ${
-              enabled ? "justify-end bg-[#3fb2a8]" : "justify-start bg-[#2b2d3a]"
+              enabled ? "justify-end bg-[var(--accent)]" : "justify-start bg-[var(--line-strong)]"
             }`}
           >
-            <span className={`size-[11px] rounded-full ${enabled ? "bg-[#111218]" : "bg-[#9e9b95]"}`} />
+            <span className={`size-[11px] rounded-full ${enabled ? "bg-[var(--well)]" : "bg-[#9e9b95]"}`} />
           </span>
         </span>
       </label>

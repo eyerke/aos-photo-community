@@ -22,3 +22,8 @@ commands.allow = ["share_delivery"]
 identifier = "allow-photos-delivery"
 description = "Confirm and monitor an add-only JPEG transfer for a completed Mac export."
 commands.allow = ["add_to_photos", "stop_photos", "photos_progress"]
+
+[[permission]]
+identifier = "allow-photo-appearance"
+description = "Read or change this app’s System, Light or Dark appearance."
+commands.allow = ["photo_appearance"]
