@@ -301,7 +301,8 @@ test("inspect group faces by warning and follow a unique burst match",async({pag
   await page.getByRole("button",{name:"Compare",exact:true}).click()
   await bar.getByRole("button",{name:"Review 2 faces"}).click()
   await expect(page.getByText("Burst match",{exact:true})).toBeVisible()
-  const centers=()=>page.locator(".compare-tile .loupe-photo").evaluateAll(images=>images.map(img=>{
+  // The preview can be replaced as full resolution loads. Query and measure in one browser task.
+  const centers=()=>page.evaluate(()=>Array.from(document.querySelectorAll(".compare-tile .loupe-photo"),img=>{
     const r=img.getBoundingClientRect(), p=img.parentElement!.getBoundingClientRect()
     return Math.round(100*(p.left+p.width/2-r.left)/r.width)
   }))
