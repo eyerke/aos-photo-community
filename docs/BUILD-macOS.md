@@ -4,6 +4,12 @@ The product is a Mac app on Apple Silicon. `scripts/build-macos.sh` produces `St
 
 This file is the packaging procedure. `docs/MACOS.md` is the older dev note and still describes a shell that does not embed the engine.
 
+## Finder installer
+
+The build script packages the completed app using `scripts/build-installer.sh`. A temporary Python 3.12 environment installs pinned build dependencies. Swift draws the portfolio prints, wordmark and arrow into a PDF. Finder supplies the actual app icon, Applications shortcut and labels. Keep Finder metadata outside the signed app.
+
+Open the final download in Finder. Verify that the arrow connects the two icons, that the instructions fit with the path and status bars visible, and that the shortcut points to `/Applications`. Eject the volume before testing another build. Only distribute the signed, stapled image after running the release checks.
+
 ## Release checks
 
 Run the native tests in `src-tauri` with `cargo test --locked`. The macOS build checks the minimum OS recorded in the engine binaries. It includes a pinned LLVM OpenMP runtime and its license so the build machine’s Homebrew deployment target does not raise the app’s minimum OS.

@@ -9,7 +9,7 @@ DMG_NAME="Studio-Y-Photo-macOS-arm64.dmg"
 
 mkdir -p "$OUT"
 
-dmg="$(find "$ROOT/src-tauri/target" -type f -name '*.dmg' -path '*bundle/dmg/*' | head -1)"
+dmg="${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}/aarch64-apple-darwin/release/bundle/dmg/$DMG_NAME"
 if [[ -z "$dmg" || ! -f "$dmg" ]]; then
   echo "No .dmg found under src-tauri/target. Run scripts/build-macos.sh first." >&2
   exit 1

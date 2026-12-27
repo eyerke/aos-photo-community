@@ -146,19 +146,9 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
 .darkroom-filters [data-testid=v2-state-filters] button[aria-pressed=true] {
   color: white; background: var(--control); box-shadow: var(--keyline);
 }
-.review-cell [data-testid=cull-tile] {
-  border-radius: 11px; background: var(--panel);
-  border-color: #ffffff08;
-}
-.review-cell [data-testid=cull-tile][data-focused=true] {
-  box-shadow: 0 0 0 1px var(--accent-tint);
-  border-color: var(--accent-tint);
-}
-.review-cell [data-focused=true] .tile-caption { background: var(--accent-soft); }
 .review-cell .tile-caption { font-weight: 500; }
 .review-cell .tile-controls { border-radius: 15px; }
 .review-cell .tile-controls button { border-radius: 10px; }
-.review-cell [data-testid=cull-state-pill] { background: #151518cc; color: white; }
 @media (max-width: 1120px) {
   .eye-tools .blink-actions button span, .eye-tools .blink-actions [role=status] {
     position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
@@ -296,11 +286,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
   .studio-grid .studio-triptych .studio-cover { gap: 2px; background: var(--matte); }
   .studio-grid .studio-triptych .photo-thumb { aspect-ratio: auto; height: clamp(255px,48vh,560px); background: var(--matte); }
 }
-.review-cell [data-testid=cull-state-pill][data-pick=true] {
-  width: 22px; height: 22px; padding: 0; justify-content: center;
-  color: var(--accent-tint); border: 1px solid #ffffff24;
-}
-.review-cell [data-pick=true] > span:first-child { display: none; }
 @media (min-width: 800px) {
   .studio-import:not(.import-running) { padding-inline: 30px; max-width: 770px; }
   .studio-import:not(.import-running) > fieldset {

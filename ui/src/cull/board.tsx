@@ -1,7 +1,7 @@
 import { LABEL_COLOR, checkEyes } from "./review.ts"
 import "../styles/darkroom.css"
 import type {ComparePair} from "./useComparePair.ts"
-import { Check, X, ScanEye, Star, Pin } from "lucide-react"
+import { Bookmark, Check, Flag, X, ScanEye, Star, Pin } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 
@@ -382,6 +382,24 @@ function PhotoStage({ onProof, detailId, peers=[], active=true, thumbnail, src, 
   )
 }
 
+// Fit the selection to the preview, including rotated RAWs. The stage stays
+// fixed for virtualization and remains clickable across the whole cell.
+function GridPrint({frame, focused, selected, opacity, showEyeWarning}: {
+  frame: Frame; focused: boolean; selected: boolean; opacity: number; showEyeWarning: boolean
+}) {
+  const [ratio, setRatio] = useState(() => frame.width && frame.height ? frame.width / frame.height : null)
+  return <span className="tile-print" style={ratio ? {
+    width: `min(100%, ${ratio * 100}cqh)`, height: `min(100%, ${100 / ratio}cqw)`,
+  } : undefined}>
+    <span className="block h-full" style={{opacity}}>
+      <PhotoThumb className="h-full" src={previewUrl(frame.id)} eager={focused}
+        onNatural={({w,h}) => setRatio(w / h)} />
+    </span>
+    {showEyeWarning && <span className="tile-eye-alert" title="Check eyes"><ScanEye size={15}/></span>}
+    {selected && <span aria-hidden="true" className="tile-selection"><Check size={13} strokeWidth={3}/></span>}
+  </span>
+}
+
 type GridProps = {
   items: BurstItem<Frame>[]
   selecting: boolean
@@ -587,14 +605,14 @@ export function CullGrid({
                 const frame = item.frame
                 const focused = frame.id === focusId
                 const eyeWarning = checkEyes(frame)
-                const picked = selected.has(frame.id)
+                const isSelected = selected.has(frame.id)
                 const groupFrames = groupLookup.get(frame.group_id || frame.id) || [frame]
                 const v2 = frameV2Meta(frame, groupFrames, infantMode)
                 const stMeta = V2_STATE_META[v2.state]
                 const unscored = frame.cull_score == null && !frame.pick
 
                 return (
-                  <div className="review-cell" role="gridcell" aria-colindex={column+1} aria-selected={picked} data-selecting={selecting} key={frame.id}>
+                  <div className="review-cell" role="gridcell" aria-colindex={column+1} aria-selected={isSelected} data-selecting={selecting} key={frame.id}>
                   <button
                     type="button"
                     data-testid="cull-tile"
@@ -602,17 +620,11 @@ export function CullGrid({
                       // Assistive navigation can focus a tile without firing a click or arrow key.
                       if (!focused && !selecting && event.currentTarget.matches(":focus-visible")) onSelectFocus?.(frame.id)
                     }}
-                    aria-pressed={selecting?picked:undefined}
+                    aria-pressed={selecting?isSelected:undefined}
                     aria-keyshortcuts={selecting?undefined:"F2"}
                     tabIndex={focused ? 0 : -1}
                     data-focused={focused ? "true" : "false"}
-                    className={`min-w-0 overflow-hidden rounded-md border bg-[#141416] text-left transition-colors ${
-                      picked
-                        ? "border-[#58A8A8] ring-1 ring-[#58A8A8]"
-                        : focused
-                          ? "border-[#1F7A7A] ring-1 ring-[#1F7A7A]"
-                          : "border-[var(--line)]"
-                    }`}
+                    className="min-w-0 text-left"
                     aria-label={Array.from(new Set([`Frame ${frame.filename}`,unscored?"manual review":stMeta.label,!unscored && v2.reasonChip,
                       frame.pick===1?"Picked":frame.pick===-1?"Rejected":null,
                       frame.rating ? `${frame.rating} ${frame.rating===1?"star":"stars"}`:null,
@@ -632,23 +644,13 @@ export function CullGrid({
                     }}
                     onDoubleClick={selecting ? undefined : () => onOpen(frame.id)}
                   >
-                    <span className="relative block" style={{ opacity: selecting ? 1 : stMeta.opacity, height: rowHeight - reserve }}>
-                      <PhotoThumb className="h-full" src={previewUrl(frame.id)} eager={focused} />
-                      {!selecting && !unscored && <span
-                        className="absolute left-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-[#F4F4F6] backdrop-blur-sm"
-                        data-testid="cull-state-pill" data-pick={v2.state==="picked"} title={stMeta.label}
-                      >
-                        <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={
-                            stMeta.hollow
-                              ? { border: `1.25px solid ${stMeta.dotColor}`, background: "transparent" }
-                              : { background: stMeta.dotColor }
-                          }
-                        />
-                        {v2.state === "picked" ? <><Check aria-hidden="true" size={14} strokeWidth={2.6}/><span className="sr-only">{stMeta.label}</span></> : stMeta.label}
-                      </span>}
-                      {selecting && <span aria-hidden="true" className="tile-selection">{picked && <Check size={15}/>}</span>}
+                    <span className="tile-stage" style={{height:rowHeight - reserve}}>
+                      <GridPrint frame={frame} focused={focused} selected={isSelected}
+                        showEyeWarning={pictures && !selecting && eyeWarning} opacity={selecting ? 1 : stMeta.opacity}/>
+                      {!selecting && !pictures && !unscored && v2.state !== "picked" && <span
+                        className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm"
+                        data-testid="cull-state-pill" title={stMeta.label}
+                      >{stMeta.label}</span>}
                       {!selecting && v2.groupSize > 1 && <span
                         className="num absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-[#A1A1AA] backdrop-blur-sm"
                         data-testid="cull-group-chip"
@@ -661,7 +663,7 @@ export function CullGrid({
                       >
                         {v2.rankLabel}
                       </span>}
-                      {frame.is_retouched_copy ? (
+                      {!selecting && frame.is_retouched_copy ? (
                         <span
                           className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-[10px] text-white"
                           data-testid="retouched-badge"
@@ -673,9 +675,6 @@ export function CullGrid({
                           Retouched Copy
                         </span>
                       ) : null}
-                      {frame.label && LABEL_COLOR[frame.label] && (
-                        <span className="absolute bottom-2 right-2 h-2 w-2 rounded-full" style={{ background: LABEL_COLOR[frame.label] }} />
-                      )}
                       {stacking && frame.group_id && expanded.has(frame.group_id) && (
                         <span
                           className="absolute bottom-1 left-1 rounded bg-black/70 px-1 text-[10px]"
@@ -688,9 +687,17 @@ export function CullGrid({
                         </span>
                       )}
                     </span>
-                    {pictures && eyeWarning && <span className="tile-eye-alert" title="Check eyes"><ScanEye size={15}/></span>}
                     <span className="tile-caption">
-                      <span className="truncate" title={frame.filename} data-testid="cull-filename">{frame.filename}</span>
+                      <span className="tile-identity">
+                        {frame.label && LABEL_COLOR[frame.label] && <span className="tile-label" title={frame.label+" label"} style={{color:LABEL_COLOR[frame.label]}}>
+                          <Bookmark size={13} fill="currentColor" aria-hidden="true"/>
+                        </span>}
+                        <span className="truncate" title={frame.filename} data-testid="cull-filename">{frame.filename}</span>
+                      </span>
+                      {!selecting && !unscored && v2.state === "picked" && <span className="tile-flag"
+                        data-testid="cull-state-pill" title={stMeta.label}>
+                        <Flag size={12} fill="currentColor" aria-hidden="true"/><span className="sr-only">{stMeta.label}</span>
+                      </span>}
                       {!unscored && (!v2.positiveReason || v2.groupSize > 1) && <span className="tile-reason" title={v2.reasonChip}
                         style={{color:eyeWarning ? "var(--warn)" : stMeta.textColor}} data-testid="cull-reason">
                         {eyeWarning && <ScanEye size={13}/>}<span>{v2.reasonChip}</span>

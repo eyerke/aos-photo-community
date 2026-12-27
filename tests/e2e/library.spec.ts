@@ -691,12 +691,30 @@ test("culling tools fit the window and keep the photo group through resizing",as
   await page.getByLabel("Photos only",{exact:true}).click()
   await capture("pictures")
   await t("select-photos").click()
-  await t("cull-tile").first().click()
+  const tiles = t("cull-tile")
+  const checks = tiles.locator(".tile-selection")
+  await expect(checks).toHaveCount(0)
+  await tiles.first().click()
+  await expect(tiles.first()).toHaveAttribute("aria-pressed","true")
+  await expect(checks).toHaveCount(1)
+  await tiles.first().click()
+  await expect(checks).toHaveCount(0)
+  await tiles.first().click()
   await t("cull-tile").last().click()
   await expect(t("edit-selection")).toHaveText("Edit 2")
+  await expect(checks).toHaveCount(2)
+  await expect(tiles.locator(".tile-stage .tile-label, .tile-stage .tile-eye-alert")).toHaveCount(0)
   await capture("selection")
   for(const width of [320,390,768,900,1024,1100,1251,1440]){
     await fit(width)
+    // A selected portrait and landscape keep the same proportions as their
+    // previews. The full grid cell stays clickable outside the fitted border.
+    await expect.poll(()=>tiles.evaluateAll(buttons=>buttons.every(b=>{
+      const img=b.querySelector("img")
+      const rect=b.querySelector(".tile-print")?.getBoundingClientRect()
+      return img && img.naturalWidth && rect && rect.height>0 &&
+        Math.abs(rect.width - rect.height * img.naturalWidth / img.naturalHeight)<1
+    }))).toBe(true)
     await expect(t("edit-selection")).toBeInViewport({ratio:1})
   }
 })

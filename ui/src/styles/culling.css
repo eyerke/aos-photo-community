@@ -137,3 +137,42 @@
   .cull-settings label {flex-wrap:wrap}
   .cull-settings .cull-grouping {flex-wrap:wrap}
 }
+
+/* Contact sheet. Anchor selection to the picture, not the letterbox. */
+.review-cell [data-testid=cull-tile] {position:relative;padding:0;border:0;background:none}
+.tile-stage {
+  container-type:size;
+  display:grid;place-items:center;grid-template-columns:100%;grid-template-rows:100%;
+}
+.tile-print {
+  position:relative;width:100%;height:100%;border-radius:8px;
+  --print-line:color-mix(in srgb,var(--ink) 12%,transparent);
+  box-shadow:0 0 0 1px var(--print-line);
+}
+.tile-print .photo-thumb {border-radius:8px;background:var(--mat)}
+.review-cell[data-selecting=false] [data-focused=true] .tile-print,
+.review-cell[aria-selected=true] [data-testid=cull-tile] .tile-print {
+  box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--accent-tint)
+}
+.tile-selection {
+  position:absolute;bottom:7px;right:7px;width:20px;height:20px;
+  display:grid;place-items:center;border-radius:50%;
+  background:var(--accent-tint);color:var(--page);box-shadow:0 0 0 1.5px white,0 1px 5px #0006;
+}
+.review-cell .tile-caption {gap:7px}
+.tile-identity {display:flex;align-items:center;gap:5px;min-width:0;color:var(--muted)}
+.tile-label,.tile-flag {display:flex;flex:none}
+.tile-label svg {stroke:color-mix(in srgb,currentColor 80%,var(--ink));stroke-width:1.5}
+.tile-flag {color:var(--accent-tint)}
+.review-cell[aria-selected=true] .tile-identity,
+.review-cell[data-selecting=false] [data-focused=true] .tile-identity {color:var(--accent-tint)}
+@container (max-width:180px) {
+  .review-cell .tile-caption {gap:4px}
+  .tile-selection {right:5px;bottom:5px;width:17px;height:17px}
+}
+@media (forced-colors:active) {
+  .review-cell[aria-selected=true] .tile-print {outline:2px solid Highlight;outline-offset:2px}
+}
+@media (hover:hover) {
+  .review-cell [data-focused=false]:hover .tile-print {--print-line:var(--faint)}
+}

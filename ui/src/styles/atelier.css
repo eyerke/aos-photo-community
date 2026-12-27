@@ -252,9 +252,6 @@
 :root[data-theme] .darkroom-filters [data-testid=v2-state-filters]>button:not([aria-pressed=true]):hover {background:var(--tint)}
 :root[data-theme] .darkroom-filters :is(.frame-search,.refine-toggle,select) {border-radius:18px}
 :root .review-cell .tile-caption {font-size:13px;letter-spacing:-.01em}
-:root[data-theme] .review-cell .photo-thumb {border-radius:15px}
-:root[data-theme] .review-cell [data-testid=cull-tile] {border-radius:17px}
-:root[data-theme] .review-cell [data-testid=cull-state-pill][data-pick=true] {background:#19191bd9;box-shadow:0 1px 5px #0002;color:white}
 :root[data-theme] .studio-inspector .studio-tools {padding-block:7px}
 :root[data-theme] .studio-inspector .studio-tools button {font-weight:510;gap:5px}
 :root[data-theme] .studio-inspector .studio-tools button[aria-pressed=true] {background:var(--tray);box-shadow:none}

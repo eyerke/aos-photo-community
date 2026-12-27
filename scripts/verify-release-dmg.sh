@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-EXPECTED_VERSION="1.5.2"
+EXPECTED_VERSION="1.5.3"
 EXPECTED_BUNDLE_ID="app.aos.photo"
 APP_NAME="Studio—Y Photo.app"
 DMG_NAME="Studio-Y-Photo-macOS-arm64.dmg"
@@ -44,7 +44,7 @@ Verify a Studio—Y Photo Apple Silicon disk image.
   --help                   Show this help
 
 On macOS the script mounts the image read-only, checks Studio—Y Photo.app,
-CFBundleShortVersionString 1.5.2, the frozen aos-engine sidecar, DINOv2
+CFBundleShortVersionString 1.5.3, the frozen aos-engine sidecar, DINOv2
 and YuNet. Requires arm64 binaries and a valid code signature. Reports spctl.
 On Linux, or with --self-test, only the syntax and checksum self-test run.
 EOF
@@ -181,7 +181,12 @@ verify_macos_dmg() {
   trap cleanup EXIT
   hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_POINT" "$dmg" >/dev/null
 
+  [[ -s "$MOUNT_POINT/.background.pdf" && -s "$MOUNT_POINT/.DS_Store" &&
+     -s "$MOUNT_POINT/.VolumeIcon.icns" ]] || fail "Missing Finder installer layout or artwork"
+  [[ -L "$MOUNT_POINT/Applications" && "$(readlink "$MOUNT_POINT/Applications")" == /Applications ]] ||
+    fail "Invalid Applications shortcut"
   local app="$MOUNT_POINT/$APP_NAME"
+  [[ -s "$app/Contents/Resources/ui/index.html" ]] || fail "Missing packaged interface"
   [[ -d "$app" ]] || fail "$APP_NAME is missing from the disk image"
 
   local plist="$app/Contents/Info.plist"

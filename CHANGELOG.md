@@ -4,6 +4,12 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.3] - 2026-12-27
+
+- The Mac installer opens with a spread of Studio—Y prints and a single drag to Applications.
+- Culling outlines follow each photograph. Only selected photos have a check. Color labels, pick flags and ratings sit with filenames in the standard grid.
+- Photos Only hides everyday metadata. Selection mode keeps eye prompts out of the way while you choose a batch.
+
 ## [1.5.2] - 2026-12-27
 
 - Switch Grid, Loupe, Compare and Survey from the window bar on larger screens. A single row keeps search, photo groups, filters and selection near the photos.

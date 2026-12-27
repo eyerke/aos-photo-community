@@ -48,18 +48,15 @@
 :root .grid-refine .picture-toggle[aria-pressed=true] {background:var(--primary);color:var(--on-primary)}
 :root .grid-refine .grid-scale {gap:7px;margin-inline:3px}
 :root .grid-refine .grid-scale input {width:clamp(60px,6vw,110px)}
-:root .review-cell [data-testid=cull-tile][data-focused=true] {border-color:var(--accent-tint);box-shadow:0 0 0 1.5px var(--accent-tint)}
 :root .review-cell .tile-caption {padding-inline:8px;font-weight:510}
 :root .review-cell .tile-stars {font-variant-numeric:tabular-nums}
 :root .review-cell .tile-controls {border-radius:20px;box-shadow:var(--elevation)}
 :root .review-cell .tile-controls button {border-radius:50%}
 :root [data-clean-grid=true] .tile-caption {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
-:root [data-clean-grid=true] [data-testid=cull-tile] {display:block;position:relative;padding:0}
 :root [data-clean-grid=true] .tile-eye-alert {
   position:absolute;bottom:8px;left:8px;display:grid;place-items:center;color:#ffdaa1;background:#151515d6;
   height:25px;width:25px;border-radius:50%
 }
-:root [data-clean-grid=true] [data-testid=cull-tile]:not([data-focused=true]):not(:hover) [data-pick=true] {opacity:0}
 :root [data-testid=cull-toast] {bottom:76px;max-width:90%;border-radius:23px;box-shadow:var(--elevation)}
 /* The action row stays in the layout so that the last photo is always reachable. */
 .grid-decisions {flex:none}

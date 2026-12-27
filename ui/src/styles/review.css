@@ -65,19 +65,17 @@
 .frame-search button {padding:4px}
 .grid-empty {margin:auto;text-align:center;color:var(--muted)}
 .grid-empty p {margin-bottom:16px}
-[data-testid=cull-tile] {container-type:inline-size;border-radius:10px}
-[data-testid=cull-tile][data-focused=true] {border-color:var(--accent-tint);box-shadow:0 0 0 1px var(--accent-tint)}
-.tile-caption {height:40px;padding:0 12px;font-size:12px;color:var(--ink);gap:10px}
-.tile-reason {margin-left:auto;gap:5px;font-size:11px;min-width:0}
+[data-testid=cull-tile] {container-type:inline-size}
+.tile-caption {justify-content:center;height:40px;padding:0 12px;font-size:12px;color:var(--ink);gap:10px}
+.tile-reason {gap:5px;font-size:11px;min-width:0}
 .tile-reason span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .tile-reason svg {flex:none}
 .tile-stars {gap:4px;color:var(--warn);font-variant-numeric:tabular-nums}
-.tile-caption>:first-child {flex:1}
 @container (max-width:240px) {
   .tile-caption {gap:7px;padding:0 8px;font-size:11px}
   .tile-reason:has(svg) span {display:none}
   .tile-reason:not(:has(svg)) {max-width:34%}
-  [data-testid=cull-state-pill] {font-size:10px;left:5px;top:5px;padding:2px 6px}
+  [data-testid=cull-state-pill]:not(.tile-flag) {font-size:10px;left:5px;top:5px;padding:2px 6px}
 }
 @media(max-width:899px) {
   .review-head,.decision-bar {padding:6px 9px;gap:8px}

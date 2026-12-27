@@ -120,21 +120,31 @@ main() {
   "$tauri" icon "$ROOT/src-tauri/icons/icon.png" --output "$ROOT/src-tauri/icons"
 
   cd "$ROOT/src-tauri"
-  "$tauri" build --target aarch64-apple-darwin --bundles app,dmg --config "$ROOT/src-tauri/tauri.resources.json"
+  "$tauri" build --target aarch64-apple-darwin --bundles app --config "$ROOT/src-tauri/tauri.resources.json"
 
   local app dmg
   local target_dir="${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}"
-  app="$(find "$target_dir" -type d -name 'Studio—Y Photo.app' -path '*bundle/macos/*' | head -1)"
-  dmg="$(find "$target_dir" -type f -name '*.dmg' -path '*bundle/dmg/*' | head -1)"
-  if [[ -z "$app" || -z "$dmg" ]]; then
-    echo "The build finished without an .app or a .dmg under src-tauri/target." >&2
-    exit 1
-  fi
+  local bundle="$target_dir/aarch64-apple-darwin/release/bundle"
+  app="$bundle/macos/Studio—Y Photo.app"
+  dmg="$bundle/dmg/Studio-Y-Photo-macOS-arm64.dmg"
   local plist_id
   plist_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
   if [[ "$plist_id" != "$BUNDLE_ID" ]]; then
     echo "CFBundleIdentifier is ${plist_id}, expected ${BUNDLE_ID}." >&2
     exit 1
+  fi
+  bash "$ROOT/scripts/build-installer.sh" "$app" "$dmg"
+  if [[ "$APPLE_SIGNING_IDENTITY" == "-" ]]; then
+    codesign --sign - "$dmg"
+  else
+    codesign --timestamp --identifier "$BUNDLE_ID.dmg" --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+  fi
+  codesign --verify --strict "$dmg"
+  if [[ "$AOS_NOTARIZE" == 1 ]]; then
+    xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+      --password "$APPLE_PASSWORD" --wait --timeout 25m
+    xcrun stapler staple "$dmg"
+    xcrun stapler validate "$dmg"
   fi
   echo "APP $app"
   echo "DMG $dmg"

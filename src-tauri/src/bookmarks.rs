@@ -233,14 +233,16 @@ mod tests {
     use super::*;
 
     fn scratch() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("aos-bookmarks-{nanos}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        // Parallel tests can share a clock tick. Never remove a directory
+        // that another test may already be using.
+        loop {
+            let dir = std::env::temp_dir().join(format!("aos-bookmarks-{}", new_id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return dir,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("Could not create bookmark test folder: {e}"),
+            }
+        }
     }
 
     #[test]
