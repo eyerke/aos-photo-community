@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g transform="translate(9.75 9.75) scale(0.8049999999999999)"><defs>
+ <linearGradient id="case" x1=".15" x2=".78" y2="1"><stop stop-color="#244343"/><stop offset=".42" stop-color="#0d2024"/><stop offset="1" stop-color="#030c13"/></linearGradient>
+ <linearGradient id="rim" x1=".1" x2=".5" y2="1"><stop stop-color="#91b9b4"/><stop offset=".3" stop-color="#305153"/><stop offset=".8" stop-color="#081518"/><stop offset="1" stop-color="#344a4b"/></linearGradient>
+</defs>
+<path fill="url(#case)" stroke="url(#rim)" stroke-width="1.2" d="M50 .8C68 .8 76 .8 83 3.1Q93.5 6.5 96.9 17C99.2 24 99.2 32 99.2 50S99.2 76 96.9 83Q93.5 93.5 83 96.9C76 99.2 68 99.2 50 99.2S24 99.2 17 96.9Q6.5 93.5 3.1 83C.8 76 .8 68 .8 50S.8 24 3.1 17Q6.5 6.5 17 3.1C24 .8 32 .8 50 .8Z"/><circle cx="50" cy="50" r="39.5" fill="#061117" stroke="url(#rim)" stroke-width=".7"/><circle cx="50" cy="50" r="38.1" fill="none" stroke="#000" stroke-width="1"/><g transform="translate(14.600000000000001 14.600000000000001) scale(0.708)"><defs>
+  <linearGradient id="sky" x2="0.4" y2="1"><stop stop-color="#fffde5"/><stop offset=".42" stop-color="#f7e2b7"/><stop offset="1" stop-color="#e09053"/></linearGradient>
+  <linearGradient id="light" x1="0" y1=".15" x2=".9" y2="1"><stop stop-color="#d7fff1"/><stop offset=".45" stop-color="#71e9cb"/><stop offset="1" stop-color="#17858b"/></linearGradient>
+  <linearGradient id="shade" x1="1" y1="1" x2=".3" y2="0"><stop stop-color="#1c7289"/><stop offset=".54" stop-color="#3ac3ca"/><stop offset="1" stop-color="#d2fcff"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M16.8 13.9A49 49 0 0 1 83.2 13.9L54 44.3Q50 48.4 46 44.3Z"/>
+<path fill="url(#light)" d="M10.2 21.4A49 49 0 0 0 44.8 98.72V65Q44.8 56 38.5 49.9Z"/>
+<path fill="url(#shade)" d="M89.8 21.4A49 49 0 0 1 55.2 98.72V65Q55.2 56 61.5 49.9Z"/>
+<path fill="#fff" opacity=".33" d="M16.8 13.9A49 49 0 0 1 83.2 13.9Q53.5 4.8 29.8 27.45Z"/>
+<path fill="#0c535b" opacity=".25" d="M10.2 21.4Q7 55 44.8 75V98.72A49 49 0 0 1 10.2 21.4Z"/>
+<path fill="#f3ffff" opacity=".31" d="M55.2 98.72Q82 75 72.5 38.25L89.8 21.4A49 49 0 0 1 55.2 98.72Z"/></g></g></svg>
