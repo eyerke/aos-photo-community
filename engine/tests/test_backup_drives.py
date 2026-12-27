@@ -72,6 +72,25 @@ def test_failed_inventory_keeps_volume_warning(probe, monkeypatch, error):
     assert probe([1, 1])["copies"] == "volume"
 
 
+def test_single_volume_plans_need_no_disk_inventory(probe, monkeypatch, tmp_path):
+    def unexpected(*args):
+        pytest.fail("The filesystem already confirmed the shared volume")
+
+    monkeypatch.setattr(drives, "_inventory", unexpected)
+    assert probe([1, 1]) == {"copies": "volume", "volumes": [None, None], "source_shares": []}
+    source, a, b = [tmp_path / name for name in ("Source", "A", "B")]
+    for folder in (source, a, b):
+        folder.mkdir()
+    photo = source / "source.jpg"
+    photo.write_bytes(b"test")
+    args = str(source), [str(a), str(b)]
+    reviewed = backup.plan(*args)[0]
+    assert reviewed["drive_check"] == {"copies": "volume", "volumes": [None, None], "source_shares": [0, 1]}
+    assert backup.plan(*args)[0]["token"] == reviewed["token"]
+    photo.write_bytes(b"updated")
+    assert backup.plan(*args)[0]["token"] != reviewed["token"]
+
+
 def test_plan_requires_new_review_if_drive_relationship_changes(tmp_path, monkeypatch):
     source, a, b = [tmp_path / name for name in ("Source", "A", "B")]
     for folder in (source, a, b):

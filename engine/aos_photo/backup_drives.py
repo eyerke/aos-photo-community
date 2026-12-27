@@ -68,6 +68,11 @@ def _resolve(names, inventory, physical):
 
 def drive_check(devices):
     """Last two entries are destinations. An optional first entry is the source."""
+    # st_dev already proves these paths share a volume. A slow diskutil lookup
+    # must not change the reviewed plan just because a display label disappeared.
+    if len(devices) in (2, 3) and len(set(devices)) == 1:
+        return dict(copies="volume", volumes=[None, None],
+                    source_shares=[0, 1] if len(devices) == 3 else [])
     volumes = [(None, set(), False) for _ in devices]
     if sys.platform == "darwin":
         try:

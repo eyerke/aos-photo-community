@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - Return from detail views with one back arrow at the top right. Keep the same photo when returning from Settings and the same comparison image when returning to Presets.
 - Open Settings from the app menu or with ⌘,. General groups appearance, blink repair, local storage and help.
 - See the source folder and card name at a glance during import. Click the location to edit the full path.
+- When a source and both backup destinations share a single volume, show the warning immediately and skip the physical disk lookup. A slow volume-name lookup can no longer invalidate that plan.
 
 ## [1.5.0] - 2026-12-27
 
