@@ -2,9 +2,21 @@
 
 **Updated December 27, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.5.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.1) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.5.2](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.2) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
+
+## December 27 · Culling toolbar · 1.5.2
+
+On a desktop, switch views at the left of the window bar with Grid (G), Loupe (E), Compare (C) and Survey (N). Photos Only and thumbnail size sit at the right. The single row below has common photo groups, filename search (/), filters, Select, Cull options and Shortlist. The menu beside the counts lists manual picks, burst rankings, flags and eye checks. Select exposes batch controls. A separate Edit action shows the number of photos when a filter narrows the set.
+
+Cull options groups review preferences, burst grouping and shoot tools. The existing Mac menu and the top-right Back arrow remain in place. At narrower widths the group menu takes over from the shortcuts and view controls move into the workspace.
+
+On the same 15 public wedding photographs at 1,440 × 900 in WebKit, the top edge of the first tile moved from 176 to 116 pixels. The grid gained 60 pixels of height. This is a layout measurement on a test gallery. It does not measure culling quality.
+
+Local verification passed 867 engine tests (three skipped), 29 Rust tests, 32 interface tests, lint and build. Browser checks covered 148 library cases, 134 workflows and four first-launch cases, plus 16 focused review and manual import cases. The checks include narrow windows, keyboard and touch selection, accessible rating labels after undo and carrying filtered photos into Edit. Public RAWs retained edits, decisions and original hashes across an upgrade from 1.5.1.
+
+Agency OS LLC signed the app and installer. Both passed Apple notarization and Gatekeeper on two Macs. The [download page](https://studioy.co/photo) links to the verified installer. SHA-256 `b17aded22350089d2debc7a818e26d8ec148ffa036c62da3ce453e6911a38f0e`. The [hosted checks](https://github.com/eyerke/aos-photo-community/actions) run separately.
 
 ## December 27 · Workspace navigation · 1.5.1
 

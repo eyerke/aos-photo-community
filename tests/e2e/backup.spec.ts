@@ -143,9 +143,17 @@ test("review destinations again after changing a drive, cancel safely and reject
       if(req.method()==="POST"&&req.url().endsWith("/backups"))copies++
     })
     await page.goto("/import")
-    await page.getByTestId("import-path").fill(source)
-    await page.getByTestId("open-backup").click()
+    // With a previous receipt, an empty path opens its status instead of
+    // a new plan. Verify the actual source on both sides of the handoff.
+    const launch=page.getByTestId("open-backup")
+    const path=page.getByTestId("import-path")
+    await expect(launch).toBeEnabled()
+    await path.focus()
+    await path.fill(source)
+    await expect(path).toHaveValue(source)
+    await launch.click()
     const dialog=page.getByTestId("backup-dialog")
+    await expect(dialog.getByLabel("Source folder",{exact:true})).toHaveValue(source)
     const button=(name:string)=>dialog.getByRole("button",{name,exact:true})
     await dialog.getByLabel("Primary destination",{exact:true}).fill(primary)
     await dialog.getByLabel("Second destination",{exact:true}).fill(second)
