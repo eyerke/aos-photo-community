@@ -2,17 +2,21 @@
 
 **Updated December 27, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.4.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.4.1) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.5.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
-## December 27 · First launch · 1.5.0 candidate
+## December 27 · First launch · 1.5.0
 
 **Try a sample shoot** imports, culls and develops three included public RAWs, then opens an optional walkthrough in Edit. The alternative setup path offers four starting presets, an explanation of local processing, an optional OpenAI key, and a route to catalog or finished-edit training. Existing shoots and trained profiles bypass setup. Settings → General reopens the tour.
 
 Keychain storage is opt-in. The default session key expires on reload or quit. The connection test sends no photo and checks model visibility only. Critique still requires confirmation of one current preview. Feedback stays in the app until copied. Optional diagnostics contain only version numbers or an unavailable status. Users decide what to post on GitHub.
 
-Packaged first-launch checks with empty catalogs reached an editable sample in 3.9 seconds in Chromium and 4.2 seconds in WebKit on one development Mac. The engine passed 866 tests with three skips, the native host passed 29 tests and the interface passed 32 unit tests. A disposable Keychain entry passed save, read, duplicate rejection and removal. Provider responses were simulated. No paid critique was submitted.
+Packaged first-launch checks with empty catalogs reached an editable sample in 3.9 seconds in Chromium and 4.2 seconds in WebKit on one development Mac. The engine passed 866 tests with three skips, the native host passed 29 tests and the interface passed 32 unit tests. A disposable Keychain entry passed save, read, duplicate rejection and removal. The signed app played the 30-second film and remembered the portrait workflow after restart. An isolated home had no login Keychain. With a normal login Keychain and a disposable library, the app saved a dummy value, reported a live OpenAI rejection and removed the item. Successful model access and critique responses were simulated. No photo or working credential was sent.
+
+The [1.5.0 installer](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.0) is signed by Agency OS LLC and notarized by Apple. The full public download matched SHA-256 `d0f56d85431b196f9b1f4e6220f379b7ef4cfc4d26d55e3bb483e36616e60380`. Gatekeeper accepted the installer and app on a second Mac. Upgrading a 1.4.1 sample library preserved decisions, favorites, slider history and the original hashes. Export recovered after two forced stops.
+
+All 144 library checks passed. The first broad WebKit run missed the folder cancellation value and timed out opening the Lightroom review menu. All 17 folder and sidecar cases passed when rerun together, and the folder cancellation case passed five repeats. The two additional Mac photo tests passed in both browsers on a simulated public blink pair and a public portrait. [CI](https://github.com/eyerke/aos-photo-community/actions/runs/52145155372), [Mac packaging](https://github.com/eyerke/aos-photo-community/actions/runs/52145155319) and [release automation](https://github.com/eyerke/aos-photo-community/actions/runs/52146707349) run separately.
 
 ## December 27 · Exposure spot checks · 1.4.1
 
