@@ -1,3 +1,5 @@
+import {beginCheck, checkPhoto, checkRest, currentCheck, type SpotCheck} from "../edit/spotCheck.ts"
+import {SpotCheckBar} from "../edit/SpotCheckBar.tsx"
 import {clearWarnings,toggleWarnings} from "../edit/meter.ts"
 import {createLivePreview, type LivePreview} from "../edit/livePreview.ts"
 import {FinishCopy} from "../edit/FinishCopy.tsx"
@@ -201,6 +203,8 @@ function EditWorkspace() {
   const [transfer,setTransfer] = useState<Transfer>()
   const [transferError,setTransferError] = useState("")
   const [autoSync, setAutoSync] = useState(false)
+  const [check,setCheck]=useState<SpotCheck>()
+  const [checkBaseline,setCheckBaseline]=useState<number>()
   const [syncing, setSyncing] = useState(false)
   const [tool, setTool] = useState<"adjust" | "crop" | "heal" | "touchup" | "curves" | "color">("adjust")
   const [colorSrc, setColorSrc] = useState<string | null>(null)
@@ -787,6 +791,8 @@ function EditWorkspace() {
           method: "POST",
           body: JSON.stringify(value === null ? {slider:name} : {frame_id:id, slider:name, value}),
         })
+        if(name==="Exposure2012" && check && currentCheck(check)===id)
+          setCheckBaseline(previous=>previous??row.value)
         setHistories(cache => {
           const saved = cache.get(id)
           const past = saved?.past.slice() ?? []
@@ -814,7 +820,7 @@ function EditWorkspace() {
           setPrediction(updated)
           setError(null)
         }
-        if (autoSync && !pinned && action === "set" && value !== null && selected.length >= 2) {
+        if (autoSync && !pinned && !check && action === "set" && value !== null && selected.length >= 2) {
           const others = selected.filter(item => item !== id)
           try {
             if (others.length) await pushEdits({sourceId:id, frameIds:others, sliders:[name], quiet:true})
@@ -1421,6 +1427,36 @@ function EditWorkspace() {
       onKeyUp={e=>{if (/^(Arrow|Home|End|Page)/.test(e.key)) void applyLocalAdjust({...localAdjust,face_light:Number(e.currentTarget.value)/100})}}/>
   </section>
   const selectedSet = new Set(selected)
+  const checkPool=useMemo(()=>{
+    const ids=selected.length>1 ? new Set(selected) : null
+    return queue.filter(f=>f.has_edit===1 && !f.preview_only && (!ids || ids.has(f.id)))
+  },[queue,selected])
+  const target=check && currentCheck(check)
+  const checkBusy=savingGrade || editing || (!!target && target===activeId && prediction?.frame_id!==target)
+  const exposure=prediction?.sliders.find(item=>item.name==="Exposure2012")?.value
+  const corrected=checkBaseline!==undefined && exposure!=null && Math.abs(exposure-checkBaseline)>.005
+  function showCheckPhoto(id?:string){
+    if(!id || id===activeId) return
+    preparePreview(id)
+    if(!batch && selected.length<=1) setSelected([id])
+    navigate(`/shoots/${shootId}/edit/${id}`,{state:{review},replace:true})
+  }
+  function moveCheck(next:SpotCheck) {
+    setCheckBaseline(undefined)
+    setCheck(next)
+    showCheckPhoto(currentCheck(next))
+  }
+  function advanceCheck(){
+    if(!check || checkBusy || check.checked.size===check.order.length) return
+    if(target && target!==activeId) return showCheckPhoto(target)
+    moveCheck(target?checkPhoto(check,corrected):checkRest(check))
+  }
+  // Stop before rendering a target removed by a filter or a pick.
+  const visibleEdits=useMemo(()=>new Set(queue.filter(f=>f.has_edit && !f.preview_only).map(f=>f.id)),[queue])
+  if(check && check.order.some(id=>!visibleEdits.has(id) && !check.checked.has(id))){
+    setCheck(undefined)
+    setNotice("Exposure check ended because the visible photos changed.")
+  }
   const exportIds = selected.length ? selected : activeId ? [activeId] : []
   const exportTarget = exportIds.length===1 ? frames?.find(frame=>frame.id===exportIds[0])?.filename : undefined
 
@@ -1436,6 +1472,11 @@ function EditWorkspace() {
       if (!event.shiftKey && event.key.toLowerCase()==="k" && meterAfter && showStage && (slider || !typingTarget(event.target))) {
         event.preventDefault()
         if (!event.repeat) setWarnings(toggleWarnings)
+        return
+      }
+      if(check && (slider || !typingTarget(event.target)) && !event.shiftKey && event.key.toLowerCase()==="n"){
+        event.preventDefault()
+        if(!event.repeat) advanceCheck()
         return
       }
       if (typingTarget(event.target)) return
@@ -1505,6 +1546,9 @@ function EditWorkspace() {
           {prediction && <Button size="sm" variant="primary" data-testid="open-export" title={exportTarget ? "Export "+exportTarget : "Export "+exportIds.length+" photos"}
             disabled={savingGrade || editing || !frames || !exportIds.length} onClick={event=>{event.currentTarget.focus({preventScroll:true});setDelivery(exportIds);setExportOpen(true)}}><Download size={14}/>Export{selected.length>1 && <span className="export-size">{selected.length}</span>}</Button>}
         </div>
+        {check && <SpotCheckBar plan={check} activeId={activeId} busy={checkBusy}
+          changed={corrected && !!target && !!check.neighbors.get(target)?.some(id=>!check.checked.has(id))}
+          advance={advanceCheck} stop={()=>setCheck(undefined)}/>}
         {pinned && <div className="reference-bar cinema-hide" role="group" aria-label="Reference controls">
           {comparing ? <button className="zoom-both" title="Zoom both photos or return to fit (Z)" aria-pressed={scale!==0}
             onClick={()=>setScale(scale ? 0 : 1)}>{scale?<ZoomOut size={15}/>:<ZoomIn size={15}/>}{scale?"Fit both":"Zoom both"}</button> :
@@ -1549,6 +1593,12 @@ function EditWorkspace() {
                 {sourceFrame ? `Paste from ${sourceFrame.filename} · ${destinations.length} selected` : "Paste adjustments"} <kbd>⇧⌘V</kbd></button>
               <button disabled={!prediction?.sliders.length || savingGrade || editing || prediction.frame_id!==activeId}
                 onClick={()=>{setPresetError("");setPresetName("")}}>Save as preset…</button>
+              <button disabled={savingGrade || editing || (!check && checkPool.length<2)}
+                title="Review one edited photo in ten per camera. Adjust exposure to check nearby frames next."
+                onClick={()=>{if(check) setCheck(undefined);else {setView("after");setTool("adjust");setCompareFaces(false);moveCheck(beginCheck(checkPool))}}}>
+                {check?"End exposure check":"Spot check exposure"}
+                {!check && <span>{checkPool.length} {selected.length>1?"selected":"edited"}</span>}
+              </button>
               <button data-testid="review-batch" disabled={savingGrade || editing || !frames}
                 onClick={()=>setHistoryOpen(true)}>Paste and sync history…</button>
               <button disabled={!prediction || savingGrade || editing || syncing || selected.length<2} onClick={()=>openSelective("sync")}>
@@ -1941,11 +1991,11 @@ function EditWorkspace() {
             <input
               data-testid="auto-sync"
               type="checkbox"
-              checked={autoSync && !pinned}
-              disabled={selected.length < 2 || !!pinned}
+              checked={autoSync && !pinned && !check}
+              disabled={selected.length < 2 || !!pinned || !!check}
               onChange={(event) => setAutoSync(event.target.checked)}
             />
-            {pinned?"Auto-sync unavailable during comparison":"Auto-sync"}
+            {check?"Auto-sync paused during exposure check":pinned?"Auto-sync unavailable during comparison":"Auto-sync"}
           </label>
           <Button size="sm" data-testid="match-scene" disabled={!prediction || syncing} onClick={() => void matchScene()}>
             Match scene exposure

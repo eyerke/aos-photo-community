@@ -27,6 +27,7 @@ export type Frame = {
   filename: string
   path: string
   camera: string | null
+  camera_group?: number | null
   lens: string | null
   iso: number | null
   shutter: string | null

@@ -405,7 +405,7 @@ class Engine:
         """Project only the fields consumed by the shared Cull and Develop Frame type."""
         rows = self.db.query(
             """SELECT id, shoot_id, filename, path, camera, lens, iso, shutter, aperture,
-                      focal, captured_at, width, height, bit_depth, compressed, preview_only,
+                      focal, captured_at, body_key, width, height, bit_depth, compressed, preview_only,
                       group_id, scene_id, eyes, open_eye_alternate_id, blink_faces_json,
                       patchable, focus, blur, exposure_badge, misfire, duplicate_of, cull_score, rating,
                       pick, label, reasons, locked_manual, user_pick, user_rating, as_shot_temp,
@@ -413,7 +413,12 @@ class Engine:
                       EXISTS(SELECT 1 FROM predictions p WHERE p.frame_id=frames.id) AS has_edit
                FROM frames WHERE shoot_id = ? ORDER BY sort_index, filename""", (shoot_id,),
         )
+        # Group equal camera bodies within this shoot without exposing serial hashes.
+        cameras = {}
         for row in rows:
+            body = row.pop("body_key")
+            camera = (row["camera"], body)
+            row["camera_group"] = cameras.setdefault(camera, len(cameras))
             self._decode_frame(row)
             row.pop("blink_faces_json")
         self._attach_faces(rows)

@@ -129,7 +129,10 @@ def test_mixed_import_receipt_and_review_projection(client, tmp_path):
         full = client.get(url, headers=token).json()["frames"]
         compact = client.get(url + "?review=true", headers=token).json()["frames"]
         assert len(compact) == len(full) == result["imported"]
-        assert all(row == {k: old[k] for k in row} for row, old in zip(compact, full))
+        for row, old in zip(compact, full):
+            # The review projection includes a shoot-local camera index only.
+            assert "body_key" not in row and isinstance(row["camera_group"], int)
+            assert row == {k: row[k] if k == "camera_group" else old[k] for k in row}
         assert all("features_json" not in row and "inbound_json" not in row for row in compact)
         assert [row["filename"] for row in compact if row["rating"] == 4] == ["hero.ARW"]
     assert originals == {p: p.stat().st_mtime_ns for p in root.rglob("*")}

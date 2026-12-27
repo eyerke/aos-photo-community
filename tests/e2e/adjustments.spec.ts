@@ -465,3 +465,69 @@ test("late and unavailable paused previews cannot replace the current edit",asyn
   await expect(t("after-image")).toHaveCSS("filter","none")
   await expect(t("refined-after")).toHaveCount(0)
 })
+
+test("spot check follows saved exposure changes, respects undo and leaves other photos untouched", async ({page}, info) => {
+  test.skip(process.env.AOS_STUDIO_TEST !== "1", "Requires an isolated edited sample library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{frame_count:number,status:string})=>s.frame_count>=3 && s.status==="edited")
+  const path="/shoots/"+sample.id
+  const url="/engine"+path+"/frames?review=true"
+  const {frames}=await (await page.request.get(url)).json()
+  expect(frames[0]).not.toHaveProperty("body_key")
+  expect(frames[0].camera_group).toEqual(expect.any(Number))
+  // Make the interval deterministic while using the real engine for all edits.
+  const burst=frames.slice(0,3).map((f:object,i:number)=>({...f,captured_at:"2026-05-01T10:00:0"+i,camera_group:1}))
+  await page.route("**"+url, r=>r.fulfill({json:{frames:burst}}))
+  const exposure=async (i:number)=>{
+    const response=await page.request.get("/engine/frames/"+frames[i].id)
+    return (await response.json()).prediction.sliders.find((s:{name:string})=>s.name==="Exposure2012").value
+  }
+  const second=await exposure(1)
+  await page.goto(path+"/edit/"+frames[0].id)
+  const input=page.getByLabel("Exposure value",{exact:true})
+  const bar=page.getByRole("group",{name:"Exposure check"})
+  const next=bar.getByRole("button",{name:"Checked",exact:true})
+  const start=async ()=>{
+    await page.getByRole("button",{name:"More edit actions"}).click()
+    await page.getByRole("button",{name:/^Spot check exposure/}).click()
+    await expect(next).toBeEnabled()
+    await expect(bar).toContainText("0 of 3 checked")
+    await expect(page.getByTestId("auto-sync")).toBeDisabled()
+  }
+  const stop=()=>bar.getByRole("button",{name:"End exposure check"}).click()
+  await expect(input).toBeVisible()
+  const baseline=await input.inputValue()
+  const value=baseline==="+0.37 EV"?"+0.56 EV":"+0.37 EV"
+  const change=async ()=>{
+    await input.click()
+    await input.fill(value)
+    await input.press("Enter")
+    await expect(input).toHaveValue(value)
+    await expect(next).toBeEnabled()
+  }
+  await start()
+  await change()
+  await page.getByLabel("Undo adjustment").click()
+  await expect(input).toHaveValue(baseline)
+  await next.click()
+  await expect(bar).toContainText("Sample complete")
+  await stop()
+  await start()
+  await change()
+  await next.click()
+  await expect(page).toHaveURL(new RegExp("/edit/"+frames[1].id+"$"))
+  await expect(bar).toContainText("Nearby photo")
+  await expect(bar).toContainText("1 of 3 checked")
+  await expect(next).toBeEnabled()
+  expect(await exposure(1)).toBe(second)
+  await page.screenshot({path:info.outputPath("spot-check.png")})
+  await page.keyboard.press("n")
+  await expect(bar).toContainText("Sample complete")
+  await bar.getByRole("button",{name:"Check remaining"}).click()
+  await expect(page).toHaveURL(new RegExp("/edit/"+frames[2].id+"$"))
+  await next.click()
+  await expect(bar).toContainText("3 of 3 checked")
+  await expect(bar).toContainText("Review complete")
+  await stop()
+  await expect(bar).toHaveCount(0)
+})

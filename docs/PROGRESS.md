@@ -6,6 +6,14 @@
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
+## December 27 · Exposure spot checks · 1.4.1 candidate
+
+In Edit, open More edit actions and choose **Spot check exposure**. The review starts with one edited photo per ten from each camera and capture date. Saving an exposure change brings the next and previous photos within a minute forward. Undo before checking a frame cancels that expansion. Only photos explicitly checked count toward completion. Choose **Check remaining** for a full pass. Use **N** to advance, or end the review to restore auto-sync.
+
+The queue respects filters and multi-selection. The filmstrip stays in place. Camera groups distinguish matching models when body identifiers are available. Missing timestamps never create time-based suggestions. No personal training data or model changes are included.
+
+The Mac build passed 28 native tests, 32 interface tests and the package audit of three public RAW fixtures and 25 tracked model files. The review path passed in Chromium and WebKit. Continue testing on unseen full shoots before making claims about time saved.
+
 ## December 27 · Studio—Y Photo 1.4.0 release checks
 
 The [public release commit](https://github.com/eyerke/aos-photo-community/tree/v1.4.0) passed [all five CI jobs](https://github.com/eyerke/aos-photo-community/actions/runs/52106576478) and [both packaging jobs](https://github.com/eyerke/aos-photo-community/actions/runs/52106576565). Apple notarized both the Agency OS LLC app and the installer. The public download matched the signed disk image byte for byte. Its checksum, Gatekeeper assessment and stapled tickets passed on a fresh download.

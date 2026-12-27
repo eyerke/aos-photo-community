@@ -89,3 +89,15 @@ def test_eight_hour_drift_applies_to_whole_timeline_and_undo(tmp_path):
     change_clock(db,"s",dict(inspect_clocks(db,"s"),undo=True))
     assert inspect_clocks(db,"s")==report
     assert suggest_offset(group("A",[0]*25,1200), group("B",[30]*12+[50]*13,1200)) is None
+
+
+def test_review_keeps_identical_camera_models_separate_without_serials(tmp_path):
+    from aos_engine.service import Engine
+    engine = Engine(tmp_path)
+    engine.db.execute("INSERT INTO shoots(id,name,path,status,created_at) VALUES('s','Review','/tmp','edited','now')")
+    for i, body in enumerate(["a", "b", "a", None]):
+        engine.db.execute("INSERT INTO frames(id,shoot_id,filename,path,camera,body_key,sort_index) "
+                          "VALUES(?,'s',?,'/tmp','Same model',?,?)", (str(i), str(i), body, i))
+    rows = engine.review_frames("s")
+    assert [r["camera_group"] for r in rows] == [0, 1, 0, 2]
+    assert all("body_key" not in r for r in rows)

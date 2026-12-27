@@ -96,3 +96,10 @@
 @media(min-width:761px) {
   :root .inspection .match-pair {grid-template-columns:minmax(0,var(--reference-width)) minmax(0,var(--editing-width))}
 }
+
+.exposure-check > span {flex-wrap:wrap;row-gap:2px}
+.exposure-check > span small {color:var(--muted);white-space:nowrap}
+.exposure-check button[aria-keyshortcuts] {background:var(--primary);color:var(--on-primary)}
+.exposure-check button:disabled {opacity:.55;cursor:default}
+.exposure-check button:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
+@media(max-width:1060px){.exposure-check .check-hint{display:none}}
