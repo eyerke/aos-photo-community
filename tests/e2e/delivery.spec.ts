@@ -679,8 +679,11 @@ test("Compare finds the open-eye group even when another photo comes next", asyn
   const path = "/shoots/"+shoots.find((s:{frame_count:number})=>s.frame_count===3).id
   const {frames} = await (await page.request.get("/engine"+path+"/frames?review=true")).json()
   const [base, adjacent, best] = frames
-  Object.assign(base,{eyes:"partial", group_id:"pair", open_eye_alternate_id:best.id, blink_patch:null})
-  Object.assign(best,{eyes:"open", group_id:"pair", locked_manual:0, misfire:0, blur:0, duplicate_of:null})
+  // The nearest burst neighbor must compete with the more distant open-eye
+  // match. Otherwise the same distant photo wins even without eye matching.
+  Object.assign(base,{eyes:"partial", group_id:"burst", open_eye_alternate_id:best.id, blink_patch:null})
+  Object.assign(adjacent,{eyes:"partial", group_id:"burst", open_eye_alternate_id:null})
+  Object.assign(best,{eyes:"open", group_id:"burst", locked_manual:0, misfire:0, blur:0, duplicate_of:null})
   await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
   const clear = ()=>page.evaluate(id=>sessionStorage.removeItem("aos-select:"+id),base.shoot_id)
   for(const url of ["/loupe/"+base.id, "/cull?focus="+base.id]) {
