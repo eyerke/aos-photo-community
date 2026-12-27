@@ -2,11 +2,19 @@
 
 **Updated December 27, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.3.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.3.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.4.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.4.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
 ## December 27 · Studio—Y Photo 1.4.0 release checks
+
+The [public release commit](https://github.com/eyerke/aos-photo-community/tree/v1.4.0) passed [all five CI jobs](https://github.com/eyerke/aos-photo-community/actions/runs/52106576478) and [both packaging jobs](https://github.com/eyerke/aos-photo-community/actions/runs/52106576565). Apple notarized both the Agency OS LLC app and the installer. The public download matched the signed disk image byte for byte. Its checksum, Gatekeeper assessment and stapled tickets passed on a fresh download.
+
+The local engine suite passed 863 tests with one skip. The mounted installer passed JPEG and 16-bit TIFF delivery, Adobe XMPCore metadata checks and two forced stops during export. Six recovered JPEGs matched the expected Photos list. The test stopped before adding anything to Photos. A simulated drive interruption and remount preserved all eight hashes. A physical disconnect during an audit still needs testing.
+
+The public source passed 64 local workflows in each of Chromium and WebKit. Two more workflows ran in each browser against the signed installer with public photos. They verified group eye repair and undo, erasing, background removal and 2× enlargement. All three input files kept their original hashes. The controlled blink example verifies the workflow. Independent group portraits are still needed to assess repair quality.
+
+The Compare test now puts a neighboring photo in the same burst as a more distant open-eye match. After the photographer rejects the match and clears the pair, Compare returns to the nearer burst neighbor. This change only corrected the test data. The signed app code stayed the same.
 
 The Mac backup review identifies shared APFS storage, distinguishes the original folder from the two copies and flags layouts it cannot confirm. **Change** opens a folder picker and recalculates the plan. A cancelled choice keeps the current plan. An invalid choice removes the previous confirmation.
 
@@ -535,7 +543,7 @@ All 14 keyboard and shortlist checks passed across Chromium and WebKit. The new 
 - [x] **Check the local disk image.** [Release verification](LAUNCH_CHECKLIST.md#6-optional-apple-silicon-verification) now rejects mismatched names, duplicate checksum records and invalid bundle signatures. The 375 MiB local image passed checksum, arm64 and signature checks. A disposable image with a modified UI failed. Gatekeeper rejected the ad hoc app as expected.
 - [x] **Verify all native folder pickers.** [Six cancellation paths and Finder reveal](BENCHMARKS.md#native-folder-handoff-on-mac) passed using disposable public RAWs. Reopened the catalog on the same Mac and previewed both a plain folder path and a file URL without starting another import.
 - [x] **Test the mounted Mac image.** [Local release checks](LAUNCH_CHECKLIST.md#6-optional-apple-silicon-verification) now run against the actual read-only disk image before upload and publication. The published v1.0.0 image had the expected checksum, signature, version, arm64 binaries and minimum macOS 14. Corrected its cask and verified URL, hash, OS and architecture in a temporary Homebrew tap. No new release was published.
-- [ ] **Validate the Mac release.** Drag a public folder from Finder into the notarized app’s Shoots screen. Confirm a three-photo preview and cancel without importing. The [second Mac and physical SD card checks](#december-26--second-mac-removable-media-and-crash-recovery) passed. Repeat crash recovery on the next signed build.
+- [ ] **Validate the Mac release.** Drag a public folder from Finder into the notarized app’s Shoots screen. Confirm a three-photo preview and cancel without importing. The [second Mac and physical SD card checks](#december-26--second-mac-removable-media-and-crash-recovery) passed. Crash recovery passed on the signed 1.4.0 build.
 
 ### P1 · Earn the culling and editing claims
 

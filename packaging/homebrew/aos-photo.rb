@@ -2,8 +2,8 @@
 cask "aos-photo" do
   arch arm: "arm64"
 
-  version "1.3.0"
-  sha256 "31c3a0727db5b737e1b59bf885a3fda518fa4444e36c16664b4a3f0b2dcbfd6e"
+  version "1.4.0"
+  sha256 "0e35686ea21e62aae8757a74650cd5ceae75a3d0de2c5b2d2cc74aa253024f2e"
 
   url "https://github.com/eyerke/aos-photo-community/releases/download/v#{version}/Studio-Y-Photo-macOS-#{arch}-notarized.dmg"
   name "Studio—Y Photo"
