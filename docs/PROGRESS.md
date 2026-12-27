@@ -1,12 +1,21 @@
-# AOS Photo · Progress and release plan
+# Studio—Y Photo · Progress and release plan
 
 **Updated December 26, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [AOS Photo 1.2.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.2.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.3.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.3.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
 ## December 26 acceptance review
+
+### December 26 · Studio—Y Photo 1.3.0
+
+AOS Photo is now [Studio—Y Photo](https://studioy.co/photo). The new page shows the actual editor, culling, comparison and export screens using published wedding portfolio photos. The [release](https://github.com/eyerke/aos-photo-community/releases/tag/v1.3.0) keeps the original app identifier and library location. Quit the old app before launching the new one. No catalog move is required.
+
+The first installer check caught an invalid em dash in the TIFF Software field. The corrected release writes ASCII-compatible Studio-Y Photo in TIFF and EXIF tags. The local engine suite passed 766 tests with one skipped. Full-resolution JPEG, 16-bit TIFF, archive and Display P3 delivery passed separately. The new Mac icon, toolbar, web mark and four screenshots use a custom Y lens design.
+
+The signed upgrade from an isolated 1.1.1 library kept decisions, edits and a favorite through restart. The three public RAWs and 25 bundled models matched the release checkout. Both Apple notarization tickets and Gatekeeper checks passed. The mounted installer passed RAW export, Adobe metadata and recovery tests. A fresh download matched the published checksum. The landing page passed keyboard navigation, responsive layout and download checks at five widths from 320 to 1,440 pixels. These release checks leave the eight field acceptance items open.
+
 
 ### December 26 · 1.2.0 Mac release
 

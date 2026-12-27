@@ -1,6 +1,6 @@
 # Architecture
 
-AOS Photo is a local desktop editor. The Mac app is a Tauri shell. The work happens in a frozen Python FastAPI engine on loopback. The browser UI in a checkout is the development harness. Photographs, catalogs, and trained weights stay on the machine.
+Studio—Y Photo is a local desktop editor. The Mac app is a Tauri shell. The work happens in a frozen Python FastAPI engine on loopback. The browser UI in a checkout is the development harness. Photographs, catalogs, and trained weights stay on the machine.
 
 Related notes: [API.md](API.md), [BUILD-macOS.md](BUILD-macOS.md), [BENCHMARKS.md](BENCHMARKS.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
@@ -8,7 +8,7 @@ Related notes: [API.md](API.md), [BUILD-macOS.md](BUILD-macOS.md), [BENCHMARKS.m
 
 ```mermaid
 flowchart TB
-  subgraph mac["AOS Photo.app — Tauri shell"]
+  subgraph mac["Studio—Y Photo.app — Tauri shell"]
     UI["WKWebView UI"]
     Proxy["Localhost token proxy<br/>127.0.0.1"]
     UI -->|"same-origin /engine"| Proxy

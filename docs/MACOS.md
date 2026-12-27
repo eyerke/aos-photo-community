@@ -2,11 +2,11 @@
 
 The product is a Mac app on Apple Silicon. Packaging, signing, and the GitHub Release build are in [BUILD-macOS.md](BUILD-macOS.md).
 
-End users download **AOS-Photo-macOS-arm64.dmg** from [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/latest). That app bundles the engine. Python and Node are not required.
+Download [Studio—Y Photo for Mac](https://studioy.co/photo) and choose the notarized installer. Quit AOS Photo before opening the new app. That app bundles the engine. Python and Node are not required.
 
 ## Preview a folder from Finder
 
-Select one folder in Finder and use **Option–Command–C** to copy its path. In AOS Photo, open **Shoots**, click outside any search field and press **Command–V**. You can also drop a folder on Shoots or Import, or choose **Import → Browse**. An explicit paste accepts a local path or a local file URL. No background clipboard polling is needed.
+Select one folder in Finder and use **Option–Command–C** to copy its path. In Studio—Y Photo, open **Shoots**, click outside any search field and press **Command–V**. You can also drop a folder on Shoots or Import, or choose **Import → Browse**. An explicit paste accepts a local path or a local file URL. No background clipboard polling is needed.
 
 Check the preview, camera models and photo count before choosing an import workflow. Previewing never starts a shoot. Cancel returns to the library. During an import or while a dialog is open, finish that action before dropping a folder.
 
@@ -66,7 +66,7 @@ The Mac shell installs the standard menu bar: Quit, Copy, Paste, Undo, Redo, Sel
 
 ## Install the notarized app
 
-Choose the [notarized Mac download](../README.md#download) for Apple Silicon with macOS 14 or later. Drag AOS Photo to Applications, eject the image and launch from Applications. The publisher is Agency OS LLC. If macOS blocks the app, [verify your download](TROUBLESHOOTING.md) before proceeding.
+Choose the [notarized Mac download](../README.md#download) for Apple Silicon with macOS 14 or later. Drag Studio—Y Photo to Applications, eject the image and launch from Applications. The publisher is Agency OS LLC. If macOS blocks the app, [verify your download](TROUBLESHOOTING.md) before proceeding.
 
 ## Native integrations
 
@@ -226,7 +226,7 @@ In Edit, open **More edit actions → Finish a copy** on an edited photo. The wo
 
 Copies are 8-bit sRGB PNGs in `exports/Finished` under the app data folder. Each save has its own name. No source EXIF is copied. RGB is cleared where the final alpha is zero. Partially transparent edges still contain color information. Inspect the result before publishing sensitive photos.
 
-The native cutout needs the macOS 14+ package. For an isolated check, run `engine/.venv/bin/python scripts/verify-mac-finish.py "/path/to/AOS Photo.app" "/path/to/public-portrait.jpg"` with a small public portrait. The test creates and removes its own library.
+The native cutout needs the macOS 14+ package. For an isolated check, run `engine/.venv/bin/python scripts/verify-mac-finish.py "/path/to/Studio—Y Photo.app" "/path/to/public-portrait.jpg"` with a small public portrait. The test creates and removes its own library.
 
 ### Copy adjustments or save a preset
 
@@ -246,11 +246,11 @@ For a local status check without a shell action, launch this build once and use 
 2. Set the relative path to `Status.json`. Add **Get Text from Input**. End here for the installed command-line comparison below.
 3. For an interactive shortcut, add **Get Dictionary from Input** and read **status** first. A fresh library reports **no_jobs**. Otherwise check **task**, **percent** and **updated_at** (Unix seconds). The app replaces the file on startup, job transitions and periodic progress updates.
 
-The file is a snapshot. If the app stops or cannot write to disk, the last record may remain. Confirm the timestamp and job in AOS Photo before delivery. This method avoids the Run Shell Script permission and timeout. The installed workflow requires a separate live check.
+The file is a snapshot. If the app stops or cannot write to disk, the last record may remain. Confirm the timestamp and job in Studio—Y Photo before delivery. This method avoids the Run Shell Script permission and timeout. The installed workflow requires a separate live check.
 
 [shortcut-status.sh](../scripts/shortcut-status.sh) is an optional helper for the **Run Shell Script** action. Paste its contents into the action using /bin/sh. No input is needed. Connect **Get Dictionary from Input** to the result and read the status, task, percent or age_seconds fields. The helper can also run from Terminal.
 
-The helper reports the latest recorded import, cull, edit, export or folder check. A saved running status may be stale after a crash. Check the age and open AOS Photo to confirm. Open AOS Photo to resume an interrupted or unfinished export. For an incomplete export, check the skipped files and available disk space. A cancelled job reports cancelled. Empty or duplicate filenames, malformed lists and inconsistent file counts report unknown. If the receipt includes sizes or file identities, both lists must be complete. Older receipts may omit both. Repeated device and inode pairs return unknown. If work counters are present, both must be valid integers. Fewer completed tasks than planned returns unfinished. Task counts and file counts can differ when a preset also produces an XMP. A gallery creation error reports incomplete even if the JPEGs were saved. The helper checks the recorded result only. Confirm the files in AOS Photo before sharing. Check status before relying on the percentage, since an incomplete job can reach 100%. With no catalog or no matching jobs the helper returns no_library or no_jobs. A database access failure returns unavailable.
+The helper reports the latest recorded import, cull, edit, export or folder check. A saved running status may be stale after a crash. Check the age and open Studio—Y Photo to confirm. Open Studio—Y Photo to resume an interrupted or unfinished export. For an incomplete export, check the skipped files and available disk space. A cancelled job reports cancelled. Empty or duplicate filenames, malformed lists and inconsistent file counts report unknown. If the receipt includes sizes or file identities, both lists must be complete. Older receipts may omit both. Repeated device and inode pairs return unknown. If work counters are present, both must be valid integers. Fewer completed tasks than planned returns unfinished. Task counts and file counts can differ when a preset also produces an XMP. A gallery creation error reports incomplete even if the JPEGs were saved. The helper checks the recorded result only. Confirm the files in Studio—Y Photo before sharing. Check status before relying on the percentage, since an incomplete job can reach 100%. With no catalog or no matching jobs the helper returns no_library or no_jobs. A database access failure returns unavailable.
 
 This action only queries the catalog. SQLite may create shared locking files for an existing WAL database. It does not launch an import, write photos, return paths, return error messages or read API keys. No shortcut is installed automatically.
 

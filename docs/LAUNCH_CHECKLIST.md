@@ -1,4 +1,4 @@
-# AOS Photo v1.2.0 launch checklist
+# Studio—Y Photo v1.3.0 launch checklist
 
 Copy-paste runbook for the public MIT release. Do these steps in order.
 
@@ -8,7 +8,7 @@ Copy-paste runbook for the public MIT release. Do these steps in order.
 bash scripts/prepare-public-release.sh
 ```
 
-This writes nothing. It checks MIT `LICENSE`, version `1.2.0`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
+This writes nothing. It checks MIT `LICENSE`, version `1.3.0`, required docs, no tracked secrets, no personal names outside the copyright line, and no private machine paths.
 
 ## 2. Keep community history separate
 
@@ -18,7 +18,7 @@ The [community repository](https://github.com/eyerke/aos-photo-community) is alr
 
 The [published v1.0.0 assets](https://github.com/eyerke/aos-photo-community/releases/tag/v1.0.0) are immutable for this workflow. That release predates the Photos integration. Its disk image passes the original checksum and signature checks and lacks the add-only Photos purpose now required for newer builds.
 
-For an approved new version, update app and package versions, static packaging checks and the expected disk image version together. Tag the reviewed community commit with `v` plus its exact app version. Pushing the tag triggers [GitHub Release](../.github/workflows/release.yml). A manual run also requires an existing matching tag. Both workflows test the mounted image on `macos-15`. For signed releases, upload the stapled installer and final checksum to a draft for the reviewed commit. Publish only after verification. Confirm the release contains `AOS-Photo-macOS-arm64-notarized.dmg` and `SHA256SUMS-notarized.txt`.
+For an approved new version, update app and package versions, static packaging checks and the expected disk image version together. Tag the reviewed community commit with `v` plus its exact app version. Pushing the tag triggers [GitHub Release](../.github/workflows/release.yml). A manual run also requires an existing matching tag. Both workflows test the mounted image on `macos-15`. For signed releases, upload the stapled installer and final checksum to a draft for the reviewed commit. Publish only after verification. Confirm the release contains `Studio-Y-Photo-macOS-arm64-notarized.dmg` and `SHA256SUMS-notarized.txt`.
 
 ## 4. Publish the site separately
 
@@ -29,7 +29,7 @@ The Pages workflow uses manual dispatch. Check the download links under `site/` 
 The [cask](../packaging/homebrew/aos-photo.rb) tracks the published binary. It targets Apple Silicon and macOS 14 or later. After each approved release, download both assets into a fresh folder and verify them together.
 
 ```bash
-gh release download v1.2.0 --repo eyerke/aos-photo-community --pattern 'AOS-Photo-macOS-arm64-notarized.dmg' --pattern SHA256SUMS-notarized.txt
+gh release download v1.3.0 --repo eyerke/aos-photo-community --pattern 'Studio-Y-Photo-macOS-arm64-notarized.dmg' --pattern SHA256SUMS-notarized.txt
 shasum -a 256 -c SHA256SUMS-notarized.txt
 ```
 
@@ -40,7 +40,7 @@ Use the new tag when updating. Compare the checksum with GitHub's asset digest. 
 For the official installer, require both notarization tickets, Gatekeeper approval and the Agency OS LLC team ID on an Apple Silicon Mac.
 
 ```bash
-bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64-notarized.dmg --checksums SHA256SUMS-notarized.txt --require-notarized 2S67DD4AW8
+bash scripts/verify-release-dmg.sh Studio-Y-Photo-macOS-arm64-notarized.dmg --checksums SHA256SUMS-notarized.txt --require-notarized 2S67DD4AW8
 ```
 
 The verifier requires exactly one matching filename in the supplied checksum file. It mounts the image read-only, checks the app version and bundle identifier, requires an arm64 host and engine, and checks for the desktop UI, ExifTool, DINOv2 and YuNet. A failed deep code signature check stops verification. Without `--require-notarized`, Gatekeeper is advisory for local builds. Use the strict command above before distributing the signed installer.
@@ -48,7 +48,7 @@ The verifier requires exactly one matching filename in the supplied checksum fil
 For trusted local builds, [build the Adobe test client](BENCHMARKS.md#adobe-xmpcore-round-trip) first. The following command runs the bundled engine from the read-only image, using disposable libraries and public fixtures. It requires the Python environment created by the Mac packaging script.
 
 ```bash
-bash scripts/verify-release-dmg.sh dist-release/AOS-Photo-macOS-arm64.dmg --checksums dist-release/SHA256SUMS.txt --exercise "$work/xmp-check"
+bash scripts/verify-release-dmg.sh dist-release/Studio-Y-Photo-macOS-arm64.dmg --checksums dist-release/SHA256SUMS.txt --exercise "$work/xmp-check"
 ```
 
 Metadata recovery, RAW delivery, backup rebuilding and export restart must pass. The verifier reads the disk image checksum again before unmounting. The regular static check never executes the bundled engine.

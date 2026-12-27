@@ -8,7 +8,7 @@ Also see [README.md](../README.md), [BUILD-macOS.md](BUILD-macOS.md), and [BENCH
 
 Use the [notarized installer and matching checksum](../README.md#download) on an Apple Silicon Mac with macOS 14 or newer. The app bundles its own engine.
 
-If macOS blocks the app, confirm you downloaded `AOS-Photo-macOS-arm64-notarized.dmg`. The release also retains the earlier ad hoc build. Run the following in the download folder to verify the signed release.
+If macOS blocks the app, confirm you downloaded `Studio-Y-Photo-macOS-arm64-notarized.dmg`. Run the following in the download folder to verify the signed release.
 
 ```bash
 shasum -a 256 -c SHA256SUMS-notarized.txt
@@ -18,16 +18,16 @@ If verification fails, delete the incomplete download and fetch both files again
 
 ## Lightroom Classic: Read Metadata from File
 
-AOS Photo writes Lightroom-compatible XMP. Lightroom Classic does not see those sidecars until you ask it to read them.
+Studio—Y Photo writes Lightroom-compatible XMP. Lightroom Classic does not see those sidecars until you ask it to read them.
 
-1. In AOS Photo, finish the edit.
+1. In Studio—Y Photo, finish the edit.
 2. Write XMP **beside the raw**. The default write goes to the app staging folder, which Lightroom will not pick up.
 3. Confirm each RAW has a sibling with the same stem, for example `DSC0009.ARW` next to `DSC0009.xmp`.
 4. In Lightroom Classic, stay in the Library module and select those photographs.
 5. Choose **Metadata → Read Metadata from File**.
 6. Develop sliders, crop, rating, and labels update from the sidecar. The RAW pixels stay untouched.
 
-To bring a Lightroom edit back into AOS Photo, keep the `.xmp` next to the RAW and use the app's XMP read / sync. AOS Photo keeps tags it does not own, including unknown namespaces, local masks, and history.
+To bring a Lightroom edit back into Studio—Y Photo, keep the `.xmp` next to the RAW and use the app's XMP read / sync. Studio—Y Photo keeps tags it does not own, including unknown namespaces, local masks, and history.
 
 If Lightroom shows the old look:
 
@@ -35,7 +35,7 @@ If Lightroom shows the old look:
 - Lightroom is looking at a catalog copy that was imported before the sidecar existed. Read metadata again after the write.
 - You wrote XMP into the staging folder only. Write beside the file, or copy the staged `.xmp` next to the RAW.
 
-JPEG / TIFF export from AOS Photo is a local develop render. It is not Adobe's pixels. Use XMP when Lightroom remains the finishing catalog.
+JPEG / TIFF export from Studio—Y Photo is a local develop render. It is not Adobe's pixels. Use XMP when Lightroom remains the finishing catalog.
 
 ## Supported RAW cameras
 
@@ -65,13 +65,13 @@ On a Mac, Core Image RAW is preferred when Quartz imports. Linux checkouts use L
 If a card will not import:
 
 - Mount the disk first.
-- Allow the app under **System Settings → Privacy & Security → Files and Folders**. A disk outside the home folder often also needs Full Disk Access for **AOS Photo** or Terminal.
+- Allow the app under **System Settings → Privacy & Security → Files and Folders**. A disk outside the home folder often also needs Full Disk Access for **Studio—Y Photo** or Terminal.
 - Quit the app and open it again after granting access.
 - Point Import at the folder of RAWs, not at a Lightroom catalog.
 
 ## Reset the local library and cache
 
-Quit AOS Photo first. Confirm the sidecar is gone:
+Quit Studio—Y Photo first. Confirm the sidecar is gone:
 
 ```bash
 pgrep -lf aos-engine || echo "engine stopped"
@@ -99,7 +99,7 @@ This drops shoots, predictions, jobs, and the local token. Original RAW files on
 macOS app or Mac checkout:
 
 ```bash
-# Quit AOS Photo first.
+# Quit Studio—Y Photo first.
 mv "$HOME/Library/Application Support/AOS Photo" \
    "$HOME/Library/Application Support/AOS Photo.backup-$(date +%Y%m%d)"
 ```

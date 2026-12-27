@@ -1,10 +1,10 @@
 # Benchmarks
 
-AOS Photo runs on the machine in front of you. These numbers come from `scripts/benchmark.py` on the public CC0 sample shoot in `tests/fixtures/raws/sample-shoot`. They are wall-clock measurements, not marketing estimates.
+Studio—Y Photo runs on the machine in front of you. These numbers come from `scripts/benchmark.py` on the public CC0 sample shoot in `tests/fixtures/raws/sample-shoot`. They are wall-clock measurements, not marketing estimates.
 
 ## Card-free recovery on macOS
 
-Run `engine/.venv/bin/python scripts/verify-mac-rebuild.py "/path/to/AOS Photo.app"` on a Mac with space for three temporary 320 MiB sparse images. The script uses the packaged engine, a temporary library, the three public Sony RAWs and one test XMP. It terminates only its own test engine. All images are detached after use.
+Run `engine/.venv/bin/python scripts/verify-mac-rebuild.py "/path/to/Studio—Y Photo.app"` on a Mac with space for three temporary 320 MiB sparse images. The script uses the packaged engine, a temporary library, the three public Sony RAWs and one test XMP. It terminates only its own test engine. All images are detached after use.
 
 Two local runs passed on `b19d769` and a third passed on `8d73082` after the folder display update. With the source path offline and the original exFAT archive detached, the APFS survivor was remounted at a new path. A same-size XMP conflict stopped recovery before any RAW was written. Filling the new exFAT destination after review blocked confirmation. Terminating a running rebuild and reopening the library left the interrupted job paused and out of verified history. A fresh review restored three RAWs, preserved the existing XMP timestamp and left the original receipt unchanged. After another remount, an independent SHA-256 read matched all eight files against the initial inputs.
 
@@ -17,7 +17,7 @@ This covers an engine stop during a running job. It does not establish the exact
 After installing the development dependencies and Playwright browsers, run the following from the checkout.
 
 ```bash
-engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/AOS Photo.app" backup.spec.ts keyboard.spec.ts
+engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/Studio—Y Photo.app" backup.spec.ts keyboard.spec.ts
 ```
 
 The runner serves the compiled UI from the bundle over loopback and starts the bundled engine with a temporary home and library. Omit the spec names for the full studio suite. Omit `--app` and its path to use the source checkout. On `8d73082`, eight checks passed in 34.2 seconds across Chromium and WebKit. Both tested backup recovery, keyboard delivery, burst navigation and restoration of blind review votes. Running the same command with `shoots.spec.ts shortlist.spec.ts` instead gave another 22 passes in 1.1 minutes. These used four staged shoots from the same three RAWs. They confirm that manual ratings and renders survive Undo cull, shortlists persist and eye warnings stay distinct. Independent photographer labels are still required to assess selection quality. Finder, VoiceOver and native panels still need direct checks in the desktop shell.
@@ -76,7 +76,7 @@ Host: Linux x86_64, 4 logical CPUs, 15.63 GiB RAM, Python 3.12.3. Render backend
 Command: `./engine/.venv/bin/python scripts/benchmark.py --markdown`
 
 ```
-# AOS Photo benchmark
+# Studio—Y Photo benchmark
 
 Host: **CPU Linux VM (x86_64, 4 logical CPUs)**
 Frames: **3**
@@ -110,9 +110,9 @@ These numbers are from the machine that ran the script. They are not Apple Silic
 
 The three sample files are two Sony A7 III compressed ARWs and one A7R II 12-bit compressed ARW. Full-res export of the 42 MP body dominates wall time and memory on this 4-core VM.
 
-## Why AOS Photo vs. cloud AI editors
+## Why Studio—Y Photo vs. cloud AI editors
 
-| | AOS Photo | Typical cloud per-photo editor |
+| | Studio—Y Photo | Typical cloud per-photo editor |
 | --- | --- | --- |
 | Price | **$0.00 / photo**, unlimited, local | About **$0.05 / photo** (example hosted rate) |
 | Upload | **0**. Files stay on disk | Upload every RAW, then wait |
@@ -120,7 +120,7 @@ The three sample files are two Sony A7 III compressed ARWs and one A7R II 12-bit
 | Network | Works with the radio off | Needs a connection for every batch |
 | Hardware | Uses the CPU you already own. Apple Silicon can use Core Image when the Mac extra is installed | Bound to the vendor's queue |
 
-A 2,000-frame wedding at $0.05 / photo is $100 before revisions. The same shoot in AOS Photo is $0.00 and never uploaded.
+A 2,000-frame wedding at $0.05 / photo is $100 before revisions. The same shoot in Studio—Y Photo is $0.00 and never uploaded.
 
 ## Hardware helper
 
@@ -192,7 +192,7 @@ On Apple Silicon, all 3,000 imported, 400 manual five-star picks persisted, 400 
 
 ### Forced restart checks
 
-Run `python scripts/verify-export-restart.py "/path/to/AOS Photo.app/Contents/Resources"` with the repository's three public RAW fixtures. This starts a separate packaged engine in a temporary library and stops only its own children. On Mac build 0190bf2 the first stop followed one JPEG and the second followed two. Resuming twice produced all six expected print and web filenames. The six decoded, the Share list matched, and each duplicate resume request returned HTTP 409. Previously saved outputs retained their file identity, modification time and SHA-256 digest. Original hashes matched.
+Run `python scripts/verify-export-restart.py "/path/to/Studio—Y Photo.app/Contents/Resources"` with the repository's three public RAW fixtures. This starts a separate packaged engine in a temporary library and stops only its own children. On Mac build 0190bf2 the first stop followed one JPEG and the second followed two. Resuming twice produced all six expected print and web filenames. The six decoded, the Share list matched, and each duplicate resume request returned HTTP 409. Previously saved outputs retained their file identity, modification time and SHA-256 digest. Original hashes matched.
 
 For a synthetic event, use `python scripts/event-drill.py --interrupt`. A quick run with `--frames 24 --picks 12` preserved six ratings, rolled back an interrupted ten-target transfer, verified ten synced XMP sidecars after retry and preserved six previously published JPEGs. The process exits inside the write transaction for sync and immediately after atomic publication for delivery. The regular drill still uses two separate exports.
 
@@ -417,7 +417,7 @@ On the three RAW pairs, converting the P3 output back to sRGB through Pillow Ima
 
 ### IPTC conflict recovery
 
-December 25, 2026 · 14cbce0. Run `engine/.venv/bin/python scripts/verify-mac-iptc.py "/path/to/AOS Photo.app/Contents/Resources"` from the repository. The test starts the packaged engine in a temporary library with the bundled ExifTool and three disposable public Sony RAW copies.
+December 25, 2026 · 14cbce0. Run `engine/.venv/bin/python scripts/verify-mac-iptc.py "/path/to/Studio—Y Photo.app/Contents/Resources"` from the repository. The test starts the packaged engine in a temporary library with the bundled ExifTool and three disposable public Sony RAW copies.
 
 1. Previewing preserved the original sidecar bytes and created no files beside the other two photos.
 2. ExifTool changed a rating from four to five after preview. Apply rejected that file, preserved the external revision and wrote the other two.
@@ -621,7 +621,7 @@ On evaluation sequences, 159 of 5,250 tracks mixed identities, down from 614 of 
 With ffmpeg installed, download the original [01](https://motchallenge.net/sequenceVideos/HT21-01-raw.mp4) and [04](https://motchallenge.net/sequenceVideos/HT21-04-raw.mp4) clips. Run once per clip and build. The script checks input hashes, creates temporary JPEGs at five frames per second and assigns capture times 200 ms apart.
 
 ```sh
-engine/.venv/bin/python scripts/benchmark-mac-tracks.py "/path/AOS Photo.app" /path/HT21Labels.zip /path/HT21-04-raw.mp4
+engine/.venv/bin/python scripts/benchmark-mac-tracks.py "/path/Studio—Y Photo.app" /path/HT21Labels.zip /path/HT21-04-raw.mp4
 ```
 
 Across 286 frames, 3,997 of 4,197 detections could be assigned to labeled heads. A face center must land inside exactly one marked head and be unique for that head. A link with an unmatched endpoint stays unscored. This geometric proxy can misidentify a person.
@@ -650,7 +650,7 @@ Checked all 17 positions in one group and four people at window widths from 390 
 To repeat the packaged check on a folder of public JPEGs, specify its exact photo count. The check works on temporary copies, includes rejected photos and fails if the entire run has no detected faces.
 
 ```bash
-engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/AOS Photo.app" --jpeg-folder "/path/public-jpegs" --frames 80 --eyes-only
+engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/Studio—Y Photo.app" --jpeg-folder "/path/public-jpegs" --frames 80 --eyes-only
 ```
 
 ## Independent eye warning check
@@ -678,7 +678,7 @@ archive="/path/BioID-FaceDatabase-V1.2.zip"
 labels="/path/labels"
 ./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels"
 ./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --jpeg
-./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --app "/path/AOS Photo.app"
+./engine/.venv/bin/python scripts/benchmark-eye-warnings.py "$archive" "$labels" --app "/path/Studio—Y Photo.app"
 ```
 
 ## Adobe XMPCore round trip
@@ -689,7 +689,7 @@ The metadata test uses the [public Adobe XMP Toolkit](https://github.com/adobe/X
 work=$(mktemp -d)
 git clone --filter=blob:none --no-checkout https://github.com/adobe/XMP-Toolkit-SDK.git "$work/sdk"
 bash scripts/build-xmp-check.sh "$work/sdk" "$work/xmp-check"
-./engine/.venv/bin/python scripts/verify-mac-iptc.py "/path/AOS Photo.app/Contents/Resources" --adobe "$work/xmp-check"
+./engine/.venv/bin/python scripts/verify-mac-iptc.py "/path/Studio—Y Photo.app/Contents/Resources" --adobe "$work/xmp-check"
 ```
 
 The script verifies an initial four-star rating after creating a sidecar from a public RAW. The camera's original rating could override the requested rating during extraction, so the test now sets and reads back four stars in a separate operation. After the AOS preview, Adobe XMPCore changes the rating to five and serializes the packet. AOS must isolate this conflict while updating the other two files. A second preview and retry should update only the conflicted file.
@@ -713,7 +713,7 @@ These observations cover the local panel, clipboard, catalog and Finder selectio
 
 On December 26, 2026, the community build at `2456412` ran against disposable copies of the three public Sony RAWs. Chromium and WebKit each passed 12 folder and shoot checks. The Undo cull test compared all three rendered previews byte for byte and checked saved settings, a manual four-star rating, a pick and a blue label. Shoot names in these tests are workflow labels. These three photos provide no independent wedding quality or competitor evidence.
 
-The packaged engine delivered three JPEGs and a TIFF per run, first from the RAWs and then from three derived JPEGs. Both runs checked original hashes and verified the edited settings, manual decision and stage after Undo cull. A separate restart drill stopped two exports and verified six completed files without duplicates. Reproduce the RAW check with `src-tauri/.packaging-venv/bin/python scripts/verify-mac-delivery.py "/path/to/AOS Photo.app"`.
+The packaged engine delivered three JPEGs and a TIFF per run, first from the RAWs and then from three derived JPEGs. Both runs checked original hashes and verified the edited settings, manual decision and stage after Undo cull. A separate restart drill stopped two exports and verified six completed files without duplicates. Reproduce the RAW check with `src-tauri/.packaging-venv/bin/python scripts/verify-mac-delivery.py "/path/to/Studio—Y Photo.app"`.
 
 The SQLite tests in `engine/tests/test_shortlist.py` compare stored recipes, overrides, curves and crops, reject queued or running work and check stale histories. A trigger aborts the final shoot update after history and frame writes. The test inspects both shoots before retrying, then confirms only the requested shoot changed.
 
@@ -874,7 +874,7 @@ A WebKit pass on `9829ab6` stopped on a three-face wedding photo with only two f
 
 Build `59174c7` added corner marks. On another WebKit pass all 521 displayed statuses agreed with the expected score bands, and the visible center of each saved face fell inside the active marker. The four edge cases were included. This checks rendering and ordering against detector output, without assigning human labels.
 
-Run `engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/AOS Photo.app" shortlist.spec.ts` for the isolated browser regression. It includes a face crossing the right edge, checks the visible center after zoom and verifies reverse cycling, focus restoration and a 320-pixel viewport.
+Run `engine/.venv/bin/python scripts/verify-studio.py --app "/path/to/Studio—Y Photo.app" shortlist.spec.ts` for the isolated browser regression. It includes a face crossing the right edge, checks the visible center after zoom and verifies reverse cycling, focus restoration and a 320-pixel viewport.
 
 ## Large delivery receipts
 
@@ -894,7 +894,7 @@ WebKit reopened that job using a staged session recovery key and filtered the re
 
 December 26, 2026 · Apple Silicon build `95a07e1` and a disposable Lightroom-shaped SQLite database. The original 25 regression cases all failed on the earlier reader. The expanded 81-test catalog suite passed, including malformed settings, duplicated keys, nested profile parameters, removal of existing color mixer adjustments, an actual AOS grade packet and changed grain patterns.
 
-Run `engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/to/AOS Photo.app"` on a Mac with the Swift toolchain. The verifier edits copies of three public Sony RAWs, writes an adjacent XMP and uses the bundled ExifTool to set 28 color and effect fields. The packaged reader found all 28 differences. After updating the synthetic catalog to match, the warnings cleared. Both checks left the input files unchanged. A separate guarded write to a conflicting photo returned HTTP 409 with unchanged catalog and XMP bytes.
+Run `engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/to/Studio—Y Photo.app"` on a Mac with the Swift toolchain. The verifier edits copies of three public Sony RAWs, writes an adjacent XMP and uses the bundled ExifTool to set 28 color and effect fields. The packaged reader found all 28 differences. After updating the synthetic catalog to match, the warnings cleared. Both checks left the input files unchanged. A separate guarded write to a conflicting photo returned HTTP 409 with unchanged catalog and XMP bytes.
 
 Apple ImageIO rejected the raw ExifTool XML in this session. Changing single quotes to double quotes on a test copy made that packet readable. The durable check instead stages an IPTC city update through AOS and asks ImageIO to read all 28 values from the resulting XMP. They matched. The original adjacent packet was preserved.
 

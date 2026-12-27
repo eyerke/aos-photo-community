@@ -1,6 +1,6 @@
-# Building AOS Photo for Apple Silicon
+# Building Studio—Y Photo for Apple Silicon
 
-The product is a Mac app on Apple Silicon. `scripts/build-macos.sh` produces `AOS Photo.app` and a `.dmg`. The bundle identifier is `app.aos.photo`. Tauri writes that to `CFBundleIdentifier` in the generated Info.plist. Application Support stays `~/Library/Application Support/AOS Photo` (the product name). No keychain item is keyed on the bundle id. The app bundles the Vite UI and starts a frozen Python engine on `127.0.0.1`. The user does not install Python.
+The product is a Mac app on Apple Silicon. `scripts/build-macos.sh` produces `Studio—Y Photo.app` and a `.dmg`. The bundle identifier is `app.aos.photo`. Tauri writes that to `CFBundleIdentifier` in the generated Info.plist. Application Support stays `~/Library/Application Support/AOS Photo` (the product name). No keychain item is keyed on the bundle id. The app bundles the Vite UI and starts a frozen Python engine on `127.0.0.1`. The user does not install Python.
 
 This file is the packaging procedure. `docs/MACOS.md` is the older dev note and still describes a shell that does not embed the engine.
 
@@ -15,7 +15,7 @@ An ad-hoc signature supports local testing. A public release still needs a Devel
 With the engine dependencies installed, run the following against the built app or a mounted installer.
 
 ```sh
-engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/to/AOS Photo.app" --frames 12
+engine/.venv/bin/python scripts/verify-mac-delivery.py "/path/to/Studio—Y Photo.app" --frames 12
 ```
 
 This checks the bundle signature and starts the bundled engine in a temporary library. It repeats the three packaged RAW fixtures, verifies edited previews and full-size JPEGs, and checks the RGB bit depth of a 16-bit TIFF. It does not establish notarization or image quality across different cameras.
@@ -51,7 +51,7 @@ bash scripts/build-macos.sh
 
 The script prints `APP` and `DMG` paths. They are under `src-tauri/target/aarch64-apple-darwin/release/bundle/`.
 
-Open the local disk image and drag AOS Photo to Applications. See the signing section before distributing a build.
+Open the local disk image and drag Studio—Y Photo to Applications. See the signing section before distributing a build.
 
 Quit the app and confirm the sidecar is gone:
 
@@ -70,8 +70,8 @@ python3 scripts/measure-engine.py \
 After a signed build, check the bundle (paths from the script output):
 
 ```bash
-codesign --verify --deep --strict --verbose=2 "/path/to/AOS Photo.app"
-spctl --assess --type execute --verbose=4 "/path/to/AOS Photo.app"
+codesign --verify --deep --strict --verbose=2 "/path/to/Studio—Y Photo.app"
+spctl --assess --type execute --verbose=4 "/path/to/Studio—Y Photo.app"
 ```
 
 `bash scripts/check-packaging.sh` is the Linux check. On a Mac it also runs, but it does not build the `.dmg`. Use `scripts/build-macos.sh` for that.
@@ -136,7 +136,7 @@ For a release with offline verification, submit the signed app archive to Apple 
 Run the following check with the expected ten-character team ID from the publisher. The official Agency OS LLC team is `2S67DD4AW8`. Use the installer and matching checksum from the same release.
 
 ```bash
-bash scripts/verify-release-dmg.sh AOS-Photo-macOS-arm64-notarized.dmg \
+bash scripts/verify-release-dmg.sh Studio-Y-Photo-macOS-arm64-notarized.dmg \
   --checksums SHA256SUMS-notarized.txt --require-notarized 2S67DD4AW8
 ```
 
@@ -147,7 +147,7 @@ This mode requires macOS. It checks the Developer ID of the image, app and engin
 Use a trusted local build with no user work open. This launches two instances in sequence using only the bundled public files, a temporary catalog and an unused port. Each instance is forcibly terminated after its work finishes. The second launch must reuse the port and recover the same photo and delivery identities.
 
 ```sh
-engine/.venv/bin/python scripts/verify-mac-host.py "/path/to/AOS Photo.app"
+engine/.venv/bin/python scripts/verify-mac-host.py "/path/to/Studio—Y Photo.app"
 ```
 
 The desktop retains the write end of a pipe for every engine it starts. If the desktop dies, the engine sees end of input and requests normal shutdown. Standalone engines and engines that the desktop connects to separately do not watch that desktop's pipe.
@@ -214,7 +214,7 @@ PyInstaller warned that a few test submodules (`pytest`, `onnx_ir`) were not col
 - `macos-15` first runs `bash scripts/check-imageio.sh` with a five-minute timeout. The same runner then runs `bash scripts/build-macos.sh` with no Apple secrets and uploads the `.dmg` plus `SHA256SUMS.txt`.
 - `ubuntu-24.04` runs `bash scripts/check-packaging.sh`.
 
-`.github/workflows/release.yml` runs on a `v*` tag or `workflow_dispatch`. It repeats the Linux packaging check, builds the Apple Silicon `.dmg` on `macos-15`, writes SHA-256 checksums, and attaches `AOS-Photo-macOS-arm64.dmg` to the GitHub Release. Signing and notarization run only when the Apple secrets above are set.
+`.github/workflows/release.yml` runs on a `v*` tag or `workflow_dispatch`. It repeats the Linux packaging check, builds the Apple Silicon `.dmg` on `macos-15`, writes SHA-256 checksums, and attaches `Studio-Y-Photo-macOS-arm64.dmg` to the GitHub Release. Signing and notarization run only when the Apple secrets above are set.
 
 Before artifact upload or release publication, both workflows mount the actual image read-only. [The release checks](LAUNCH_CHECKLIST.md#6-optional-apple-silicon-verification) exercise Adobe and Apple metadata readers, Sony RAW delivery, APFS and exFAT recovery, and two interrupted exports. A checksum mismatch before or after the tests fails the job.
 

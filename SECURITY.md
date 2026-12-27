@@ -1,6 +1,6 @@
 # Security
 
-AOS Photo is a local app. The engine listens on `127.0.0.1` only. It is not a hosted service.
+Studio—Y Photo is a local app. The engine listens on `127.0.0.1` only. It is not a hosted service.
 
 ## Reporting a vulnerability
 

@@ -1,14 +1,14 @@
-# Homebrew cask for AOS Photo.
+# Homebrew cask for Studio—Y Photo.
 cask "aos-photo" do
   arch arm: "arm64"
 
-  version "1.2.0"
-  sha256 "56e4e1e97ee4ba4e6e7c67adf07e601045b506098e963a953fa749ffcf947f43"
+  version "1.3.0"
+  sha256 "31c3a0727db5b737e1b59bf885a3fda518fa4444e36c16664b4a3f0b2dcbfd6e"
 
-  url "https://github.com/eyerke/aos-photo-community/releases/download/v#{version}/AOS-Photo-macOS-#{arch}-notarized.dmg"
-  name "AOS Photo"
+  url "https://github.com/eyerke/aos-photo-community/releases/download/v#{version}/Studio-Y-Photo-macOS-#{arch}-notarized.dmg"
+  name "Studio—Y Photo"
   desc "Local photo editor for culling, editing, and exporting shoots"
-  homepage "https://github.com/eyerke/aos-photo-community"
+  homepage "https://studioy.co/photo"
 
   livecheck do
     url :url
@@ -18,7 +18,7 @@ cask "aos-photo" do
   depends_on arch: :arm64
   depends_on macos: :sonoma
 
-  app "AOS Photo.app"
+  app "Studio—Y Photo.app"
 
   # Keep libraries, receipts and user settings in Application Support.
   zap trash: [
@@ -32,7 +32,8 @@ cask "aos-photo" do
   ]
 
   caveats <<~EOS
-    AOS Photo is Apple Silicon only and needs macOS 14 or newer.
+    Studio—Y Photo is Apple Silicon only and needs macOS 14 or newer.
+    Quit AOS Photo before opening the new app. Both use the same library.
     Agency OS LLC signed this build. Apple notarized the app and disk image.
   EOS
 end

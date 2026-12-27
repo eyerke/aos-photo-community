@@ -1,8 +1,8 @@
 # Open source
 
-AOS Photo is MIT licensed. See [LICENSE](../LICENSE).
+Studio—Y Photo is MIT licensed. See [LICENSE](../LICENSE).
 
-This is the free community edition. Local editing needs no API key. Optional OpenAI photo critique is billed directly to the user by OpenAI. Before flipping visibility, run `bash scripts/prepare-public-release.sh`. The script is a dry run by default. `bash scripts/prepare-public-release.sh --export /tmp/aos-photo-public` writes a new single-commit repository from the tracked `HEAD` files after archive exclusions and leaves older private history behind. Push that repository and tag `v1.0.0`. GitHub Actions then builds `AOS-Photo-macOS-arm64.dmg` and `SHA256SUMS.txt`.
+This is the free community edition. Local editing needs no API key. Optional OpenAI photo critique is billed directly to the user by OpenAI. Before flipping visibility, run `bash scripts/prepare-public-release.sh`. The script is a dry run by default. `bash scripts/prepare-public-release.sh --export /tmp/aos-photo-public` writes a new single-commit repository from the tracked `HEAD` files after archive exclusions and leaves older private history behind. Follow the [launch checklist](LAUNCH_CHECKLIST.md) to publish the reviewed build under its exact version tag. GitHub Actions then builds `Studio-Y-Photo-macOS-arm64.dmg` and `SHA256SUMS.txt`.
 
 ## What stays out of git
 

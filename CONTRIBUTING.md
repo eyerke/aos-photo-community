@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping with AOS Photo. This is a local photo editor. Please keep private photographs, catalogs, and trained weights out of git.
+Thanks for helping with Studio—Y Photo. This is a local photo editor. Please keep private photographs, catalogs, and trained weights out of git.
 
 ## Before you start
 

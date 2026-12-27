@@ -1,4 +1,4 @@
-# AOS Photo
+# Studio—Y Photo
 
 [![CI](https://github.com/eyerke/aos-photo-community/actions/workflows/ci.yml/badge.svg)](https://github.com/eyerke/aos-photo-community/actions/workflows/ci.yml)
 
@@ -6,7 +6,7 @@
 
 > **Upgrading an existing library?** [Update before using Undo cull](docs/MACOS.md#undo-automatic-culling) on edited shoots. Older builds could discard saved edits.
 
-[Progress and release plan](docs/PROGRESS.md) · [Benchmarks](docs/BENCHMARKS.md) · [Mac integrations](docs/MACOS.md)
+[Take the app tour](https://studioy.co/photo) · [Progress and release plan](docs/PROGRESS.md) · [Benchmarks](docs/BENCHMARKS.md) · [Mac integrations](docs/MACOS.md)
 
 On Mac, open **Import photos** and drop one folder from Finder to preview it. Confirm the workflow before starting. You can also browse or paste a folder path.
 
@@ -18,13 +18,13 @@ Select **Social 4:5** in Export to review framing before delivery. Smart leaves 
 2. In **Edit**, open **More edit actions → Photo critique**. Check the preview before sending it.
 3. Choose **Send one preview to OpenAI** for feedback on light, color and composition. The suggestions leave your edits unchanged.
 
-Each confirmed request uses your OpenAI API account and may cost money. AOS sends one JPEG preview up to 1,024 pixels on the long edge with EXIF removed. The original file, name and catalog stay local. AOS requests `store: false`. [OpenAI data controls and retention](https://developers.openai.com/api/docs/guides/your-data) still apply. Only send images you have permission to share.
+Each confirmed request uses your OpenAI API account and may cost money. The app sends one JPEG preview up to 1,024 pixels on the long edge with EXIF removed. The original file, name and catalog stay local. The app requests `store: false`. [OpenAI data controls and retention](https://developers.openai.com/api/docs/guides/your-data) still apply. Only send images you have permission to share.
 
 **Forget key** clears the in-memory key. Reloading or quitting also clears it. If you entered a key in a previous build, rotate it because copies of the old database may retain it.
 
 ## Download
 
-**[Download AOS Photo 1.2.0 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.2.0/AOS-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.2.0/SHA256SUMS-notarized.txt)
+**[Download Studio—Y Photo 1.3.0 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.3.0/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.3.0/SHA256SUMS-notarized.txt)
 
 1. Save the disk image and checksum linked above in the same folder.
 2. To verify the download, run this command from that folder.
@@ -33,11 +33,13 @@ Each confirmed request uses your OpenAI API account and may cost money. AOS send
    shasum -a 256 -c SHA256SUMS-notarized.txt
    ```
 
-3. Quit AOS Photo if it is running. Open the disk image, drag `AOS Photo.app` to Applications, eject the image and open the app.
+3. Quit AOS Photo or Studio—Y Photo if it is running. Open the disk image, drag `Studio—Y Photo.app` to Applications, eject the image and open the app.
 
-The Mac app is Apple Silicon, macOS 14 or newer. It bundles the engine. Python and Node are not required.
+**Upgrading from AOS Photo?** Your library, profiles and edits stay in the same place. Leave the existing data folder in place and open only one version at a time.
 
-**Publisher verification.** Agency OS LLC signed the linked app and disk image. Apple notarized both. Choose the files with `-notarized` on [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/latest). The earlier installer and automated test builds use ad hoc signatures.
+Requires Apple Silicon and macOS 14 or newer. It bundles the engine. Python and Node are not required.
+
+**Publisher verification.** Agency OS LLC signed the linked app and disk image. Apple notarized both. Choose the files with `-notarized` on [GitHub Releases](https://github.com/eyerke/aos-photo-community/releases/latest). Automated test builds use ad hoc signatures.
 
 ## Run from a checkout
 
@@ -139,7 +141,7 @@ In **Settings → Storage**, use **Clear working files** to recover space while 
 
 The app can fit slider models from **your** Lightroom edits. Nothing is uploaded.
 
-Open **Presets → Create a style**. Choose how to teach AOS Photo your editing preferences.
+Open **Presets → Create a style**. Choose how to teach Studio—Y Photo your editing preferences.
 
 - **Lightroom Classic** — Close Lightroom, choose the .lrcat file and select **Review training photos**. Review the source folders and choose a validation folder if available. AOS reads local master edits and needs at least eight distinct usable RAWs outside the validation folder. The trainer skips offline originals and virtual copies. Check the photos yourself for consistent style. Catalog edits may include presets and third-party AI work.
 - **RAW + final JPEG** — Pair at least eight original RAWs with finished Lightroom JPEGs. Use matching filename stems and include all metadata. Choose their common folder. The profile learns ten sliders and calibrates color for each camera model with eight aligned pairs.
@@ -174,7 +176,7 @@ The shipped brain in `engine/models/brains` stays in place. Your personal weight
 ## Architecture
 
 ```
-AOS Photo.app  (Tauri shell)
+Studio—Y Photo.app  (Tauri shell)
   ├─ serves the Vite UI on 127.0.0.1
   ├─ proxies /engine and attaches the bearer token
   └─ starts the frozen Python sidecar on 127.0.0.1
@@ -217,7 +219,7 @@ On Linux, `bash scripts/check-packaging.sh` freezes the engine, runs the shell t
 
 ## Troubleshooting
 
-**An external drive or another folder will not import on macOS.** Mount the disk first. If the app or Terminal still cannot read it, allow the app under System Settings → Privacy & Security → Files and Folders. A disk outside your home folder often also needs Full Disk Access for `AOS Photo` or for Terminal. Grant access, quit the app, and open it again.
+**An external drive or another folder will not import on macOS.** Mount the disk first. If the app or Terminal still cannot read it, allow the app under System Settings → Privacy & Security → Files and Folders. A disk outside your home folder often also needs Full Disk Access for `Studio—Y Photo` or for Terminal. Grant access, quit the app, and open it again.
 
 **Where is the sample shoot?** `tests/fixtures/raws/sample-shoot`. These are CC0 files, not private client photographs. `./setup.sh` imports them when the library has no shoots. Set `AOS_DATA_DIR` before setup if you want the library somewhere other than `./data`. On macOS the engine default is `~/Library/Application Support/AOS Photo`.
 
