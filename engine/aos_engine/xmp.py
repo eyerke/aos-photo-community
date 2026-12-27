@@ -653,7 +653,7 @@ _DEVELOP = (
 )
 
 
-def read_lightroom_sidecar(path: Path, *, review_fields: set[str] | None = None) -> dict | None:
+def read_lightroom_sidecar(path: Path, *, source_orientation: int | None = None, review_fields: set[str] | None = None) -> dict | None:
     """Develop sliders, crop, rating, label, and pick from a sidecar beside a raw.
 
     ``photoshop:Urgency`` is used as the pick only when it is -1, 0, or 1 and
@@ -689,7 +689,7 @@ def read_lightroom_sidecar(path: Path, *, review_fields: set[str] | None = None)
         if urgency in {-1, 0, 1}:
             pick = urgency
     orientation = _optional_int(attrs.get(("tiff", "Orientation")))
-    from aos_engine.geometry import recipe_from_lightroom
+    from aos_engine.geometry import recipe_from_lightroom, relative_orientation
 
     review = {}
     if review_fields is not None:
@@ -702,7 +702,8 @@ def read_lightroom_sidecar(path: Path, *, review_fields: set[str] | None = None)
         **review,
         "sliders": {name: value for name, value in sliders.items() if name not in {"CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle"}},
         "crop_sliders": {name: sliders[name] for name in ("CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle") if name in sliders},
-        "recipe": recipe_from_lightroom(sliders, orientation),
+        "recipe": recipe_from_lightroom(sliders, relative_orientation(source_orientation, orientation)),
+        **({"orientation_basis": "display"} if source_orientation is not None else {}),
         "rating": rating,
         "label": label,
         "pick": pick,

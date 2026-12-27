@@ -625,7 +625,6 @@
   .export-summary span {display:none}
 }
 :root [data-testid=splash] h1 {font-size:26px;letter-spacing:-.048em}
-:root [data-testid=splash] img {width:62px;height:62px}
 :root [data-testid=splash] [role=status] {font-size:14px}
 
 /* One-shot image attribution lives with delivery, outside reusable presets. */

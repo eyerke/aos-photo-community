@@ -14,6 +14,7 @@ from aos_engine.train import (
     BRAIN_VERSION,
     load_booster,
     pack_features,
+    personal_scene_features,
     slider_absolute,
     temperature_mired_absolute,
     highlights_highkey_adjustment,
@@ -816,6 +817,9 @@ class Brain:
             embedding.get("openclip") or [],
             signals or {"pixels_available": embedding.get("pixels_available", True)},
         )
+        # Each slider may retain its prior model if a refit regresses on validation.
+        scene_sliders = self.manifest.get("personal_scene_sliders", ())
+        scene_row = personal_scene_features(row) if scene_sliders else row
         relative = bool(self.manifest.get("relative_wb"))
         signals = dict(signals or {})
         raw_features = np.asarray([] if engine_features is None else engine_features, dtype=np.float32).reshape(-1)
@@ -884,7 +888,8 @@ class Brain:
         predicted: dict[str, float] = {}
         mired = self.manifest.get("temperature_space") == "mired"
         for name in order:
-            raw = float(self.regressors[name].predict(slider_matrix(row, signals, int(self.regressors[name].num_feature()), slider=name))[0])
+            model_row = scene_row if name in scene_sliders else row
+            raw = float(self.regressors[name].predict(slider_matrix(model_row, signals, int(self.regressors[name].num_feature()), slider=name))[0])
             if name == "Temperature" and mired:
                 value = temperature_mired_absolute(raw, signals)
             else:

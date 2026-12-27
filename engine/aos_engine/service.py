@@ -27,7 +27,7 @@ from aos_engine.db import DB
 from aos_engine.exporting import export_image
 from aos_engine.export_presets import BUILTIN, TEMPLATES, apply_watermark, export_stem, limit_long_edge, preset_by_id, sharpen_screen
 from aos_engine.auto_geometry import detect_straighten, recipe_with_crop, recipe_with_straighten, smart_crop
-from aos_engine.geometry import apply_geometry, crop_fractions, empty_recipe, is_identity, normalize_recipe, tiff_orientation
+from aos_engine.geometry import apply_geometry, compose_orientation, crop_fractions, empty_recipe, is_identity, normalize_recipe, tiff_orientation
 from aos_engine.import_scan import inspect_folder, inventory, scan_folder
 from aos_engine.intensity import apply_intensity_rows, parse_intensity
 from aos_engine.face_light import balance_faces
@@ -638,6 +638,7 @@ class Engine:
                     got_preview = True
                 else:
                     got_preview = extract_preview(path, preview)
+                embedded = got_preview and not jpeg
                 if not got_preview and not info.preview_only:
                     got_preview = self._render_import_preview(path, preview, info.camera, info.raf_ev)
                 temp, tint = (5500., 0.) if jpeg else as_shot_temp_tint(info.wb_rggb)
@@ -668,7 +669,7 @@ class Engine:
                     focus = measured.get("focus")
                     blur = int(measured.get("blur") or 0)
                     eyes = measured.get("eyes") or "cant_tell"
-                    finalize_preview(preview, 1 if jpeg else info.orientation, 1024)
+                    finalize_preview(preview, info.orientation if embedded else 1, 1024)
                 self.db.execute(
                     """INSERT INTO frames (
                         id, shoot_id, filename, path, file_hash, file_size, camera, lens, iso, shutter, aperture, focal,
@@ -706,7 +707,7 @@ class Engine:
                 # A paired XMP belongs to the RAW. Never apply its recipe to a JPEG too.
                 sidecar = None if relative in paired else find_sidecar(path)
                 if sidecar is not None:
-                    parsed = read_lightroom_sidecar(sidecar)
+                    parsed = read_lightroom_sidecar(sidecar, source_orientation=info.orientation or 1)
                     if parsed:
                         try:
                             from aos_photo.xmp import read_curves
@@ -3016,7 +3017,7 @@ class Engine:
         read = []
         for frame in self.list_frames(shoot_id):
             sidecar = find_sidecar(Path(frame["path"]))
-            parsed = read_lightroom_sidecar(sidecar) if sidecar else None
+            parsed = read_lightroom_sidecar(sidecar, source_orientation=frame.get("orientation") or 1) if sidecar else None
             if not parsed:
                 continue
             try:
@@ -3032,7 +3033,8 @@ class Engine:
             if pred:
                 self._overlay_inbound({**frame, "inbound_json": parsed}, pred["sliders"])
                 recipe = normalize_recipe(parsed.get("recipe"))
-                if recipe.get("user"):
+                if recipe.get("user") or (parsed.get("orientation") in range(1, 9) and
+                                          pred.get("crop") == (frame.get("inbound_json") or {}).get("recipe")):
                     self.db.execute("UPDATE predictions SET crop_json=? WHERE frame_id=?", (json.dumps(recipe), frame["id"]))
                 self.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id=?", (json.dumps(pred["sliders"]), frame["id"]))
                 self._rerender(frame["id"])
@@ -3175,9 +3177,10 @@ class Engine:
                 height = int(frame.get("height") or 2)
                 fractions = crop_fractions(width, height, recipe)
                 sliders.update(fractions)
-                orient = tiff_orientation(recipe)
-                if orient != 1:
-                    sliders["Orientation"] = orient
+            source_orientation = frame.get("orientation") or 1
+            orient = compose_orientation(source_orientation, tiff_orientation(recipe or {}))
+            if orient != 1 or source_orientation != 1:
+                sliders["Orientation"] = orient
             sliders, hits = clamp_to_ranges(sliders)
             cull = {
                 "rating": frame.get("rating"),

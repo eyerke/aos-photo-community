@@ -5,7 +5,6 @@ import AppKit
 
 let welcome = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let output = URL(fileURLWithPath: CommandLine.arguments[2])
-let art = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let canvas = NSSize(width: 800, height: 560)
 let ink = NSColor(srgbRed: 0.12, green: 0.11, blue: 0.10, alpha: 1)
 
@@ -47,11 +46,11 @@ func compose() {
     NSGraphicsContext.current?.imageInterpolation = .high
     NSColor(srgbRed: 0.97, green: 0.964, blue: 0.95, alpha: 1).setFill()
     NSRect(origin: .zero, size: canvas).fill()
-    printPhoto(image(art,"after.webp"), x: 30, bottom: 179, angle: 13, width: 202, height: 258)
+    printPhoto(image(welcome,"after.webp"), x: 30, bottom: 179, angle: 13, width: 202, height: 258)
     printPhoto(image(welcome,"shore.webp"), x: 770, bottom: 179, angle: -13, width: 284, height: 222)
-    printPhoto(image(art,"moment.webp"), x: 200, bottom: 202, angle: 7, width: 218, height: 258, lift: 30)
-    printPhoto(image(art,"mono.webp"), x: 600, bottom: 197, angle: -8, width: 215, height: 252, lift: 29)
-    printPhoto(image(art,"portrait.webp"), x: 404, bottom: 222, angle: -2, width: 213, height: 263, lift: 7)
+    printPhoto(image(welcome,"moment.webp"), x: 200, bottom: 202, angle: 7, width: 218, height: 258, lift: 30)
+    printPhoto(image(welcome,"mono.webp"), x: 600, bottom: 197, angle: -8, width: 215, height: 252, lift: 29)
+    printPhoto(image(welcome,"portrait.webp"), x: 404, bottom: 222, angle: -2, width: 213, height: 263, lift: 7)
 
     let mark = image(welcome, "wordmark.png")
     let word = NSAttributedString(string: "Photo", attributes: [

@@ -127,12 +127,13 @@ def build_rows(folder: Path, preview_dir: Path) -> tuple[list[dict], int]:
         try:
             text = sidecar.read_text(encoding="utf-8", errors="replace")
             engine_features, signals, temp, tint, pixels = _features(raw, preview_dir, cache)
-            sliders = _sliders(text, temp, tint)
+            measured = parse_xmp_sliders(text)
+            if not {"Exposure2012", "Temperature"}.intersection(measured):
+                skipped += 1
+                continue
+            sliders = _values(measured, temp, tint)
         except Exception as exc:
             print(f"Skipping {raw.name}: {exc}", file=sys.stderr)
-            skipped += 1
-            continue
-        if sliders is None:
             skipped += 1
             continue
         rows.append(
@@ -140,6 +141,7 @@ def build_rows(folder: Path, preview_dir: Path) -> tuple[list[dict], int]:
                 "group": "personal",
                 "features": pack_features(engine_features, [], [], signals),
                 "sliders": sliders,
+                "measured": list(measured),
                 "relevance": index % 5,
                 "pixels_available": pixels,
                 "engine_features": engine_features,

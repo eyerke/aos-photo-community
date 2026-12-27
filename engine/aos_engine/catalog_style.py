@@ -104,11 +104,19 @@ def build(path, preview, revision, holdout, progress=None):
 
 def score(dest, rows):
     import numpy as np
+    import json
+    from .train import personal_scene_features
+    if not rows:
+        return {}
+    scene_sliders = json.loads((dest / "manifest.json").read_text()).get("personal_scene_sliders", ())
     result = {}
     for name in ("Exposure2012","Temperature","Tint"):
         subset = [row for row in rows if name in row["measured"]]
         if subset:
             actual = np.array([row["sliders"][name] for row in subset])
-            predicted = load_booster(dest / (name+".txt")).predict(np.stack([row["features"] for row in subset]))
+            features = [r["features"] for r in subset]
+            if name in scene_sliders:
+                features = [personal_scene_features(row) for row in features]
+            predicted = load_booster(dest / (name+".txt")).predict(np.stack(features))
             result[name] = {"count":len(subset),"mae":round(float(np.mean(np.abs(actual-predicted))),3)}
     return result

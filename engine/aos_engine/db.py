@@ -351,6 +351,40 @@ class DB:
                 )"""
             )
 
+            self._repair_sidecar_orientation(conn)
+
+    @staticmethod
+    def _repair_sidecar_orientation(conn: sqlite3.Connection) -> None:
+        """Upgrade only recipes demonstrably imported in sensor coordinates."""
+        from .geometry import recipe_from_lightroom, relative_orientation
+
+        for fid, source, packet, crop in conn.execute(
+            """SELECT f.id, f.orientation, f.inbound_json, p.crop_json
+               FROM frames f LEFT JOIN predictions p ON p.frame_id=f.id
+               WHERE f.orientation BETWEEN 2 AND 8 AND f.inbound_json IS NOT NULL
+               AND instr(f.inbound_json, '"orientation_basis"')=0"""
+        ).fetchall():
+            try:
+                inbound = json.loads(packet)
+                if not isinstance(inbound, dict) or inbound.get("orientation") not in range(1, 9):
+                    continue
+                absolute = inbound["orientation"]
+                sliders = inbound.get("crop_sliders") or {}
+                old = recipe_from_lightroom(sliders, absolute)
+                if old != inbound.get("recipe"):
+                    continue
+                new = recipe_from_lightroom(sliders, relative_orientation(source, absolute))
+                current = json.loads(crop) if crop else None
+            except (ValueError, TypeError, OverflowError, AttributeError):
+                continue
+            inbound.update(recipe=new, orientation_basis="display")
+            conn.execute("UPDATE frames SET inbound_json=? WHERE id=?", (json.dumps(inbound), fid))
+            # Keep deliberate crop/rotation/heal changes. Only invalidate the
+            # derived review JPEG. The before image and original are untouched.
+            if current == old and old["user"]:
+                conn.execute("UPDATE predictions SET crop_json=?, after_path=NULL WHERE frame_id=?",
+                             (json.dumps(new), fid))
+
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
         conn.row_factory = sqlite3.Row

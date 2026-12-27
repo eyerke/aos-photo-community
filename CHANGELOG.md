@@ -4,6 +4,12 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.4] - 2026-12-27
+
+- Start with a sample or import a folder directly from the new welcome screen. Personalization and OpenAI critique are optional. An unavailable sample no longer completes setup.
+- Show portrait RAWs upright when the Lightroom XMP repeats the camera orientation. Repair matching imported recipes while preserving custom crops and rotations.
+- Personal RAW/XMP and Lightroom catalog profiles with 80 or more usable examples learn from scene brightness, color casts and capture metadata. Long bursts carry less weight. Missing slider labels are excluded where measured examples exist.
+
 ## [1.5.3] - 2026-12-27
 
 - The Mac installer opens with a spread of Studio—Y prints and a single drag to Applications.

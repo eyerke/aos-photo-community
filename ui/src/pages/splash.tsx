@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
+import { PhotoWordmark } from "../components/PhotoWordmark.tsx"
 import { Button } from "../components/ui/button.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
 import { welcome } from "../lib/welcome.ts"
@@ -20,7 +21,7 @@ export function SplashPage() {
     const started = Date.now()
     const tick = async () => {
       try {
-        const response = await fetch("/engine/health")
+        const response = await fetch("/engine/health", {signal:AbortSignal.timeout(3500)})
         if (response.ok) {
           if (stopped) return
           setReady(true)
@@ -49,8 +50,8 @@ export function SplashPage() {
   return (
     <div className="flex h-full min-h-screen flex-col bg-[var(--base)]" data-testid="splash">
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-16">
-        <img src="/mark.svg" width={48} height={48} alt=""/>
-        <h1 data-testid="splash-tagline" className="text-xl font-semibold tracking-tight">Studio—Y Photo</h1>
+        <h1 data-testid="splash-tagline" aria-label="Studio—Y Photo"><PhotoWordmark/></h1>
+        {!failed && !ready && <div className="launch-progress" aria-hidden="true"/>}
         {!failed ? (
           <p className="text-[13px] text-[var(--muted)]" role="status">
             {ready ? "Engine is running." : copy["L-ENG-01"]}

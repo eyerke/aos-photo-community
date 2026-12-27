@@ -6,6 +6,11 @@ test("personalize, connect optionally, return from training and replay without s
   page.on("request",r=>{ if (new URL(r.url()).protocol==="https:") outside.push(r.url()) })
   const shot = async(name:string)=>{
     await page.evaluate(()=>document.fonts.ready)
+    await expect.poll(()=>page.locator(".tour-primary").evaluate(button=>{
+      const style=getComputedStyle(button)
+      const brightness=(value:string)=>Number(value.match(/\d+/)?.[0])
+      return Math.abs(brightness(style.backgroundColor)-brightness(style.color))
+    })).toBeGreaterThan(150)
     if(process.env.SY_SHOTS) await page.screenshot({path:process.env.SY_SHOTS+"/"+browserName+"-"+name+".png"})
   }
   const fake="example-only-not-a-real-credential"
@@ -18,7 +23,7 @@ test("personalize, connect optionally, return from training and replay without s
   await page.emulateMedia({colorScheme:"light",reducedMotion:"reduce"})
   await page.goto("/")
   await expect(page).toHaveURL(/\/welcome$/)
-  await expect(page.getByRole("heading",{name:"Your first edit"})).toBeVisible()
+  await expect(page.getByRole("heading",{name:"Studio—Y Photo"})).toBeVisible()
   await expect.poll(()=>page.evaluate(async()=>{
     const image=new Image()
     image.src="/welcome/shore.webp"
@@ -28,10 +33,12 @@ test("personalize, connect optionally, return from training and replay without s
   await shot("welcome")
   await page.setViewportSize({width:1100,height:720})
   await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"})
+  await shot("welcome-dark")
   await button("Personalize setup").click()
   await page.getByRole("button",{name:/Weddings/}).click()
   await shot("workflow")
   await button("Continue").click()
+  await shot("privacy")
   await button("Set up OpenAI").click()
   await expect(page.getByRole("link",{name:/Open OpenAI/})).toHaveAttribute("href","https://platform.openai.com/api-keys")
   const key=page.getByLabel("OpenAI API key")
@@ -51,9 +58,13 @@ test("personalize, connect optionally, return from training and replay without s
   await expect(key).toHaveValue("")
   await page.keyboard.press("Escape")
   await button("Continue").click()
+  await page.emulateMedia({colorScheme:"light",reducedMotion:"reduce"})
+  await shot("style")
   await button("Set up your style").click()
   await expect(page.getByTestId("onboarding")).toBeVisible()
   await page.getByRole("link",{name:"Continue setup"}).click()
+  await expect(page.getByRole("heading",{name:"Ready to edit"})).toBeVisible()
+  await shot("ready")
   await button("Give feedback").click()
   await page.getByRole("checkbox",{name:"Include diagnostics"}).check()
   await expect(page.getByText(/Studio—Y Photo \d+\.\d+\.\d+ · Engine/)).toBeVisible()
@@ -96,4 +107,19 @@ test("one action opens the sample editor with a dismissible walkthrough", async 
   await page.reload()
   await expect(guide).toHaveCount(0)
   expect((await (await page.request.get("/engine/shoots")).json()).shoots).toHaveLength(before+(hasSample?0:1))
+})
+
+test("a missing sample keeps welcome available and local import one click away", async ({page})=>{
+  await page.request.put("/engine/welcome",{data:{genre:null}})
+  await page.goto("/welcome")
+  await page.setViewportSize({width:760,height:600})
+  await page.route("**/engine/fixtures/sample-shoot",route=>route.fulfill({json:{exists:false}}))
+  let writes=0
+  page.on("request",r=>{ if(r.method()==="PUT" && r.url().endsWith("/engine/welcome")) writes++ })
+  await page.getByRole("button",{name:"Try a sample shoot"}).click()
+  await expect(page.getByRole("alert")).toContainText("Couldn’t open")
+  expect(writes).toBe(0)
+  await page.getByRole("button",{name:"Import a folder"}).click()
+  await expect(page).toHaveURL(/\/import$/)
+  expect(writes).toBe(1)
 })

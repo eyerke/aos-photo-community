@@ -242,6 +242,28 @@ def tiff_orientation(recipe: dict) -> int:
     return 1
 
 
+# Each entry is a counterclockwise rotation followed by an optional horizontal
+# reflection. TIFF encodes the absolute transform from the stored sensor raster.
+_TURNS = ((1, 8, 3, 6), (2, 7, 4, 5))
+
+
+def compose_orientation(source: int | None, edit: int | None) -> int:
+    """Apply the source EXIF transform first and a display-space edit second."""
+    a = source if source in range(1, 9) else 1
+    b = edit if edit in range(1, 9) else 1
+    af = int(a in _TURNS[1])
+    bf = int(b in _TURNS[1])
+    # Moving a rotation past a reflection reverses the direction of the turn.
+    turns = _TURNS[af].index(a) + (-1 if af else 1) * _TURNS[bf].index(b)
+    return _TURNS[af ^ bf][turns % 4]
+
+
+def relative_orientation(source: int | None, absolute: int | None) -> int:
+    if absolute not in range(1, 9):
+        return 1
+    return next(edit for edit in range(1, 9) if compose_orientation(source, edit) == absolute)
+
+
 def recipe_from_lightroom(sliders: dict, orientation: int | None = None) -> dict[str, Any]:
     recipe = empty_recipe()
     if "CropAngle" in sliders:

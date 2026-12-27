@@ -168,6 +168,47 @@ def pack_features(engine_features: list[float] | np.ndarray, dinov2: list[float]
     )
 
 
+def personal_scene_features(packed: np.ndarray) -> np.ndarray:
+    """Stable inputs shared by RAW import, sidecar training and catalog validation.
+
+    Version 1 keeps the model width but drops dimensions that vary with preview
+    resolution, sensor decoding, embeddings, cull state and shoot name. Never
+    apply this projection to legacy profiles or the shared culling ranker.
+    """
+    row = packed.copy()
+    mean, low, middle, high = row[:4]
+    red, blue = np.maximum(row[8:10], 0.01)
+    # Lit highlights against a dark midtone, shadow depth, histogram asymmetry.
+    row[4] = high - middle
+    row[5] = middle - low
+    row[7] = mean - middle
+    # Separate amber/blue and green/magenta casts in the camera preview.
+    row[13] = math.log2(red / blue)
+    row[14] = math.log2(red * blue) / 2
+    meta_start = 16 + 2 * PROJ_WIDTH + 6
+    row[16:meta_start-1] = 0  # keep the pixel availability flag
+    row[meta_start+META_WIDTH:-5] = 0
+    row[-3:] = 0
+    return row
+
+
+def personal_capture_weights(rows: list[dict]) -> np.ndarray:
+    """Diminishing influence per camera-minute and per shooting day."""
+    from collections import Counter
+
+    minutes, dates = [], []
+    for index, row in enumerate(rows):
+        info = row.get("signals") or {}
+        stamp = str(info.get("captured_at") or "")
+        # No timestamp is not evidence that two frames belong to a burst.
+        dates.append(stamp[:10] if len(stamp) >= 10 else index)
+        minutes.append((info.get("camera"), stamp[:16] if len(stamp) >= 16 else index))
+    bursts, days = Counter(minutes), Counter(dates)
+    weights = np.array([(max(1, bursts[m]/3) * max(1, days[d]/120)) ** -0.5
+                        for m, d in zip(minutes, dates)], dtype=np.float32)
+    return weights / weights.mean()
+
+
 def _project(values, width: int, proj: np.ndarray) -> np.ndarray:
     """Fixed projection. Chunk means of a unit embedding collapse toward 0."""
     vector = np.zeros(width, dtype=np.float32)
@@ -1449,6 +1490,11 @@ def train_models(
     matrix = np.stack([row["features"] for row in slider_rows]).astype(np.float32)
     if matrix.shape[1] != FEATURE_WIDTH:
         raise RuntimeError(f"Feature width is {matrix.shape[1]}, expected {FEATURE_WIDTH}.")
+    scene_fit = source_hint in ("personal-xmp", "personal-catalog") and len(slider_rows) >= 80
+    if scene_fit:
+        matrix = np.stack([personal_scene_features(row) for row in matrix])
+        weights = personal_capture_weights(slider_rows)
+        boost_rounds = max(boost_rounds, 80)
     exposure_prior = fit_exposure_prior(slider_rows) if str(source_hint).startswith("personal-lightroom") else None
     regressors = {}
     for name in KEY_SLIDERS:
@@ -1465,7 +1511,18 @@ def train_models(
             ],
             dtype=np.float32,
         )
+        fit_matrix = matrix
         dataset_kwargs = {}
+        if scene_fit:
+            # A missing XMP value is not an instruction to move a slider to zero.
+            measured = np.array([name in r.get("measured", r["sliders"]) for r in slider_rows])
+            if measured.any():
+                fit_matrix, labels = matrix[measured], labels[measured]
+                dataset_kwargs["weight"] = weights[measured]
+            else:
+                # With no evidence use the established default, never infer it
+                # from unrelated features such as the camera or capture hour.
+                labels[:] = np.median(labels)
         # Pixel rows are ~74 of 1,914. Exposure already needed the extra weight
         # so the luma residual is not ignored. Contrast gets the same weight:
         # without it the full refit sits on shutter/shoot and the two sample_shoot
@@ -1481,10 +1538,10 @@ def train_models(
                 "alpha": HUBER_ALPHA[name],
                 "learning_rate": 0.08,
                 "num_leaves": 15,
-                "min_data_in_leaf": 4,
+                "min_data_in_leaf": max(8, min(40, len(labels)//80)) if scene_fit else 4,
                 "verbosity": -1,
             },
-            lgb.Dataset(matrix, label=labels, **dataset_kwargs),
+            lgb.Dataset(fit_matrix, label=labels, **dataset_kwargs),
             num_boost_round=boost_rounds,
         )
         path = dest / f"{name}.txt"
@@ -1503,6 +1560,7 @@ def train_models(
             if source == "synthetic-fixture"
             else "Fit on the rows passed to train_models. Pairing was not a gate."
         ),
+        **({"personal_scene_sliders": list(KEY_SLIDERS)} if scene_fit else {}),
         "relative_wb": bool(relative_wb),
         "relative_wb_sliders": list(RELATIVE_SLIDERS) if relative_wb else [],
         "exposure_prior": exposure_prior,
