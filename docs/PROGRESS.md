@@ -2,17 +2,21 @@
 
 **Updated December 27, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.4.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.4.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.4.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.4.1) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
-## December 27 · Exposure spot checks · 1.4.1 candidate
+## December 27 · Exposure spot checks · 1.4.1
 
 In Edit, open More edit actions and choose **Spot check exposure**. The review starts with one edited photo per ten from each camera and capture date. Saving an exposure change brings the next and previous photos within a minute forward. Undo before checking a frame cancels that expansion. Only photos explicitly checked count toward completion. Choose **Check remaining** for a full pass. Use **N** to advance, or end the review to restore auto-sync.
 
 The queue respects filters and multi-selection. The filmstrip stays in place. Camera groups distinguish matching models when body identifiers are available. Missing timestamps never create time-based suggestions. No personal training data or model changes are included.
 
 The Mac build passed 28 native tests, 32 interface tests and the package audit of three public RAW fixtures and 25 tracked model files. The review path passed in Chromium and WebKit. Continue testing on unseen full shoots before making claims about time saved.
+
+[1.4.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.4.1) is signed and notarized. The live disk image matched its published SHA-256. Gatekeeper accepted the disk image and mounted app on a second Mac. A 1.4.0 upgrade preserved decisions, slider edits, a favorite and original file hashes for three public RAWs. The final local engine run passed 864 tests with three skips. All 20 packaged adjustment checks passed across Chromium and WebKit. The initial low-storage run skipped optional previews below 8 GB free. After clearing generated build files the original storage safeguard stayed enabled.
+
+The [photo product page](https://studioy.co/photo) includes a 30-second silent tour, five app screenshots, an interactive original and edited portrait, and the training guide. The demo used public portfolio photographs. [Release CI](https://github.com/eyerke/aos-photo-community/actions/runs/52139191996) and [Mac packaging](https://github.com/eyerke/aos-photo-community/actions/runs/52139192055) report hosted checks separately.
 
 ## December 27 · Studio—Y Photo 1.4.0 release checks
 
