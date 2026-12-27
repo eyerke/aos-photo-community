@@ -39,8 +39,6 @@ body { text-rendering: optimizeLegibility; }
   padding-inline: 18px;
   border-bottom: 1px solid var(--separator);
 }
-.studio-brand .wordmark { font-size: 18px; font-weight: 680; }
-.studio-brand .wordmark span { font-weight: 480; }
 :root .studio-head .studio-actions > * { width: 36px; height: 36px; border-radius: 50%; }
 :root .studio-head .studio-actions > *:is(:hover,.active,[aria-expanded=true]) { background:var(--paper-soft);color:var(--ink); }
 :root[data-theme] .studio-head nav {
@@ -53,12 +51,7 @@ body { text-rendering: optimizeLegibility; }
 }
 :root[data-theme] .studio-head nav a:not(.current):hover { background:var(--paper-soft);color:var(--ink); }
 :root[data-theme] .studio-head nav a.current { font-weight:620; color:var(--ink); }
-.studio-head nav a.current::after {
-  content:""; position:absolute; bottom:calc((36px - var(--toolbar-height)) / 2);
-  left:14px; right:14px; height:3px; border-radius:5px; background:currentColor;
-}
-.studio-head nav .current svg {color:inherit}
-.studio-head nav svg {width:17px; height:17px}
+
 :root[data-theme] [data-control] {font-weight:530;letter-spacing:-.012em;font-size:13px;border-radius:11px}
 :root[data-theme] [data-control=primary] {
   background:var(--primary);color:var(--on-primary);box-shadow:none;
@@ -157,7 +150,6 @@ body { text-rendering: optimizeLegibility; }
   :root[data-theme] .studio-head nav a {font-size:12px;padding-inline:6px}
   :root[data-theme] .studio-head {padding-inline:6px}
   :root .studio-head .studio-actions > * {width:30px;min-width:28px}
-  .studio-head nav a.current::after {left:5px;right:5px}
   .studio-head .back-to-work {font-size:12px;line-height:1.1}
   .library-toolbar .library-title {flex-basis:100%;margin-bottom:6px}
   :root .studio-grid .library-meta {gap:4px}

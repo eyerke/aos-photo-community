@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom"
 import {useEffect, useRef, useState, type CSSProperties} from "react"
 import {Link, useNavigate} from "react-router-dom"
 import {LibraryPreview} from "./LibraryPreview.tsx"
@@ -38,7 +39,7 @@ function same(a:Filters,b:Filters){
 }
 const pathFor = (photo:Photo)=>"/shoots/"+encodeURIComponent(photo.shoot_id)+"/loupe/"+encodeURIComponent(photo.id)
 
-export function PhotoFinder({onSet}:{onSet:(set:PhotoSet)=>void}){
+export function PhotoFinder({onSet,searchSlot}:{onSet:(set:PhotoSet)=>void;searchSlot:HTMLDivElement|null}){
   const navigate=useNavigate()
   const search=useRef<HTMLInputElement>(null)
   const top=useRef<HTMLDivElement>(null)
@@ -117,23 +118,25 @@ export function PhotoFinder({onSet}:{onSet:(set:PhotoSet)=>void}){
     <span>{formatInt(result.offset+1)}–{formatInt(result.offset+result.items.length)}</span>
     <Button size="sm" aria-label="Next photos" disabled={result.offset+result.items.length>=result.total} onClick={()=>turn(result.offset+pageSize)}><ChevronRight size={16}/></Button>
   </div>
+  const searchBox = <div className="finder-input">
+    <Search size={16}/>
+    <input type="search" ref={search} maxLength={160} aria-label="Search photos" value={filters.text}
+      placeholder={searchSlot ? "Search photos" : "Filename, shoot, camera, lens, date or keyword"}
+      title="Filename, shoot, camera, lens, date or keyword"
+      onChange={e=>change({text:e.target.value})}
+      onKeyDown={e=>{
+        if(e.nativeEvent.isComposing)return
+        if(e.key==="Escape"){e.preventDefault();change(blank)}
+        if(e.key==="Enter" && result?.total===1){
+          rememberSearch({...state,photo:result.items[0].id})
+          navigate(pathFor(result.items[0]),{state:{fromFinder:true}})
+        }
+      }}/>
+    {filters.text && <button aria-label="Clear photo search" onClick={()=>{change({text:""});search.current?.focus()}}><X size={15}/></button>}
+  </div>
   return <div className="finder" ref={top} data-testid="photo-finder">
     <div className="finder-bar">
-      <div className="finder-input">
-        <Search size={16}/>
-        <input type="search" ref={search} maxLength={160} aria-label="Search photos" value={filters.text}
-          placeholder="Filename, shoot, camera, lens, date or keyword"
-          onChange={e=>change({text:e.target.value})}
-          onKeyDown={e=>{
-            if(e.nativeEvent.isComposing)return
-            if(e.key==="Escape"){e.preventDefault();change(blank)}
-            if(e.key==="Enter" && result?.total===1){
-              rememberSearch({...state,photo:result.items[0].id})
-              navigate(pathFor(result.items[0]),{state:{fromFinder:true}})
-            }
-          }}/>
-        {filters.text && <button aria-label="Clear photo search" onClick={()=>{change({text:""});search.current?.focus()}}><X size={15}/></button>}
-      </div>
+      {searchSlot ? createPortal(searchBox,searchSlot) : searchBox}
       <select aria-label="Flag" value={filters.flag} onChange={e=>change({flag:e.target.value})}>
         {Object.entries(flags).map(([key,title])=><option key={key} value={key}>{title}</option>)}
       </select>

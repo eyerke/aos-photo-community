@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom"
+import { HeaderSearch } from "../status.ts"
 import { PanelDivider } from "../components/PanelDivider.tsx"
 import { AlbumCover, AlbumStrip } from "../components/AlbumPreview.tsx"
 import { pastedFolder, singleFolder, useFolderDrop } from "../lib/useFolderDrop.ts"
@@ -5,7 +7,7 @@ import { Reconnect } from "../components/Reconnect.tsx"
 import { PhotoFinder } from "../components/PhotoFinder.tsx"
 import { openPhotoSet, type PhotoSet } from "../lib/photoSearch.ts"
 import { Backup } from "../components/Backup.tsx"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { readPins, readPlace, readPreference, storePreference } from "../lib/library.ts"
 import { Star, PinOff, ChevronDown, FolderDown, Flag, SlidersHorizontal, Image, PanelLeft, FolderSync, ArrowRight, Pin, LayoutGrid, List, ArrowUpRight, Images, Plus, Search, X, CircleAlert, LoaderCircle } from "lucide-react"
@@ -202,8 +204,28 @@ export function ShootsPage() {
   const featured=recent && place ? place.frameId : current?.cover_id
   const samples=current?.covers?.filter(id=>id!==featured).slice(0,2)??[]
   const [showStages,setShowStages]=useState(()=>readPreference("studio-workflow")!=="hidden")
+  const slot = useContext(HeaderSearch)
+  const inHeader = wide ? slot : null
+  const searchBox = <div className="studio-search" role="search">
+    <Search size={15} />
+    <input ref={search} type="search" aria-label="Search shoots" placeholder="Search shoots"
+      value={query} onChange={(e) => setQuery(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === "Escape") { setQuery(""); e.currentTarget.blur() }
+        if (e.key === "Enter" && filtered.length === 1) navigate(`/shoots/${filtered[0].id}/cull`)
+      }} />
+    {!query ? <kbd>/</kbd> : <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); search.current?.focus() }}><X size={15}/></button>}
+  </div>
+  const sortMenu = <select className="library-sort" aria-label="Sort shoots" value={sort}
+    onChange={(e) => { setSort(e.target.value); storePreference("aos-library-sort", e.target.value) }}>
+    <option value="recent">Last imported</option>
+    <option value="date">Date shot</option>
+    <option value="name">Name</option>
+  </select>
   return (
     <div className="library-window">
+      {!photos && showTools && inHeader && createPortal(searchBox, inHeader)}
       {showSidebar && <aside className="library-sidebar" id="library-sidebar" aria-label="Photo library">
         <div className="library-caption"><h2>Library</h2>{toggle}</div>
         <div className="library-sections" role="group" aria-label="Browse library">
@@ -291,6 +313,7 @@ export function ShootsPage() {
             {filtered.length} {filtered.length === 1 ? "shoot" : "shoots"} · {formatInt(count)} {count === 1 ? "photo" : "photos"}
           </p>}
         </div>
+        {!photos && showTools && showSidebar && sortMenu}
         {!photos && library.length > 0 && <div className="studio-views" role="group" aria-label="Library view">
           {([["grid", LayoutGrid], ["list", List]] as const).map(([id, Icon]) =>
             <button key={id} aria-label={id === "list" ? "List view" : "Grid view"} title={id === "list" ? "List view" : "Grid view"}
@@ -304,25 +327,10 @@ export function ShootsPage() {
         </Button>
       </div>}
       {!photos && !showSidebar && resume}
-      {!photos && showTools && <div className="library-controls" data-sidebar={showSidebar}>
-          {!showSidebar && <div className="library-filters" role="group" aria-label="Filter shoots">{views.map(filterButton)}</div>}
-          <div className="studio-search" role="search">
-            <Search size={15} />
-            <input ref={search} type="search" aria-label="Search shoots" placeholder="Search shoots"
-              value={query} onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return
-                if (e.key === "Escape") { setQuery(""); e.currentTarget.blur() }
-                if (e.key === "Enter" && filtered.length === 1) navigate(`/shoots/${filtered[0].id}/cull`)
-              }} />
-            {!query ? <kbd>/</kbd> : <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); search.current?.focus() }}><X size={15}/></button>}
-          </div>
-          <select className="library-sort" aria-label="Sort shoots" value={sort}
-            onChange={(e) => { setSort(e.target.value); storePreference("aos-library-sort", e.target.value) }}>
-            <option value="recent">Last imported</option>
-            <option value="date">Date shot</option>
-            <option value="name">Name</option>
-          </select>
+      {!photos && showTools && !showSidebar && <div className="library-controls">
+          <div className="library-filters" role="group" aria-label="Filter shoots">{views.map(filterButton)}</div>
+          {!inHeader && searchBox}
+          {sortMenu}
       </div>}
       {activity.map((item) => {
         const running = item.status === "running"
@@ -378,7 +386,7 @@ export function ShootsPage() {
           <Button onClick={() => {setQuery(""); setView("All")}}>{query && view === "All" ? "Clear search" : "Show all shoots"}</Button>
         </div>
       )}
-      {photos && !empty && <PhotoFinder key={finderKey} onSet={setPhotoSet}/>}
+      {photos && !empty && <PhotoFinder searchSlot={inHeader} key={finderKey} onSet={setPhotoSet}/>}
       {relink && <Reconnect shoot={relink} close={()=>setRelink(undefined)} refresh={()=>setRefresh(r=>r+1)}/>}
       {!photos && <div className={layout === "list" ? "library-list" : "studio-grid"}
         data-layout={shape>=2?"portrait":shape<=-2?"landscape":"mixed"}>

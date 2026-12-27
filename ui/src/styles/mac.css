@@ -21,9 +21,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
   border-bottom: 1px solid #0004;
 }
 .studio-brand { gap: 10px; font-size: 15px; letter-spacing: -.025em; }
-.studio-brand .wordmark { font-size: 16px; font-weight: 650; letter-spacing: -.04em; white-space: nowrap; }
-.studio-brand .wordmark span { color: var(--muted); font-weight: 450; letter-spacing: -.025em; }
-@media (max-width: 460px) { .studio-brand .wordmark { font-size: 13px; } }
 .studio-brand > svg { color: var(--muted); stroke-width: 2.5; }
 .studio-brand:hover > svg { color: white; }
 .studio-actions { gap: 2px; }
@@ -61,8 +58,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
   color: white;
   box-shadow: var(--keyline), 0 0 0 .5px #0003;
 }
-.studio-head nav .current svg { color: var(--accent-tint); }
-.studio-head nav svg { flex: none; stroke-width: 1.85; }
 [data-control] { border-radius: 9px; font-weight: 500; white-space: nowrap; }
 [data-control=primary] { box-shadow: var(--keyline); font-weight: 600; }
 [data-control=outline] { border-color: #ffffff09; background: var(--control); box-shadow: var(--keyline); }
@@ -123,7 +118,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
 @media (max-width: 940px) {
   .studio-head { padding-inline: 10px; gap: 6px; }
   .studio-head nav a { min-width: 0; padding-inline: 11px; }
-  .studio-head nav svg { display: none; }
 }
 @media (max-width: 710px) {
   .studio-head .studio-actions > :not(:last-child) { display: none; }
@@ -293,7 +287,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
 .resume-section .library-continue strong { font-size: 13px; }
 .resume-section .library-continue > span:last-child { display: none; }
 .resume-section .library-continue > div { font-size: 11px; line-height: 1.4; }
-.library-controls[data-sidebar=true] { grid-template-columns: minmax(0,320px) auto; justify-content: space-between; }
 .library-window .studio-library h1, .studio-import .import-heading h1 { letter-spacing: -.032em; font-weight: 600; }
 .studio-grid article { border-color: #ffffff0e; border-radius: 15px; }
 .studio-grid .library-meta .studio-resume { font-size: 13px; padding: 7px 11px; }

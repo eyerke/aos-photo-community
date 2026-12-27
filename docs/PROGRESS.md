@@ -6,6 +6,12 @@
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
+## December 27 · Workspace header · Source preview
+
+The Library header now shows a single search field for the active collection. Type to filter shoots or photos. Press ⌘K to search across the library. Sorting sits beside the view controls when the sidebar is open. Cull and Edit keep the shoot name and a back link, with text-only workspace tabs. The header no longer repeats the application name. The published 1.5.0 installer predates these changes.
+
+The interface build, lint and 32 unit tests passed. Chromium and WebKit passed 58 local checks across appearance, photo search and Library, including header navigation and resizing between 320 and 1,440 pixels. The [1.5.0 CI run](https://github.com/eyerke/aos-photo-community/actions/runs/52145155372) exposed a WebKit test race when a full-resolution image replaced its preview. The test now locates and measures both faces in one browser task. The same alignment assertions passed three consecutive runs in each browser.
+
 ## December 27 · First launch · 1.5.0
 
 **Try a sample shoot** imports, culls and develops three included public RAWs, then opens an optional walkthrough in Edit. The alternative setup path offers four starting presets, an explanation of local processing, an optional OpenAI key, and a route to catalog or finished-edit training. Existing shoots and trained profiles bypass setup. Settings → General reopens the tour.

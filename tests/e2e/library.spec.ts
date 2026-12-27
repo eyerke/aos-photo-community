@@ -521,3 +521,71 @@ test("the reference picker keeps keyboard focus and bounds rows for a 10,000-pho
   await expect(t("reference-trigger")).toBeFocused()
   await pin()
 })
+
+test("the workspace header keeps search and navigation clear at every width", async ({page}, info) => {
+  const {shoots} = await (await page.request.get("/engine/shoots")).json()
+  const sample = shoots.find((s:{frame_count:number})=>s.frame_count>=3)
+  const path = "/shoots/"+sample.id
+  const {frames} = await (await page.request.get("/engine"+path+"/frames")).json()
+  const library = ["Riverside","Field notes","Afternoon light"].map((name,i)=>({
+    ...sample, name, id:i ? "sample-"+i : sample.id, cover_id:frames[i].id, covers:[],
+  }))
+  await page.route("**/engine/shoots",route=>route.fulfill({json:{shoots:library}}))
+  await page.emulateMedia({colorScheme:"light"})
+  await page.goto("/shoots")
+  const header = page.locator("header.studio-head")
+  await expect(page.getByTestId("shoot-row")).toHaveCount(3)
+  await expect(header).not.toContainText("Studio—Y Photo")
+  const search = page.getByRole("searchbox",{name:"Search shoots"})
+  const measure = async (width:number) => {
+    await page.setViewportSize({width,height:800})
+    const overlap = await header.evaluate(el=>{
+      const boxes = [...el.children].map(item=>item.getBoundingClientRect())
+        .filter(r=>r.width>0).sort((a,b)=>a.left-b.left)
+      return boxes.some((r,i)=>r.left<0 || r.right>window.innerWidth || (i>0 && r.left<boxes[i-1].right-1))
+    })
+    expect(overlap,"header width "+width).toBe(false)
+  }
+  const capture = async (name:string) => {
+    if (!process.env.STUDIO_HEADER_CAPTURE) return
+    await page.waitForLoadState("networkidle")
+    await page.screenshot({animations:"disabled",path:process.env.STUDIO_HEADER_CAPTURE+"/"+info.project.name+"-"+name+".png"})
+  }
+  for (const width of [320,390,720,999,1000,1100,1440]) {
+    await measure(width)
+    await expect(search).toBeInViewport()
+    await expect(header.getByRole("searchbox")).toHaveCount(width>=1000 ? 1 : 0)
+    await expect(header.getByRole("button",{name:"Search library"})).toBeHidden()
+    await expect(page.getByLabel("Sort shoots")).toBeInViewport()
+  }
+  await capture("library")
+  await page.getByRole("button",{name:"Library sidebar",expanded:true}).click()
+  await expect(header.getByRole("searchbox")).toBeVisible()
+  await expect(page.getByRole("combobox",{name:"Sort shoots"})).toHaveCount(1)
+  await page.getByRole("button",{name:"Library sidebar",expanded:false}).click()
+  await page.keyboard.press("Meta+f")
+  await expect(search).toBeFocused()
+  await search.fill("River")
+  await expect(page.getByTestId("shoot-row")).toHaveCount(1)
+  await measure(960)
+  await expect(search).toHaveValue("River")
+  await measure(1440)
+  await search.press("Enter")
+  await expect(page.getByTestId("cull-tile").first()).toBeVisible()
+  await expect(header).toContainText("Riverside")
+  await capture("cull")
+  for (const width of [320,390,720,999,1000,1100,1440]) await measure(width)
+  await page.emulateMedia({colorScheme:"dark"})
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark")
+  await header.getByRole("link",{name:"Edit",exact:true}).click()
+  await expect(page.getByTestId("open-export")).toBeEnabled()
+  await capture("edit")
+  await header.getByRole("link",{name:"Studio—Y Photo library"}).click()
+  await expect(search).toBeVisible()
+  await capture("library-dark")
+  await page.goto("/shoots?view=photos")
+  await expect(header.getByRole("searchbox",{name:"Search photos"})).toBeVisible()
+  await expect(header.getByRole("button",{name:"Search library"})).toBeHidden()
+  await measure(800)
+  await expect(page.getByTestId("photo-finder").getByRole("searchbox")).toBeVisible()
+})

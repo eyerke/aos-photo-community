@@ -1,13 +1,13 @@
 import { QuickOpen } from "./components/QuickOpen.tsx"
 import { ShortcutBrowser } from "./components/ShortcutBrowser.tsx"
-import { FrameFocus, StatusContext, type ReviewFocus } from "./status.ts"
+import { FrameFocus, HeaderSearch, StatusContext, type ReviewFocus } from "./status.ts"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from "react"
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom"
 
 import { Modal } from "./components/ui/dialog.tsx"
-import { Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive, LayoutGrid, SlidersHorizontal, PanelsTopLeft } from "lucide-react"
+import { Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive } from "lucide-react"
 import { api, type Shoot } from "./lib/api.ts"
 import { cn } from "./lib/cn.ts"
 import { emitShortcut, nativeAccelerator, typingTarget } from "./shortcuts.tsx"
@@ -25,11 +25,11 @@ function titleForReturn(path:string) {
 const macWindow = isTauri() && /Mac/.test(navigator.platform)
 
 const TABS = [
-  { id: "shoots", label: "Library", icon: Images },
-  { id: "cull", label: "Cull", icon: LayoutGrid },
-  { id: "edit", label: "Edit", icon: SlidersHorizontal },
-  { id: "consistency", label: "Consistency", icon: PanelsTopLeft },
-  { id: "presets", label: "Presets", icon: Layers },
+  { id: "shoots", label: "Library" },
+  { id: "cull", label: "Cull" },
+  { id: "edit", label: "Edit" },
+  { id: "consistency", label: "Consistency" },
+  { id: "presets", label: "Presets" },
 ] as const
 
 export function Shell() {
@@ -41,6 +41,7 @@ export function Shell() {
   const [shoots, setShoots] = useState<Shoot[]>([])
   const [more, setMore] = useState(false)
   const [statusText, setStatusText] = useState("")
+  const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null)
   const [searchOpen,setSearchOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [focus, setFocus] = useState<ReviewFocus | null>(null)
@@ -293,10 +294,15 @@ export function Shell() {
         <header className="studio-head cinema-hide" data-workspace={shootId?"shoot":"library"} data-mac-window={macWindow} data-tauri-drag-region="deep">
           {settingsReturn ? <button className="studio-brand back-to-work" onClick={()=>navigate(-1)}>
             <ChevronLeft size={17}/>Back to {settingsReturn}
-          </button> : <NavLink to={fromFinder?"/shoots?view=photos":"/shoots"} title={fromFinder?"Back to photo results":"Back to shoots"} aria-label="Studio—Y Photo library" className="studio-brand">
-            {shootId ? <ChevronLeft size={16} /> : null}
-            {title ? <span className="truncate">{title}</span> : <strong className="wordmark">Studio—Y <span>Photo</span></strong>}
+          </button> : shootId && <NavLink to={fromFinder?"/shoots?view=photos":"/shoots"} title={fromFinder?"Back to photo results":"Back to shoots"} aria-label="Studio—Y Photo library" className="studio-brand">
+            <ChevronLeft size={16} aria-hidden="true"/>
+            <span className="truncate" title={title}>{title || "Library"}</span>
           </NavLink>}
+          {!shootId && <div className="header-search" ref={setSearchSlot}>
+            <button className="open-search" title="Search library (⌘K)" aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" onClick={()=>setSearchOpen(true)}>
+              <Search size={17} aria-hidden="true"/>Search library<kbd aria-hidden="true">⌘K</kbd>
+            </button>
+          </div>}
           <nav aria-label="Workspace" onKeyDown={event => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.metaKey || event.altKey || event.ctrlKey) return
             const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('a:not([aria-disabled=true])'))
@@ -315,14 +321,14 @@ export function Shell() {
                 onClick={event=>{if(tab.id==="edit" && emptySelection) event.preventDefault()}}
                 state={active==="cull" && tab.id==="edit" && focus?.id ? {review:focus.review}
                 : (tab.id==="cull" || tab.id==="edit") ? location.state : undefined} className={cn(active === tab.id && "current")}>
-                <tab.icon aria-hidden="true" size={15} />{tab.label}
+                {tab.label}
               </NavLink>
             ))}
           </nav>
           <div className="studio-actions">
-            <button className="open-search" title="Search library (⌘K)" aria-label="Search library" aria-keyshortcuts="Meta+k Control+k" onClick={()=>setSearchOpen(true)}>
-              <Search size={16}/><span>Search</span><kbd>⌘K</kbd>
-            </button>
+            {shootId && <button title="Search library (⌘K)" aria-haspopup="dialog" aria-label="Search library" aria-keyshortcuts="Meta+k Control+k" onClick={()=>setSearchOpen(true)}>
+              <Search size={16}/>
+            </button>}
             {shootId && <button title="Cinema mode (⇧Tab)" aria-label="Cinema mode" onClick={() => setCinema(true)}>
               <Maximize size={16}/>
             </button>}
@@ -350,7 +356,9 @@ export function Shell() {
               </div>
             }
           >
-            <FrameFocus.Provider value={setFocus}><Outlet /></FrameFocus.Provider>
+            <HeaderSearch.Provider value={searchSlot}>
+              <FrameFocus.Provider value={setFocus}><Outlet /></FrameFocus.Provider>
+            </HeaderSearch.Provider>
           </Suspense>
         </main>
         <span className="sr-only" role="status" data-testid="status-bar">
