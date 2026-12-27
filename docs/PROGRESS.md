@@ -2,9 +2,19 @@
 
 **Updated December 27, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.5.2](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.2) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.5.3](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.3) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
+
+## December 27 · Finder installer and culling thumbnails · 1.5.3
+
+The installer opens in Finder with a spread of prints from the public Studio—Y Photo site. Drag the app into Applications and choose Replace when updating. The build uses a PDF background for the photography and wordmark. Finder draws the real icons and labels. The installer was checked with the path and status bars visible. Its signature, interface files, volume icon, layout and Applications shortcut are checked before distribution.
+
+In the culling grid the outline follows the preview in both orientations. A check marks a selection. The whole cell still responds to clicks. The caption collects the color bookmark, filename, pick flag and rating. Photos Only hides captions. Batch selection hides eye prompts. The active photo and each selected photo remain available to accessibility tools.
+
+Local checks passed 867 engine tests (three skipped), 29 native tests, 32 interface tests, lint and build. Browser checks passed 148 library cases, 134 workflow cases, four first-launch cases and 16 focused review and import cases. The grid tests cover selecting and deselecting, checks, and preview proportions at eight window widths. The native test for bookmark storage now creates a unique folder for each test. The bookmark tests passed ten consecutive runs. Public RAWs retained their edits, decisions and original hashes after upgrading from 1.5.2.
+
+Agency OS LLC signed the app and installer. Both passed Apple notarization and Gatekeeper on two Macs. The [download page](https://studioy.co/photo) links to the verified installer. SHA-256 `c95e260759ae9f9085a2f74563a78b9b98705bf6b788b40540019b22ef3579c5`. The [hosted checks](https://github.com/eyerke/aos-photo-community/actions) run separately.
 
 ## December 27 · Culling toolbar · 1.5.2
 

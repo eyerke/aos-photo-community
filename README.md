@@ -26,7 +26,7 @@ Each confirmed request uses your OpenAI API account and may cost money. The app 
 
 ## Download
 
-**[Download Studio—Y Photo 1.5.2 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.2/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.2/SHA256SUMS-notarized.txt)
+**[Download Studio—Y Photo 1.5.3 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.3/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.3/SHA256SUMS-notarized.txt)
 
 1. Save the disk image and checksum linked above in the same folder.
 2. To verify the download, run this command from that folder.
