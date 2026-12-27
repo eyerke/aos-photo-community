@@ -13,6 +13,7 @@ import {
   StylesPage,
 } from "./pages/more.tsx"
 import { ShootsPage } from "./pages/shoots.tsx"
+import { WelcomePage } from "./pages/welcome.tsx"
 import { SplashPage } from "./pages/splash.tsx"
 import { StatesPage } from "./pages/states.tsx"
 import { Shell } from "./shell.tsx"
@@ -26,6 +27,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<SplashPage />} />
+      <Route path="/welcome" element={<WelcomePage />} />
       <Route element={<Shell />}>
         <Route path="/shoots" element={<ShootsPage />} />
         <Route path="/import" element={<ImportPage />} />

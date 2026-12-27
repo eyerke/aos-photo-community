@@ -6,6 +6,14 @@
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
+## December 27 · First launch · 1.5.0 candidate
+
+**Try a sample shoot** imports, culls and develops three included public RAWs, then opens an optional walkthrough in Edit. The alternative setup path offers four starting presets, an explanation of local processing, an optional OpenAI key, and a route to catalog or finished-edit training. Existing shoots and trained profiles bypass setup. Settings → General reopens the tour.
+
+Keychain storage is opt-in. The default session key expires on reload or quit. The connection test sends no photo and checks model visibility only. Critique still requires confirmation of one current preview. Feedback stays in the app until copied. Optional diagnostics contain only version numbers or an unavailable status. Users decide what to post on GitHub.
+
+Packaged first-launch checks with empty catalogs reached an editable sample in 3.9 seconds in Chromium and 4.2 seconds in WebKit on one development Mac. The engine passed 866 tests with three skips, the native host passed 29 tests and the interface passed 32 unit tests. A disposable Keychain entry passed save, read, duplicate rejection and removal. Provider responses were simulated. No paid critique was submitted.
+
 ## December 27 · Exposure spot checks · 1.4.1
 
 In Edit, open More edit actions and choose **Spot check exposure**. The review starts with one edited photo per ten from each camera and capture date. Saving an exposure change brings the next and previous photos within a minute forward. Undo before checking a frame cancels that expansion. Only photos explicitly checked count toward completion. Choose **Check remaining** for a full pass. Use **N** to advance, or end the review to restore auto-sync.

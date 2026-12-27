@@ -31,9 +31,7 @@ def preview(engine, frame_id: str) -> dict:
 def critique(engine, frame_id: str, body: dict) -> dict:
     if body.get("consent") is not True:
         raise HTTPException(400, "Confirm this preview before sending.")
-    key = body.get("key")
-    if not isinstance(key, str) or not key.isascii() or not key.isprintable() or " " in key or not 12 <= len(key) <= 512:
-        raise HTTPException(400, "Enter a valid OpenAI API key.")
+    key = _key(body)
     photo = preview(engine, frame_id)
     if photo["digest"] != body.get("digest"):
         raise HTTPException(409, "This edit changed. Reopen the review to confirm the new preview.")
@@ -66,3 +64,32 @@ def critique(engine, frame_id: str, body: dict) -> dict:
     except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
         raise HTTPException(502, "No complete review received. Check usage before trying again.") from None
     return {"feedback": text.replace(key, "[redacted]")[:4000]}
+
+
+def _key(body: dict) -> str:
+    key = body.get("key")
+    if not isinstance(key, str) or not key.isascii() or not key.isprintable() or " " in key or not 12 <= len(key) <= 512:
+        raise HTTPException(400, "Enter a valid OpenAI API key.")
+    return key
+
+
+def check_access(body: dict) -> dict:
+    """Read model metadata only. Never submit photos, prompts or provider errors."""
+    if body.get("confirm") is not True:
+        raise HTTPException(400, "Confirm the connection check.")
+    key = _key(body)
+    try:
+        with httpx.Client(timeout=10, trust_env=False, follow_redirects=False) as client:
+            result = client.get("https://api.openai.com/v1/models/" + MODEL,
+                                headers={"Authorization": "Bearer " + key})
+        if result.status_code == 401:
+            raise HTTPException(401, "OpenAI declined this key. Check it or create a new one.")
+        if result.status_code in (403, 404):
+            raise HTTPException(403, "Check model access and model read permissions in your OpenAI project.")
+        if result.status_code == 429:
+            raise HTTPException(429, "OpenAI is limiting requests. Try again later.")
+        if result.status_code != 200 or result.json().get("id") != MODEL:
+            raise ValueError()
+    except (httpx.HTTPError, ValueError, AttributeError):
+        raise HTTPException(502, "Couldn’t verify access. Check your connection or continue offline.") from None
+    return {"model": MODEL}

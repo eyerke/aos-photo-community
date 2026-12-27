@@ -245,6 +245,12 @@ def create_app(root: Path | None = None) -> FastAPI:
         from aos_engine.critique import critique
         return JSONResponse(critique(engine, frame_id, body), headers={"Cache-Control": "no-store"})
 
+    @app.post("/providers/openai/check")
+    def check_openai(body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from aos_engine.critique import check_access
+        return JSONResponse(check_access(body), headers={"Cache-Control": "no-store"})
+
     @app.get("/providers")
     def providers_list(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
@@ -365,6 +371,28 @@ def create_app(root: Path | None = None) -> FastAPI:
             return engine.inspect_folder(path, previews)
         except OSError as exc:
             raise HTTPException(400, detail={"code": "E-ING-01", "message": "Import didn't complete. Files already imported are kept."}) from exc
+
+    @app.get("/welcome")
+    def welcome(authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        preference = engine._setting("welcome_v1", None)
+        if preference is not None:
+            return {"show": False, "genre": preference.get("genre")}
+        # An existing library or a trained style takes precedence on upgrade.
+        existing = engine.db.query_one("SELECT id FROM shoots LIMIT 1")
+        if existing or engine.personal_style_status().get("personal_ready"):
+            engine._put_setting("welcome_v1", {})
+            return {"show": False, "genre": None}
+        return {"show": True, "genre": None}
+
+    @app.put("/welcome")
+    def finish_welcome(body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        if set(body) - {"genre"} or body.get("genre") not in (None, "weddings", "portraits", "commercial", "personal"):
+            raise HTTPException(400, "Choose a photography workflow.")
+        previous = engine._setting("welcome_v1", {})
+        engine._put_setting("welcome_v1", {"genre": body.get("genre", previous.get("genre"))})
+        return {"ok": True}
 
     @app.get("/settings")
     def get_settings(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

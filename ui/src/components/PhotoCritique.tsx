@@ -1,55 +1,97 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { Cloud, KeyRound, LoaderCircle } from "lucide-react"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { ArrowUpRight, Cloud, KeyRound, LoaderCircle } from "lucide-react"
 import { api } from "../lib/api.ts"
+import { ResourceLink } from "./ResourceLink.tsx"
 import { Button } from "./ui/button.tsx"
 import { Modal } from "./ui/dialog.tsx"
 
-// This renderer owns the credential. Never put it into settings, URL or persistent storage.
+// A session secret is never persisted. A saved secret never comes back through IPC.
 let credential = ""
+let source: "session" | "saved" | "empty" | "unknown" = isTauri() ? "unknown" : "empty"
 const listeners = new Set<() => void>()
 function subscribe(fn: () => void) {
   listeners.add(fn)
   return () => { listeners.delete(fn) }
 }
-function setCredential(value: string) {
+function change(next: typeof source, value = "") {
   credential = value
+  source = next
   listeners.forEach(fn => fn())
 }
-window.addEventListener("pagehide", () => setCredential(""))
+window.addEventListener("pagehide", () => change(isTauri() ? "unknown" : "empty"))
+function useKey() {
+  const state = useSyncExternalStore(subscribe, () => source)
+  useEffect(() => {
+    if (state !== "unknown") return
+    void invoke<boolean>("photo_key", { action: "status" })
+      .then(saved => { if (source === "unknown") change(saved ? "saved" : "empty") })
+      .catch(() => { if (source === "unknown") change("empty") })
+  }, [state])
+  return state
+}
 
 export function SessionKey() {
-  const connected = useSyncExternalStore(subscribe, () => !!credential)
+  const state = useKey()
   const input = useRef<HTMLInputElement>(null)
   const [error, setError] = useState("")
-  return (
-    <div className="rounded-xl border border-[var(--line-strong)] bg-[var(--panel)] p-4 text-[13px]">
-      <div className="flex flex-wrap items-center gap-2 text-[var(--ink)]">
-        <KeyRound size={16} />
-        <strong>OpenAI API key</strong>
-        <span className="ml-auto text-xs text-[var(--muted)]">{connected ? "In memory · unverified" : "Optional"}</span>
-      </div>
-      <p className="my-3 text-xs leading-relaxed text-[var(--muted)]">
-        The key clears when you reload or quit. Adding a key makes no network request to OpenAI.
-      </p>
-      {connected ? (
-        <Button size="sm" onClick={() => setCredential("")}>Forget key</Button>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <input ref={input} type="password" className="studio-input min-w-0 flex-1" autoComplete="off"
-            autoCapitalize="none" spellCheck={false} aria-label="OpenAI API key" placeholder="Paste API key"
-            onKeyDown={e => { if (e.key === "Enter") e.currentTarget.parentElement?.querySelector("button")?.click() }} />
-          <Button onClick={() => {
-            const value = input.current?.value.trim() || ""
-            if (!/^[!-~]{12,512}$/.test(value)) return setError("Check the key for missing characters or spaces.")
-            if (input.current) input.current.value = ""
-            setError("")
-            setCredential(value)
-          }}>Use for session</Button>
-        </div>
-      )}
-      {error && <p role="alert" className="mt-2 text-[var(--warn)]">{error}</p>}
+  const [busy, setBusy] = useState(false)
+  const [checked, setChecked] = useState("")
+  const connected = state === "saved" || state === "session"
+  async function manage(action: "session" | "save" | "forget" | "check") {
+    if (busy) return
+    setBusy(true)
+    setChecked("")
+    setError("")
+    try {
+      if (action === "forget") {
+        if (state === "saved") await invoke("photo_key", { action })
+        change("empty")
+      } else if (action === "check") {
+        const result = state === "saved"
+          ? await invoke<{model:string}>("photo_key", { action, consent:true })
+          : await api<{model:string}>("/providers/openai/check", {
+            method:"POST", cache:"no-store", redirect:"error",
+            body:JSON.stringify({confirm:true, key:credential}),
+          })
+        setChecked(result.model)
+      } else {
+        const value = input.current?.value.trim() || ""
+        if (!/^[!-~]{12,512}$/.test(value)) return setError("Check the key for missing characters or spaces.")
+        if (action === "save") await invoke("photo_key", { action, key:value })
+        if (input.current) input.current.value = ""
+        if (action === "save") change("saved")
+        else change("session", value)
+      }
+    } catch (err) {
+      setError(typeof err === "string" ? err : err instanceof Error ? err.message : "Try again or continue offline.")
+    } finally { setBusy(false) }
+  }
+  return <div className="provider-key" aria-busy={busy}>
+    <div className="flex items-center gap-2"><KeyRound size={16} /><strong>OpenAI API key</strong>
+      <span className="ml-auto text-xs text-[var(--muted)]">{state === "saved" ? "Mac Keychain" : state === "session" ? "This session" : "Optional"}</span>
     </div>
-  )
+    {state === "unknown" ? <p role="status">Checking Keychain…</p> : connected ? <>
+      <p>{state === "saved" ? "Saved in Keychain on this Mac." : "Clears when you reload or quit."} Test connection asks OpenAI for model access only. No photo is sent.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy} onClick={()=>void manage("check")}>Test connection</Button>
+        <Button size="sm" disabled={busy} onClick={()=>void manage("forget")}>Forget key</Button>
+      </div>
+      {checked && <p role="status">Connected to {checked}. Billing and critique permissions are checked when you send.</p>}
+    </> : <>
+      <p><ResourceLink resource="keys">Open OpenAI keys <ArrowUpRight size={13}/></ResourceLink> in your browser. Choose Create new secret key, copy it once and paste it here.</p>
+      <input ref={input} type="password" className="studio-input w-full" autoComplete="off"
+        autoCapitalize="none" spellCheck={false} aria-label="OpenAI API key" placeholder="Paste API key"
+        onKeyDown={e=>{ if(e.key==="Enter") {e.preventDefault();void manage("session")} }} />
+      <div className="flex gap-2 flex-wrap">
+        <Button size="sm" disabled={busy} onClick={()=>void manage("session")}>Use for session</Button>
+        {isTauri() && <Button size="sm" disabled={busy} onClick={()=>void manage("save")}>Save in Keychain</Button>}
+      </div>
+      <p>Session keys clear on reload or quit. Adding a key stays local.</p>
+    </>}
+    {busy && <span role="status">Working…</span>}
+    {error && <p role="alert" className="text-[var(--warn)]">{error}</p>}
+  </div>
 }
 
 export function ProvidersTab() {
@@ -68,7 +110,8 @@ export function ProvidersTab() {
 type Preview = { image: string; digest: string; model: string }
 
 export function PhotoCritique({ id, close }: { id: string; close: () => void }) {
-  const ready = useSyncExternalStore(subscribe, () => !!credential)
+  const state = useKey()
+  const ready = state === "session" || state === "saved"
   const [preview, setPreview] = useState<Preview>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -82,17 +125,19 @@ export function PhotoCritique({ id, close }: { id: string; close: () => void }) 
     return () => request.abort()
   }, [route])
   async function send() {
-    if (!preview || !credential || busy || feedback) return
+    if (!preview || !ready || busy || feedback) return
     setBusy(true)
     setError("")
     try {
-      const result = await api<{ feedback: string }>(route, {
+      const result = state === "saved"
+        ? await invoke<{feedback:string}>("photo_key", { action:"send", consent:true, frame:id, digest:preview.digest })
+        : await api<{ feedback: string }>(route, {
         method: "POST", redirect: "error", cache: "no-store",
         body: JSON.stringify({ consent: true, key: credential, digest: preview.digest }),
       })
       setFeedback(result.feedback)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Review unavailable. Check API usage before retrying.")
+      setError(typeof err === "string" ? err : err instanceof Error ? err.message : "Review unavailable. Check API usage before retrying.")
     } finally {
       setBusy(false)
     }

@@ -21,6 +21,7 @@ import "./styles/gallery.css"
 import "./styles/atelier.css"
 import "./styles/panels.css"
 import "./styles/focus.css"
+import "./styles/welcome.css"
 import { installAppearance } from "./lib/appearance.ts"
 import { installRangeFill } from "./lib/range-fill.ts"
 

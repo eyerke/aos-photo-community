@@ -27,3 +27,8 @@ commands.allow = ["add_to_photos", "stop_photos", "photos_progress"]
 identifier = "allow-photo-appearance"
 description = "Read or change this app’s System, Light or Dark appearance."
 commands.allow = ["photo_appearance"]
+
+[[permission]]
+identifier = "allow-photo-provider"
+description = "Manage the optional critique key and open fixed setup links."
+commands.allow = ["photo_key", "open_resource"]

@@ -60,3 +60,50 @@ def test_consent_identity_and_redaction(tmp_path, monkeypatch):
         assert client.post("/photos/sample/retouch/prepare", headers=headers,
                            json={"provider": "retouch4me"}).status_code == 400
     assert not any(key.encode() in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+
+
+def test_check_model_visibility_only(tmp_path, monkeypatch):
+    app = create_app(tmp_path)
+    key = "example-only-not-a-secret"
+    headers = {"Authorization": "Bearer " + app.state.token}
+    endpoint = "/providers/openai/check"
+    calls = []
+
+    def inspect(self, url, *, headers):
+        assert url == "https://api.openai.com/v1/models/gpt-4.1-mini"
+        assert headers == {"Authorization": "Bearer " + key}
+        assert not self.follow_redirects and not self.trust_env
+        calls.append(url)
+        code = [401, 403, 404, 429, 302, 200, 200][len(calls)-1]
+        return httpx.Response(code, json={"id": "gpt-4.1-mini" if len(calls) == 7 else key})
+
+    with TestClient(app) as client:
+        monkeypatch.setattr(httpx.Client, "get", inspect)
+        payload = {"key": key, "confirm": True}
+        assert client.post(endpoint, json=payload).status_code == 401
+        for bad in ({"key": key}, dict(payload, key="bad key")):
+            assert client.post(endpoint, headers=headers, json=bad).status_code == 400
+        assert not calls
+        for code in [401, 403, 403, 429, 502, 502, 200]:
+            response = client.post(endpoint, headers=headers, json=payload)
+            assert response.status_code == code
+            assert key not in response.text
+        assert response.json() == {"model": "gpt-4.1-mini"}
+        assert len(calls) == 7
+    assert not any(key.encode() in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+
+
+def test_welcome_preferences(tmp_path):
+    app = create_app(tmp_path)
+    headers = {"Authorization": "Bearer " + app.state.token}
+    with TestClient(app) as client:
+        assert client.get("/welcome").status_code == 401
+        assert client.put("/welcome", json={}).status_code == 401
+        assert client.get("/welcome", headers=headers).json()["show"]
+        for bad in ({"genre": "other"}, {"key": "should-never-be-saved"}):
+            assert client.put("/welcome", headers=headers, json=bad).status_code == 400
+        for body in ({"genre": "weddings"}, {}):
+            assert client.put("/welcome", headers=headers, json=body).status_code == 200
+            assert client.get("/welcome", headers=headers).json() == {"show": False, "genre": "weddings"}
+        assert client.put("/welcome", headers=headers, json={"genre": None}).status_code == 200
+        assert client.get("/welcome", headers=headers).json() == {"show": False, "genre": None}

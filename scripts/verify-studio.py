@@ -30,12 +30,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="Test the compiled UI and sidecar from a local Mac app bundle")
     parser.add_argument("--profile-fixtures", action="store_true", help="Create disposable catalog and rename samples")
+    parser.add_argument("--welcome", action="store_true", help="Isolate first launch and critique checks")
     parser.add_argument("--library", action="store_true", help="Seed one edited shoot for library, search and adjustment tests")
     parser.add_argument("specs", nargs="*", help="Optional Playwright spec filters")
     args = parser.parse_args()
     # Profile tests intentionally train a model, save favorites and rename files.
     # Each browser needs the original catalog and its own engine, as on CI.
-    if args.profile_fixtures and not any(arg.split("=", 1)[0] == "--project" for arg in args.specs):
+    if (args.profile_fixtures or args.welcome) and not any(arg.split("=", 1)[0] == "--project" for arg in args.specs):
         for browser in ("chromium", "webkit"):
             run(args, browser_specs(args.specs, browser))
     else:
@@ -87,6 +88,7 @@ def run(args, specs):
             wait_healthy(port, engine, 90)
             # Keep the normal import tests on an empty catalog.
             env.pop("AOS_STUDIO_LIBRARY", None)
+            env["AOS_STUDIO_WELCOME"] = "1" if args.welcome else "0"
             if args.library:
                 token = env["AOS_ENGINE_TOKEN"]
                 status, result = http_call(port, "POST", "/shoots", token, {

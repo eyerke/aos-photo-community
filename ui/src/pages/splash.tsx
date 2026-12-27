@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom"
 
 import { Button } from "../components/ui/button.tsx"
 import { Modal } from "../components/ui/dialog.tsx"
+import { welcome } from "../lib/welcome.ts"
 import { copy } from "../copy.ts"
 
 export function SplashPage() {
@@ -23,7 +24,10 @@ export function SplashPage() {
         if (response.ok) {
           if (stopped) return
           setReady(true)
-          if (!stay) navigate("/shoots", { replace: true })
+          if (!stay) {
+            const state = await welcome(AbortSignal.timeout(4000)).catch(()=>null)
+            if (!stopped) navigate(state?.show ? "/welcome" : "/shoots", { replace: true })
+          }
           return
         }
       } catch {

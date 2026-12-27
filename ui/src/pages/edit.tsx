@@ -19,6 +19,7 @@ import { ArrowLeftRight, Pin, X, ZoomIn, ZoomOut, ChartNoAxesColumn, Check, SunM
 import { ProofSheet } from "../edit/ProofSheet.tsx"
 import * as Slider from "@radix-ui/react-slider"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { SampleGuide } from "../components/SampleGuide.tsx"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 
 import { ColorGradingPanel } from "../components/ColorGradingPanel.tsx"
@@ -208,7 +209,7 @@ function EditWorkspace() {
   const [syncing, setSyncing] = useState(false)
   const [tool, setTool] = useState<"adjust" | "crop" | "heal" | "touchup" | "curves" | "color">("adjust")
   const [colorSrc, setColorSrc] = useState<string | null>(null)
-  const [searchParams] = useSearchParams()
+  const [searchParams,setSearchParams] = useSearchParams()
   const [recipe, setRecipe] = useState<CropRecipe>(emptyRecipe())
   const [healSize, setHealSize] = useState(0.04)
   const [healFeather, setHealFeather] = useState(0.45)
@@ -1515,6 +1516,9 @@ function EditWorkspace() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
+      {searchParams.get("guide")==="1" && <SampleGuide ready={!!prediction}
+        compare={mode=>{setCompareFaces(false);setTool("adjust");setView(mode);inspector.current?.scrollTo(0,0)}}
+        close={()=>{const next=new URLSearchParams(searchParams);next.delete("guide");setSearchParams(next,{replace:true})}}/>}
       <div className="develop-layout flex min-h-0 flex-1 flex-col lg:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-black">
         <div className="studio-editbar cinema-hide">

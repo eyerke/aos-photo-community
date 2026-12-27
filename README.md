@@ -8,19 +8,21 @@
 
 [Take the app tour](https://studioy.co/photo) · [Progress and release plan](docs/PROGRESS.md) · [Benchmarks](docs/BENCHMARKS.md) · [Mac integrations](docs/MACOS.md)
 
+On first launch, choose **Try a sample shoot** for an interactive edit with three included public RAWs. **Personalize setup** suggests a starting preset for new imports and walks you through optional critique and local style training. Use **Skip to Shoots** at any time. Existing libraries open directly. Find **Replay welcome tour** and **Give feedback** in Settings → General. The film streams from studioy.co only when opened.
+
 On Mac, open **Import photos** and drop one folder from Finder to preview it. Confirm the workflow before starting. You can also browse or paste a folder path.
 
 Select **Social 4:5** in Export to review framing before delivery. Smart leaves room around detected main faces and fits wide groups or existing crops on white when needed. With no faces detected it centers the crop. Check each preview, especially for partially hidden faces. Choose **Center** or **Fit on white** for one photo or the whole selection. Other presets keep their own dimensions.
 
 ## Optional photo critique · bring your own key
 
-1. Open **Settings → Providers** and enter your own OpenAI API key. You can also enter it directly in the critique window.
+1. Open **Settings → Providers** and enter your own OpenAI API key. Use **Open OpenAI keys** to create one. Choose session use or Mac Keychain. **Test connection** reads model metadata from OpenAI without sending photos. A successful check does not guarantee billing or write permissions. You can also enter a key in the critique window.
 2. In **Edit**, open **More edit actions → Photo critique**. Check the preview before sending it.
 3. Choose **Send one preview to OpenAI** for feedback on light, color and composition. The suggestions leave your edits unchanged.
 
 Each confirmed request uses your OpenAI API account and may cost money. The app sends one JPEG preview up to 1,024 pixels on the long edge with EXIF removed. The original file, name and catalog stay local. The app requests `store: false`. [OpenAI data controls and retention](https://developers.openai.com/api/docs/guides/your-data) still apply. Only send images you have permission to share.
 
-**Forget key** clears the in-memory key. Reloading or quitting also clears it. If you entered a key in a previous build, rotate it because copies of the old database may retain it.
+**Forget key** clears the current session key or deletes the saved Keychain entry. Session keys clear on reload or quit. Revoke keys separately with the provider. If you entered a key in a previous build, rotate it because copies of the old database may retain it.
 
 ## Download
 
@@ -260,3 +262,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 MIT. See [LICENSE](LICENSE).
 
 Slider weights trained on a private catalog are not required to open the app. Client photos, catalogs, and feature tables do not belong in git.
+
+The welcome photograph and Studio—Y wordmark in `ui/public/welcome` are Studio—Y brand materials. The MIT license covers the source code. Replace these assets for your own distribution.

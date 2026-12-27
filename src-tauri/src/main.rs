@@ -39,6 +39,7 @@ mod paths;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod power;
 mod proxy;
+mod provider;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -170,7 +171,7 @@ fn main() {
     tauri::Builder::default()
         .menu(menu::native_menu)
         .on_menu_event(menu::handle_menu)
-        .invoke_handler(tauri::generate_handler![appearance::photo_appearance, add_to_photos, photos_progress, stop_photos, share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
+        .invoke_handler(tauri::generate_handler![provider::photo_key, provider::open_resource, appearance::photo_appearance, add_to_photos, photos_progress, stop_photos, share_delivery, choose_photo_folder, pick_folder, refresh_bookmarks])
         .setup(|app| {
             if let Err(err) = launch(app) {
                 eprintln!("Studio—Y Photo startup failed: {err}");
@@ -328,6 +329,7 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
     finder::listen(app.handle());
     appearance::apply(app.handle(), &data_dir);
     app.manage(DataDir(data_dir));
+    app.manage(provider::AppOrigin(parsed.origin()));
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed));
     // Keep AppKit’s actual window buttons. Align them with the 54pt workspace toolbar.
     #[cfg(target_os = "macos")]

@@ -58,6 +58,8 @@ jobs:
       - name: WebKit studio
         if: ${{ !cancelled() && steps.studio_setup.outcome == 'success' }}
         run: python scripts/verify-studio.py --profile-fixtures -- --project=webkit --output=test-results/webkit
+      - name: First launch in disposable catalogs
+        run: python scripts/verify-studio.py --welcome -- welcome.spec.ts --output=test-results/welcome
       - name: Keep failure context from the disposable sample library
         if: failure()
         uses: actions/upload-artifact@v6

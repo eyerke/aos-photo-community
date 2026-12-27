@@ -1,3 +1,4 @@
+import { welcome, presetFor } from "../lib/welcome.ts"
 import { usePickerFocus } from "../lib/usePickerFocus.ts"
 import { pastedFolder, singleFolder, useFolderDrop } from "../lib/useFolderDrop.ts"
 import { choosePhotoFolder } from "../lib/folders.ts"
@@ -91,6 +92,7 @@ export function ImportPage() {
   const location = useLocation()
   const [path, setPath] = useState<string>(() => typeof location.state?.backupPath === "string" ? location.state.backupPath : "")
   const [name, setName] = useState("")
+  const pickedPreset = useRef(false)
   const [preset, setPreset] = useState("ey")
   const [looks, setLooks] = useState<PresetInfo[]>([])
   const [params] = useSearchParams()
@@ -153,14 +155,19 @@ export function ImportPage() {
   }, [busy, canImport, job, setText])
 
   useEffect(() => {
-    void api<{ presets: PresetInfo[] }>("/presets")
-      .then((payload) => {
+    const request = new AbortController()
+    void Promise.all([api<{ presets: PresetInfo[] }>("/presets",{signal:request.signal}), welcome(request.signal).catch(()=>null)])
+      .then(([payload, preferences]) => {
+        if(request.signal.aborted) return
         const active = payload.presets.filter((item) => item.status === "active")
         const unique = new Map<string, PresetInfo>()
         for (const item of active) unique.set(item.id, item)
         setLooks([...unique.values()])
+        const suggested = presetFor(preferences?.genre)
+        if(!pickedPreset.current && unique.has(suggested)) setPreset(suggested)
       })
       .catch(() => undefined)
+    return ()=>request.abort()
   }, [])
 
   useEffect(() => {
@@ -440,7 +447,7 @@ export function ImportPage() {
           </label>
           <label>
             Preset
-            <select className="studio-input mt-2 w-full" value={preset} onChange={(e) => setPreset(e.target.value)}>
+            <select className="studio-input mt-2 w-full" value={preset} onChange={(e) => {pickedPreset.current=true;setPreset(e.target.value)}}>
               {!looks.length && <option value="ey">Starter Profile</option>}
               {looks.map((item) => (
                 <option data-testid={`import-preset-${item.id}`} key={item.id} value={item.id}>
