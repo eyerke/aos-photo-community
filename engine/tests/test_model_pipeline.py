@@ -151,6 +151,7 @@ def test_archive_tiff_preserves_16_bit_srgb(tmp_path):
     save_tiff(image, path)
     with tifffile.TiffFile(path) as tiff:
         page = tiff.pages[0]
+        assert page.tags[305].value == "Studio-Y Photo"
         assert page.bitspersample == 16
         assert page.tags[34675].value == srgb_icc()
         np.testing.assert_allclose(page.asarray() / 65535, image, atol=1/65535)

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from aos_engine.pipeline import _atomic_image_path, apply_develop, save_jpeg, save_tiff, srgb_icc
+from aos_engine.pipeline import EXPORT_SOFTWARE, _atomic_image_path, apply_develop, save_jpeg, save_tiff, srgb_icc
 
 RECEIPT_LONG_SIDE = 1500
 RECEIPT_QUALITY = 90
@@ -168,8 +168,8 @@ def _copy_metadata(raw_path: Path, dest: Path, profile: bytes | None = None) -> 
             "-EXIF:Artist",
             "-EXIF:Copyright",
             "-EXIF:Orientation#=1",
-            "-Software=Studio—Y Photo",
-            "-ImageDescription=Approximate render from Studio—Y Photo. Lightroom renders the final result.",
+            f"-Software={EXPORT_SOFTWARE}",
+            f"-ImageDescription=Approximate render from {EXPORT_SOFTWARE}. Lightroom renders the final result.",
             f"-icc_profile<={icc.name}", str(dest),
         ]
         result = subprocess.run(tags, capture_output=True, timeout=60)

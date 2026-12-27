@@ -19,6 +19,9 @@ from aos_engine.model import RESIDUAL_KEYS, StyleModel
 from aos_engine.intensity import apply_intensity_rows, parse_intensity
 from aos_engine.presets import LEARNED_SLIDERS, RANGES, legal_band
 
+# TIFF and EXIF Software fields require 7-bit ASCII.
+EXPORT_SOFTWARE = "Studio-Y Photo"
+
 SLIDER_ORDER = [
     "Exposure2012",
     "Contrast2012",
@@ -799,7 +802,7 @@ def save_tiff(encoded: np.ndarray, path, *, profile: bytes | None = None) -> Non
             band = encoded[top:top+256]
             pixels[top:top+256] = np.rint(np.clip(band, 0, 1) * 65535.0)
         tifffile.imwrite(tmp, pixels, photometric="rgb", compression="deflate",
-                         iccprofile=profile or srgb_icc(), metadata=None, software="Studio—Y Photo")
+                         iccprofile=profile or srgb_icc(), metadata=None, software=EXPORT_SOFTWARE)
         os.replace(tmp, path)
     finally:
         _drop_temp(tmp)
