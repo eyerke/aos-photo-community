@@ -80,6 +80,8 @@ test("a stale photo link never opens or rates another frame",async({page})=>{
 })
 
 test("typing keeps previous thumbnails inert until the filename resolves",async({page})=>{
+  const start=new Date()
+  await page.clock.install({time:start})
   const first=(await (await page.request.post("/engine/library/photos",{data:{}})).json()).items[0]
   const queries:string[]=[]
   let release!:()=>void
@@ -94,7 +96,14 @@ test("typing keeps previous thumbnails inert until the filename resolves",async(
   const search=page.getByRole("searchbox",{name:"Search photos"})
   await expect(finder.getByRole("link")).toContainText("previous.jpg")
   try {
-    await search.pressSequentially("DSC_0023.ARW",{delay:35})
+    // Drive the 35 ms key intervals on the browser clock. A busy test host
+    // must not insert a real 150 ms pause and trigger a legitimate query.
+    await page.clock.pauseAt(new Date(start.getTime()+60000))
+    for (const character of "DSC_0023.ARW") {
+      await search.pressSequentially(character)
+      await page.clock.runFor(35)
+    }
+    await page.clock.resume()
     await expect(finder.locator(".finder-grid[inert]")).toContainText("previous.jpg")
     await finder.locator(".finder-grid a").evaluate(el=>el.focus())
     await expect(search).toBeFocused()
