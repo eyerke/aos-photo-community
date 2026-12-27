@@ -14,3 +14,5 @@ export type ReviewFocus = {id:string|null; review?:import("./cull/review.ts").Re
 export const FrameFocus = createContext<(frame: ReviewFocus | null) => void>(() => {})
 
 export const HeaderSearch = createContext<HTMLDivElement | null>(null)
+
+export const CullViewSlot = createContext<HTMLDivElement | null>(null)

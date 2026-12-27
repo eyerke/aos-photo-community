@@ -107,15 +107,20 @@ test("grid decisions can be reversed without leaving the filtered grid",async({p
   await t("undo-decision").click()
   await expect(t("cull-toast")).toContainText("Restored")
   expect((await read()).pick).toEqual(original.pick)
-  const state=await tile.getAttribute("aria-label")
+  const state=(await tile.getAttribute("aria-label"))!
   await tile.focus()
   await t("tile-rate-3").first().click()
   await expect(t("undo-decision")).toBeEnabled()
   expect((await read()).rating).toEqual(original.rating===3 ? 0 : 3)
-  expect(await tile.getAttribute("aria-label")).toEqual(state)
+  // VoiceOver should hear the new rating while the photo and decision stay put.
+  const fields=(label:string)=>label.split(", ").filter(field=>!/^\d stars?$/.test(field))
+  const label=(await tile.getAttribute("aria-label"))!
+  expect(fields(label)).toEqual(fields(state))
+  expect(label.split(", ").filter(field=>/^\d stars?$/.test(field))).toEqual(original.rating===3 ? [] : ["3 stars"])
   await page.keyboard.press("Control+z")
   await expect(t("cull-toast")).toContainText("Restored")
   expect((await read()).rating).toEqual(original.rating)
+  await expect(tile).toHaveAttribute("aria-label",state)
   await expect(t("cull-tile").nth(1)).toContainText(b.filename)
   await expect(page).toHaveURL(new RegExp(path+"/cull$"))
 })
@@ -260,7 +265,7 @@ test("combined filters preserve original burst rank and editing scope",async({pa
   await expect(t("cull-tile")).toHaveCount(3)
   for(const width of [320,390,768,1024,1440]){
     await page.setViewportSize({width,height:820})
-    for(const bar of [".review-refine",".darkroom-filters"])
+    for(const bar of [".review-refine",".cull-browse"])
       expect(await page.locator(bar).evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
   }
 })
@@ -358,7 +363,7 @@ test.describe("Touch selection",()=>{
     for(const width of [320,390,520,680,768,1024,1440]){
       await page.setViewportSize({width,height:844})
       await expect(t("edit-selection")).toBeInViewport({ratio:1})
-      for(const bar of [".studio-cullbar",".darkroom-filters",".selection-actions"])
+      for(const bar of [".studio-cullbar",".cull-browse",".selection-actions"])
         expect(await page.locator(bar).evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
     }
     await page.setViewportSize({width:390,height:844})

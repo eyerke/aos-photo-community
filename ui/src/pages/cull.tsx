@@ -17,8 +17,10 @@ import {usePhotoDecision, useAutoAdvance, useDecisionSession, type DecisionResul
 import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex,unpickedBursts} from "../cull/review.ts"
 import { PanelDivider } from "../components/PanelDivider.tsx"
 import { useLibraryPlace, readPreference, storePreference } from "../lib/library.ts"
-import { HardDriveDownload, GalleryVerticalEnd, ArrowLeftRight, Undo2, WandSparkles, Star, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
-import { FrameFocus } from "../status.ts"
+import { HardDriveDownload, GalleryVerticalEnd, ArrowLeftRight, Undo2, WandSparkles, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { createPortal } from "react-dom"
+import { CullScope } from "../cull/CullScope.tsx"
+import { CullViewSlot, FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router-dom"
 
@@ -44,16 +46,6 @@ import { copy } from "../copy.ts"
 import { friendlyCamera } from "../lib/camera.ts"
 import { ApiError, api, cancelJob, previewUrl, waitJob, type Frame, type Job } from "../lib/api.ts"
 import { nativeAccelerator, typingTarget } from "../shortcuts.tsx"
-
-const V2_FILTERS: { id: "all" | V2CullState; label: string; dotColor?: string; hollow?: boolean }[] = [
-  { id: "all", label: "All" },
-  { id: "picked", label: "Picked", dotColor: "#3E9B78" },
-  { id: "extra", label: "Extra", dotColor: "#A1A1AA", hollow: true },
-  { id: "look", label: "Needs a look", dotColor: "#D8A24A" },
-  { id: "mine", label: "Your pick", dotColor: "#58A8A8" },
-  { id: "not", label: "Not picked", dotColor: "#71717A" },
-  { id: "rej", label: "Rejected", dotColor: "#C85A53" },
-]
 
 function quantity(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
@@ -102,6 +94,15 @@ export function CullPage() {
   const [preview, setPreview] = useState<{ key: string; source: Frame[] | null; plan?: Shortlist; error?: string } | null>(null)
   const [applying, setApplying] = useState(false)
   const [topNote, setTopNote] = useState<string | null>(null)
+  const slot=useContext(CullViewSlot)
+  const [wide,setWide]=useState(()=>window.matchMedia("(min-width: 900px)").matches)
+  useEffect(()=>{
+    const media=window.matchMedia("(min-width: 900px)")
+    const update=()=>setWide(media.matches)
+    media.addEventListener("change",update)
+    update()
+    return ()=>media.removeEventListener("change",update)
+  },[])
   const search = useRef<HTMLInputElement>(null)
   const gridSize = useRef({columns:1,pageRows:1})
   const [query, setQuery] = useState(review?.query ?? "")
@@ -715,27 +716,59 @@ export function CullPage() {
     }
   }
 
+  const modes = <div className="cull-modes" role="group" aria-label="Review view">
+    <button aria-label="Grid" title="Grid (G)" aria-keyshortcuts="G" aria-pressed={view === "grid"} onClick={()=>setView("grid")}><LayoutGrid/></button>
+    <button disabled={!focused} aria-label="Loupe" title="Loupe (E)" aria-keyshortcuts="E" onClick={()=>openLoupe(focused?.id)}><Maximize2/></button>
+    <button aria-label="Compare" title="Compare (C)" aria-keyshortcuts="C" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/></button>
+    <button aria-label="Survey" title="Survey (N)" aria-keyshortcuts="N" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/></button>
+  </div>
+
+  const display = view==="grid" && frames && !selecting && <div className="cull-layout" role="group" aria-label="Grid layout">
+    <button className="cull-tool cull-pictures"
+      aria-label="Photos only" aria-pressed={pictures}
+      title={pictures?"Show filenames and ratings":"Photos only"}
+      onClick={()=>{storePreference("studio-cull-pictures",String(!pictures));setPictures(!pictures)}}>
+      <GalleryVerticalEnd size={16}/>
+    </button>
+    <label className="cull-size" title="Thumbnail size">
+      <LayoutGrid size={12}/><input aria-label="Thumbnail size" type="range" min={2} max={12} value={14-columns} onChange={e=>setColumns(14-Number(e.target.value))}/><LayoutGrid size={17}/>
+    </label>
+  </div>
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="studio-cullbar" data-mode={view}>
-        <div className="studio-views">
-          <button aria-label="Grid" title="Grid" aria-pressed={view === "grid"} onClick={()=>setView("grid")}><LayoutGrid/><span>Grid</span></button>
-          <button disabled={!focused} aria-label="Loupe" title="Loupe" onClick={()=>openLoupe(focused?.id)}><Maximize2/><span>Loupe</span></button>
-          <button aria-label="Compare" title="Compare" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
-          <button aria-label="Survey" title="Survey" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
-        </div>
-        <div className="eye-tools empty:hidden" data-testid="cull-summary">
-          {!selecting && frames && focused && (
-            <BlinkControls
-              frame={focused}
-              eyeSwap={eyeSwap}
-              shootId={shootId}
-              enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)}
-              onPatch={(id,patch)=>setFrames(current=>current && mergePatch(current,id,patch))}
-              onNote={setBlinkNote}
-            />
-          )}
-        </div>
+      <div className="studio-cullbar cull-strip" role="group" aria-label="Culling tools" data-mode={view}>
+        {slot && wide ? createPortal(<>{modes}{display}</>,slot) : modes}
+        {view!=="compare" && frames && <div className="cull-browse">
+          <CullScope filter={filter} state={v2Filter} culled={!!culled} counts={counts}
+            total={pool.length} visible={filtered.length} onFlag={changeFlag}
+            onState={id=>{
+              if(id==="picked" && refine.noBurstPick) setRefine({...refine,noBurstPick:false})
+              setV2Filter(id)
+              setFilter("all")
+            }}/>
+          {!culled && <span className="manual-review" data-testid="cull-empty" title={copy["EM-CUL-01"]}>Manual review<span className="sr-only">{copy["EM-CUL-01"]}</span></span>}
+          <div className="cull-find">
+            <Search size={14} />
+            <input ref={search} type="search" aria-keyshortcuts="/" title="Find a photo (/)" aria-label="Find a photo" placeholder="Find a photo" value={query}
+              onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();e.preventDefault();setQuery("");e.currentTarget.blur()}}}
+              onChange={e=>setQuery(e.currentTarget.value)} />
+            {query ? <button aria-label="Clear search" onClick={()=>{setQuery("");search.current?.focus()}}><X size={14}/></button> : <kbd aria-hidden="true">/</kbd>}
+          </div>
+          <button ref={refineButton} className="cull-tool cull-filter" aria-label="Refine photos" aria-controls="review-refine"
+            title={summary || "Filter by rating, color, warning or burst"} aria-expanded={filtersOpen} data-active={!!summary}
+            onClick={()=>setFiltersOpen(open=>!open)}>
+            <ListFilter size={15}/><span>{summary || "Filters"}</span>
+            {summary && <b>{filtered.length}</b>}
+          </button>
+          {!filtersOpen && (summary || filter!=="all" || v2Filter!=="all") &&
+            <button className="cull-tool cull-reset" title="Clear all filters" aria-label="Clear all filters"
+              onClick={()=>{clearFilters();refineButton.current?.focus()}}><X size={14}/></button>}
+          {!wide && display}
+          {view==="grid" && !selecting && <button className="cull-tool cull-select" data-testid="select-photos" aria-label="Select photos"
+            title="Select photos to edit together"
+            onClick={()=>setSelectionMode(true)}><SquareCheck size={15}/><span>Select</span></button>}
+        </div>}
         {selecting ? <div className="selection-actions ml-auto" data-testid="selection-actions">
           <output aria-live="polite">
             <strong>{chosenIds.length} selected</strong>
@@ -753,40 +786,43 @@ export function CullPage() {
           <button title="Leave selection mode (Esc)" onClick={()=>setSelectionMode(false)}>Done</button>
           <Button size="sm" variant="primary" data-testid="edit-selection" disabled={!chosenIds.length || !!job || decisionBusy}
             onClick={editSelection}>Edit {chosenIds.length}<ArrowRight size={14}/></Button>
-        </div> : <div className="cull-actions ml-auto flex items-center gap-2">
-          <div className="studio-actions">
-            <button title="Eye zoom" aria-label="Eye zoom" data-testid="eye-zoom-toggle" aria-pressed={eyeZoomOn} onClick={()=>setEyeZoomOn(v=>!v)}><ScanEye size={17}/></button>
-            <button title="Photo info" aria-label="Photo info" data-testid="info-toggle" aria-pressed={info} onClick={()=>setInfo(v=>!v)}><Info size={16}/></button>
-            <button title="Cull options" aria-label="Cull options" data-testid="cull-more" onClick={()=>setMoreOpen(true)}><SlidersHorizontal size={16}/></button>
-          </div>
+        </div> : <div className="cull-commands">
+          <button className="cull-tool" title="Cull options" aria-label="Cull options" aria-haspopup="dialog"
+            data-testid="cull-more" onClick={e=>{e.currentTarget.focus();setMoreOpen(true)}}><SlidersHorizontal size={16}/></button>
           {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>}
-          {focused && <Button size="sm" variant={culled?"primary":"outline"} data-testid="develop-current"
-            title={view==="survey" ? "Edit only "+focused.filename : undefined} onClick={editSelection}>{view==="survey" ? "Edit photo" : frames && filtered.length<frames.length ? "Edit "+filtered.length : "Edit"} <ArrowRight size={14}/></Button>}
-          <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant={culled ? "outline" : "primary"} onClick={() => void runCull()}>{culled ? "Re-cull" : "Run cull"}</Button>
+          {focused && (view==="survey" || (frames && filtered.length<frames.length)) &&
+            <Button size="sm" variant="primary" data-testid="develop-current"
+              title={view==="survey" ? "Edit only "+focused.filename : "Edit filtered photos"}
+              onClick={editSelection}>{view==="survey" ? "Edit photo" : "Edit "+filtered.length} <ArrowRight size={14}/></Button>}
+          {!culled && <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant="primary" onClick={()=>void runCull()}>Run cull</Button>}
         </div>}
       </div>
+        <div className="eye-tools empty:hidden" data-testid="cull-summary">
+          {!selecting && frames && focused && (
+            <BlinkControls
+              frame={focused}
+              eyeSwap={eyeSwap}
+              shootId={shootId}
+              enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)}
+              onPatch={(id,patch)=>setFrames(current=>current && mergePatch(current,id,patch))}
+              onNote={setBlinkNote}
+            />
+          )}
+        </div>
       {preparation && <PreparePreviews shoot={shootId} name={shootName} {...preparation} close={()=>setPreparation(undefined)}
         review={()=>openLoupe(preparation.photos[0]?.id)}/>}
       {renameOpen && <RenameOriginals shoot={shootId} ids={filtered.map(f=>f.id)} close={()=>setRenameOpen(false)} refresh={load}/>}
       {clockOpen && frames && <CameraSync shoot={shootId} frames={frames} close={()=>setClockOpen(false)} refresh={load}/>}
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
-        footer={<div className="flex items-center gap-2">
+        footer={<div className="flex flex-wrap items-center gap-2">
           <Button size="sm" data-testid="undo-cull" disabled={!allowUndo} onClick={requestUndo}>Undo cull</Button>
           <Button size="sm" data-testid="cull-targets" disabled={!culled || !!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>
           <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
         </div>}>
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={!!job||decisionBusy} onClick={()=>{setMoreOpen(false);setClockOpen(true)}}>Sync camera clocks</Button>
-              <Button size="sm" disabled={!visible.length || !!job || decisionBusy} onClick={()=>{
-                setMoreOpen(false)
-                setPreparation({photos:visible,scope:visible.length===frames?.length?"Entire shoot":"Current review"})
-              }}>Prepare previews…</Button>
-              <Button size="sm" disabled={!!job||decisionBusy||selecting} onClick={()=>{setMoreOpen(false);setRenameOpen(true)}}>Rename originals…</Button>
-            </div>
-            {lastDecision && <Button disabled={decisionBusy || !!job} size="sm" onClick={undoDecision}>Undo last decision</Button>}
-            {!culled && <p data-testid="undo-tooltip" className="text-xs">Nothing to undo since your last import.</p>}
+          <div className="cull-settings">
             <p className="text-xs" data-testid="cull-statusbar">{shootName} · {frames?.length} photos · {cameras.join(" + ")} {importedAt && new Date(importedAt).toLocaleDateString()}</p>
+            <section>
+              <h3>Review</h3>
             <div className="flex items-center justify-between"><span>Grid columns</span>
               <input aria-label="Grid columns" type="range" min="2" max="12" value={columns} onChange={e=>setColumns(Number(e.target.value))}/>
               <span data-testid="cull-columns">{columns}</span>
@@ -794,8 +830,48 @@ export function CullPage() {
             <button className="review-advance grid-advance" data-testid="auto-advance" aria-pressed={autoAdvance}
               title="Move to the next photo after a keyboard rating, flag or color label"
               onClick={()=>setAutoAdvance(current=>!current)}>
-              Auto-advance after keyboard or review bar decisions <kbd>Caps Lock</kbd><span/>
+              Auto-advance after rating or flagging <kbd>Caps Lock</kbd><span/>
             </button>
+            {view==="grid" && <div className="cull-display" role="group" aria-label="Photo details">
+              <button aria-pressed={eyeZoomOn} data-testid="eye-zoom-toggle" onClick={()=>{setEyeZoomOn(v=>!v);setMoreOpen(false)}}><ScanEye size={16}/> Eye zoom</button>
+              <button aria-pressed={info} data-testid="info-toggle" onClick={()=>{setInfo(v=>!v);setMoreOpen(false)}}><Info size={16}/> Photo info <kbd>I</kbd></button>
+            </div>}
+            <div className="cull-display">
+          {closeCallPair && (
+            <button
+              type="button"
+              data-testid="ab-compare-trigger"
+              className="toolbar-btn"
+              onClick={() => {setMoreOpen(false);setAbCompareOpen(true)}}
+            >
+              Compare a close pair
+            </button>
+          )}
+              <Button size="sm" data-testid="stack-bursts" aria-pressed={stacking} variant={stacking ? "primary" : "outline"} onClick={() => setStacking((current) => !current)}>
+                {stacking ? "Stacked" : "Stack bursts"}
+              </Button>
+              <button
+                type="button"
+                data-testid="infant-mode-toggle"
+                className="toolbar-btn"
+                aria-pressed={infantMode} data-active={infantMode ? "true" : "false"}
+                onClick={() => setInfantMode((current) => !current)}
+              >
+                Infant review-only
+              </button>
+              <button
+                type="button"
+                data-testid="scoring-toggle"
+                className="toolbar-btn"
+                aria-pressed={scoringOpen} data-active={scoringOpen ? "true" : "false"}
+                onClick={() => setScoringOpen((current) => !current)}
+              >
+                Why this pick
+              </button>
+            </div>
+            </section>
+            <section>
+              <h3>Burst grouping</h3>
             <label className="mt-3 flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]" title="Lower keeps a moment together. Higher splits sooner.">
               Grouping sensitivity
               <span className="flex items-center gap-2">
@@ -807,123 +883,27 @@ export function CullPage() {
               Keepers per burst
               <input className="num w-12 rounded border border-[var(--line)] bg-transparent px-1 py-0.5" type="number" min={1} max={9} value={keepers} onChange={(event) => setKeepers(Number(event.target.value))} />
             </label>
-            <p className="text-xs text-[var(--muted)]">Re-cull to apply. Exposure brackets and manual picks stay together.</p>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-          {closeCallPair && (
-            <button
-              type="button"
-              data-testid="ab-compare-trigger"
-              className="toolbar-btn"
-              onClick={() => {setMoreOpen(false);setAbCompareOpen(true)}}
-            >
-              Compare a close pair
-            </button>
-          )}
-              <Button size="sm" data-testid="stack-bursts" variant={stacking ? "primary" : "outline"} onClick={() => setStacking((current) => !current)}>
-                {stacking ? "Stacked" : "Stack bursts"}
-              </Button>
-              <button
-                type="button"
-                data-testid="infant-mode-toggle"
-                className="toolbar-btn"
-                data-active={infantMode ? "true" : "false"}
-                onClick={() => setInfantMode((current) => !current)}
-              >
-                Infant review-only
-              </button>
-              <button
-                type="button"
-                data-testid="scoring-toggle"
-                className="toolbar-btn"
-                data-active={scoringOpen ? "true" : "false"}
-                onClick={() => setScoringOpen((current) => !current)}
-              >
-                Why this pick
-              </button>
+              <div className="cull-grouping">
+            <p className="text-xs text-[var(--muted)]">Exposure brackets and manual picks stay together.</p>
+            {culled && <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy}
+              onClick={()=>{setMoreOpen(false);void runCull()}}>Re-cull</Button>}
+              </div>
+            </section>
+            <section>
+              <h3>Shoot tools</h3>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={!!job||decisionBusy} onClick={()=>{setMoreOpen(false);setClockOpen(true)}}>Sync camera clocks</Button>
+              <Button size="sm" disabled={!visible.length || !!job || decisionBusy} onClick={()=>{
+                setMoreOpen(false)
+                setPreparation({photos:visible,scope:visible.length===frames?.length?"Entire shoot":"Current review"})
+              }}>Prepare previews…</Button>
+              <Button size="sm" disabled={!!job||decisionBusy||selecting} onClick={()=>{setMoreOpen(false);setRenameOpen(true)}}>Rename originals…</Button>
             </div>
+            {lastDecision && <Button disabled={decisionBusy || !!job} size="sm" onClick={undoDecision}>Undo last decision</Button>}
+            {!culled && <p data-testid="undo-tooltip" className="text-xs">Nothing to undo since your last import.</p>}
+            </section>
           </div>
       </Modal>
-      {view!=="compare" && <div className="darkroom-filters">
-        {frames && culled && (
-          <div className="ml-2 flex items-center gap-1" data-testid="v2-state-filters">
-            {V2_FILTERS.map((item) => {
-              const count = item.id === "all" ? pool.length : counts.v2[item.id]
-              const active = filter === "all" && v2Filter === item.id
-              if (item.id!=="all" && !count && !active) return null
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`v2-filter-${item.id}`}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                    active ? "bg-[#222226] text-[var(--ink)] ring-1 ring-[#34343a]" : "text-[var(--muted)] hover:text-[var(--ink)]"
-                  }`}
-                  onClick={() => {
-                    setV2Filter(item.id)
-                    setFilter("all")
-                  }}
-                >
-                  {item.dotColor && (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={item.hollow ? { border: `1.25px solid ${item.dotColor}`, background: "transparent" } : { background: item.dotColor }}
-                    />
-                  )}
-                  <span>{item.label}</span>
-                  <span className="num text-[var(--faint)]">{count}</span>
-                </button>
-              )
-            })}
-            {(counts.five>0 || filter==="heroes") && <button className="five-star-filter"
-              title="Five stars in this catalog, including AI ratings" aria-label="Show five-star photos"
-              aria-pressed={filter==="heroes"} onClick={()=>changeFlag(filter==="heroes" ? "all" : "heroes")}>
-              <Star size={13} fill="currentColor"/> Five stars <span className="num">{counts.five}</span>
-            </button>}
-          </div>
-        )}
-        {culled && (counts.eyes > 0 || filter === "eyes") && (
-          <button className="eye-filter" aria-pressed={filter === "eyes"} title="Review possible blinks in non-rejected photos"
-            onClick={() => {setV2Filter("all"); setFilter(filter === "eyes" ? "all" : "eyes")}}>
-            <ScanEye size={15}/> Check eyes <span>{counts.eyes}</span>
-          </button>
-        )}
-        {frames && !culled && <span className="manual-review" data-testid="cull-empty" title={copy["EM-CUL-01"]}>Manual review · {frames.length} {frames.length===1?"photo":"photos"}<span className="sr-only">{copy["EM-CUL-01"]}</span></span>}
-        {frames && <div className="grid-refine">
-          <label className="frame-search">
-            <Search size={14} />
-            <input ref={search} type="search" aria-keyshortcuts="/" title="Find a photo (/)" aria-label="Find a photo" placeholder="Find a photo" value={query}
-              onKeyDown={e=>{if(e.key==="Escape"){setQuery("");e.currentTarget.blur()}}}
-              onChange={e=>setQuery(e.currentTarget.value)} />
-            {query && <button aria-label="Clear search" onClick={()=>setQuery("")}><X size={14}/></button>}
-          </label>
-          {view==="grid" && <button className="refine-toggle select-toggle" data-testid="select-photos" aria-label="Select photos"
-            title="Select photos to edit together" aria-pressed={selecting} data-active={selecting}
-            onClick={()=>setSelectionMode(!selectionMode)}><SquareCheck size={15}/><span>Select</span></button>}
-          <button ref={refineButton} className="refine-toggle" aria-label="Refine photos" aria-controls="review-refine"
-            title={summary || "Filter by rating, color, warning or burst"} aria-expanded={filtersOpen} data-active={!!summary}
-            onClick={()=>setFiltersOpen(open=>!open)}>
-            <ListFilter size={15}/><span>{summary || "Filters"}</span>
-            {summary && <b>{filtered.length}</b>}
-          </button>
-          {!filtersOpen && (summary || query.trim() || filter!=="all" || v2Filter!=="all") &&
-            <button className="clear-review" title="Clear all filters" aria-label="Clear all filters"
-              onClick={()=>{clearFilters();refineButton.current?.focus()}}><X size={14}/></button>}
-          {view==="grid" && <button className="refine-toggle picture-toggle"
-            aria-label="Photos only" aria-pressed={pictures}
-            title={pictures?"Show filenames and ratings":"Photos only"}
-            onClick={()=>{storePreference("studio-cull-pictures",String(!pictures));setPictures(!pictures)}}>
-            <GalleryVerticalEnd size={16}/>
-          </button>}
-          {view === "grid" && <label className="grid-scale" title="Thumbnail size">
-            <LayoutGrid size={12}/><input aria-label="Thumbnail size" type="range" min={2} max={12} value={14-columns} onChange={e=>setColumns(14-Number(e.target.value))}/><LayoutGrid size={17}/>
-          </label>}
-        </div>}
-        {frames && <select className=" shrink-0 bg-transparent text-xs text-[var(--muted)]" aria-label="Filter by flag" value={filter}
-          onChange={e=>changeFlag(e.target.value as typeof filter)}>
-          {FILTERS.map(item=><option key={item.id} value={item.id}>{item.id === "all" ? "All flags" : item.label}</option>)}
-        </select>}
-      </div>}
       {view!=="compare" && frames && filtersOpen && <ReviewFilters missingBursts={missingBursts.size} value={refine} change={changeRefinement} clear={clearFilters}
         close={()=>{setFiltersOpen(false);refineButton.current?.focus()}}
         count={filtered.length} total={frames.length}/>}

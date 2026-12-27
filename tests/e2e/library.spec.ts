@@ -611,3 +611,92 @@ test("the workspace header keeps search and navigation clear at every width", as
   await measure(800)
   await expect(page.getByTestId("photo-finder").getByRole("searchbox")).toBeVisible()
 })
+
+test("culling tools fit the window and keep the photo group through resizing",async({page},info)=>{
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{frame_count:number})=>s.frame_count===3)
+  const t=(id:string)=>page.getByTestId(id)
+  const group=page.getByLabel("Filter by flag")
+  const find=page.getByRole("searchbox",{name:"Find a photo"})
+  const toolbar=page.getByRole("group",{name:"Culling tools"})
+  const modes=page.getByRole("group",{name:"Review view"})
+  await page.emulateMedia({colorScheme:"light"})
+  await page.goto("/shoots/"+sample.id+"/cull")
+  await expect(t("cull-tile")).toHaveCount(3)
+  const capture=async(name:string)=>{
+    if(!process.env.STUDIO_CULL_CAPTURE)return
+    await expect(t("cull-tile").locator("[data-thumb-status=ready]")).toHaveCount(await t("cull-tile").count())
+    await page.waitForLoadState("networkidle")
+    await page.screenshot({animations:"disabled",path:process.env.STUDIO_CULL_CAPTURE+"/"+info.project.name+"-"+name+".png"})
+  }
+  async function fit(width:number){
+    await page.setViewportSize({width,height:850})
+    await expect(modes).toBeInViewport({ratio:1})
+    await expect(page.locator("header .cull-modes")).toHaveCount(width>=900 ? 1 : 0)
+    await expect(group).toBeInViewport({ratio:1})
+    await expect(find).toBeInViewport({ratio:1})
+    await expect(page.getByLabel("Refine photos")).toBeInViewport({ratio:1})
+    const collisions=await page.locator(".studio-head,.cull-strip").evaluateAll(bars=>bars.flatMap(bar=>{
+      const items=[...bar.querySelectorAll<HTMLElement>("button,input,select,a")].filter(el=>el.offsetWidth)
+      return items.flatMap((el,i)=>{
+        const r=el.getBoundingClientRect()
+        const name=el.getAttribute("aria-label")||el.textContent
+        if(r.left<0||r.right>innerWidth+1)return [name+" outside window"]
+        return items.slice(i+1).filter(other=>{
+          const o=other.getBoundingClientRect()
+          return r.right>o.left+1 && r.left<o.right-1 && r.bottom>o.top+1 && r.top<o.bottom-1
+        }).map(other=>name+" overlaps "+(other.getAttribute("aria-label")||other.textContent))
+      })
+    }))
+    expect(collisions,"width "+width).toEqual([])
+    if(width>=900){
+      expect((await toolbar.boundingBox())!.height).toBeLessThanOrEqual(56)
+      expect((await t("cull-grid").boundingBox())!.y).toBeLessThanOrEqual(122)
+    }
+  }
+  await fit(1440)
+  await capture("light")
+  await expect(t("develop-current")).toHaveCount(0)
+  await t("v2-filter-picked").click()
+  await expect(group).toHaveValue("rank-picked")
+  await t("v2-filter-picked").click()
+  await expect(group).toHaveValue("all")
+  await page.keyboard.press("/")
+  await expect(find).toBeFocused()
+  await find.fill("a7iii")
+  await expect(t("cull-tile")).toHaveCount(2)
+  await find.press("Escape")
+  await expect(t("cull-tile")).toHaveCount(3)
+  await group.selectOption("keepers")
+  for(const width of [320,390,520,740,760,820,899,900,999,1024,1100,1280,1440]){
+    await fit(width)
+    await expect(group).toHaveValue("keepers")
+    await expect(t("develop-current")).toBeInViewport({ratio:1})
+    if(width===390)await capture("compact")
+  }
+  await page.getByLabel("Clear all filters").click()
+  await expect(page.getByLabel("Refine photos")).toBeFocused()
+  await page.emulateMedia({colorScheme:"dark"})
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark")
+  await capture("dark")
+  await t("cull-more").click()
+  await expect(t("eye-zoom-toggle")).toBeVisible()
+  await expect(t("run-cull")).toHaveText("Re-cull")
+  await capture("options")
+  await page.keyboard.press("Escape")
+  await expect(t("cull-more")).toBeFocused()
+  await page.getByLabel("Refine photos").click()
+  await capture("filters")
+  await page.getByLabel("Close filters").click()
+  await page.getByLabel("Photos only",{exact:true}).click()
+  await capture("pictures")
+  await t("select-photos").click()
+  await t("cull-tile").first().click()
+  await t("cull-tile").last().click()
+  await expect(t("edit-selection")).toHaveText("Edit 2")
+  await capture("selection")
+  for(const width of [320,390,768,900,1024,1100,1251,1440]){
+    await fit(width)
+    await expect(t("edit-selection")).toBeInViewport({ratio:1})
+  }
+})

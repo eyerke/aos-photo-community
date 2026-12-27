@@ -332,7 +332,7 @@ test("review workspace across laptop and desktop",async({page})=>{
     for(const [width,height] of [[1560,990],[1100,720]]){
       await page.setViewportSize({width,height})
       await page.evaluate(async()=>{await document.fonts.ready})
-      const overflow=await page.locator(".darkroom-filters,.review-refine,.adjustment-toolbar,.photo-action-groups")
+      const overflow=await page.locator(".cull-browse,.review-refine,.adjustment-toolbar,.photo-action-groups")
         .evaluateAll(nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className))
       expect(overflow).toEqual([])
       await page.screenshot({path:test.info().outputPath(name+width+".png")})

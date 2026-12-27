@@ -1,6 +1,6 @@
 import { QuickOpen } from "./components/QuickOpen.tsx"
 import { ShortcutBrowser } from "./components/ShortcutBrowser.tsx"
-import { FrameFocus, HeaderSearch, StatusContext, type ReviewFocus } from "./status.ts"
+import { FrameFocus, CullViewSlot, HeaderSearch, StatusContext, type ReviewFocus } from "./status.ts"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from "react"
@@ -42,6 +42,7 @@ export function Shell() {
   const [shoots, setShoots] = useState<Shoot[]>([])
   const [more, setMore] = useState(false)
   const [statusText, setStatusText] = useState("")
+  const [viewSlot,setViewSlot] = useState<HTMLDivElement | null>(null)
   const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null)
   const [searchOpen,setSearchOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -302,6 +303,7 @@ export function Shell() {
         {cinema && <button className="exit-cinema" onClick={() => setCinema(false)}>Exit cinema · Esc</button>}
         {cinema && macWindow && <div data-tauri-drag-region="" className="cinema-titlebar" aria-hidden="true"/>}
         <header className="studio-head cinema-hide" data-workspace={secondary?"detail":shootId?"shoot":"library"} data-mac-window={macWindow} data-tauri-drag-region="deep">
+          {active==="cull" && !secondary && <div className="cull-view-slot" ref={setViewSlot}/>}
           {!secondary && !shootId && <div className="header-search" ref={setSearchSlot}>
             <button className="open-search" title="Search library (⌘K)" aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" onClick={()=>setSearchOpen(true)}>
               <Search size={17} aria-hidden="true"/>Search library<kbd aria-hidden="true">⌘K</kbd>
@@ -352,7 +354,9 @@ export function Shell() {
             }
           >
             <HeaderSearch.Provider value={searchSlot}>
-              <FrameFocus.Provider value={setFocus}><Outlet /></FrameFocus.Provider>
+              <CullViewSlot.Provider value={viewSlot}>
+                <FrameFocus.Provider value={setFocus}><Outlet /></FrameFocus.Provider>
+              </CullViewSlot.Provider>
             </HeaderSearch.Provider>
           </Suspense>
         </main>

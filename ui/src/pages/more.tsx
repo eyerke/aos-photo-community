@@ -649,7 +649,7 @@ export function StyleDetailPage() {
             <Input className="mt-1" value={dupName} onChange={(event) => setDupName(event.target.value)} />
           </label>
           <p className="mt-2 text-[12px] text-[var(--muted)]">Parent {preset.name} {preset.version}</p>
-          <p className="text-[12px] text-[var(--muted)]">Version 1.5.1</p>
+          <p className="text-[12px] text-[var(--muted)]">Version 1.5.2</p>
           <Button
             className="mt-3"
             variant="primary"

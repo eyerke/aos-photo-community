@@ -4,6 +4,12 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.2] - 2026-12-27
+
+- Switch Grid, Loupe, Compare and Survey from the window bar on larger screens. A single row keeps search, photo groups, filters and selection near the photos.
+- Switch between flags and cull results from one menu. Select a group a second time to return to all matches.
+- Open Cull options for eye zoom, photo info and re-culling. The Edit tab opens the review. A separate Edit count appears for smaller sets.
+
 ## [1.5.1] - 2026-12-27
 
 - Use one search field for the active library view. Press ⌘K to search across the library.

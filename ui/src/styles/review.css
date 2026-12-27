@@ -138,7 +138,6 @@
 @media(max-width:375px) {
   .studio-cullbar .studio-views {width:100%;justify-content:space-between}
   .studio-cullbar .studio-views button {flex:1;justify-content:center}
-  .studio-cullbar>div:last-child {width:100%;justify-content:space-between}
 }
 /* ZoomStage sizes the preview in pixels. The fit rule would cap its height. */
 .photo-stage img.loupe-photo[data-photo-img] {max-width:none;max-height:none}
