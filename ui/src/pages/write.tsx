@@ -1,6 +1,6 @@
 import { CatalogPicker } from "../components/CatalogPicker.tsx"
 import "../styles/sidecars.css"
-import { ArrowLeft, Check, Copy, FileCheck2, Folder, Images, Search, TriangleAlert } from "lucide-react"
+import { Check, Copy, FileCheck2, Folder, Images, Search, TriangleAlert } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useParams } from "react-router-dom"
 import { Button } from "../components/ui/button.tsx"
@@ -303,7 +303,6 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
   }
 
   return <div className="xmp-page" data-testid="write-page">
-    <Link className="xmp-back" to={back}><ArrowLeft size={14}/>Editor</Link>
     <h1>Write to Lightroom</h1>
     <p>Save XMP sidecars for Lightroom. Original photos stay unchanged.</p>
     <div className="xmp-grid">

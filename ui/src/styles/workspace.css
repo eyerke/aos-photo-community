@@ -5,7 +5,6 @@
 }
 .studio-head nav {gap: 26px; font-size: 13px}
 .studio-head .studio-actions > a.active {color: var(--accent-tint); background: var(--accent-soft)}
-.studio-brand {font-size: 14px}
 .studio-head nav a.current {color: var(--accent-tint)}
 .exit-cinema {
   position: fixed;

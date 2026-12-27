@@ -85,18 +85,18 @@
 }
 
 .source-location {position:relative;flex:1;min-width:0}
-.studio-import .source-location:has(.source-trail) .studio-input:not(:focus) {color:transparent}
-.source-trail {position:absolute;inset:0 14px;pointer-events:none;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px}
-.source-location:focus-within .source-trail {display:none}
-.source-trail svg {flex:none;color:var(--muted)}
-.source-trail>span {display:flex;align-items:center;min-width:0;gap:7px}
-.source-trail>span:last-child {color:var(--ink);font-weight:570;flex-shrink:.45}
-.source-trail>span>span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.studio-import .source-location:has(.source-folder) .studio-input:not(:focus) {color:transparent}
+.source-folder {position:absolute;inset:0 14px;pointer-events:none;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px}
+.source-location:focus-within .source-folder {display:none}
+.source-folder svg {flex:none;color:var(--muted)}
+.source-folder :is(strong,span) {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.source-folder strong {color:var(--ink);font-weight:570}
+.source-folder span {margin-left:auto;font-size:12px;max-width:40%}
 .folder-report strong {font-size:15px;font-weight:590;letter-spacing:-.015em}
 .folder-report .import-contact {align-items:center}
 .folder-report .import-contact img {width:auto;height:auto;max-height:84px;max-width:min(13vw,116px);background:none}
 @media(max-width:639px) {
-  .source-trail>span:not(:last-child),.source-trail>span svg {display:none}
+  .source-folder>span {display:none}
   .folder-report .import-contact img {max-width:31%;max-height:80px;flex:0 1 auto}
 }
 .folder-recovery {flex-wrap:wrap;gap:4px 12px;line-height:1.45}

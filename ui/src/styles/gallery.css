@@ -150,7 +150,6 @@ body { text-rendering: optimizeLegibility; }
   :root[data-theme] .studio-head nav a {font-size:12px;padding-inline:6px}
   :root[data-theme] .studio-head {padding-inline:6px}
   :root .studio-head .studio-actions > * {width:30px;min-width:28px}
-  .studio-head .back-to-work {font-size:12px;line-height:1.1}
   .library-toolbar .library-title {flex-basis:100%;margin-bottom:6px}
   :root .studio-grid .library-meta {gap:4px}
   .album-strip h2 {font-size:16px}
@@ -299,7 +298,6 @@ body { text-rendering: optimizeLegibility; }
 :root [data-testid=splash-tagline] {font-size:29px;font-weight:620;letter-spacing:-.045em}
 :root .studio-empty.welcome h1 {font-size:clamp(25px,3vw,34px);letter-spacing:-.04em}
 :root .studio-empty.welcome [data-control] {min-height:40px}
-:root [data-testid=preset-detail] .xmp-back {display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--muted);margin-bottom:4px}
 :root [data-testid=preset-detail] h2 {font-size:16px;font-weight:600;letter-spacing:-.02em}
 .preset-photo {margin:22px 0 18px;background:var(--paper-soft);border-radius:16px;overflow:hidden}
 .preset-photo .photo-thumb {background:var(--mat);width:100%;aspect-ratio:1.5;max-height:45vh}

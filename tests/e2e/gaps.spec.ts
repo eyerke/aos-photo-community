@@ -49,6 +49,7 @@ test("cull targets sheet uses live counts", async ({ page }) => {
 
 test("shortcut sheet lists unbound keys", async ({ page }) => {
   await openSample(page)
+  await page.getByRole("button",{name:"More tools"}).click()
   await page.getByTestId("open-shortcuts").click()
   const sheet = page.getByTestId("shortcut-sheet")
   await expect(sheet.getByRole("heading", { name: "Shortcuts" })).toBeVisible()

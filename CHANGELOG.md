@@ -4,6 +4,19 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.1] - 2026-12-27
+
+- Use one search field for the active library view. Press ⌘K to search across the library.
+- Return from detail views with one back arrow at the top right. Keep the same photo when returning from Settings and the same comparison image when returning to Presets.
+- Open Settings from the app menu or with ⌘,. General groups appearance, blink repair, local storage and help.
+- See the source folder and card name at a glance during import. Click the location to edit the full path.
+
+## [1.5.0] - 2026-12-27
+
+- Learn the workflow with three bundled public RAWs and an interactive first edit.
+- Choose a starting style for future imports. Replay the tour and give feedback from Settings.
+- Test optional OpenAI access without sending an image. Keep the key for the session or save it in the Mac Keychain.
+
 ## [1.4.0] - 2026-12-27
 
 Studio—Y Photo 1.4.0 brings the new Mac workspace, faster photo review and clearer backup checks to the public release.

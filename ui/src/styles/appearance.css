@@ -26,7 +26,7 @@
 }
 [data-theme=light] {
   .studio-head { background: linear-gradient(#fafafa,var(--toolbar)); border-color: var(--line); }
-  .studio-brand:hover > svg, .studio-actions > *, .studio-head .studio-actions > :is([aria-expanded=true],a.active),
+  .studio-actions > *, .studio-head .studio-actions > :is([aria-expanded=true],a.active),
   .studio-editbar .studio-actions > [aria-expanded=true] { color: var(--ink); }
   .studio-head .studio-actions > :is([aria-expanded=true],a.active), .studio-editbar .studio-actions > [aria-expanded=true],
   .studio-head nav, .studio-views, .review-zoom, .review-flags, .light-switch,

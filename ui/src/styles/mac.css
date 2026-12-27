@@ -20,9 +20,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
   background: linear-gradient(#2a2a2d, var(--toolbar));
   border-bottom: 1px solid #0004;
 }
-.studio-brand { gap: 10px; font-size: 15px; letter-spacing: -.025em; }
-.studio-brand > svg { color: var(--muted); stroke-width: 2.5; }
-.studio-brand:hover > svg { color: white; }
 .studio-actions { gap: 2px; }
 .studio-actions > * { border-radius: 9px; color: #d3d3d8; }
 .studio-actions svg { stroke-width: 1.75; }
@@ -120,12 +117,10 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
   .studio-head nav a { min-width: 0; padding-inline: 11px; }
 }
 @media (max-width: 710px) {
-  .studio-head .studio-actions > :not(:last-child) { display: none; }
   .studio-head nav a { padding-inline: 8px; }
 }
 @media (max-width: 420px) {
   .studio-head { padding-inline: 5px; gap: 3px; }
-  .studio-brand { gap: 3px; }
   .studio-head nav a { font-size: 11px; padding-inline: 6px; }
 }
 
@@ -345,7 +340,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
 }
 
 /* Reserve space for the native window buttons without shifting the center group. */
-.studio-head[data-mac-window=true] .studio-brand { margin-left: 76px; max-width: calc(100% - 76px); }
 .cinema-titlebar { height: var(--toolbar-height); flex: none; background: var(--matte); }
 .exit-cinema { color: #dedee2; }
 @media (prefers-contrast: more) {

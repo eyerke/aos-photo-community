@@ -1,7 +1,6 @@
 .xmp-page {margin:0 auto;width:100%;max-width:1190px;padding:24px clamp(16px,4vw,56px) 56px;color:var(--muted);font-size:13px;line-height:1.55}
-.xmp-back,.xmp-head,.xmp-search,.xmp-path,.xmp-list label,.xmp-options label,.xmp-warning {display:flex;align-items:center;gap:12px}
-.xmp-back {width:max-content;gap:6px;font-size:12px;margin-bottom:18px}
-.xmp-back:hover,.xmp-head button,.xmp-path button:hover {color:var(--accent-tint)}
+.xmp-head,.xmp-search,.xmp-path,.xmp-list label,.xmp-options label,.xmp-warning {display:flex;align-items:center;gap:12px}
+.xmp-head button,.xmp-path button:hover {color:var(--accent-tint)}
 .xmp-page h1,.xmp-page h2,.xmp-page strong {color:var(--ink);font-weight:500}
 .xmp-page h1 {font-size:25px;font-weight:600;letter-spacing:-.04em;margin-bottom:3px}
 .xmp-page h2 {font-size:16px;letter-spacing:-.02em}
@@ -45,7 +44,6 @@
  .xmp-list label {padding:7px 3px;min-height:58px;gap:8px}
  .xmp-list .photo-thumb {width:49px}
  .xmp-grid aside {padding:14px}
- .xmp-back {margin-bottom:8px}
  .xmp-head {margin-bottom:5px}
  .xmp-grid:has(.xmp-receipt) aside {grid-row:1}
 }

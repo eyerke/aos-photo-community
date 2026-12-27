@@ -32,9 +32,11 @@ test("follow the Mac, keep an override across reloads, then rejoin the system", 
 
 test("return to the same library view and search the shortcut sheet by action or key",async ({page})=>{
   await page.goto("/shoots?view=photos")
+  await page.getByRole("button",{name:"More tools"}).click()
   await page.getByRole("link",{name:"Settings",exact:true}).click()
   await page.getByRole("button",{name:"Back to Library"}).click()
   await expect(page).toHaveURL(/shoots\?view=photos$/)
+  await page.getByRole("button",{name:"More tools"}).click()
   const open=page.getByTestId("open-shortcuts")
   await open.click()
   const sheet=page.getByTestId("shortcut-sheet")

@@ -29,8 +29,19 @@
 :root[data-theme=dark] .studio-head nav a.current {background:var(--selected)}
 :root[data-theme] .studio-head nav a:not(.current):hover {background:var(--tint)}
 :root .studio-head .studio-actions {gap:4px}
-:root .studio-head .studio-actions>*:last-child {background:var(--tray)}
-:root .studio-head .studio-actions>*:last-child:hover {background:var(--tint)}
+:root .studio-head .studio-actions > * {
+  background:var(--paper);color:var(--ink);box-shadow:var(--elevation),inset 0 0 0 1px var(--separator)
+}
+:root .studio-head .studio-actions > *:hover {background:var(--tray)}
+:root .studio-head .workspace-back svg {stroke-width:2.2}
+:root[data-theme] .studio-head[data-workspace=detail] {
+  min-height:54px;border-bottom-color:transparent
+}
+.studio-head[data-workspace=detail] .studio-actions {grid-column:3;grid-row:1}
+@media(max-width:550px) {
+  :root[data-theme] .studio-head {grid-template-columns:minmax(0,1fr) auto minmax(max-content,1fr)}
+  :root .studio-head .studio-actions > * {height:30px;width:30px;min-width:30px;padding:0}
+}
 :root[data-theme] [data-control] {border-radius:20px;font-weight:560}
 :root[data-theme] [data-control=outline] {border-color:var(--line);box-shadow:0 1px 2px #00000008}
 :root[data-theme] [data-control=primary]:enabled {box-shadow:0 1px 2px #0001}
@@ -314,7 +325,7 @@
 :root .prefs .appearance-picker p {font-size:13px}
 :root .prefs :is(.prefs-toggle,.prefs-summary) {border-radius:16px;min-height:80px}
 :root .prefs-summary:hover {box-shadow:var(--elevation)}
-:root .prefs .prefs-summary>span:last-child {padding:6px 11px;background:var(--tray);font-weight:550;border-radius:16px;color:var(--ink)}
+
 :root .source-rows {border-radius:18px;box-shadow:var(--elevation)}
 :root .source-rows a {padding:22px;font-size:14px}
 :root .source-rows svg:first-child {color:var(--ink);width:23px}
@@ -427,7 +438,6 @@
   :root[data-theme] .studio-head[data-workspace=library] {
     grid-template-columns:minmax(0,1fr) auto auto;gap:14px;border-bottom-color:transparent
   }
-  .studio-head[data-workspace=library] .back-to-work {grid-column:1;grid-row:1}
   .studio-head[data-workspace=library] :is(nav,.studio-actions) {grid-row:1}
   .header-search {
     display:block;grid-column:1/-1;grid-row:1;justify-self:center;
@@ -449,8 +459,6 @@
   .library-controls {grid-template-columns:minmax(0,1fr) auto}
   .finder .finder-bar {grid-template-columns:repeat(3,auto);justify-content:start}
   .library-toolbar .library-sort {background:transparent}
-  .studio-brand>svg {box-sizing:content-box;background:var(--tray);border-radius:50%;padding:7px}
-  .studio-brand:hover>svg {background:var(--tint)}
 }
 :root .studio-head .studio-actions>:focus-visible {outline-offset:2px}
 :root[data-theme] .library-window .library-sidebar .library-sections button[aria-pressed=true] {
@@ -536,7 +544,23 @@
 :root .prefs .prefs-grid nav button {font-size:14px;font-weight:510;border-radius:22px}
 :root .prefs .prefs-grid nav button[aria-pressed=true] {background:var(--primary);color:var(--on-primary);font-weight:590}
 :root .prefs .prefs-grid nav button[aria-pressed=true] svg {color:inherit}
-:root .prefs .prefs-body :is(.prefs-toggle,.prefs-summary) {padding:18px 21px;border-radius:18px}
+.prefs .prefs-body .prefs-options {
+  margin:20px 0;background:var(--paper-soft);border:1px solid var(--separator);
+  border-radius:20px;overflow:hidden
+}
+:root .prefs .prefs-options :is(.prefs-toggle,.prefs-summary) {
+  margin:0;border:0;border-radius:0;padding:16px 21px;
+  background:transparent;box-shadow:none;min-height:70px;font-size:13px
+}
+:root .prefs .prefs-options .prefs-summary {border-top:1px solid var(--separator)}
+:root .prefs .prefs-options :is(.prefs-toggle,.prefs-summary):hover {background:var(--tray)}
+:root .prefs .prefs-options button:focus-visible {outline-offset:-3px}
+.prefs-options [role] {padding:0 21px 12px}
+.prefs .welcome-replay {justify-content:flex-start;gap:10px 22px;flex-wrap:wrap;font-size:13px}
+.prefs .welcome-replay :is(a,button) {
+  color:var(--muted);min-height:32px;display:inline-flex;align-items:center;gap:7px
+}
+.prefs .welcome-replay :is(a,button):hover {color:var(--ink);text-decoration:none}
 :root .prefs .prefs-body :is(.prefs-toggle,.prefs-summary) strong {font-size:15px;font-weight:600;letter-spacing:-.02em}
 :root .prefs .appearance-picker {border-radius:21px;padding:22px;gap:14px}
 :root .prefs .appearance-picker button[aria-pressed=true] {background:none;color:var(--ink)}

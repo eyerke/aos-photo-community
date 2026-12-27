@@ -485,7 +485,6 @@ select {
   font-size: 13px;
   gap: 12px;
 }
-.studio-brand,
 .studio-head nav,
 .studio-actions,
 .studio-views,
@@ -495,17 +494,6 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.studio-brand {
-  min-width: 0;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  justify-self: start;
-  max-width: 100%;
-}
-.studio-brand svg,
-.studio-brand img {
-  flex: none;
 }
 .studio-head nav {
   height: 100%;
@@ -840,7 +828,6 @@ main h1 {
   color: var(--accent-tint);
 }
 @media (max-width: 850px) {
-  .studio-brand span,
   .studio-actions span,
   .studio-views span {
     display: none;
@@ -871,9 +858,6 @@ main h1 {
     justify-content: center;
     font-size: 11px;
     gap: 6px;
-  }
-  .studio-head .studio-actions > :not(:last-child) {
-    display: none;
   }
   .studio-editbar > span {
     display: none;

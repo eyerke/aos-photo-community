@@ -3,7 +3,7 @@ import { AppearancePicker } from "../components/AppearancePicker.tsx"
 import { CatalogPicker } from "../components/CatalogPicker.tsx"
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { JobProgress } from "../components/JobProgress.tsx"
-import { Heart, FolderOpen, ScanLine, ArrowLeft, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
+import { Heart, FolderOpen, CirclePlay, ChevronRight, ScanLine, ArrowLeftRight, ChevronsLeftRight, HardDrive, Info, KeyRound, ShieldCheck, SlidersHorizontal } from "lucide-react"
 import { Feedback } from "../components/Feedback.tsx"
 import { ProvidersTab } from "../components/PhotoCritique.tsx"
 import { useEffect, useState, type ReactNode } from "react"
@@ -134,7 +134,6 @@ function SavedEdits() {
 
 export function StylesPage({setup=false}:{setup?:boolean}) {
   const navigate = useNavigate()
-  const resumeWelcome = new URLSearchParams(useLocation().search).get("from")==="welcome"
   const preferred = useLocation().state?.cover
   const [cover, setCover] = useState("")
   const [examples, setExamples] = useState<{id: string; name: string}[]>([])
@@ -382,8 +381,6 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
       </section>
   </>
   if(setup) return <div className="setup-page" data-testid="onboarding">
-    {resumeWelcome ? <Link to="/welcome?resume=style" className="xmp-back"><ArrowLeft size={14}/>Continue setup</Link> :
-      <Link to="/styles" className="xmp-back"><ArrowLeft size={14}/>Presets</Link>}
     <header className="style-heading">
       <h1>Set up your style</h1>
       <p>Learn from {profile?.min_frames??8} or more edits. Training stays on this Mac.</p>
@@ -542,7 +539,6 @@ export function StyleDetailPage() {
   const sliderNames = ["Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012", "Blacks2012", "Texture", "Clarity2012", "Vibrance", "Saturation"]
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 md:px-8" data-testid="preset-detail">
-      <Link to="/styles" state={{cover}} className="xmp-back"><ArrowLeft size={14}/>Presets</Link>
       <h1 className="text-[28px] font-semibold leading-9">{preset.display_name}</h1>
       <p className="mt-1 text-[13px] text-[var(--muted)]">
         Version {preset.version} · {preset.used_on_shoots?.length || 0} shoots
@@ -653,7 +649,7 @@ export function StyleDetailPage() {
             <Input className="mt-1" value={dupName} onChange={(event) => setDupName(event.target.value)} />
           </label>
           <p className="mt-2 text-[12px] text-[var(--muted)]">Parent {preset.name} {preset.version}</p>
-          <p className="text-[12px] text-[var(--muted)]">Version 1.5.0</p>
+          <p className="text-[12px] text-[var(--muted)]">Version 1.5.1</p>
           <Button
             className="mt-3"
             variant="primary"
@@ -711,7 +707,7 @@ export function SettingsPage() {
   const tabs = [["General",SlidersHorizontal],["Storage",HardDrive],["Privacy",ShieldCheck],["Providers",KeyRound],["About",Info]] as const
   return (
     <div className="prefs">
-      <h1>Settings &amp; Privacy</h1>
+      <h1>Settings</h1>
       <div className="prefs-grid">
       <nav aria-label="Settings sections">
         {tabs.map(([item,Icon]) => (
@@ -724,15 +720,11 @@ export function SettingsPage() {
       <section aria-label={tab} className="prefs-body">
       {failed && <div role="alert">Couldn’t read local settings. <Button size="sm" onClick={()=>{setFailed(false);retry(n=>n+1)}}>Retry</Button></div>}
       {!failed && !info && tab!=="Privacy" && tab!=="Providers" && <p role="status">Reading settings…</p>}
-      {tab === "General" && <>
-        <div className="welcome-replay"><Link to="/welcome">Replay welcome tour</Link><Feedback/></div>
-        <AppearancePicker />
-      </>}
+      {tab === "General" && <AppearancePicker />}
       {tab === "General" && info && (
-        <div className="space-y-3">
-          <h2>Editing & storage</h2>
+        <div className="prefs-options">
           <label className="prefs-toggle">
-            <span><strong>Fix Blink from burst</strong>Use open eyes from another photo in the same burst. The original stays unchanged.</span>
+            <span><strong>Fix blinks</strong>Use open eyes from the same burst. Your original stays untouched.</span>
             <input data-testid="blinkfix-enabled" type="checkbox" disabled={saving}
               checked={Boolean(info.blinkfix_enabled)}
               onChange={async event => {
@@ -751,10 +743,14 @@ export function SettingsPage() {
           {saveError && <p role="alert">Couldn’t save the blink setting. Try again.</p>}
           <button className="prefs-summary" onClick={()=>setTab("Storage")}><HardDrive size={18}/>
             <span><strong>Local storage</strong>{formatBytes(info.preview_cache_bytes ?? 0)} in working files and previews</span>
-            <span>Manage</span>
+            <ChevronRight size={17} aria-hidden="true"/>
           </button>
         </div>
       )}
+      {tab === "General" && <div className="welcome-replay">
+        <Link to="/welcome"><CirclePlay size={16} aria-hidden="true"/>Replay welcome tour</Link>
+        <Feedback/>
+      </div>}
       {tab === "Storage" && info && (
         <div className="space-y-3 text-[13px]">
           <div className="rounded-xl border border-[var(--line)] p-5">

@@ -4,7 +4,7 @@ import { pastedFolder, singleFolder, useFolderDrop } from "../lib/useFolderDrop.
 import { choosePhotoFolder } from "../lib/folders.ts"
 import { Backup } from "../components/Backup.tsx"
 import { useEffect, useRef, useState } from "react"
-import { FolderOpen, ChevronRight, CircleCheck, LoaderCircle, RotateCw, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
+import { FolderOpen, CircleCheck, LoaderCircle, RotateCw, LockKeyhole, Images, Flag, Sparkles } from "lucide-react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { Button } from "../components/ui/button.tsx"
@@ -35,18 +35,14 @@ function ContactSheet({ report }: {report: Inspect | null}) {
 
 // Keep the full path in the editable field. Show the source drive and leaf
 // folders at rest, so long paths never push the shoot name out of view.
-function FolderTrail({path, sample}: {path: string; sample: boolean}) {
+function SourceFolder({path, sample}: {path: string; sample: boolean}) {
   const parts = path.split("/").filter(Boolean)
   const drive = parts[0] === "Volumes" ? parts[1] : null
-  const leaf = parts.pop()
-  const parent = parts.pop()
-  const crumbs = sample ? ["Studio—Y Photo", "Sample shoot"] :
-    [drive && parts.includes(drive) ? drive : null, parent, leaf].filter(Boolean)
-  return <span className="source-trail" aria-hidden="true">
+  const name = sample ? "Sample shoot" : parts.at(-1) || path
+  return <span className="source-folder" aria-hidden="true">
     <FolderOpen size={16}/>
-    {crumbs.map((name, index) => <span key={index}>
-      {index > 0 && <ChevronRight size={13}/>}<span>{name}</span>
-    </span>)}
+    <strong>{name}</strong>
+    {!sample && drive && drive !== name && <span>{drive}</span>}
   </span>
 }
 
@@ -394,7 +390,7 @@ export function ImportPage() {
                 setError("")
               }}
             />
-            {!!inspect?.count && <FolderTrail path={folderPath} sample={samplePath === folderPath}/>}
+            {!!inspect?.count && <SourceFolder path={folderPath} sample={samplePath === folderPath}/>}
             </div>
             <Button onClick={event => { rememberBrowse(event.currentTarget); void browse() }}>
               <FolderOpen size={16} />
