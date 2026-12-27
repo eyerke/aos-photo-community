@@ -21,6 +21,35 @@ const pixels=(image:Locator)=>image.evaluate(el=>{
   const img=el as HTMLImageElement
   return img.naturalWidth ? img.clientWidth/img.naturalWidth : 0
 })
+
+// WebKit may resample a rotated layer when the neighboring proof gets its
+// own compositor surface. Check the decoded pixels and the actual framing
+// independently, including the clipping box and any filters on ancestors.
+async function portraitOriginal(figure: Locator) {
+  const original = figure.getByTestId("before-image")
+  await expect(original).toBeVisible()
+  await expect(figure.locator("img")).toHaveCount(1)
+  return original.evaluate(async (img: HTMLImageElement) => {
+    await img.decode()
+    const canvas = document.createElement("canvas")
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const ctx = canvas.getContext("2d")!
+    ctx.drawImage(img, 0, 0)
+    const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const digest = await crypto.subtle.digest("SHA-256", rgba.data.buffer)
+    const layers = []
+    for (let node: HTMLElement | null = img; node; node = node.parentElement) {
+      const css = getComputedStyle(node)
+      const {x, y, width, height} = node.getBoundingClientRect()
+      layers.push({x, y, width, height, transform: css.transform, origin: css.transformOrigin,
+        filter: css.filter, opacity: css.opacity, clip: css.clipPath, overflow: css.overflow})
+      if (node.tagName === "FIGURE") break
+    }
+    return {width: canvas.width, height: canvas.height, pixels: [...new Uint8Array(digest)], layers}
+  })
+}
+
 const focus=(image:Locator)=>image.evaluate(el=>{
   const box=el.getBoundingClientRect()
   const host=el.closest(".inspection-pane")!.getBoundingClientRect()
@@ -34,6 +63,9 @@ test("pixel inspection follows a detail, links both panes and resets on navigati
   const t=(id:string)=>page.getByTestId(id)
   const after=t("after-image"),before=t("before-image")
   await expect.poll(()=>pixels(after)).toBeGreaterThan(0)
+  // The decoded image fills the pane until FitPhoto measures the aspect ratio.
+  // Calculate the click on the photograph, never the temporary full-width box.
+  await expect.poll(()=>after.evaluate(el=>el.style.width)).toMatch(/px$/)
   const box=(await after.boundingBox())!
   await after.dblclick({position:{x:box.width*.58,y:box.height/2}})
   await expect.poll(()=>pixels(after)).toBe(1)
@@ -297,9 +329,9 @@ test("face comparison keeps the selected person and original fixed during a live
   await wide.click()
   await expect.poll(()=>pixels(t("before-image"))).toBeLessThan(close)
   const revision=await t("after-image").getAttribute("src")
-  const left=await before.screenshot(),right=await after.screenshot()
   const track=t("exposure-slider")
   await track.scrollIntoViewIfNeeded()
+  const left=await portraitOriginal(before),right=await after.screenshot()
   const bar=(await track.boundingBox())!,thumb=(await track.getByRole("slider").boundingBox())!
   const start=thumb.x+thumb.width/2, y=thumb.y+thumb.height/2
   await page.mouse.move(start,y)
@@ -308,7 +340,7 @@ test("face comparison keeps the selected person and original fixed during a live
   await expect(t("after-image")).not.toHaveCSS("filter","none")
   expect((await after.screenshot()).equals(right)).toBe(false)
   await expect(t("refined-after")).toBeVisible()
-  expect((await before.screenshot()).equals(left)).toBe(true)
+  expect(await portraitOriginal(before)).toEqual(left)
   expect(writes).toEqual([])
   expect(proofs).toHaveLength(1)
   await page.mouse.up()
@@ -316,7 +348,7 @@ test("face comparison keeps the selected person and original fixed during a live
   await expect(t("refined-after")).toHaveCount(0)
   await expect(wide).toHaveAttribute("aria-pressed","true")
   await expect(pair).toContainText("Face 2 of 2")
-  expect((await before.screenshot()).equals(left)).toBe(true)
+  expect(await portraitOriginal(before)).toEqual(left)
   await page.getByLabel("Undo adjustment").click()
   await expect(page.getByLabel("Redo adjustment")).toBeEnabled()
   await expect(pair).toContainText("Face 2 of 2")
@@ -326,7 +358,7 @@ test("face comparison keeps the selected person and original fixed during a live
   await page.mouse.move(controls.x+controls.width*(level<50 ? .9 : .1),controls.y+controls.height/2)
   await page.mouse.down()
   await expect(t("local-proof")).toBeVisible()
-  expect((await before.screenshot()).equals(left)).toBe(true)
+  expect(await portraitOriginal(before)).toEqual(left)
   expect(writes.filter(w=>w==="face_light")).toHaveLength(0)
   await page.mouse.up()
   await expect.poll(()=>writes.filter(w=>w==="face_light")).toHaveLength(1)
@@ -363,7 +395,7 @@ test("a cropped portrait keeps its original aligned and confirmations off the ph
   await pair.getByRole("button",{name:"Portrait",exact:true}).click()
   const slider=t("style-intensity")
   await slider.scrollIntoViewIfNeeded()
-  const prior=await left.screenshot()
+  const prior=await portraitOriginal(left)
   const thumb=(await slider.boundingBox())!
   await page.mouse.move(thumb.x+thumb.width*(Number(await slider.inputValue())>75 ? .32 : .81),thumb.y+thumb.height/2)
   await page.mouse.down()
@@ -371,7 +403,7 @@ test("a cropped portrait keeps its original aligned and confirmations off the ph
   await page.mouse.up()
   await expect(page.locator(".intensity-saved")).toBeVisible()
   await expect(t("refined-after")).toHaveCount(0)
-  expect((await left.screenshot()).equals(prior)).toBe(true)
+  expect(await portraitOriginal(left)).toEqual(prior)
   await expect(pair.getByRole("button",{name:"Portrait",exact:true})).toHaveAttribute("aria-pressed","true")
   await expect(page.locator(".edit-feedback")).toHaveCount(0)
   await page.keyboard.press("Escape")

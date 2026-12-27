@@ -2,15 +2,21 @@
 
 **Updated December 27, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.5.0](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.0) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.5.1](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.1) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 
-## December 27 · Workspace header · Source preview
+## December 27 · Workspace navigation · 1.5.1
 
-The Library header now shows a single search field for the active collection. Type to filter shoots or photos. Press ⌘K to search across the library. Sorting sits beside the view controls when the sidebar is open. Cull and Edit keep the shoot name and a back link, with text-only workspace tabs. The header no longer repeats the application name. The published 1.5.0 installer predates these changes.
+Search the current collection from the center of the Library toolbar. Press ⌘K to search across the library. Cull, Edit and Consistency share a compact switcher. A single Back arrow at the top right replaces the breadcrumb trail. Its tooltip and accessibility label identify the destination. Import shows the folder and card name with the full path available on demand.
 
-The interface build, lint and 32 unit tests passed. Chromium and WebKit passed 58 local checks across appearance, photo search and Library, including header navigation and resizing between 320 and 1,440 pixels. The [1.5.0 CI run](https://github.com/eyerke/aos-photo-community/actions/runs/52145155372) exposed a WebKit test race when a full-resolution image replaced its preview. The test now locates and measures both faces in one browser task. The same alignment assertions passed three consecutive runs in each browser.
+Open Settings with ⌘, or the application menu. General groups System, Light and Dark appearance choices with blink repair, local storage and the welcome tour. Appearance and Keyboard Shortcuts are also available through the Mac View and Help menus.
+
+The app and disk image are signed by Agency OS LLC and notarized. Gatekeeper accepted both on two Macs. Three public RAWs retained their edits, decisions, favorite and original file hashes after upgrading from 1.5.0 and restarting. Offline previews matched online pixels. The backup check now detects destinations on the source volume without waiting for drive names.
+
+Local verification passed 867 engine tests (three skipped), 29 Rust tests, 32 interface unit tests, lint and the interface build. Chromium and WebKit passed 146 library checks, 134 workflow checks and four welcome checks. The zoom test now waits for the photo to fit the stage before double-clicking. Portrait comparison verifies decoded original pixels and layer geometry separately to avoid WebKit resampling differences on rotated screenshots. The [earlier WebKit failure](https://github.com/eyerke/aos-photo-community/actions/runs/52145155372) was resolved by measuring both faces together during preview replacement.
+
+The [download page](https://studioy.co/photo) links to the verified installer. SHA-256 `d483e121036f974e4454c43c0c9473a309158f6cf52ee92cad7f0a02e52ceee4`. See [GitHub Actions](https://github.com/eyerke/aos-photo-community/actions) for hosted check status.
 
 ## December 27 · First launch · 1.5.0
 
