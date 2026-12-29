@@ -28,7 +28,7 @@ On a Mac with a verified local portrait archive, use **View → Review & Profile
 
 ## Download
 
-**[Download Studio—Y Photo 1.5.5 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.5/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.5/SHA256SUMS-notarized.txt)
+**[Download Studio—Y Photo 1.5.6 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.6/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.6/SHA256SUMS-notarized.txt)
 
 1. Save the disk image and checksum linked above in the same folder.
 2. To verify the download, run this command from that folder.

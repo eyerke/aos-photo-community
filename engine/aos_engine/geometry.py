@@ -428,6 +428,50 @@ def apply_geometry(image: np.ndarray, recipe: dict | None) -> np.ndarray:
     return work
 
 
+def portrait_preview_size(width: int, height: int, recipe: dict, orientation: int) -> tuple[int, int] | None:
+    """Resolve a centered portrait XMP on the upright review canvas.
+
+    Camera Raw saves a diagonal in sensor coordinates. Resolve the diagonal
+    along the leveled axes first. Constrain both axes by the same factor if
+    a corner would fall outside the sensor. This is display-only geometry.
+    """
+    box = recipe.get("crop")
+    if (not recipe.get("lightroom_angle") or recipe["aspect"] != "free" or not box
+            or recipe.get("constrain") or recipe["rotation"] or recipe["flip_h"]
+            or recipe["flip_v"] or recipe["spots"] or orientation not in (1, 3, 6, 8)
+            or abs(box["left"] + box["right"] - 1) > 1e-6
+            or abs(box["top"] + box["bottom"] - 1) > 1e-6):
+        return None
+    portrait = orientation in (6, 8)
+    w, h = (height, width) if portrait else (width, height)
+    angle = math.radians(recipe["angle"])
+    c, s = math.cos(angle), math.sin(angle)
+    dx = w * (box["right"] - box["left"])
+    dy = h * (box["bottom"] - box["top"])
+    cw, ch = c * dx + s * dy, c * dy - s * dx
+    if min(cw, ch) < 2:
+        return None
+    scale = min(1., w / (cw*c + ch*abs(s)), h / (ch*c + cw*abs(s)))
+    # Keep the optical center on the same half pixel as the original image.
+    def inside(size, span):
+        return max(1, size - 2 * math.ceil((size - span*scale) / 2))
+    size = (inside(w, cw), inside(h, ch))
+    return size[::-1] if portrait else size
+
+
+def apply_portrait_preview(image: np.ndarray, recipe: dict | None, orientation: int) -> np.ndarray:
+    """Show saved portrait framing without rewriting the recipe or the XMP."""
+    h, w = image.shape[:2]
+    item = normalize_recipe(recipe)
+    size = portrait_preview_size(w, h, item, orientation)
+    if size is None:
+        return apply_geometry(image, item)
+    turned = _rotate_free(_as_float(image), item["angle"])
+    cw, ch = size
+    left, top = (turned.shape[1] - cw)//2, (turned.shape[0] - ch)//2
+    return np.ascontiguousarray(turned[top:top+ch, left:left+cw])
+
+
 def apply_geometry_pair(image: np.ndarray, companion: np.ndarray, recipe: dict | None):
     """Keep an auxiliary color layer aligned, including automatic heal sources."""
     if image.shape != companion.shape:

@@ -24,7 +24,16 @@ export type Desk = {
   unavailable: string[]
   job?: {status: string; progress: number; message: string}
 }
+export type LightroomReceipt = {
+  id: string
+  state: "ready" | "interrupted"
+  total: number
+  backed: number
+  unchanged: number
+}
 export type Review = Score & {
+  lightroom?: LightroomReceipt | null
+  lightroom_job?: string | null
   revision: string
   profile: string
   name: string

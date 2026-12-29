@@ -99,3 +99,63 @@ test("review decisions, undo, filters, stale saves and profile rollback", async 
   await expect(button("Return to Portrait 203")).toBeVisible()
   expect(current).toBe("Portrait 204")
 })
+
+test("Finish in Lightroom exports the entire batch with no approvals and restores after reload", async ({page}) => {
+  await page.setViewportSize({width: 1060,height:680})
+  let receipt:Record<string,unknown> | null=null
+  let changes=0, asks=0, progress=0
+  const photos=Array.from({length:3},(_,i)=>({
+    name:"Frame"+i+".ARW",raw:"photo"+i,priority:"Routine",vote:i===1?"skip":"",
+    reasons:[],exposure:0,temperature:5500,time:null,
+  }))
+  const b=(name:string)=>page.getByRole("button",{name,exact:true})
+  await page.route("**/engine/portraits/**",route=>{
+    const url=new URL(route.request().url()).pathname
+    if(url.endsWith("/available"))return route.fulfill({json:{available:true}})
+    if(url.includes("/photo/"))return route.fulfill({contentType:"image/svg+xml",
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="430"/>'})
+    if(url.endsWith("/lightroom")){
+      const body=route.request().postDataJSON()
+      expect(body.revision).toBe("v1")
+      expect(Object.keys(body).every(k=>["revision","confirm","restore"].includes(k))).toBeTruthy()
+      asks++
+      return route.fulfill({json:{job_id:body.restore?"restore":body.confirm?"confirmed":"all"}})
+    }
+    if(url.endsWith("/decision"))changes++
+    return route.fulfill({json:{name:"Sample batch",profile:"Portrait 204",reviewed:1,kept:0,adjusted:0,
+      skipped:1,untouched_fraction:null,revision:"v1",records:photos,linked:true,lightroom:receipt}})
+  })
+  await page.route(/\/engine\/jobs\/(all|restore|confirmed)$/,route=>{
+    const id=route.request().url().split("/").pop()
+    if(progress++===0)return route.fulfill({json:{status:"running",progress:.4,message:"Checking RAW 2 of 3"}})
+    if(id==="all" && asks>2)return route.fulfill({json:{status:"done",result:{state:"confirm",conflicts:1,token:"verified",total:3}}})
+    receipt=id==="restore"?null:{id:"signed",state:"ready",total:3,backed:2,unchanged:0}
+    return route.fulfill({json:{status:"done",result:receipt??{state:"restored"}}})
+  })
+  await page.goto("/review/sample")
+  await b("Skipped 1").click()
+  const start=b("Finish in Lightroom")
+  await expect(start).toBeInViewport()
+  await expect(page.getByText("All 3 photos · XMPs beside RAWs")).toBeVisible()
+  await start.click()
+  await expect(page.getByText("Checking RAW 2 of 3")).toBeVisible()
+  await expect(page.getByText("3 ready for Lightroom")).toBeVisible()
+  expect(asks).toBe(1)
+  await page.reload()
+  await expect(b("View backup")).toBeVisible()
+  await page.getByText("Already imported?").click()
+  await expect(page.getByText(/Read Metadata from File/)).toBeVisible()
+  await b("Restore…").click()
+  await b("Cancel").click()
+  expect(asks).toBe(1)
+  await b("Restore…").click()
+  await b("Restore previous XMPs").click()
+  await expect(start).toBeVisible()
+  await start.click()
+  await expect(page.getByText("1 photo has existing edits")).toBeVisible()
+  await b("Back up and replace").click()
+  await expect(b("Show RAWs in Finder")).toBeVisible()
+  expect(changes).toBe(0)
+  expect(asks).toBe(4)
+  await expect(page.locator(".pr-score strong")).toHaveText("—")
+})

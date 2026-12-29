@@ -4,14 +4,50 @@ import csv
 import json
 import shutil
 import threading
+from copy import deepcopy
 
 from fastapi.testclient import TestClient
+import numpy as np
 import pytest
 
 from aos_engine import portrait_feedback as feedback, portrait_versions as versions
 from aos_engine.api import create_app
+from aos_engine.geometry import apply_geometry, apply_portrait_preview, portrait_preview_size, recipe_from_lightroom
 from aos_engine.portrait_benchmark import digest
 from aos_engine.portrait_desk import PortraitDesk
+
+
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+@pytest.mark.parametrize("angle,left,top,expected", [
+    (-1.09, .007729, .027827, (5834, 3889)),
+    (1.52, .028129, 0., (5767, 3848)),
+    (-.48, .003404, .012254, (5924, 3951)),  # Classic fits the outer corners.
+])
+def test_centered_xmp_preview_matches_classic_framing(orientation, angle, left, top, expected):
+    recipe = recipe_from_lightroom(dict(CropLeft=left, CropRight=1-left, CropTop=top,
+                                        CropBottom=1-top, CropAngle=angle))
+    initial = deepcopy(recipe)
+    w, h = 6000, 4000
+    if orientation in (6, 8):
+        w, h, expected = h, w, expected[::-1]
+    size = portrait_preview_size(w, h, recipe, orientation)
+    assert all(abs(a-b) <= 2 for a, b in zip(size, expected, strict=True))
+    white = np.full((h//10, w//10, 3), 255, dtype=np.uint8)
+    shown = apply_portrait_preview(white, recipe, orientation)
+    assert all(abs(a-b/10) <= 2 for a, b in zip(shown.shape[1::-1], expected, strict=True))
+    assert shown.min() > .99
+    assert recipe == initial
+
+
+@pytest.mark.parametrize("changes", [
+    {"CropLeft": .12}, {"CropTop": .18}, {"CropAngle": 0},
+])
+def test_custom_and_level_crops_keep_existing_geometry(changes):
+    fields = dict(CropLeft=.02, CropRight=.98, CropTop=.01, CropBottom=.99, CropAngle=1.)
+    recipe = recipe_from_lightroom({**fields, **changes})
+    image = np.arange(150*100*3, dtype=np.uint8).reshape(100, 150, 3)
+    for item in (recipe, None, {**recipe, "rotation": 90}):
+        np.testing.assert_array_equal(apply_portrait_preview(image, item, 1), apply_geometry(image, item))
 
 
 @pytest.fixture
@@ -148,6 +184,8 @@ def test_verification_before_voting_and_serving_images(desk, monkeypatch):
     with ThreadPoolExecutor(3) as pool:
         data = list(pool.map(lambda k: desk.preview(key, raw, k), ['after','thumb','before']))
     assert data == [b'edit', b'small', b'neutral'] and len(calls) == 1
+    (source/"+photo0.xmp").write_text("new source metadata")
+    assert desk.preview(key, raw, "after") == b"edit" and len(calls) == 2
     before = digest(folder/'Review.csv')
     (folder/'XMP/+photo0.xmp').write_text('changed')
     with pytest.raises(ValueError):
@@ -208,3 +246,34 @@ def test_portrait_detector_is_task_local_and_restores_on_failure(monkeypatch):
             faces.detect_faces(image)
     faces.detect_faces(image)
     assert used == ['yunet', 'vision', 'vision']
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_review_preserves_only_source_display_orientation(tmp_path, orientation):
+    from aos_engine.portrait_desk import _review_orientation
+    from aos_engine.geometry import relative_orientation
+
+    def packet(attrs):
+        return ('<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+                'xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">'
+                f'<rdf:Description {attrs}/></rdf:RDF>')
+
+    raw = tmp_path/'frame.ARW'
+    side = tmp_path/'prediction.xmp'
+    side.write_text(packet('crs:Exposure2012="0.50"'))
+    previous = raw.with_suffix('.XMP')
+    assert _review_orientation(raw, side) is None
+    data = packet(f'tiff:Orientation="{orientation}" crs:Exposure2012="-1"')
+    previous.write_text(data)
+    display = _review_orientation(raw, side)
+    assert display == orientation and relative_orientation(orientation, display) == 1
+    assert relative_orientation(1, display) == orientation
+    side.write_text(packet('tiff:Orientation="6"'))
+    assert _review_orientation(raw, side) is None
+    assert previous.read_text() == data
+    side.write_text(packet(''))
+    previous.write_text(packet('tiff:Orientation="9"'))
+    assert _review_orientation(raw, side) is None
+    previous.unlink()
+    previous.symlink_to(side)
+    assert _review_orientation(raw, side) is None

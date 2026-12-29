@@ -4,6 +4,12 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.6] - 2026-12-28
+
+- **Finish in Lightroom** places the entire portrait batch’s XMPs beside their matching RAWs. No approvals are required. Review filters and ratings stay as they were.
+- Preserve descriptive metadata, back up changed sidecars and confirm conflicting develop settings together. Restore previous XMPs from the review, with protection for newer edits and interrupted writes.
+- Match Lightroom Classic’s framing for centered, straightened portrait batches. Review, before/after and thumbnails now respect an existing XMP display rotation when the saved prediction leaves orientation alone.
+
 ## [1.5.5] - 2026-12-28
 
 - Review a batch of portrait edits on Macs with a verified local profile archive. Compare the saved look to a neutral preview, approve an edit, mark it for work or skip it. Resume, undo and collect approved XMPs in a separate folder.

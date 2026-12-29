@@ -6,11 +6,12 @@ from pathlib import Path
 import threading
 import subprocess
 import sys
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
-from aos_engine import portrait_versions as versions
+from aos_engine import portrait_lightroom as lightroom, portrait_versions as versions
 from aos_engine.portrait_desk import PortraitDesk, _folder
 
 
@@ -37,6 +38,11 @@ class Decision(Revision):
     vote: str
 
 
+class Handoff(Revision):
+    confirm: str | None = None
+    restore: str | None = None
+
+
 @contextmanager
 def checked(message):
     try:
@@ -51,6 +57,15 @@ def register_portraits(app, guard, spawn):
     desk = PortraitDesk(engine.root)
     change = threading.Lock()
     job = None
+    exports = {}
+
+    def exporting(key):
+        if key in exports:
+            row = engine.get_job(exports[key])
+            if row and row["status"] == "running":
+                return exports[key]
+            del exports[key]
+        return None
 
     @router.get('/available')
     def available():
@@ -108,11 +123,61 @@ def register_portraits(app, guard, spawn):
     @router.get('/{key}')
     def review(key: str):
         with checked('This review couldn’t be verified. Check its profile, sheet and sidecars.'):
-            return desk.open(key)
+            with change:
+                return dict(desk.open(key), lightroom=lightroom.status(desk, key),
+                            lightroom_job=exporting(key))
+
+    @router.post('/{key}/lightroom')
+    def finish(key: str, body: Handoff):
+        with change, checked('Reconnect the original RAW folder and reopen this review.'):
+            if exporting(key):
+                raise HTTPException(409, detail="This batch is already being processed.")
+            if not desk.source(key) or desk.open(key)["revision"] != body.revision:
+                raise ValueError("Stale or disconnected review")
+
+            def process(identifier):
+                last = 0
+
+                def progress(value, message):
+                    nonlocal last
+                    now = time.monotonic()
+                    if now - last >= .2:
+                        if engine.is_cancelled(identifier):
+                            raise lightroom.HandoffError("Export cancelled.")
+                        engine.update_job(identifier, progress=value, message=message)
+                        last = now
+
+                try:
+                    return lightroom.run(desk, key, body.revision, confirm=body.confirm,
+                                         restore=body.restore, progress=progress)
+                except lightroom.HandoffError:
+                    raise
+                except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
+                    raise lightroom.HandoffError(
+                        "Check the RAW folder, drive space and write permissions. Reopen the review to retry."
+                    ) from exc
+
+            result = spawn("lightroom", None, process)
+            exports[key] = result["job_id"]
+            return result
+
+    @router.post('/{key}/lightroom/show')
+    def show(key: str, backup: bool = False):
+        with checked("Reconnect the drive or check your backup folder."):
+            folder = lightroom.reveal(desk, key, backup)
+            if sys.platform == 'darwin':
+                try:
+                    subprocess.run(['/usr/bin/open', str(folder)], check=True, timeout=8)
+                    return dict(opened=True)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            return dict(opened=False, folder=str(folder))
 
     @router.post('/{key}/source')
     def locate(key: str, body: Source):
-        with checked('These originals don’t match. Choose the folder containing the original Sony RAWs.'):
+        with change, checked('These originals don’t match. Choose the folder containing the original Sony RAWs.'):
+            if exporting(key):
+                raise HTTPException(409, detail="Wait for the Lightroom export to finish.")
             desk.connect(key, Path(body.source))
             return dict(ok=True)
 

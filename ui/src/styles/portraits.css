@@ -161,3 +161,18 @@
   .pr-thumb {width:10%}
   .pr-actions kbd {display:none}
 }
+
+.pr-lightroom {display:grid;gap:6px;min-width:0;line-height:1.45;overflow-wrap:anywhere}
+.pr-lightroom strong,.pr-lr-links,.pr-lr-links button {display:flex;align-items:center;gap:6px}
+.pr-lightroom strong {font-weight:600;color:var(--ink);font-size:13px}
+.pr-lightroom strong svg {color:var(--accent-tint);flex:none}
+.pr-lightroom .pr-btn {width:100%;min-height:38px;padding-inline:10px;font-size:13px}
+.pr-lightroom p,.pr-lightroom details {font-size:12px;color:var(--muted)}
+.pr-lightroom p+p {margin-top:-5px}
+.pr-lightroom p[role=status],.pr-lightroom p[role=alert] {margin-top:2px}
+.pr-lightroom summary,.pr-lightroom .pr-restore {color:var(--ink);cursor:pointer;font-size:12px}
+.pr-lightroom summary:hover {text-decoration:underline}
+.pr-lightroom .pr-restore {padding:5px 0}
+.pr-lr-links {justify-content:space-between;flex-wrap:wrap}
+.pr-lr-links:empty {display:none}
+@media(max-width:820px) {.pr-lightroom {grid-column:1/-1}}

@@ -5,6 +5,7 @@ import {
   ArrowRight, Check, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDashed,
   Columns2, FolderDown, FolderOpen, Images, LockKeyhole, Search, SkipForward, SlidersHorizontal, Undo2,
 } from "lucide-react"
+import { FinishInLightroom } from "./portrait-lightroom.tsx"
 import { HeaderSearch } from "../status.ts"
 import { typingTarget } from "../shortcuts.tsx"
 import { api } from "../lib/api.ts"
@@ -85,7 +86,8 @@ export function PortraitReview({ id, initial, reload }: { id: string; initial: R
   const ready = photo && loaded === photo.raw
   const view = peek ? "RAW" : mode
   const broken = photo && failed === photo.raw
-  const blocked = busy || !!error
+  const [exporting, setExporting] = useState(!!initial.lightroom_job)
+  const blocked = busy || !!error || exporting
   const canDecide = ready && view !== "RAW" && !blocked && !broken
   const judged = review.kept + review.adjusted
   const remaining = all.length - review.reviewed
@@ -253,6 +255,7 @@ export function PortraitReview({ id, initial, reload }: { id: string; initial: R
       </>}
     </section>
     <aside className="pr-rail" aria-label="Review progress">
+      <FinishInLightroom path={path} review={review} disabled={busy || !!error} setExporting={setExporting}/>
       <div className="pr-score">
         <h2>Deliver untouched</h2>
         <strong>{percent(review)}</strong>

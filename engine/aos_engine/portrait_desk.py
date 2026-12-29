@@ -103,12 +103,34 @@ def _locked(folder):
         os.close(lock)
 
 
+def _review_orientation(raw, prediction):
+    """Only inherit the display orientation that Finish in Lightroom preserves."""
+    from . import xmp
+    previous = xmp.find_sidecar(raw)
+    if previous is None:
+        return None
+    for path in (prediction, previous):
+        try:
+            if _file(path).stat().st_size > 64 * 1024 * 1024:
+                return None
+            text = path.read_text(encoding='utf-8-sig')
+            if '<!DOCTYPE' in text or '<!ENTITY' in text:
+                return None
+            value = xmp._properties(text).get(('tiff', 'Orientation'))
+            if value is not None:
+                # A rotation in the saved prediction is already applied by the importer.
+                return int(value) if path == previous and value in tuple('12345678') else None
+        except (OSError, ValueError):
+            return None
+    return None
+
+
 @calibrated_faces()
 def _render(source, folder, record):
     # Use exactly the same isolated XMP re-import and renderer as the batch audit.
     from scripts.portrait_session import measure, reopen
     from .service import Engine
-    from .geometry import apply_geometry
+    from .geometry import apply_geometry, apply_portrait_preview, recipe_from_lightroom, relative_orientation
     from PIL import Image
     import numpy as np
 
@@ -125,7 +147,14 @@ def _render(source, folder, record):
         frame, = reopen(engine, [raw], pairs)
         _, before, after = measure(engine, frame, side, False)
         crop = engine.prediction(frame['id']).get('crop')
-        pixels = np.rint(np.clip(apply_geometry(after, crop), 0, 1)*255).astype(np.uint8)
+        orientation = frame.get("orientation") or 1
+        shown = apply_portrait_preview(after, crop, orientation)
+        delta = relative_orientation(orientation, _review_orientation(source/raw.name, side))
+        if delta != 1:
+            orient = recipe_from_lightroom({}, delta)
+            shown = apply_geometry(shown, orient)
+            before = np.rint(apply_geometry(before, orient)*255).astype(np.uint8)
+        pixels = np.rint(np.clip(shown, 0, 1)*255).astype(np.uint8)
         images = {}
         for kind, image in [('after', pixels), ('before', before), ('thumb', pixels)]:
             preview = Image.fromarray(image)
@@ -302,7 +331,14 @@ class PortraitDesk:
         if not record or kind not in ('before', 'after', 'thumb'):
             raise ValueError("Unknown preview")
         _sidecar(folder, record)
-        identity = (raw, record['xmp'])
+        from . import xmp
+        source = self.source(key)
+        if not source:
+            raise ValueError("Locate the RAW folder")
+        previous = xmp.find_sidecar(source/record['name'])
+        stamp = previous.lstat() if previous else None
+        identity = (raw, record['xmp'], source, previous,
+                    (stamp.st_ino, stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns) if stamp else None)
         # A cached edit must never queue behind a strip of cold RAWs. Coalesce
         # identical requests and give the current photo the next available slot.
         priority = kind != 'thumb'
@@ -322,9 +358,6 @@ class PortraitDesk:
                 self.waiting -= int(priority)
                 self.ready.notify_all()
         try:
-            source = self.source(key)
-            if not source:
-                raise ValueError("Locate the RAW folder")
             images = _render(source, folder, record)
             with self.ready:
                 self.cache[identity] = images
