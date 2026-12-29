@@ -43,17 +43,30 @@ pub fn native_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                         }
                     }
                 }
-                "View" => submenu.insert_items(
-                    &[
-                        &command("studio-library", "Show Library", Some("Cmd+Alt+L"))?,
-                        &command("studio-presets", "Show Presets", None)?,
-                        &PredefinedMenuItem::separator(app)?,
-                        &command("studio-cinema", "Toggle Cinema Mode", None)?,
-                        &crate::appearance::submenu(app)?,
-                        &PredefinedMenuItem::separator(app)?,
-                    ],
-                    0,
-                )?,
+                "View" => {
+                    let home = std::env::var_os("HOME")
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_default();
+                    let root = crate::paths::data_dir_from(
+                        std::env::var("AOS_DATA_DIR").ok().as_deref(),
+                        &home,
+                        true,
+                    );
+                    if root.join("Portrait Versions").is_dir() {
+                        submenu.insert(&command("studio-review", "Review & Profiles", None)?, 0)?;
+                    }
+                    submenu.insert_items(
+                        &[
+                            &command("studio-library", "Show Library", Some("Cmd+Alt+L"))?,
+                            &command("studio-presets", "Show Presets", None)?,
+                            &PredefinedMenuItem::separator(app)?,
+                            &command("studio-cinema", "Toggle Cinema Mode", None)?,
+                            &crate::appearance::submenu(app)?,
+                            &PredefinedMenuItem::separator(app)?,
+                        ],
+                        0,
+                    )?;
+                }
                 "Help" => submenu.append(&command("studio-keys", "Keyboard Shortcuts", None)?)?,
                 _ => {}
             }

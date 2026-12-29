@@ -26,7 +26,7 @@ from aos_engine.embeddings import describe_backend, embed_preview, resolve_embed
 from aos_engine.db import DB
 from aos_engine.exporting import export_image
 from aos_engine.export_presets import BUILTIN, TEMPLATES, apply_watermark, export_stem, limit_long_edge, preset_by_id, sharpen_screen
-from aos_engine.auto_geometry import detect_straighten, recipe_with_crop, recipe_with_straighten, smart_crop
+from aos_engine.auto_geometry import detect_straighten, level_evidence, STRAIGHTEN_DEADZONE, recipe_with_crop, recipe_with_straighten, smart_crop
 from aos_engine.geometry import apply_geometry, compose_orientation, crop_fractions, empty_recipe, is_identity, normalize_recipe, tiff_orientation
 from aos_engine.import_scan import inspect_folder, inventory, scan_folder
 from aos_engine.intensity import apply_intensity_rows, parse_intensity
@@ -42,6 +42,7 @@ from aos_engine.pipeline import (
     scene_consistency,
     portrait_light,
     protect_highlights,
+    protect_face_highlights,
     estimate_straighten,
     linear_to_uint8,
     save_jpeg,
@@ -101,6 +102,24 @@ def _review_quality(frame: dict, image: np.ndarray, default: int = 90) -> int:
         if 0 < w <= 1 and 0 < h <= 1 and min(width * w, height * h) <= 40:
             return max(default, 95)
     return default
+
+
+def has_inbound_develop(frame):
+    """A rating-only sidecar does not mean the photographer already edited the RAW."""
+    inbound = frame.get("inbound_json")
+    if not isinstance(inbound, dict):
+        return bool(inbound)
+    return bool(inbound and (not inbound.get("metadata_only") or inbound.get("sliders")
+                             or (inbound.get("recipe") or {}).get("user")))
+
+
+def sidecar_geometry(width, height, recipe):
+    """Convert clockwise native rotations to the counterclockwise XMP convention."""
+    fractions = crop_fractions(width, height, recipe)
+    if not recipe.get("lightroom_angle") and fractions["CropAngle"]:
+        fractions["CropAngle"] *= -1
+        fractions["StraightenAngle"] *= -1
+    return fractions
 
 
 def _linear_to_u8(image: np.ndarray) -> np.ndarray:
@@ -692,6 +711,9 @@ class Engine:
                 if getattr(info, "body_key", None):
                     updates.append("body_key=?")
                     update_args.append(info.body_key)
+                if getattr(info, "camera_level", None) is not None:
+                    updates.append("camera_level=?")
+                    update_args.append(info.camera_level)
                 if info.raf_ev:
                     updates.append("raf_ev=?")
                     update_args.append(info.raf_ev)
@@ -707,7 +729,7 @@ class Engine:
                 # A paired XMP belongs to the RAW. Never apply its recipe to a JPEG too.
                 sidecar = None if relative in paired else find_sidecar(path)
                 if sidecar is not None:
-                    parsed = read_lightroom_sidecar(sidecar, source_orientation=info.orientation or 1)
+                    parsed = read_lightroom_sidecar(sidecar, include_detail=True, source_orientation=info.orientation or 1)
                     if parsed:
                         try:
                             from aos_photo.xmp import read_curves
@@ -1572,15 +1594,7 @@ class Engine:
                 encoded = np.asarray(load_display_image(Path(preview)), dtype=np.float32) / 255.0
                 linear = np.clip(encoded ** 2.2, 0.0, 1.0)
             if pred:
-                values = self._develop_values(frame["id"], pred)
-                developed = apply_develop(
-                    linear,
-                    values,
-                    frame.get("as_shot_temp") or 5500,
-                    frame.get("as_shot_tint") or 0,
-                    camera=_render_camera(frame),
-                )
-                developed = self._apply_local(developed, pred, frame)
+                developed = self._develop_review(frame, pred, linear)
                 developed = apply_geometry(developed, pred.get("crop") if isinstance(pred.get("crop"), dict) else None)
                 developed = self._grade(frame, developed)
             else:
@@ -1632,6 +1646,8 @@ class Engine:
         frames = self.list_frames(shoot_id)
         if not frames:
             raise RuntimeError("This shoot has no frames.")
+        from .scene_level import scene_lookup
+        nearby_roll = scene_lookup(frames)
         partial = frame_ids is not None
         if partial:
             requested = set(frame_ids)
@@ -1643,8 +1659,15 @@ class Engine:
             if any(frame["id"] in done for frame in frames):
                 raise RuntimeError("A photo has been edited since this list opened. Reload before retrying.")
         brain = self._edit_brain(profile_version)
+        from .personal_develop import DevelopProfile
+        develop = DevelopProfile.load(brain) if preset["id"] == "ey" else None
+        from .portrait_roll_model import PortraitRoll
+        portrait_roll = PortraitRoll.load(brain) if preset["id"] == "ey" else None
         from .learning import adjustments
         learned = adjustments(self.db, brain.version) if preset["id"] == "ey" else {}
+        from .scene_meter import SCENE_CONTROLS, refine
+        coverage = (getattr(brain, "manifest", None) or {}).get("coverage", {})
+        fallback = None
         locks = self._locks(shoot_id)
         look = parse_intensity(intensity)
         catalog = (self.get_shoot(shoot_id) or {}).get("name") or ""
@@ -1677,7 +1700,13 @@ class Engine:
                 "edge_risk": frame.get("edge_risk") or 0,
             }
             signals = signals_from_frame(frame, embedding, catalog=catalog)
-            if brain.uses_base_stats():
+            missing = set()
+            if "supported" in coverage and meta["camera"] != "JPEG" and not has_inbound_develop(frame):
+                missing = SCENE_CONTROLS.difference(coverage["supported"].get(meta["camera"], ()))
+                if missing and fallback is None:
+                    from .brains import shipped_brain_dir
+                    fallback = Brain(self.root, verified_dir=shipped_brain_dir())
+            if brain.uses_base_stats() or (missing and fallback.uses_base_stats()):
                 linear = self._linear(frame)
                 signals["base_stats"] = base_render_stats(None if linear is None else apply_base_render(linear, _render_camera(frame)))
             raw = {
@@ -1695,6 +1724,13 @@ class Engine:
                 "Tint": float(frame.get("as_shot_tint") or 0),
             }
             predicted = brain.predict_sliders(features, embedding, signals)
+            predicted = {k: v for k, v in predicted.items() if coverage.get("measured", {}).get(k, 1)}
+            if missing:
+                baseline = fallback.predict_sliders(features, embedding, signals)
+                predicted.update({k: v for k, v in baseline.items() if k in missing})
+                meta["fallback"] = missing
+            if preset["id"] == "ey" and meta["camera"] != "JPEG" and not has_inbound_develop(frame):
+                predicted.update(coverage.get("softness", {}))
             raw.update(predicted)
             # The trained head predicts the personal look. Other looks own their
             # creative settings while retaining scene-dependent exposure and WB.
@@ -1743,12 +1779,34 @@ class Engine:
                 return {"cancelled": True, "shoot_id": shoot_id}
             self.update_job(job_id, progress=0.45 + 0.5 * index / len(frames), step="render", message=f"Rendering {index + 1} of {len(frames)}")
             anchored = row["anchored"]
-            shifts = learned.get(meta["camera"], {}) if not frame.get("inbound_json") else {}
+            personal = None
+            inbound_develop = has_inbound_develop(frame)
+            if develop and meta["camera"] != "JPEG" and not inbound_develop:
+                personal = develop.predict(frame)
+            if personal:
+                for k, value in personal["sliders"].items():
+                    if k not in locks:
+                        anchored[k] = row["anchor_values"][k] = value
+                        row["band_clamped"][k] = False
+                if "Shadows2012" in personal["sliders"] and "Shadows2012" not in locks:
+                    meta["personal_shadow_limit"] = personal["shadow_limit"]
+            shifts = learned.get(meta["camera"], {}) if not inbound_develop else {}
             if shifts:
                 anchored = {k: v + (0 if k in locks else shifts.get(k, 0)) for k, v in anchored.items()}
-            guarded, notes = apply_guardrails(anchored, meta, preset)
-            straighten = {"angle": 0.0, "confidence": 0.0, "apply": False}
             linear = self._linear(frame)
+            scene_notes = []
+            if (not inbound_develop and meta["camera"] != "JPEG" and
+                    (preset["id"] == "natural" or
+                     (preset["id"] == "ey" and (meta.get("fallback") or not brain.version.startswith("personal-"))))):
+                preserve = set(locks)
+                if meta.get("fallback"):
+                    preserve.update(SCENE_CONTROLS - meta["fallback"])
+                    if personal:
+                        preserve.update(personal["sliders"])
+                anchored, scene_notes = refine(linear, anchored, meta, frame.get("faces"), preserve)
+            guarded, notes = apply_guardrails(anchored, meta, preset)
+            notes.extend(scene_notes)
+            straighten = {"angle": 0.0, "confidence": 0.0, "apply": False}
             if linear is not None:
                 if meta["camera"] == "JPEG":
                     fill = portrait_light(linear, frame.get("faces") or [], guarded)
@@ -1756,12 +1814,63 @@ class Engine:
                         if name not in locks and value != guarded[name]:
                             guarded[name] = value
                             notes.append("portrait-fill-" + name)
+                face_recovery = 0.
                 if "Exposure2012" not in locks:
                     recovery = protect_highlights(linear, guarded, meta)
-                    if recovery:
+                    if personal and "Exposure2012" in personal["sliders"]:
+                        face_recovery = protect_face_highlights(linear, guarded, meta, frame.get("faces"))
+                    if recovery or face_recovery:
+                        # Adobe-trained EV already includes highlight recovery.
+                        # Avoid subtracting the native renderer's entire correction twice.
+                        if personal and "Exposure2012" in personal["sliders"]:
+                            recovery = min(recovery, .10)
+                        if face_recovery > recovery:
+                            recovery = face_recovery
+                            notes.append("face-highlight-recovery")
                         guarded["Exposure2012"] -= recovery
                         notes.append("highlight-protection-Exposure2012")
-                straighten = estimate_straighten(linear)
+                if personal and personal.get("finished_light") and not inbound_develop:
+                    from .pipeline import portrait_feedback
+                    changes = portrait_feedback(linear, guarded, meta, frame.get("faces"),
+                                                personal["finished_light"])
+                    for name, value in changes.items():
+                        if name not in locks and not (name == "Exposure2012" and
+                                                      value > guarded[name] and face_recovery):
+                            guarded[name] = value
+                            notes.append("portrait-meter-" + name)
+                if "CropAngle" not in locks and not inbound_develop:
+                    # A style model can learn typical edits, but cannot infer
+                    # the direction of gravity from neighboring frames.
+                    if not personal:
+                        straighten = estimate_straighten(linear)
+                    # Camera level and verified scene geometry take precedence
+                    # over the profile. A credible level frame also vetoes tilt.
+                    display = self._frame_display(frame) if (frame.get("preview_path")
+                              and Path(frame["preview_path"]).is_file()) else None
+                    camera_level = frame.get("camera_level")
+                    evidence = (level_evidence(display, check_background=camera_level is None)
+                                if display is not None else None)
+                    if camera_level is not None and abs(camera_level) <= 5:
+                        from .level import auto_camera_angle
+                        evidence = (auto_camera_angle(camera_level, evidence), .8, "camera-level")
+                    elif evidence is None and display is not None:
+                        nearby = nearby_roll(frame, display)
+                        if nearby is not None:
+                            evidence = (nearby, .65, "matched-background")
+                        elif (portrait_roll is not None and not straighten["apply"]
+                              and not (personal and personal.get("confirmed_roll"))):
+                            turn = portrait_roll.suggest(display, frame.get("focal"))
+                            if turn is not None:
+                                evidence = (turn, .6, "portrait-roll")
+                    if evidence:
+                        tilt, confidence, source = evidence
+                        threshold = .1 if source == "measured-horizon" else STRAIGHTEN_DEADZONE
+                        straighten = dict(angle=round(tilt, 2), apply=abs(tilt) >= threshold,
+                                          confidence=confidence, lightroom_angle=True)
+                        notes.append(source)
+                    elif personal and personal.get("confirmed_roll"):
+                        straighten = dict(angle=personal["confirmed_roll"], apply=True, lightroom_angle=True)
+                        notes.append("confirmed-roll")
                 if straighten["apply"]:
                     guarded["CropAngle"] = straighten["angle"]
                     notes.append("straighten")
@@ -1773,12 +1882,21 @@ class Engine:
                         item["learned"] = round(shifts[name], 4)
             # Freeze the camera calibration with the frame. Re-rendering an old
             # edit must not depend on whichever profile is currently active.
-            if preset["id"] == "ey" and rows and not frame.get("inbound_json"):
-                from .finish_color import freeze
-                color = freeze(getattr(brain, "manifest", {}) or {}, meta["camera"],
-                               guarded["Temperature"], meta["as_shot_temp"] or 5500)
+            if preset["id"] == "ey" and rows and not inbound_develop:
+                from .finish_color import freeze, frame_calibration
+                manifest = getattr(brain, "manifest", {}) or {}
+                calibration = frame_calibration(manifest, frame, meta["camera"])
+                color = freeze(calibration, meta["camera"], guarded["Temperature"], meta["as_shot_temp"] or 5500)
                 if color:
+                    if personal and personal.get("finished_light") and frame.get("faces"):
+                        from .finish_color import chroma_only
+                        color = chroma_only(color, guarded["Temperature"], meta["as_shot_temp"] or 5500)
                     rows[0]["finish_color"] = color
+            if rows and personal and look == 1.:
+                rows[0]["personal_finish"] = personal["finish"]
+                if frame.get("faces") and all(k not in locks and personal["sliders"].get(k, 0) < 0
+                                              for k in ("Texture", "Clarity2012")):
+                    rows[0]["portrait_detail"] = True
             self._keep_manual_sliders(frame["id"], rows)
             pre = frame.get("pre_sliders_json") or {}
             if isinstance(pre, str):
@@ -1818,7 +1936,10 @@ class Engine:
                 before = apply_develop(linear, {"Exposure2012": 0, "Contrast2012": 0, "Temperature": as_shot, "Tint": as_tint}, as_shot, as_tint, camera=camera)
                 if frame.get("blink_patch"):
                     linear = self._repair_linear(frame)
-                after = apply_develop(linear, {**{item["name"]: item["value"] for item in rows}, **(self._curve_token(frame["id"]) or {})}, as_shot, as_tint, camera=camera)
+                from .portrait_color import linear_cast
+                values = {item["name"]: item["value"] for item in rows}
+                values.update(self._curve_token(frame["id"]) or {})
+                after = apply_develop(linear_cast(linear, rows), values, as_shot, as_tint, camera=camera)
                 after = self._apply_local(after, {"local": previous_local, "intensity": look, "sliders": rows}, frame)
                 before_path = self.root / "renders" / shoot_id / f"{frame['id']}-before.jpg"
                 after_path = self._review_path(frame)
@@ -1862,7 +1983,15 @@ class Engine:
     def _linear(self, frame: dict, *, cache_only: bool = False):
         folder = self.root / "linear"
         raw = folder / f"{frame['id']}-sat15360-orient-rgbcam-f32.npy"
-        jpeg = Path(frame["path"]).suffix.lower() in JPEG_SUFFIXES
+        source = Path(frame["path"])
+        jpeg = source.suffix.lower() in JPEG_SUFFIXES
+        if source.suffix.lower() in (".arw", ".sr2"):
+            # Rebuild old Sony color data when the original is available.
+            # Preserve the previous cache for disconnected drives.
+            corrected = folder / f"{frame['id']}-white2-sat15360-orient-rgbcam-f32.npy"
+            if corrected.is_file() or (not cache_only and not frame.get("preview_only")
+                                       and source.is_file()):
+                raw = corrected
         cache = folder / f"{frame['id']}-srgb-u8.npy" if jpeg else raw
         with self._preview_lock:
             # Older versions stored expanded float arrays even for JPEGs.
@@ -2330,6 +2459,10 @@ class Engine:
             except json.JSONDecodeError:
                 return
         sliders = (inbound or {}).get("sliders") or {}
+        if rows:
+            rows[0].pop("native_finish", None)
+            if (inbound or {}).get("native_finish") and not any(item.get("locked") for item in rows):
+                rows[0]["native_finish"] = inbound["native_finish"]
         for item in rows:
             if item["name"] not in sliders or item.get("locked"):
                 continue
@@ -2357,6 +2490,7 @@ class Engine:
             return recipe
         if straighten.get("apply"):
             recipe["angle"] = float(straighten.get("angle") or 0)
+            recipe["lightroom_angle"] = bool(straighten.get("lightroom_angle"))
             recipe["constrain"] = True
         return normalize_recipe(recipe)
 
@@ -2389,10 +2523,48 @@ class Engine:
 
     def _apply_local(self, image, pred: dict | None, frame=None):
         rows = (pred or {}).get("sliders")
+        if rows and rows[0].get("native_finish") and any(r.get("source") == "xmp" for r in rows):
+            native = rows[0]["native_finish"]
+            if native.get("optics"):
+                from .camera_finish import apply as apply_optics
+                image = apply_optics(image, native["optics"])
+            if native.get("light_brushes"):
+                from .portrait_brush import apply as apply_brushes
+                image = apply_brushes(image, native["light_brushes"], native.get("skin_response"))
+            if native.get("finish_color"):
+                from .finish_color import apply
+                image = apply(image, native["finish_color"], 1.)
+            if frame and native.get("portrait_detail"):
+                from .local_masks import portrait_detail
+                values = {r["name"]: r["value"] for r in rows if r.get("source") == "xmp"}
+                image = portrait_detail(image, frame.get("faces"), values.get("Texture", 0),
+                                        values.get("Clarity2012", 0))
+            if native.get("face_radials"):
+                from .subject_finish import apply_masks
+                image = apply_masks(image, native["face_radials"])
+            if native.get("regions"):
+                from .region_profile import apply as apply_regions
+                from .portrait_regions import preview_regions
+                boxes = [f["bbox"] for f in (frame or {}).get("faces") or [] if f.get("bbox")]
+                if not boxes and (frame or {}).get("preview_path"):
+                    from .faces import load_preview_faces
+                    boxes = [f["bbox"] for f in load_preview_faces(frame["preview_path"])[1]]
+                _, fields = preview_regions(image, boxes)
+                image = apply_regions(image, fields, native["regions"])
+            if native.get("radial"):
+                from .portrait_lens import apply as apply_lens
+                image = apply_lens(image, native["radial"])
         if (rows and rows[0].get("finish_color") and rows[0].get("source") != "raw"
                 and not any(row.get("source") == "xmp" for row in rows)):
             from .finish_color import apply
             image = apply(image, rows[0]["finish_color"], parse_intensity(pred.get("intensity", 1.)))
+        if (rows and frame and rows[0].get("portrait_detail")
+                and not any(row.get("source") in ("raw", "xmp") for row in rows)):
+            from .local_masks import portrait_detail
+            values = {row["name"]: row["value"] for row in rows
+                      if row.get("override") is None and row["name"] in ("Texture", "Clarity2012")}
+            image = portrait_detail(image, frame.get("faces"), values.get("Texture", 0),
+                                    values.get("Clarity2012", 0))
         local = None
         if isinstance(pred, dict):
             local = pred.get("local") if isinstance(pred.get("local"), dict) else None
@@ -2465,7 +2637,7 @@ class Engine:
 
     def auto_straighten(self, shoot_id: str, frame_id: str) -> dict:
         frame = self._frame_in_shoot(shoot_id, frame_id)
-        measured = detect_straighten(self._frame_display(frame))
+        measured = detect_straighten(self._frame_display(frame), camera_level=frame.get("camera_level"))
         pred = self._ensure_prediction(frame)
         recipe = recipe_with_straighten(pred.get("crop") if isinstance(pred.get("crop"), dict) else None, measured)
         if measured.get("apply"):
@@ -2706,8 +2878,9 @@ class Engine:
 
     def _develop_review(self, frame, pred, linear):
         values = self._develop_values(frame["id"], pred)
+        from .portrait_color import linear_cast
         after = apply_develop(
-            linear,
+            linear_cast(linear, (pred or {}).get("sliders")),
             values,
             frame.get("as_shot_temp") or 5500,
             frame.get("as_shot_tint") or 0,
@@ -2951,20 +3124,12 @@ class Engine:
                     self.log(f"export decode failed {frame['filename']}: {exc}")
                     skipped.append({"frame_id": frame["id"], "error": "could not decode"})
                     continue
-            values = self._develop_values(frame["id"], pred)
-            rendered = apply_develop(
-                linear,
-                values,
-                frame.get("as_shot_temp") or 5500,
-                frame.get("as_shot_tint") or 0,
-                camera=_render_camera(frame),
-            )
+            rendered = self._develop_review(frame, pred, linear)
             recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
             preset_aspect = preset.get("aspect")
             current = normalize_recipe(recipe)
             if preset_aspect and preset_aspect != "4:5" and (is_identity(current) or (current.get("aspect") in {"original", "free"} and not current.get("crop"))):
                 recipe = {**current, "aspect": preset_aspect, "portrait": False, "user": True}
-            rendered = self._apply_local(rendered, pred, frame)
             rendered = self._grade(frame, apply_geometry(rendered, recipe))
             if preset_aspect == "4:5":
                 from aos_engine.framing import social_frame
@@ -3017,7 +3182,7 @@ class Engine:
         read = []
         for frame in self.list_frames(shoot_id):
             sidecar = find_sidecar(Path(frame["path"]))
-            parsed = read_lightroom_sidecar(sidecar, source_orientation=frame.get("orientation") or 1) if sidecar else None
+            parsed = read_lightroom_sidecar(sidecar, include_detail=True, source_orientation=frame.get("orientation") or 1) if sidecar else None
             if not parsed:
                 continue
             try:
@@ -3172,10 +3337,20 @@ class Engine:
                     recipe = json.loads(pred["crop_json"]) if isinstance(pred["crop_json"], str) else pred["crop_json"]
                 except json.JSONDecodeError:
                     recipe = None
+            if recipe is not None:
+                # A manual reset supersedes the original predicted angle.
+                sliders.pop("CropAngle", None)
+                sliders.pop("StraightenAngle", None)
             if recipe and not is_identity(recipe):
                 width = int(frame.get("width") or 3)
                 height = int(frame.get("height") or 2)
-                fractions = crop_fractions(width, height, recipe)
+                fractions = sidecar_geometry(width, height, recipe)
+                finish = pred["sliders"][0].get("personal_finish", {}) if pred["sliders"] else {}
+                if (not recipe.get("user") and finish.get("margins") and not recipe.get("crop")
+                        and float(pred.get("intensity", 1)) == 1. and not frame.get("inbound_json")
+                        and not find_sidecar(raw)):
+                    from .personal_develop import centered_margins
+                    fractions.update(centered_margins(finish["margins"], fractions["CropAngle"]))
                 sliders.update(fractions)
             source_orientation = frame.get("orientation") or 1
             orient = compose_orientation(source_orientation, tiff_orientation(recipe or {}))
@@ -3201,6 +3376,13 @@ class Engine:
                 if revisions is not None and revisions.get(frame["id"]) != token:
                     raise OSError("Original or XMP changed. Refresh the write plan.")
                 text = self._sidecar_text(raw, sliders, cull, preset_ref, pred["prediction_id"], folder)
+                finish = pred["sliders"][0].get("personal_finish") if pred["sliders"] else None
+                if (finish and float(pred.get("intensity", 1)) == 1. and not find_sidecar(raw)
+                        and not (folder / sidecar_name(raw)).exists()):
+                    from .xmp import add_personal_finish
+                    text = add_personal_finish(text, finish)
+                from .xmp import write_native_finish
+                text = write_native_finish(text, pred["sliders"], float(pred.get("intensity", 1)))
                 if delivery_frame is not None:
                     return {"text": text}
                 if metadata:

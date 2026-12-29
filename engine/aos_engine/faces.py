@@ -14,6 +14,8 @@ from __future__ import annotations
 import math
 
 import ctypes
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 import sys
 import threading
@@ -131,6 +133,22 @@ def eye_state(faces: list[Face] | None) -> str:
     return "open" if states else "no_faces"
 
 
+_calibrated_faces = ContextVar("calibrated_portrait_faces", default=False)
+
+
+@contextmanager
+def calibrated_faces():
+    """Frozen Sony profiles were fitted with YuNet even on Macs with Vision.
+
+    Scope this to one review task. Concurrent culling keeps its normal backend.
+    """
+    token = _calibrated_faces.set(True)
+    try:
+        yield
+    finally:
+        _calibrated_faces.reset(token)
+
+
 def detect_faces(image_rgb_u8) -> list[Face] | None:
     """Detect faces. ``None`` only when every backend is missing."""
     image = np.asarray(image_rgb_u8)
@@ -139,6 +157,11 @@ def detect_faces(image_rgb_u8) -> list[Face] | None:
     if image.shape[-1] == 4:
         image = image[..., :3]
     image = np.ascontiguousarray(image.astype(np.uint8))
+    if _calibrated_faces.get():
+        found = _yunet_faces(image)
+        if found is None:
+            raise RuntimeError("The calibrated portrait face detector is unavailable")
+        return _finalize(found)
     for backend in (_vision_faces, _mediapipe_faces, _yunet_faces, _cascade_faces):
         found = backend(image)
         if found is None:

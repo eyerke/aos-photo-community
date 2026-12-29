@@ -32,6 +32,8 @@ datas = [
 ]
 binaries = []
 hidden = [
+    "scripts.portrait_session",
+    "scripts.portrait_studio",
     "uvicorn.logging",
     "uvicorn.loops",
     "uvicorn.loops.auto",

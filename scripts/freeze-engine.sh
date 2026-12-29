@@ -33,7 +33,11 @@ tar -C "$ROOT/engine" \
   --exclude '*.egg-info' \
   -cf - . | tar -C "$STAGE/engine" -xf -
 
-"$VENV/bin/python" -m pip install "$STAGE/engine" pyinstaller
+engine_package="$STAGE/engine"
+if [[ "$(uname -s)" == Darwin ]]; then
+  engine_package="${engine_package}[mac]"
+fi
+"$VENV/bin/python" -m pip install "$engine_package" pyinstaller
 
 rm -rf "$ROOT/src-tauri/resources/engine" "$ROOT/src-tauri/.pyinstaller"
 mkdir -p "$ROOT/src-tauri/resources"
@@ -80,6 +84,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
     -install_name @rpath/libAOSFaces.dylib "$ROOT/src-tauri/packaging/FaceLandmarks.m" \
     -o "$internal/libAOSFaces.dylib"
   "$VENV/bin/python" "$ROOT/scripts/stage-mac-runtime.py"
+  "$OUT" --check-portrait-runtime
 fi
 
 echo "Froze $(file "$OUT")"

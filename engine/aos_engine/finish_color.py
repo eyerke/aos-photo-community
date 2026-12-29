@@ -93,6 +93,17 @@ def freeze(manifest, camera, temperature, neutral):
         return (weights[:8]+_context(temperature, neutral)*weights[8:]).round(7).tolist()
 
 
+def chroma_only(weights, temperature, neutral):
+    """Keep metered luminance and attenuate casts beyond the fitted WB range."""
+    matrix = np.asarray(weights, dtype=float)
+    luma = matrix @ np.array([.2126, .7152, .0722])
+    # The model's WB basis saturates at 100 mired. Do not apply a full
+    # residual when mixed artificial lighting needs a much larger shift.
+    shift = abs(1e6/max(2000, neutral) - 1e6/max(2000, temperature))
+    strength = min(1., (100/max(1., shift))**2)
+    return ((matrix-luma[:, None])*strength).round(7).tolist()
+
+
 def apply(image, weights, intensity):
     matrix = np.asarray(weights, dtype=np.float32)
     if matrix.shape != (8, 3) or not np.isfinite(matrix).all() or intensity <= 0:
@@ -105,3 +116,38 @@ def apply(image, weights, intensity):
         mapped = band + np.clip(delta, -.14, .14)*min(1., intensity)
         out[i:i+128] = np.clip(mapped, np.minimum(0, band), np.maximum(1, band))
     return out
+
+
+def session_calibrations(rows):
+    """Optional local rendering corrections grouped by date and ISO range."""
+    groups = defaultdict(list)
+    for row in rows:
+        signals = row.get("signals", {})
+        date = str(signals.get("captured_at") or "")[:10]
+        if len(date) != 10 or row.get("colors") is None:
+            continue
+        bucket = "high_iso" if (signals.get("iso") or 0) >= 800 else "standard"
+        groups[(date, bucket)].append(dict(row))
+    sessions = {}
+    pooled = fit([dict(r) for pairs in groups.values() for r in pairs])
+    for (date, bucket), pairs in groups.items():
+        cameras = fit(pairs)
+        if cameras:
+            # Small lighting groups can exaggerate green or magenta. Shrink
+            # their color transform toward the broader camera calibration.
+            for camera, model in cameras.items():
+                weight = min(1., model["pairs"]/30.)
+                if weight < 1 and camera in pooled:
+                    mixed = (weight*np.asarray(model["weights"]) +
+                             (1-weight)*np.asarray(pooled[camera]["weights"]))
+                    model["weights"] = mixed.round(7).tolist()
+            sessions.setdefault(date, {})[bucket] = cameras
+    return sessions
+
+
+def frame_calibration(manifest, frame, camera):
+    """Keep the existing camera calibration outside measured sessions."""
+    date = str(frame.get("captured_at") or "")[:10]
+    bucket = "high_iso" if (frame.get("iso") or 0) >= 800 else "standard"
+    models = manifest.get("session_finish", {}).get(date, {}).get(bucket, {})
+    return {"finish_color": models} if camera in models else manifest

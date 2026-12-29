@@ -112,7 +112,15 @@ The harness still uses these. Cull and edit behavior matches `/predict_cull` and
 | POST | `/presets/import-json` | `{preset}`. Imports a local JSON preset. |
 | DELETE | `/presets/{id}` | Deletes a custom preset. Built-in starters stay. |
 | GET | `/personal-style` | Active profile, XMP requirements, and whether a personal profile is trained. |
-| POST | `/personal-style/train` | `{path}`. Job. Fits a personal slider brain from raws and `.xmp` sidecars on this Mac. |
+| GET | `/portraits/available` · `/portraits` | Archive presence for navigation, or verified selection, per-version counts, local batches, excluded batches and latest job progress. |
+| POST | `/portraits/select` · `/portraits/start` | Select with `current` and `name`. Start an isolated Sony batch with `profile`, `name` and absolute folder `source`. Returns a job ID and pins the requested version. |
+| GET | `/portraits/{id}` · `/portraits/{id}/photo/{raw}/{kind}` | Read revision, decisions and inspection order. Preview a RAW fingerprint as `before`, `after` or `thumb` with private, uncached WebP responses. |
+| POST | `/portraits/{id}/source` · `/portraits/{id}/decision` | Link an absolute `source` folder. Save a `vote` of keep, adjust, skip or an empty string with the current `revision` and `raw` fingerprint. A stale revision returns 409. |
+| POST | `/portraits/{id}/approved` | With `revision`, collect verified approved XMP copies and open their folder on Mac. Returns `count`, `folder` and `opened`. |
+| POST | `/personal-style/train` | Job. Send `path` for a RAW and XMP folder, or the closed Classic catalog path with its inspection `revision`. Optional `holdout` selects a validation subfolder for XMP or an inspected master folder for a catalog. |
+| POST | `/personal-style/learning` | Boolean `enabled` and optional `reset`. Reset clears stored correction examples across profiles. |
+| POST | `/personal-style/review-xmp` | Send `frame_id` and `prediction_id` for a full-strength personal EY RAW edit with learning enabled. Reads only the adjacent XMP carrying that prediction ID. Returns bounded corrections, profile, local adjustment flag and a review revision. |
+| POST | `/personal-style/approve-xmp` | Repeat both IDs with `revision` and `approved: true`. Stale, unmatched and unchanged returns fail with 409. This updates one correction record per profile and original. It does not change files or existing edits. Three examples per camera and control are required for future edits. |
 | POST | `/personal-style/activate` | `{source: shipped\|personal}`. Switches the active local profile. |
 | GET | `/fixtures/sample-shoot` | Path of the CC0 fixture folder, for the dev Import screen. |
 | POST | `/shoots/{id}/retouch` | v1.x stub. 409 when the retouch provider is off. 200 stub when it is `local` or `byok`. No pixels are produced. |

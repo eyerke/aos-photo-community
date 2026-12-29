@@ -1,8 +1,377 @@
 # Studio—Y Photo · Progress and release plan
 
-**Updated December 27, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
+**Updated December 28, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.5.4](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.4) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.5.5](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.5) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+
+**Mac review and portrait profiles · December 28, 2026 · 1.5.5**
+
+[Review instructions, score and safeguards](PORTRAIT_PROFILES.md#review-in-the-mac-app). Added Review in the workspace and View menu on Macs with a private frozen archive. Choose a verified version for the next batch, return to the previous one, create a review from supported Sony RAWs, compare neutral and saved previews, rate by keyboard, undo, resume and save approved XMPs in Finder. The dashboard counts unique rated originals per version. Existing batches retain their original profile. No decision retrains a model.
+
+- **Real wedding** · Verified and connected all 731 RAWs to their predicted sidecars. Original decisions remain blank. A separate test copy recorded seven approvals, two adjustments and one skip after undo, correctly showing 7 of 9 rated (77.8%). These are scripted checks with no bearing on image quality or client readiness. Finder opened a collection of seven byte-identical sidecars.
+- **Packaging** · Reproduced missing Apple Vision support in the packaged runtime. Added the Mac Quartz dependency and a build check. The native face detector found one face where the frozen workflow found two, shifting exposure by 0.05 EV on a test frame. Scoped YuNet to calibrated portrait jobs, keeping Vision available for person masks and normal culling. Both fresh Sony test files matched the command workflow on every parsed XMP field after the fix. The profile and locked rendering files remained byte-identical.
+- **Validation** · Tested native light and dark appearance, profile rollback, version isolation, concurrent decisions, stale saves, edited collections and Mac packaging. Passed 1,132 engine tests, 29 Mac shell tests, 32 UI unit tests and 28 WebKit and Chromium checks. Two private-fixture tests and one unmounted test-store check skipped. The UI production build and lint passed.
+- **Still open** · Collect real photographer decisions and test on an unseen wedding. No scripted votes count toward delivery quality.
+
+**1.5.5 release checks** · The signed Apple Silicon build passed the Mac runtime check, eight packaged Chromium and WebKit checks, and a scan matching its three RAW files to the public sample shoot. The engine suite passed 1,132 tests with three unavailable fixture checks skipped. The Studio—Y download page passed its production build, type check, lint, unit tests, copy checks, design checks and assistant evaluations.
+
+**Mac release · 1.5.5** · Apple accepted the app and disk image separately. Both have stapled tickets and passed Gatekeeper. The verified installer replaces 1.5.4 and passed launch, forced exit, restart and offline preview checks on the release Mac. Confirmed 29 Rust tests, 32 UI unit tests, six packaged welcome checks and clean lint. Disk image SHA-256 `fe19d752ae19e90f996b4dfeb5f316cd000d9b9a41b44dc41e6993f49459523b`.
+
+**Local review** · On an isolated copy of the wedding, the signed app loaded the neutral, edited and thumbnail previews for frames 1, 366 and 731. After restart it retained all three test decisions. One approval, one adjustment and one skip gave 50% untouched across two rated photos. Verified the frozen profile and review checksums before opening the real batch at 0 of 731 reviewed.
+
+**Frozen Portrait 204 · December 28, 2026 · First full wedding review**
+
+Pinned 202, 203, 203 Guarded and 204 with their original personal model in a private, read-only archive. Verified switching and rollback, then checked that the restored 204 was byte-identical. The selection applies to local portrait batches only. The Mac app default is unchanged.
+
+[Local workflow, safeguards and evaluation](PORTRAIT_PROFILES.md#frozen-batch-review). Processed 731 distinct Sony RAWs spanning nine hours. Reopened every XMP in Studio Y and checked 29 in Adobe Camera Raw. All original RAW and sidecar hashes remained unchanged. Stored the private XMPs, proof sheets and measurements outside the repository.
+
+- **Rendered comparison** · 680 unique matches to finished exports. Studio Y moved closer than a neutral RAW opening on 603 and farther on 77. Mean ΔE76 fell from 20.354 to 9.785. The remaining 51 RAWs have sidecars but no scored pair. The shoot is familiar. No human delivery approvals have been recorded.
+- **Consistency and review** · The full and rolling gallery plans agreed on all 731. Flagged 24 sequence changes. A revised review rule caught four large differences missed by the original priority queue. Only review labels changed. The revised ranking needs a new wedding for validation.
+- **Feedback and rollback** · Added batch commands for verified profile selection, rollback, explicit decisions and bounded suggestions from corrected XMPs. No automatic preference changes. Fixed a simultaneous catalog-open race. The engine suite passed 1,126 tests with three missing-fixture skips.
+- **Still open** · Validate the ranking on an unseen wedding, collect actual delivery decisions and address orientation ambiguity without changing the frozen baseline. This first run used the local commands. The subsequent Mac workflow is documented above.
+
+**Portrait 204 · December 28, 2026 · Local candidate**
+
+[Method, comparison table and remaining gaps](PORTRAIT_PROFILES.md#portrait-204). Added face highlight protection, a second check for missed group faces, bounded low-light adjustments and a native color correction trained on 91 matched render pairs from 18 shoots. Rebuilt the private profile byte for byte. The installed app and default profile remain unchanged.
+
+- **500 development frames** · 204 lowered mean native ΔE76 to 7.395 versus 7.539 for 202, 7.413 for 203 and 7.415 for 203 Guarded. The most crowded 19 frames regressed.
+- **20 new RAWs** · Sealed 80 XMPs before matching finished exports from four shoots. Native 204 improved face and skin error versus Guarded but lost on backgrounds. Native 203 led overall at 8.580 versus 8.656 for 204. Adobe 202 led at 7.500 versus 7.516 for 204. Nineteen of 20 Adobe comparisons tied Guarded within 0.005.
+- **Verification** · 1,117 engine tests passed, three fixture-dependent skips. All 80 settings checks passed, all 20 native 204 previews reopened exactly and original file hashes matched. No public release.
+- **Next** · Keep 202 as a control. Limit renderer corrections to supported regions, preserve intentionally dim receptions and distinguish warm ambient light from mixed casts. Repeat on unseen galleries before switching defaults.
+
+**Portrait 203 · December 28, 2026 · Local candidates**
+
+[Training, blind results and limitations](PORTRAIT_PROFILES.md#portrait-203). Trained exposure adjustments separately for faces and backgrounds from 243 paired photos across 18 shoots. The additional Guarded variant limits extra light in haze and after strong recovery. Both retain existing global settings, skin smoothing and editable XMP brush locations. The app and default model are unchanged.
+
+- **500 development pairs** · Reproduced all four older baselines exactly. Native mean ΔE76 fell from 7.539 for 202 to 7.413 for 203 and 7.415 for Guarded. Guarded reduced face regressions versus 202 from 172 to 97 of 459 measured frames.
+- **First blind 20** · 203 improved whole-image means from 7.036 to 6.942 in Studio Y and 6.599 to 6.373 in Camera Raw. Face brightness worsened in both. A conservative follow-up helped on replay.
+- **Second blind 20** · Guarded improved Adobe from 5.909 to 5.789 and worsened Studio Y from 6.919 to 6.999. Face brightness was nearly unchanged in Adobe and worse in Studio Y. Keep 202 as the baseline. The two sets span six galleries from one photographer and one camera model.
+- **Verification** · 1,111 engine tests passed, three skipped for missing fixtures. Checked 160 sidecars across the trials and replay, 40 exact native reopens, source integrity and two byte-identical profile rebuilds. Local XMP deliverables and comparison panels are separate. No originals or existing edits changed.
+- **Next** · Separate native rendering differences from exposure prediction. Address missed group masks and night casts. Check new galleries with flash and independently contributed files before broadening claims.
+
+**Portrait 202 · December 28, 2026 · Local candidate**
+
+[Profile creation and evaluation](PORTRAIT_PROFILES.md#portrait-202). Fitted camera balance from 149 prior RAWs across 30 shoots. Added a neutral preview check, protection for deep recovery and highlights, separate sunset background adjustments and a reference-pair check for mismatched poses. No newborn-specific changes. The installed app and active personal model are unchanged.
+
+- **500 historical pairs** · Mean native ΔE76 for 188, 200, 201 and 202 was 7.955, 7.631, 7.621 and 7.539. All three baselines reproduced exactly. Mean improved over 201 on 21 of 31 shoots. This set informed development.
+- **20 fresh pairs** · Retired an initial batch with newborn subjects and replaced six unreliable wedding matches using the frozen profile. The five-shoot test averaged 7.938 natively and 7.711 in Adobe. Both averages led, driven by one gym still life. Adobe favored 202 over 201 twice, favored 201 eight times and tied ten times. Face and skin errors were essentially flat. Background error increased. Keep 202 optional.
+- **Verification** · 1,099 engine tests passed and three skipped for unavailable fixtures. Verified 80 sidecar predictions and 20 exact native reopens, checked source hashes and reproduced the profile byte for byte. Private inputs, launcher, report, XMPs and comparison images stay local.
+- **Next** · Distinguish still lifes from people, retain cooler neutral materials, improve backlit faces and retest on fresh galleries with real flash and independent photographers.
+
+**Portrait 201 · December 28, 2026 · Local candidate**
+
+[Method and limitations](PORTRAIT_PROFILES.md#portrait-201). The optional batch profile starts from 188's exposure, uses 200's local brushes, distinguishes close-ups and environmental portraits and moderates exposure changes between comparable frames. No installed app or active model change.
+
+- **500 historical pairs** · Native mean ΔE76 was 7.955 for 188, 7.631 for 200 and 7.621 for 201. Both prior scores reproduced exactly. The small lead over 200 came with 242 wins, 228 losses and 30 ties. The benchmark informed development.
+- **Gallery consistency** · Measured 54 comparable pairs from 14 shoots with the gallery adjustment on and off. Mean absolute exposure difference after accounting for camera settings fell from 0.116 to 0.074 stops. Between-frame variation in signed lightness error fell from 2.13 to 1.89 L*.
+- **Fresh 20** · An older folder audit flagged three possible repeats in an initial batch. Retired the whole batch and tested the unchanged profile on six different shoots. The final test favored 201 over 188 in both engines. Against 200, native error was effectively unchanged and Camera Raw error fell from 9.47 to 9.43. Face error rose slightly in both engines. Keep 201 opt-in.
+- **Checks** · 1,089 engine tests passed, three skipped for missing fixtures. Verified all 60 fresh sidecars against the two renderers, checked source fingerprints again and reproduced all 20 native 201 previews exactly. Priorities are indoor white balance, exposure for high-key newborns, real flash tests and an independent photographer cohort.
+
+**Portrait 200 · December 28, 2026 · Local candidate**
+
+[Profile method and diagnostics](PORTRAIT_PROFILES.md#portrait-200). Added lighting cues, separate face and environment adjustments, local skin color controls, a second calibration for preview accuracy and a repeatable 500-pair regression benchmark. The installed app and active personal profile are unchanged. Keep 188 for Adobe delivery.
+
+- **Development** · On 500 historical pairs from 31 shoots, native mean ΔE76 fell from 7.955 to 7.631. 303 frames improved, 192 regressed and 5 tied. This set informed tuning.
+- **Blind predictions** · Locked 20 new RAW predictions from six other shoots before matching the final exports. Native error fell from 8.15 to 7.92, with 11 wins. Camera Raw error rose from 7.36 to 7.45, with 10 wins. The native to Adobe gap fell from 4.37 to 4.02.
+- **Diagnosis** · In 40 extra Camera Raw renders the 200 masks paired with 188 global settings gave the best face match. Brightness still drifted on light interiors, shaded groups and strongly backlit scenes. Test exposure separately for bright interiors and subjects facing away. Keep these 20 in the diagnostic set going forward.
+- **Verification** · All 20 sidecars reopened exactly in the local engine. Verified Adobe controls, lens and camera profile digests, and original RAW and sidecar fingerprints. The engine suite passed 1,085 tests with three missing-fixture skips. No real flash coverage. Profile, data, XMPs and review sheets stay outside the repo.
+
+**Skin rendering, selective exposure and casts · December 28, 2026 · Local experiment**
+
+[Training and test method](PORTRAIT_PROFILES.md#selective-portraits-187-and-188). Added separate face and background color and light controls, matte-edge protection, a sensor correction for extreme Sony α7 III magenta gains and highlight-aware recovery. The installed app and active personal profile are unchanged. All personal data, sidecars and proof sheets remain local.
+
+- **187** used 32 aligned face pairs from 40 earlier development captures. On 20 new RAWs from six shoots, mean error against finished exports fell from 9.87 to 9.25 natively and 8.72 to 7.91 in Camera Raw. Removing only face color raised face chroma error from 3.56 to 3.98. Removing only background exposure raised background lightness error from 6.27 to 6.53. Retired these frames for diagnosis.
+- **188** used another 20 RAWs from seven shoots. Six shoots overlap the first set. The closest cross-set capture was 56 seconds away. Predictions were locked before opening the matched reference images. Compared with 186, mean ΔE76 fell from 10.75 to 9.85 natively (13 wins) and 8.84 to 7.39 in Camera Raw (15 wins). Native skin error fell from 9.61 to 8.83 on 17 measurable frames. Native face chroma error fell from 5.23 to 4.81 on 18. Background lightness error fell from 9.11 to 7.66 natively and 7.17 to 5.38 in Adobe on 19.
+- **Renderer replay**. The same-XMP gap between Studio Y and Camera Raw increased from 4.70 to 5.29. Fitting the background response from the earlier isolated Adobe renders reduced it to 4.90 on replay. Native error against the photographer's export then measured 9.63. Sidecars remained identical. This replay is diagnostic. All 20 native previews reproduced pixel for pixel on reopen. The originals and existing sidecars passed hash checks. Final engine test run across four local groups passed 1,081 tests. Three skipped for unavailable fixture stores.
+- **Remaining**. Keep 188 optional. Preserve dark backgrounds behind bright portraits, correct foliage spill and amber skin, and recover small backlit faces against white sand. Verify the preview correction on unrelated shoots. This is a personal-profile frame test with two Sony bodies and one photographer.
+
+**Native camera response and difficult light · December 28, 2026 · Local experiment**
+
+[Method, validation and limitations](PORTRAIT_PROFILES.md#calibrated-portraits-185-and-186). Fit a 36-term response and per-lens radial maps on 127 aligned pairs. Four calibration folds reduced mean ΔE76 from 7.01 to 4.89. All four camera and lens combinations improved on held-out landmark displacement. Estimated sun and shade adjustments from the existing 245 examples. Added separate protection for deep backlight, cool shade and bright amber interiors.
+
+- Tested 40 different RAWs across four events outside the calibration pool, split into two consecutive groups of 20. No shared RAW hashes with the prior two comparisons. Earlier personal training saw related dates. Each group was frozen before opening its reference pixels. The reference is the original Lightroom color export, matched by time, camera, ISO and image features.
+- **185** narrowed the mean native-to-Adobe gap with identical settings from 8.16 to 5.91 on the first group. Native error against the exports fell from 11.27 to 10.65, while Adobe went from 8.64 to 8.58. Retired these examples to development. The revised profile improved three of the four affected Adobe replays. A severely backlit frame fell from 24.51 to 3.43. This replay helped guide the revision.
+- **186** narrowed the same-settings gap from 7.44 to 5.58 on the second group, improving 15 of 20. Native error against the exports went from 9.53 to 9.21 with 12 wins. Adobe finished effectively level at 8.42 to 8.43. Native reds improved from 11.15 to 10.62, but native face error increased from 9.60 to 10.38 on 18 frames. Keep the revision optional. Review face exposure, mixed light, saturated greens, cool shade and scene intent before changing the default. These tests establish renderer progress only within this workflow.
+
+**Camera, lens and Adobe compatibility · December 28, 2026 · Local experiment**
+
+[Portrait 184](PORTRAIT_PROFILES.md#calibrated-portrait-184) separates the personal Lightroom controls from the native renderer's color and lens correction. Trained on 245 other frames. Fitted native correction on 127 aligned pairs covering four Sony body and lens combinations. Preserved a private regression set of 20 different RAWs from four familiar shoots. Predictions were frozen before reconstructing the references. This is a new-frame test within familiar events.
+
+- In Camera Raw, mean aligned ΔE76 against the Lightroom reconstructions fell from 15.32 to 7.45. All 20 improved. The reconstructions averaged 0.51 against the actual color exports. All 20 matched the expected Adobe camera and lens profile identifiers. All 48 mask checks changed pixels, including separate checks of subject, face and background groups. Brush boundaries still need review.
+- In Studio Y, mean error fell from 10.07 to 9.71. Twelve frames improved and eight regressed. Face and red errors rose. Disabling only the new native correction increased error to 13.00. Native correction estimates color and edge brightness. Adobe handles lens geometry and chromatic aberration.
+- A second standalone run reproduced the reopened controls on all 20. Keep 184 opt-in and review native face exposure, reds, shade and bright outdoor ceremonies before testing on entirely new events. The installed default and public release are unchanged.
+
+**Reds, highlight warmth and contrast · December 28, 2026 · Local experiment**
+
+[Profile method and limits](PORTRAIT_PROFILES.md). Fit a scene-dependent correction over 181. It adjusts the interior points of three RGB curves, estimates red hue and saturation after the tonal change, and compensates for unintended light and color shifts on faces. Low contrast, bright skin, neutral highlights and a broad amber cast receive separate treatment.
+
+- **182** trained on 444 aligned examples from 18 shoots. Froze 118 distinct RAW predictions from seven other shoots. Matched 112 to approved color exports. Average Lab error fell from 8.69 to 8.59, including 9.07 to 8.88 on 69 difficult frames. Across 41 wedding matches, red color error fell from 9.66 to 9.11 and highlight warmth error from 5.41 to 5.03. Overall contrast error rose from 1.75 to 1.77 and face color error from 6.66 to 6.77. On the 37 matches with previously unrepresented dates, Lab error rose from 7.03 to 7.12. Keep the split visible.
+- **Decoder replay.** Two clipped Sony wedding windows had false magenta over 1.81% and 1.59% of their previews. The revised decoder reduced both measured areas to zero using the exact same sidecars. Kept the original 182 scores. The replays count as development checks.
+- **183** added 70 retired portrait examples to the training pool. The final fit used 514 pairs across 23 shoots. Tested 96 fresh frames, including six different portrait shoots and new files from the two weddings. All test dates and hashes were distinct from the new fit and the base profile dates. Earlier finish layers had seen other frames from some of these shoots. The three profiles used the revised decoder for this comparison. Matched 91 unique approved files, with five unscored. 183 reduced overall error on 62 versus 181, 57 versus 182 and 85 versus the camera preview.
+
+| Final test, lower error is better | Frames | 181 | 182 | 183 |
+|---|---:|---:|---:|---:|
+| Overall Lab | 91 | 8.929 | 8.719 | 8.658 |
+| Highlight warmth | 91 | 4.064 | 3.869 | 3.863 |
+| Contrast | 91 | 1.906 | 1.860 | 1.864 |
+| Red color | 67 | 8.577 | 8.352 | 8.342 |
+| Red axis | 67 | 5.160 | 5.142 | 5.199 |
+| Face light | 80 | 6.277 | 6.348 | 6.298 |
+| Face color | 80 | 6.243 | 6.250 | 6.166 |
+
+The strongest gains came from challenging light and weddings. Contrast error fell from 1.924 to 1.760 on 39 difficult frames. Wedding red color error fell from 10.275 to 9.627 on 27 measurable frames, but portrait red color error rose from 7.431 to 7.475 on 40. Mean highlight color was still about one b* unit cooler than the reference. Watch for washed-out backlit groups, cool reception backgrounds and bright faces. These are image-difference measurements. No photographer preference or delivery-rate claim follows from them.
+
+Paused with 183 optional. All 214 sidecars were created separately from the source folders. Verified 38 reimports, offline workbench and batch export agreement and 189 automated tests. Profiles and proofs remain private. No app install or public release. Next compare paired XMPs in the same Adobe renderer and have the photographer judge masked, randomized alternatives by scene before choosing a new default.
+
+**Independent portrait controls · December 28, 2026 · Local experiment**
+
+[Profile method and limits](PORTRAIT_PROFILES.md). Added person and inverse-background exposure, additional face light, face temperature and tint, plus red hue and saturation. Apple Vision estimates people locally. Missing or ambiguous foreground and background measurements retain the previous treatment. The existing 3,086-edit personal model remains the foundation. No change to the installed app, active profile or public build.
+
+- **179** fitted 184 usable examples from 200 registered pairs across 13 shoots. Of 124 new predictions, 112 matched approved color exports. Relative to 178, skin color error fell from 7.43 to 6.29 and background error from 6.20 to 5.86. Subject error edged up from 5.76 to 5.77.
+- **180** retired 82 of those matches into development. Refitting used 259 usable examples across 16 shoots. This pass adjusted for dark clothing under well-lit faces. Of 94 new frames, 86 matched. Subject, face brightness and face color errors fell from 6.06, 6.01 and 7.76 in 178 to 5.94, 5.34 and 6.53. On this same set, 179 was better on backgrounds and reds.
+- **181** combined 180's people measurements with 179's background and red fits, added saturation that tapers on strong reds and limited background lift near white. Froze 52 more sidecars before matching. Six kept the previous profile. Six lacked a reliable match. The measured sample includes 10 frames from two shoots withheld from the regional fits and 36 new frames from five familiar shoots. These are fresh files from previously evaluated events. This was a frame-blind comparison, with no claim of unseen-photographer validation.
+
+| Final set, mean error vs approved exports ↓ | Frames | Camera preview | 178 | 179 | 180 | 181 |
+|---|---:|---:|---:|---:|---:|---:|
+| Overall Lab | 46 | 24.47 | 10.80 | 10.48 | 10.68 | 10.59 |
+| Subject light | 40 | 18.30 | 7.87 | 7.54 | 7.60 | 7.58 |
+| Background light | 46 | 22.20 | 7.72 | 7.19 | 7.56 | 7.34 |
+| Face light | 39 | 23.51 | 7.18 | 6.51 | 6.40 | 6.31 |
+| Face color | 39 | 11.22 | 7.12 | 6.27 | 6.16 | 6.14 |
+| Red color | 43 | 18.35 | 9.03 | 8.98 | 8.91 | 8.90 |
+| Red axis | 43 | 11.16 | 5.62 | 5.63 | 5.58 | 5.63 |
+
+181 was closer overall than the camera preview on 43 of 46, and closer than 178 on 26 with 15 worse and five ties. It had the lowest average face errors. 179 retained the best overall and background scores. Red-axis error improved on the two held-out shoots (6.31 to 5.63) but worsened on familiar shoots (5.41 to 5.63). Among 14 measurable wedding frames face brightness improved on 12. Low artificial light, warm reflections, and white clothing against bright windows still need review. Keep regional profiles opt-in.
+
+All 270 predictions were hash checked and kept separate from originals. Reopened 36 isolated RAW and XMP pairs with a mean absolute preview discrepancy of 0.26 per 8-bit channel. Verified offline profile save, reload and XMP export against the batch runner, plus 113 engine tests. Measurements compare Studio Y renders against existing color exports. No new finished JPEGs. Adobe mask regeneration and matching Lightroom renders remain unverified. Private profiles, sidecars, comparisons and reports stay outside source control.
+
+**Backlight recovery · December 28, 2026 · Local experiment**
+
+[Method and comparison guide](PORTRAIT_PROFILES.md). Trained a new correction over Portrait 174 on 118 registered pairs from nine previously evaluated shoots. Three candidates failed alignment. The original personal model, installed app and active profile remain unchanged.
+
+- The initial blind pass matched 78 frames. Overall error improved on 44, but skin brightness improved on only 24 of 68 measurable frames. The next trial on two additional shoots improved overall color on 21 of 30 while *worsening* skin on 19 of 28. Both shoots shared calendar dates with earlier work. These trials are development evidence for later revisions.
+- After restricting the lift, froze another 46 frames, then 40 additional high-contrast frames selected from camera previews. These include previously sampled shoots. In the 44 plus 35 matched comparisons, 177 was closer to the finished export than the embedded camera preview in all 79. The original 174 edit accounts for nearly all of this difference. Only five scored edits changed relative to 174. Four improved overall. All four with measurable skin worsened on that metric.
+- Experiment 178 adds a guard for already-lit subjects on pale backgrounds. This is a **post-test replay**. The correction engaged on eight of 227 outputs, including two unpaired wedding frames. Among six scored changes, five improved overall. Skin error fell on all three with sufficient samples. Red error increased on all six. Keep this opt-in. Check new independently held backlit shoots, including mixed groups, before promotion.
+- Saved 227 new evaluation XMPs, six separately marked training replays, 187 comparison sheets with a finished reference, 24 additional wedding comparisons without a reference, a private CSV and a profile workbench. 186 comparisons supported a common camera-preview alignment. 16 other evaluation frames lacked a reliable finished match. The Mac app was not replaced. No full-resolution JPEG exports. Eight reimports reproduced Studio Y previews within 0.21 mean absolute RGB levels out of 255. Browser and batch settings matched. 62 focused tests passed with one dependency warning. Adobe rendering remains unverified.
+
+**Subject-aware portrait finish · December 28, 2026 · Local development**
+
+[Profile creation and safeguards](PORTRAIT_PROFILES.md). Trained a new finish over the existing personal profile and protected curves using 175 registered pairs from 16 shoots and 303 face measurements. The installed app and active model are unchanged. No private files were published.
+
+- Evaluated 146 new RAWs. Recorded 323 distinct RAW hashes across development and evaluation, with disjoint capture dates between the two groups. Predictions were made from isolated RAWs before matching references. The first pass matched 52 of 74 through both matching and alignment checks. An entire folder lacked reliable counterparts. The next pass matched 33 of 36. Both passes informed later safeguards and count as replays for the final model. On those 85 replays, Lab error fell from 11.38 to 10.75.
+- The final comparison used 20 frames from two additional portrait shoots and 16 unseen frames from two previously evaluated weddings. The wedding results measure transfer within familiar events. Both candidate renders were generated before scoring. The final choice between them used these results. Reserve another independent wedding for confirmation.
+- Against the protected 171 baseline, the selected face-informed global curves improved mean Lab error from 11.02 to 10.38 on the last 36 frames, with 27 wins. Skin lightness error fell from 6.92 to 6.10 on 31 measurable frames, including 7.19 to 6.06 on 11 wedding frames. Highlight warmth error fell from 3.75 to 3.57. The fraction over L* 98 went from 3.43% to 3.33%. Central skin remained 4.00 L* too dark on average. Snow backlight, strongly colored light and window silhouettes still need work.
+- Individual radials improved skin error on replays but raised it to 6.57 on the last set. They remain experimental and off in the recommended profile. The working set contains 146 XMPs, 121 private comparisons against existing finished photos and 25 unscored frames. No full-size JPEG exports. Only Studio Y rendered the predictions. Lightroom mask appearance and cross-camera performance still need confirmation.
+- The engine suite passed 1,024 tests with three skips and one dependency warning. Four real sidecars in each mode reopened in clean libraries within 0.13 mean absolute RGB levels out of 255 per frame. Verified the offline workbench, save and reopen, and matching browser and batch XMP settings. No release or acceptance change.
+
+**Personal finish and Profile Studio · December 28, 2026 · Local development**
+
+[Creation guide and evaluation method](PORTRAIT_PROFILES.md). Trained a finish layer over the existing 3,086-edit profile using 86 registered RAW and finished-color pairs from seven separate shoots. Sampled across each folder with a fixed seed. Verified 184 distinct RAW hashes across 88 training candidates and 96 test frames. Held-out dates were absent from both training sets. All test predictions were frozen before looking at the corresponding test exports. Two training frames and five test frames lacked reliable matches. The personal model, installed app, originals and adjacent edits remain unchanged.
+
+| Run | Verified / predicted | Closer in Lab | Mean Lab error | Highlight warmth error | Red error | Facial lightness error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial, five shoots | 55 / 56 | 43 | 11.07 → 10.20 | 4.56 → 4.82 | 5.80 → 5.12 | 6.45 → 6.09 |
+| Protected highlights, four different shoots | 36 / 40 | 28 | 10.98 → 10.22 | 5.11 → 4.94 | 6.29 → 5.84 | 8.42 → 8.61 |
+
+- The second rule was introduced after the first test. It uses the same fitted weights. Do not rank variants across different samples. Highlight measurements covered all matched photos. Red and skin metrics each covered 48 frames in the first set and 31 in the second. On the second set, 26 highlights and 24 red regions improved, but only 11 faces or groups of faces had smaller average lightness error. The fraction over L* 98 rose from 3.33% to 4.91%. Keep the profile opt-in. Next address bright faces and window backlight with separate shadow and highlight protection.
+- Saved 96 XMP-only photo edits, two sets of private comparison sheets and an offline workbench with 12 real previews. The browser supports named JSON variants and single-photo XMP. Verified live adjustments, save and reopen, keyboard navigation, narrow layout, no network requests and XMP export. Applied a downloaded variant to a RAW in a separate temporary library. The Python runner and browser matched on all parsed sliders and curves. The macOS picker wrapper was syntax checked only. The workbench is separate from the installed Mac app.
+- Compared four Sony ARWs from two bodies against temporary DNG conversions made with dnglab 0.9.0 in lossless mode without embedded originals. Also imported two Adobe denoised DNGs separately. The engine previously substituted 5500 K and zero tint for these DNGs. It now derives normalized multipliers from valid three-channel AsShotNeutral when native RGGB levels are absent. The four converted files matched the RAW as-shot estimates within 0.03 K. Aligned Lab error against the RAW render fell from 4.85 to 1.36 on average. Camera and orientation were retained. The denoised files still produced exposure differences over 1 EV, and decoded samples were not identical. Retain direct RAW input. No default conversion or claim about another vendor's internal workflow.
+- 37 focused tests passed. The private profile, recipes, manifests, photos and proofs are excluded from source control. No deployment or acceptance status change.
+
+**Personal finish · December 28, 2026 · Reference-guided proofs only**
+
+Compared 21 full-profile review renders to the same registered color exports. Finished photos had higher mean CIELAB chroma on 20 frames and higher mean lightness on nine. A uniform +0.14 EV with added contrast and color made lightness closer on just seven. Instead, trialed small color and tone changes guided by each known reference, protecting highlights and keeping crop, texture and clarity intact. Retained 19 alternate sidecars, including eight at +0.05 to +0.23 EV. Kept two previous edits. Across all 21, mean absolute L* error went from 5.41 to 4.25 and mean pixel distance in Lab from 8.55 to 6.77. These are fitted examples. The references guided both adjustment and selection. Test any learned rule on unseen sessions before activation. No active profile or app changes.
+
+**Portrait straightening · December 28, 2026 · Local candidates only**
+
+Trained on 1,759 explicit Lightroom CropAngle labels from nine folders. The new local trainer pairs same-stem RAW and XMP files, excludes ambiguous stems, rejects angles outside ±5° and deduplicates embedded previews. The feature extractor measures sharp lines, blurred background gradients, horizon stability under known rotations, lens focal length and image statistics. Three mirrored LightGBM regressors must agree on direction. Five folds grouped by folder selected a 0.4° threshold and corrections are capped at 1.5°. The stronger research variant adds paired GeoCalib roll, pitch and uncertainty readings using the checkpoint below, seed 168, original and reflected previews in batches of up to four pairs. The app has no new runtime dependency. The native fallback requires explicit profile opt-in and leaves locked angles, incoming edits and stronger evidence alone. The installed app and active profile remain unchanged.
+
+**Blind test on a local external drive.** Chose 20 new RAW frames per folder across five folders held out from both rotation fits, with seed 16800 plus folder index. Checked camera preview hashes and excluded known previous evaluation files. Used isolated RAW-only Studio Y libraries with the shipped default profile, cached geometry for the research run and froze predictions and sidecars before scoring the reference XMPs. This tests one photographer's recorded angle choices. Some dates and shoots have appeared in earlier work.
+
+| Rotation method | Mean absolute error, 100 | Within 0.5° | Within 0.5° on 77 substantial turns | Errors over 1° |
+| --- | ---: | ---: | ---: | ---: |
+| Previous engine | 0.867° | 32 | 12 | 39 |
+| Native fallback | 0.742° | 44 | 31 | 31 |
+| Geometry fallback | 0.636° | 53 | 38 | 23 |
+
+- Geometry brought 38 closer, moved 10 farther away and left 52 unchanged. Mean error fell in each folder, from 0.882° to 0.675° across 80 non-wedding photos and 0.808° to 0.479° on 20 wedding photos. Three of four near-level references already had false turns of at least 0.3°. The fallback introduced a fourth.
+- Replayed the 14 unresolved development frames separately. Training excluded the replay photos and immediate neighbors but included other frames from those shoots. Geometry improved six, worsened one and skipped seven. Four landed within 0.5°. Mean error fell from 1.127° to 0.900°. The earlier reference-based repairs match all 14 angles within 0.006° and are excluded from model scores.
+- **Separate safety challenge.** Selected 61 additional frames by reference angle, so this was a targeted test. Of 21 near-level frames (≤0.1°), the baseline turned six and the geometry fallback turned ten. Of 40 tilted frames (1–3°), the baseline landed six within 0.5° and geometry landed 16. A stricter policy only accepts a geometry turn ≥0.75° with a second same-direction estimate within 0.5° from the previous engine or, when absent, the native model. This produced zero false turns but only seven close tilt corrections. The two models share features. Keep automatic activation off pending better calibration on level portraits, soft newborn backgrounds and conflicting lines.
+- **Full personal profile.** Ran 23 RAWs using a private copy of the active 3,086-edit profile. All 15 recent frames shared capture timestamps with profile training, so their mean absolute slider differences (0.015 EV, 35 K, 0.20 texture, 0.07 clarity) measure recall. These 15 used the experimental fallback. Eight additional frames from two dates absent from profile training used the unchanged personal profile. Compared 21 visually registered color exports with Studio Y review renders. Two newborn frames had no verified finished match. Across the eight unfamiliar frames, mean absolute scene lightness error fell from 19.00 to 7.18 CIELAB L* units versus as-shot development, improving all eight. This measures aligned luminance only. Warmth, saturation and local contrast remain visibly different. Studio Y previews and Lightroom rendering of a sidecar can differ.
+- Saved 137 XMPs privately (100 blind, 14 replay, 23 full profile). No full JPEG exports. Prediction records, trained weights, angle comparisons and chat proofs stay outside Git. Existing suite passed 1,002 tests with three fixture skips. After final changes 82 focused tests passed, including seven new tests. No release or acceptance status change.
+
+**GeoCalib trial · December 28, 2026 · Local experiment only**
+
+**Keep the current editor.** Unrestricted GeoCalib roll was farther from the finished Lightroom angle on 124 of 180 additional Sony RAWs. A conservative combination improved average error by 7.1%, primarily on weddings, but introduced unwanted turns. Of the 14 unresolved examples from the previous replay, GeoCalib alone improved three and worsened 11. The combination improved two, worsened one and left 11 unchanged. Only one came within 0.5°. These 14 belong to the development set.
+
+| Additional frames | Studio Y average absolute error | GeoCalib alone | Combined | Combined using EXIF focal length |
+| --- | ---: | ---: | ---: | ---: |
+| Primary 120, six shoots | 0.899° | 4.398° | 0.848° | 0.834° |
+| Second wedding, 60 more | 0.753° | 1.567° | 0.674° | 0.668° |
+| All 180 | 0.850° | 3.455° | 0.790° | 0.779° |
+
+- The combined method preserved every nonzero Studio Y correction. Of 57 changes, 34 were closer to the recorded angle and 23 farther. Of 122 reference tilts of at least 0.5°, the count within 0.5° rose from 17 to 42. Turns of at least 0.3° on 13 nearly level references (at most 0.1°) increased from one to four, or five with the focal prior. Across 80 wedding images the combined mean error fell from 0.769° to 0.655°. Across the other 100 it fell only from 0.916° to 0.898°, with 12 wins and 14 regressions.
+- Used Studio Y development commit `7111a2b` and its default profile in isolated libraries. Selected 20 additional frames spread across each of six folders, then tested the unchanged rule on 60 frames from a second wedding after seeing the primary results. Locked each set's predictions before scoring the corresponding reference edits. Verified 356 distinct camera previews across development and evaluation. Shoots and photographer overlap earlier work. These scores measure rotation preferences, not color, cropping, physical gravity or superiority to Imagen.
+- Used [ETH Zurich GeoCalib](https://github.com/cvg/GeoCalib/tree/1dedb29f94fc11b896c5f572005978aeebccd67f) with the v1.0 pinhole checkpoint (SHA-256 `86d6aeacd8bbd974c59ce39f61854e00d36911c732ad89be471476fd708722ac`), PyTorch 2.8, Metal and seed 167 per inference. Camera previews were oriented and resized by Studio Y. A known turn on a sample image established the negative sign for conversion to XMP. Two views took a median of 0.39 seconds per photo for inference. No weights, private data or new dependencies shipped.
+- Chose thresholds by minimizing mean absolute error on the earlier 176 examples. For zero Studio Y angles, use original and mirrored estimates in a common coordinate system. Require matching signs, disagreement at most 3°, mean reported uncertainty at most 8° and mean turn at most 5° in magnitude. Apply 70% of the mean, skip turns below 0.35° and cap at ±1.25°. The EXIF variant supplied a focal length in pixels from the 35 mm equivalent. No target reference metadata entered inference.
+- Separately added known ±2° turns to 36 prior previews. GeoCalib tracked 18 of 72 within 0.5° versus nine for Studio Y, but its mean tracking error was worse (2.375° versus 1.736°). Keep testing uncertain backgrounds and protecting level frames before integrating this approach. Local records contain a 180-row comparison and 57 experimental XMP alternatives with verified color controls and geometry. All originals are unchanged.
+
+**Sony portrait straightening · December 27, 2026 · Local engine, second pass**
+
+**Seven of the 21 remaining misses recovered.** The RAW-only editor found three more rotations. Four other photos improved when the same shoot included already straightened neighboring photos. Fourteen still received no turn. The 36-photo replay went from 7 to 10 to 14 improvements among 28 substantial tilts, respectively. The counts within 0.5° went from 6 to 9 to 13. One smaller reference tilt was overcorrected in the assisted run. These were development examples, never part of the blind score.
+
+- The new fallback looks for low-contrast seams behind an occluding person and fits their centers on both sides. On Mac it also checks whether Apple's horizon estimate tracks known rotations of the preview and their mirror images. It limits uncertain corrections. A false turn on a wooded test scene reduced export dimensions, so larger uncorroborated turns now require four agreeing views. This fixed the full-resolution export test before scoring. The stricter check changed none of the 276 locked predictions.
+- For batch editing with imported Lightroom edits, the engine can match an unedited photo to up to six nearby previews from the same shoot, camera group and orientation within 90 seconds. It estimates the difference in angle from widely spaced visual features, rejects inconsistent fits and limits the result to 1.5°. It uses explicit incoming angles only, never a chain of generated predictions. Existing edits, locked angles, camera roll and stronger visual measurements take precedence. No new profile training or change to the installed app.
+
+**Blind RAW test.** Compared the shipped default model on local baseline `d9ed511` and the new engine using 240 Sony RAWs, 20 files per folder, all different from the two replay folders and the previous round's seven batches. Selected across each folder with a fixed random seed. Used temporary RAW-only libraries, checked content hashes and locked predictions before opening the target XMPs. No active personal profile. Some dates and folders were used in older profile work. This measures this photographer's edits, not generalization to new photographers. Only rotation and the associated safe crop fields changed across the two sets of RAW-only XMPs.
+
+| Evaluation | Prior | New RAW only | With nearby edits |
+| --- | ---: | ---: | ---: |
+| Improvement over zero on 106 substantial tilts | 20 | 29 | 39 |
+| Within 0.5° on those tilts | 16 | 22 | 29 |
+| Mean absolute error on 140 explicit XMP angles | 1.034° | 0.988° | 0.952° |
+| Median absolute error | 0.975° | 0.892° | 0.877° |
+
+The last column is a separate assisted replay after the RAW test, using other frames' edits as inputs. Only changed alternatives are included. Against the previous build the blind editor was closer on 9, worse on 2 and tied on 129. Nearby edits improved 11 more and worsened 4 versus RAW only. None of eight references within 0.1° received a turn of 0.3° or more. Three of the seven scored folders had no substantial tilts improved from RAW alone. Excluding the previously sampled senior portrait folder, the six additional folders improved 14 → 22 → 31 of 91 substantial tilts on 120 photos.
+
+**Independent checks and limits.** The other 100 files lacked explicit XMP angles. Do not count them as level. Of those, 45 could be matched to existing finished images by visual registration. Error against those estimates rose from 0.382° to 0.454° with three extra turns on nearly unchanged frames. In a separate ±2° perturbation of the 36 replay previews, 9 of 72 detector changes tracked the added turn within 0.5° in both builds. This paired check uses the same default evidence path on both sides. Mean tracking error fell from 1.80° to 1.74°. Plain backdrops, sloped scenery and moving subjects are still unreliable. Treat the alternatives as review candidates. Do not enable unattended delivery based on this test.
+
+**Local output.** Verified 296 sidecars in `Straightening 166` across `Original replay` (36), `Blind RAW` (140), `No XMP angle` (100) and `Matched background` (20 alternatives). Use separate copies of the RAWs to avoid overwriting completed edits. Comparison previews apply only the recorded angles to the same camera preview. No JPEG exports or original writes. Engine suite passed 1,002 tests. Three skipped for missing private fixtures or unmounted test data, with one existing test client warning.
+
+**Straightening · December 27, 2026 · Local engine**
+
+Reproduced the earlier test with all 40 original files matched by full SHA-256. 36 had usable reference edits, including 28 with a rotation of at least 0.5°. **Reference repairs and blind predictions are separate.** All 27 missed sidecars were rebuilt locally using the existing reference angles, retaining the previous personal color edits and computing centered safe margins. The exported angles matched to 0.005° (XMP precision). These repairs never enter the automatic score. Replaying RAWs alone, the default editor improved **7 of 28** significant rotations, up from one. That recovered six prior misses and left 21 unchanged. Six of the 28 finished within 0.5°.
+
+**What changed**
+
+- New CR3 imports read Canon roll and pitch from maker notes skipped by the previous fast metadata reader. The database stores the resulting display-relative angle. No automatic backfill of existing libraries. Explicit Level uses the physical reading where supported. Batch edits compare that reading with image evidence and limit unconfirmed corrections. Reject mismatched orientation, severe pitch and large deliberate turns. The Sony originals in the first replay had no verified continuous roll field.
+- Both leveling paths check interrupted boundaries, perspective in separated vertical lines and texture aligned across an occluding subject. Ambiguous single-edge estimates need agreement at two scales and a mirrored Apple Vision check when available. A partial correction limits the impact of perspective. The batch editor respects existing develop settings and angle locks.
+- The test imported temporary RAW-only copies into separate local libraries using the default editor from `1296ac7` and each candidate. It froze and rechecked prediction hashes before scoring adjacent XMPs. No retraining, network service, production profile change or original write. Only XMP results were retained in the local photo output folders. Comparison sheets use identical camera color in all columns and Studio Y geometry. The reference column visualizes the recorded rotation, without replicating Adobe color or a custom crop.
+
+**Trials and changes of direction**
+
+The initial test selected 60 different files. One 20-file folder had no explicit reference angles and was excluded. Of the remaining 40, the first candidate improved 14 of 28 significant rotations compared with three for the old build. Applying the full camera roll made four tilted frames worse and moved both nearly level Canon frames. The next trial used 40 different Canon files and two other Sony shoots of 20 each. It improved 24 of 55 significant rotations but made ten worse and moved two of three level references. These Canon results informed the final tighter limits. Previously scored files were replayed for delivery only.
+
+**Held-out results by camera path**
+
+The final Canon check used another 40 disjoint originals from the same event. The Sony rows below are the two 20-file trials scored before the Canon-only revision. Their code path was unchanged. The aggregate combines those separately locked tests. No claim of independent photographers or unseen historical profile data. Some Sony dates were present in earlier personal training archives. The pilot used the shipped default model without the active profile.
+
+| Evaluation | RAWs | Significant tilts | Improved, prior → current | Within 0.5° on tilted frames, prior → current | Mean angle error, all frames |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sony portrait | 20 | 15 | 1 → 5 | 1 → 2 | 1.188° → 1.064° |
+| Sony wedding | 20 | 16 | 2 → 6 | 1 → 5 | 0.842° → 0.672° |
+| Canon event and headshots | 40 | 28 | 4 → 20 | 4 → 14 | 0.872° → 0.580° |
+| Combined | 80 | 59 | **7 → 31** | **6 → 21** | **0.944° → 0.724°** |
+
+Improvement means less absolute angle error than applying no rotation. Of 59 tilted frames, 31 improved, 26 stayed unchanged and two worsened. One of four nearly level references (within 0.1°) received a turn of at least 0.3°. Compared directly against the prior build across all 80, the current settings were closer on 27, farther on three and tied on 50. Median absolute error fell from 0.795° to 0.567°. The largest error was 3.88°.
+
+**Still open.** Sony scenes without reliable lines, intentional head angles and preventing false turns on nearly level frames remain release risks. For a separate physical check we applied known ±2° rotations to the 36 earlier camera previews. Only 8 of 72 detector changes tracked the added rotation within 0.5°. 13 estimates moved closer, three farther and 56 did not move. Use independent level references and new photographers to separate gravity from compositional preference. The XMP scores do not establish Lightroom-rendered parity.
+
+**Verification and local files.** The engine suite passed 978 tests. Two private RAW tests and one unmounted test store check skipped. One existing test client deprecation warning remains. Verified 243 XMP sidecars, with 27 reference corrections, 36 automatic replays and 180 new predictions. Removed 8.5 GB of temporary test data. Use the sidecars with copies to avoid replacing finished edits.
+
+Under `New shoots`, folder 1 has no scorable reference angles. Folders 2–4 cover the earlier trials. Folders 5, 6 and 7 correspond to the portrait, wedding and Canon rows above. Folders 2, 4 and 7 use different frames from the same Canon event.
+
+**Local editing and learning · December 27, 2026**
+
+This work is in the local engine and tools. The public build and active personal profile are unchanged. No photos, model data or credentials left the Mac and its attached drive.
+
+- **First shoot and difficult light.** The shipped editor now measures a small developed preview for shadow detail, highlight headroom, mixed casts and differences between faces. It limits global changes for conflicting light, high ISO and silhouettes. Locked controls, existing develop work and JPEGs have separate protections. Structural level checks also run for default RAW edits when the first estimator abstains. The underlying model still reflects a limited training population.
+- **Lightroom Classic and XMP.** A shared reader covers measured global controls, supported curves, crop angle, upright preview features and portrait lighting. It excludes presets, monochrome packets, unrelated nested adjustments, unapproved Studio Y sidecars, invalid values and exact duplicate originals. Missing controls no longer count as zero on small sets. A folder holdout reserves even renamed copies of the same original. Presence of adjacent .acr files is counted. Their contents stay untouched. Embedded-only edits, arbitrary Looks, local mask reproduction and Adobe-rendered equivalence remain open.
+- **Personal learning.** New profiles use the shipped lighting controls when examples for a camera and control cover fewer than 240 observations or fewer than three dates with at least 30 observations each. Repeated texture and clarity choices can transfer earlier. This conservative rule is an engineering starting point. The authenticated [local API](API.md) supports review and explicit approval of a returned XMP with its matching prediction ID. Corrections are bounded and require three independent originals per profile, camera and control. The Mac review interface and returns with stripped IDs remain open.
+- **Independent evaluation.** The [local runner](LOCAL_PHOTO_PILOT.md) isolates the library, checks original hashes, runs both profiles on RAW-only inputs, records a receipt before reading held-out XMPs and generates randomized review packets and ballots. No outside photographer has been evaluated. No human preference or delivery votes have been recorded.
+
+**Verification.** The full engine run passed 938 tests with three skipped. After the ballot and sidecar safeguards were finalized, a focused run passed 207 tests. Both runs reported the existing Starlette test client deprecation warning. The saved receipts reproduced both numeric reports. All 80 randomized packets preserved the original predicted Adobe slider values. Temporary RAW copies were removed. Only local sidecars, private mappings and reports were retained.
+
+**What the local tests established**
+
+A closed Classic catalog exposed 427 eligible local masters. A systematic sample of 86 trained the richer 16-control model, including portrait lighting measurements for 67. The catalog stamp stayed unchanged. A real RAW fixture with equivalent catalog and sidecar settings produced matching training features and labels. All 451 public preset packets failed the new training eligibility check.
+
+Two training folders supplied 92 distinct RAW and XMP pairs after eight duplicate copies were excluded. Two other folders supplied 20 test RAWs each. Each had 18 usable reference edits. Full-file checks found zero overlap between training and testing or between test sets. All data came from one photographer. Folder eligibility was sampled during discovery. These are development checks, with no claim of independence from the shipped model's historical data. The measurements are mean absolute differences in XMP controls. Lower is closer.
+
+| Final local comparison | Exposure EV | Temperature K | Tint | Texture | Clarity | Rotations improved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First shoot, default | 0.540 | 396 | 1.00 | 12.44 | 10.00 | 0 of 14 |
+| First shoot, personal rerun | 0.540 | 396 | 1.00 | 6.50 | 6.89 | 0 of 14 |
+| Second shoot, default | 0.173 | 226 | 1.44 | 9.00 | 5.89 | 1 of 14 |
+| Second shoot, personal | 0.173 | 226 | 1.44 | 4.17 | 3.61 | 1 of 14 |
+
+The initial personal trial on the first shoot worsened temperature error from 396 to 902 K and tint from 1.00 to 7.78. The fallback removed both regressions on replay and gave up a small exposure gain from 0.540 to 0.509 EV. It retained the texture and clarity gains. These slider differences cannot establish skin color quality. Only one of 28 substantial reference rotations improved. Prioritize verified roll evidence, matched Adobe rendering, a visually graded mixed-light set, different cameras and outside photographers before release claims.
+
+**Independent photographer research and intake**
+
+The [research findings and acceptance plan](PHOTOGRAPHER_RESEARCH.md) separate first-use quality from personalized editing. The [contributor guide](PHOTOGRAPHER_PILOT.md) describes a three-shoot RAW and XMP pilot. Private contributor information, links, source images, model weights and local inventories stay outside the repository.
+
+**Local profile evaluation · 120 distinct RAWs and two snow revisions**
+
+The staged profile adds 1,093 matched Lightroom edits for 4,874 training examples. It learns temperature relative to camera white balance, models subject tint and checks agreement across faces before changing global white balance. The new geometry fallback looks for parallel lines in multiple parts of the image and verifies their slope after leveling a smaller preview.
+
+The primary test used 20 frames from each of four new shoots on dates absent from training. Selection used capture order, camera metadata and previews, favoring likely tilt and difficult light. Both sets of sidecars were frozen before reference inspection. A comparison environment lacked the face detector for the earlier profile. We discarded those comparisons and reran the frozen earlier code and weights with the same detector in RAW-only catalogs. The corrected baseline was computed after unblinding. We checked identical preview pixels, retained the original candidate predictions and used the same matches. One frame had no verified match. Rotation estimates come from registering image detail against 79 finished photos. They measure agreement with the photographer, not physical camera roll.
+
+| Mean absolute error or distance | Earlier profile | Retrained |
+| --- | ---: | ---: |
+| Rotation, 79 matches | 0.73° | 0.68° |
+| Rotation, 23 reference turns of at least 0.5° | 1.75° | 1.66° |
+| Face brightness, 68 frames (L*) | 8.19 | 8.22 |
+| Skin color, 68 frames (a*, b* distance) | 6.62 | 6.82 |
+| Indoor event skin color, 18 frames | 9.36 | 9.80 |
+
+Both profiles were within 0.5° on only four of 23 tilted frames. The retrained version made turns of at least 0.5° on 11 of the other 56. The unmodified retrained profile regressed on skin color across all four shoots. Do not promote it.
+
+A post-test experiment warmed white balance by six reciprocal megakelvins and added two tint points. Skin color distance fell from 6.82 to 6.28, improving on 52 of 68 images including 14 of 18 at the indoor event. This is a development result. The locked sidecars did not change.
+
+A fifth shoot tested the same two profiles and the fixed warmth adjustment on 20 additional RAWs. All three sets of predictions were locked before opening their references. The initial warmth variant used generic XML prefixes, which a metadata reader treated as plain text. Rewriting the prefixes preserved every setting. The engine now registers standard XMP namespaces even when the first operation is to save the native finish. Mean skin color distance was 3.46 for the previous profile, 3.37 after retraining and 3.47 with extra warmth. The warmer version helped only eight of 20 compared with retraining alone. Mean absolute face brightness error rose from 5.82 to 6.07 after retraining. Only one of five substantial turns was within 0.5°. Do not apply the extra warmth globally.
+
+A separate test added known rotations of ±1.5° and ±3° to 80 camera previews. Standalone straighten recovered the added rotation within 0.5° on 10 frames, up from five. This checks the change in the detector's estimate and does not assume the input was level.
+
+After the blind test we added a check for a distant dark band above a bright, smooth foreground. Two development retests reduced the angle error from 4.12° to 0.34° and 4.66° to 0.93°. On 20 other frames from the same winter shoot, the new check changed one turn, overshooting the intended correction by 1.62°. It missed another 4.27° correction. Mean absolute error fell from 0.48° to 0.39°. Both versions were within 0.5° on 17 of 20. The two development revisions are separate from both test sets.
+
+All 120 original RAWs and existing sidecars passed hash checks. One set of 120 predictions, including the warmed variant for the fifth shoot, reopened in isolated catalogs with the expected geometry, exposure, white balance, texture and clarity. The mean pre-geometry round-trip difference was 0.057 per channel on a 0–255 scale. Studio Y rendered the comparisons using its embedded finish. Lightroom rendering and the signed release remain unverified. The full engine run passed 914 tests with three skipped before the snow change. The final focused run passed 212. The profile stays local and inactive. Keep automatic leveling under review until a new independent test shows higher recall and fewer unnecessary turns.
+
+**Local profile update · 120 new RAWs from six shoots**
+
+The candidate learned from 3,781 examples including 719 additional RAW and Lightroom pairs. It uses the range of light and color in 595 finished portraits to check a small rendered preview. It limits global white balance changes when faces disagree. The new straightening logic checks the horizon, architectural lines and agreement between scene measurements and the learned angle. Standard Adobe controls remain in the XMP. Studio Y also records a frame-specific color transform and a detail switch for its own renderer. Changes to the underlying scalar Camera Raw settings invalidate the extra rendering step.
+
+The previous and candidate profiles processed the same selections before the finished edits were opened. Every capture date was absent from training. The test compared registered finished photos with Studio Y previews. Rotation references are estimated from image alignment. The Sony RAWs exposed coarse orientation but no readable roll angle. Lower errors are better.
+
+| Independent comparison | First 80, previous → candidate | Next 40, previous → revised |
+| --- | ---: | ---: |
+| Mean absolute rotation difference | 0.611° → 0.204° | 0.508° → 0.046° |
+| Within 0.5° | 40 → 70 | 24 → 39 |
+| Mean skin color difference in Lab a,b | 12.39 → 8.67 (67 frames) | 7.85 → 6.25 (35 frames) |
+| Mean absolute face lightness difference in L* | 9.72 → 8.80 | 7.79 → 5.97 |
+| Mean absolute whole-frame lightness difference in L* | 10.23 → 10.61 | 7.05 → 6.15 |
+
+The first pass missed all nine turns of at least 0.5°. A follow-up on those same images recovered four within tolerance and added two unnecessary turns. This was a development check. The second blind set used that revision and preserved metered brightness during color correction. It applied no turns and missed its single substantially tilted frame. The overall rotation gains come from leaving level images alone. Test a larger set of genuinely tilted images before recommending unattended straightening.
+
+All 120 sidecars reopened in isolated local catalogs with the correct rotation, exposure, temperature, tint, texture and clarity. Average pixel differences before and after opening were 0.082 and 0.053 per channel on a 0–255 scale before geometry. These are Studio Y measurements. Adobe rendering and signed-app behavior remain unverified. Keep the profile staged until mixed lighting, residual casts, scene brightness and tilt recall improve. No client files or personal weights are in the repository.
+
+Two automated horizon tests failed in the full run (908 passed, three skipped). Allowing calm blue sky under low light fixed both. The final targeted run passed all 203 tests, including those two. A full rerun was stopped to reduce load. A separate development check attenuated the native color adjustment for extreme white balance shifts. Two of three measurable mixed-light frames improved and one regressed. The original blind sidecars and scores were preserved.
+
+**Earlier local blind test · two portrait and two wedding shoots**
+
+The frozen personal profile processed 20 RAWs per shoot across six dates absent from its 3,062 training examples. Selections spanned the file sequence with additional emphasis on higher ISO. Each batch's predictions were locked before its references were read. All 80 XMPs reopened in an isolated Studio Y catalog with the expected rotation, exposure, white balance, texture and clarity. One RAW had no verified finished counterpart. The 79 comparisons used 39 embedded Lightroom angles and 40 estimates from aligned photo detail. On the 39 with both measurements, the estimates differed from the embedded angles by 0.01° on average.
+
+| Rotation check | Mean absolute error | Within 0.5° |
+| --- | ---: | ---: |
+| Personal profile | 0.750° | 30/79 |
+| Separate Auto Straighten detector on unedited previews | 0.346° | 60/79 |
+| Leave rotation unchanged | 0.367° | 60/79 |
+
+The profile moved 30 of 54 near-zero references by more than 0.5°. The separate detector intervened only once and missed the 0.5° target on all 19 references with at least half a degree of correction. Prioritize evidence from the scene and test both unnecessary turns and missed corrections independently.
+
+On 67 frames with usable face regions, reopened sidecars brought median skin color closer to the finished photo on 57 frames and face brightness closer on 64, relative to the neutral preview. The corresponding counts at ISO 800 and above were 19/23 and 23/23. These are automated comparisons of aligned skin samples in Lab color space. The original in-app previews improved skin color on 61/67. Investigate the difference after XMP import, lost contrast in flare, and dark faces against bright backgrounds. Validate the next version on untouched shoots and in Lightroom. No training or release changes were made.
+
+**Local engine update · straightening and backlight** — Auto Straighten and the XMP writer now account for clockwise native rotations and counterclockwise Lightroom angles. A visible horizon can override a profile estimate. A second measurement checks the correction and limits turns based only on color gradients. Rating-only sidecars no longer suppress the personal model on fresh import or sync. Finished-edit training matches renamed files by embedded RAW name, capture time and camera, skips ambiguous color copies and reads embedded detail and rotation settings.
+
+In a local 20-frame beach check, mean angle error increased from 0.645° to 0.745° on the first blind pass. Haze led to two excessive rotations. After limiting weak corrections and learning from 20 other edits from the shoot, mean error on the original test frames was 0.172°. Five of seven frames with nonzero reference rotations and 12 of 13 zero-angle frames were within 0.5°. This follow-up used the same shoot and nearby bursts. It needs independent validation. All 20 exported sidecars reopened with the expected angles and controls. 162 focused tests passed. The public build and active user profile are unchanged.
+
+**Local engine update · portrait detail and framing** — The editor now reads Texture and Clarity from sidecars on import and resync. Personal profiles learn how those settings move together. A trial render checks for recoverable facial highlights in split light. Leveling considers line confidence and learns centered margins at different rotations. Manual crops take precedence. Studio Y’s extra face smoothing and calibrated preview color stay in the renderer. Lightroom receives standard develop settings.
+
+A private 20-RAW portrait check excluded both shoot dates from training and locked the predictions before opening the reference edits. Mean absolute differences were 0.176 EV, 423 K, 2.25 Texture points, 1.75 Clarity points and 0.506° of rotation. A follow-up on those same frames used 176 other edits from the shoot, excluding captures within ten seconds of a test frame. After tuning, errors were 0.096 EV, 276 K, 1.15 points, 0.95 points and 0.417°. The second pass is a development result. Compared with existing finished photos, 13 of 20 previews improved on mean color distance after alignment. Deep shade, flare and uncertain horizons still need work. Repeat on an untouched shoot and validate in Lightroom and the signed app before release.
+
+**Local engine update · portrait calibration** — The profile can now learn from the light on faces, with a separate fallback for new shoots. Folder training reads embedded previews in camera orientation. The editor uses the upright catalog preview directly. The local renderer respects Lightroom’s leveling direction and learns color corrections by session and ISO when matched finished photos are available. The XMP writer recognizes both inline and nested Adobe Color resources. Local checks covered 14 other capture dates and a 20-frame holdout from two portrait sessions. Follow-up tuning reused those frames. An independent repeat and packaged-app checks remain before release. No private images or profile weights are distributed.
+
+**Local engine update · personal RAW edits** — Folder training now learns texture and clarity from individual photos. For well-sampled sessions it also uses camera settings, capture time and measured light to adjust tone, white balance, color and leveling. New full-strength XMPs can carry a consistent Adobe Color look, curves, grain, sharpening and noise reduction. Existing reference files and manual controls take precedence. The local comparison measured settings on a single shoot. A separate wedding and a Lightroom rendering check are still needed before release. The 1.5.4 download is unchanged.
 
 **Goal** — Reduce photographer time per approved portrait or wedding gallery while preserving essential moments, originals and edit decisions. Track hands-on time and total elapsed time separately.
 

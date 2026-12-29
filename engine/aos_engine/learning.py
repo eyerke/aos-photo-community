@@ -11,7 +11,8 @@ from .raw_decode import RAW_SUFFIXES
 # Bias limits are much smaller than slider travel. Per-camera and per-profile.
 LIMITS = {"Exposure2012": .45, "Temperature": 400, "Tint": 5,
           "Contrast2012": 10, "Highlights2012": 12, "Shadows2012": 12,
-          "Blacks2012": 8, "Whites2012": 8, "Vibrance": 8, "Saturation": 8}
+          "Blacks2012": 8, "Whites2012": 8, "Vibrance": 8, "Saturation": 8,
+          "Texture": 8, "Clarity2012": 8}
 MINIMUM = 3
 
 
@@ -113,3 +114,72 @@ def adjustments(db, version):
     # Require repeat evidence for each control. Shrink small samples toward zero.
     return {camera: {k: median(v)*len(v)/(len(v)+5) for k, v in fields.items() if len(v) >= MINIMUM}
             for camera, fields in groups.items()}
+
+
+def returned_xmp(db, body, *, approve=False):
+    """Review a returned Studio Y sidecar, then approve its exact revision once."""
+    import hashlib
+    from .raw_decode import content_hash, file_hash, file_identity
+    from .training_edits import local_file, read_sidecar
+    from .xmp import find_sidecar, format_crs
+
+    ids = (body.get("frame_id"), body.get("prediction_id"))
+    if not all(isinstance(value, str) and value for value in ids):
+        raise ValueError("Choose a photo and its current prediction.")
+    if approve and body.get("approved") is not True:
+        raise ValueError("Approve the reviewed settings first.")
+    sql = """SELECT p.model_version, p.sliders_json, f.camera, f.file_hash, f.path
+             FROM predictions p JOIN frames f ON p.frame_id=f.id AND p.shoot_id=f.shoot_id
+             WHERE f.id=? AND p.prediction_id=? AND p.preset LIKE 'ey@%' AND p.intensity=1
+             AND p.model_version LIKE 'personal-%' AND f.inbound_json IS NULL"""
+    with db.transaction() as conn:
+        config = _config(conn)
+        entry = conn.execute(sql, ids).fetchone()
+        if not config["enabled"] or not entry:
+            raise ValueError("Enable learning and choose a current personal RAW prediction.")
+        snapshot = tuple(entry)
+    version, sliders, camera, identity, path = snapshot
+    raw = Path(path or "")
+    if (not identity or not camera or camera == "JPEG" or raw.suffix.lower() not in RAW_SUFFIXES
+            or not local_file(raw)):
+        raise ValueError("Choose an available original RAW.")
+    sidecar = find_sidecar(raw)
+    if not sidecar:
+        raise ValueError("No adjacent XMP found.")
+    before = file_identity(raw), file_identity(sidecar)
+    # Full hashing happens outside the database write lock.
+    digest = content_hash(raw)
+    if (digest if identity.startswith("sha256:") else file_hash(raw)) != identity:
+        raise ValueError("Original changed since import.")
+    edit, data = read_sidecar(sidecar, prediction_id=ids[1])
+    corrections = {}
+    for row in json.loads(sliders):
+        name = row["name"]
+        if name not in LIMITS or row.get("locked") or name not in edit.values:
+            continue
+        returned = edit.values[name]
+        proposed = float(format_crs(name, row["predicted"]))
+        if proposed == returned:
+            continue
+        delta = returned - proposed + row.get("learned", 0.)
+        if math.isfinite(delta):
+            corrections[name] = max(-LIMITS[name], min(delta, LIMITS[name]))
+    if not corrections:
+        raise ValueError("No changed, unlocked controls to learn.")
+    with db.transaction() as conn:
+        current = conn.execute(sql, ids).fetchone()
+        if (not current or tuple(current) != snapshot or config != _config(conn)
+                or before != (file_identity(raw), file_identity(sidecar))):
+            raise ValueError("Photo or learning settings changed. Review it again.")
+        existing = conn.execute("SELECT rowid FROM style_corrections WHERE version=? AND identity=?",
+                                (version, identity)).fetchone()
+        state = [ids, snapshot, config, before, digest, existing[0] if existing else None]
+        revision = hashlib.sha256(json.dumps(state).encode()+data).hexdigest()
+        if approve:
+            if revision != body.get("revision"):
+                raise ValueError("Review the current XMP before approving it.")
+            conn.execute("""INSERT OR REPLACE INTO style_corrections
+                         (version,identity,camera,deltas) VALUES (?,?,?,?)""",
+                         (version, identity, camera, json.dumps(corrections)))
+    return {"approved": approve, "revision": revision, "corrections": corrections,
+            "profile": version, "local_adjustments_excluded": edit.local_adjustments}

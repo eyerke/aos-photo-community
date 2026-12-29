@@ -18,6 +18,7 @@ import { SplashPage } from "./pages/splash.tsx"
 import { StatesPage } from "./pages/states.tsx"
 import { Shell } from "./shell.tsx"
 
+const PortraitPage = lazy(() => import("./pages/portraits.tsx"))
 const WritePage = lazy(() => import("./pages/write.tsx"))
 const EditPage = lazy(() => import("./pages/edit.tsx").then(({ EditPage }) => ({ default: EditPage })))
 const CullPage = lazy(() => import("./pages/cull.tsx").then(({ CullPage }) => ({ default: CullPage })))
@@ -32,6 +33,7 @@ export default function App() {
         <Route path="/shoots" element={<ShootsPage />} />
         <Route path="/import" element={<ImportPage />} />
         <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route path="/review/:batch?" element={<PortraitPage />} />
         <Route path="/styles" element={<StylesPage />} />
         <Route path="/styles/:presetId" element={<StyleDetailPage />} />
         <Route path="/settings" element={<SettingsPage />} />

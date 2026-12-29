@@ -91,7 +91,9 @@ def normalize_recipe(raw: dict | None) -> dict[str, Any]:
             "user": bool(raw.get("user")),
         }
     )
-    # Old catalogs and imported crops use the expanded rotation canvas.
+    if raw.get("lightroom_angle") and abs(base["angle"]) >= .05:
+        base["lightroom_angle"] = True
+    # Old catalogs use the expanded rotation canvas.
     # Only opt in on a new straighten, never while reading a saved recipe.
     if raw.get("constrain") is True and abs(base["angle"]) >= .05:
         base["constrain"] = True
@@ -290,6 +292,8 @@ def recipe_from_lightroom(sliders: dict, orientation: int | None = None) -> dict
     extra = mapping.get(int(orientation) if orientation else 1)
     if extra:
         recipe.update(extra)
+    if abs(recipe["angle"]) >= .05:
+        recipe["lightroom_angle"] = True
     recipe["user"] = not is_identity(recipe)
     return normalize_recipe(recipe)
 
@@ -397,11 +401,25 @@ def apply_geometry(image: np.ndarray, recipe: dict | None) -> np.ndarray:
         work = work[::-1, :, :]
     if abs(recipe["angle"]) >= 0.05:
         h, w = work.shape[:2]
-        work = _rotate_free(work, -float(recipe["angle"]))
+        # XMP CropAngle is counterclockwise. Historical native recipes
+        # are clockwise and must retain their original appearance.
+        sign = 1 if recipe.get("lightroom_angle") else -1
+        work = _rotate_free(work, sign*float(recipe["angle"]))
         if recipe.get("constrain"):
             cw, ch = _straightened_size(w, h, recipe["angle"])
             x, y = (work.shape[1] - cw)//2, (work.shape[0] - ch)//2
             work = work[y:y+ch, x:x+cw]
+        elif recipe.get("lightroom_angle"):
+            # Imported fractions are on the original sensor canvas, not
+            # Pillow's expanded rectangle. Keep black corners out of view.
+            cw, ch = _straightened_size(w, h, recipe["angle"])
+            x, y = (work.shape[1]-cw)//2, (work.shape[0]-ch)//2
+            work = work[y:y+ch, x:x+cw]
+            if recipe["crop"] and recipe["aspect"] == "free":
+                box = recipe["crop"]
+                for key, full, safe in (("left", w, cw), ("right", w, cw),
+                                        ("top", h, ch), ("bottom", h, ch)):
+                    box[key] = _clamp((box[key]*full-(full-safe)/2)/safe, 0, 1)
     work = np.ascontiguousarray(work)
     x0, y0, x1, y1 = crop_box(work.shape[1], work.shape[0], recipe)
     work = np.ascontiguousarray(work[y0:y1, x0:x1])

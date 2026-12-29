@@ -1513,12 +1513,13 @@ def train_models(
         )
         fit_matrix = matrix
         dataset_kwargs = {}
-        if scene_fit:
+        if source_hint in ("personal-xmp", "personal-catalog"):
             # A missing XMP value is not an instruction to move a slider to zero.
             measured = np.array([name in r.get("measured", r["sliders"]) for r in slider_rows])
             if measured.any():
                 fit_matrix, labels = matrix[measured], labels[measured]
-                dataset_kwargs["weight"] = weights[measured]
+                if scene_fit:
+                    dataset_kwargs["weight"] = weights[measured]
             else:
                 # With no evidence use the established default, never infer it
                 # from unrelated features such as the camera or capture hour.

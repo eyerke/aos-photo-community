@@ -104,6 +104,7 @@ class RawInfo:
     body_key: str | None = None
     aspect_ratio: float | None = None
     raf_ev: int = 0
+    camera_level: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -170,6 +171,11 @@ def _review_orientation(path: Path) -> int:
 
 def batch_exif(paths: list[Path]) -> dict:
     """Only use exact source matches. A missing or changed file falls back to a fresh read."""
+    # -fast2 omits Canon's maker notes. Keep the faster path for other
+    # cameras even if an import combines CR3 and non-Canon originals.
+    canon = [p for p in paths if p.suffix.lower() == ".cr3"]
+    if canon and len(canon) < len(paths):
+        return batch_exif(canon) | batch_exif([p for p in paths if p.suffix.lower() != ".cr3"])
     identities = {}
     for path in paths:
         try:
@@ -179,7 +185,7 @@ def batch_exif(paths: list[Path]) -> dict:
     if len(identities) < 2:
         return {}
     try:
-        proc = subprocess.run(["exiftool", "-j", "-G1", "-n", "-fast2", *identities],
+        proc = subprocess.run(["exiftool", "-j", "-G1", "-n", "-fast" if canon else "-fast2", *identities],
                               capture_output=True, timeout=60, check=False)
         rows = json.loads(proc.stdout)
         if not isinstance(rows, list):
@@ -199,7 +205,7 @@ def batch_exif(paths: list[Path]) -> dict:
 
 def read_exif(path: Path) -> dict:
     proc = subprocess.run(
-        ["exiftool", "-j", "-G1", "-n", "-fast2", str(path)],
+        ["exiftool", "-j", "-G1", "-n", "-fast" if path.suffix.lower() == ".cr3" else "-fast2", str(path)],
         capture_output=True,
         check=False,
         timeout=60,
@@ -591,6 +597,25 @@ def normalize_raf(linear: np.ndarray, offset: int | None) -> np.ndarray:
     return linear
 
 
+def _white_balance_levels(tags: dict) -> list[float]:
+    levels = _numbers(_pick(tags, "WB_RGGBLevels", prefer="SR2"))
+    if len(levels) >= 4 or not _pick(tags, "DNGVersion"):
+        return levels[:4]
+    # DNG stores neutral camera coordinates, the inverse of the channel
+    # multipliers. Match the RGGB scale used by the existing feature extractor.
+    planes = _numbers(_pick(tags, "CFAPlaneColor"))
+    neutral = _numbers(_pick(tags, "AsShotNeutral", prefer="IFD0"))
+    if planes and planes != [0, 1, 2]:
+        return []
+    if len(neutral) != 3 or not all(np.isfinite(v) and v > 0 for v in neutral):
+        return []
+    red, green, blue = neutral
+    gains = [green/red, 1., 1., green/blue]
+    if not all(.05 <= gain <= 20 for gain in gains):
+        return []
+    return [1024 * gain for gain in gains]
+
+
 def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
     """ExifTool metadata plus a LibRaw unpack for levels, bit depth, and clip stats.
 
@@ -615,7 +640,7 @@ def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
     # Spec: SR2 white level 15360 is the real clip; LibRaw often reports 16383.
     white = white_sr2 or white_sub or 15360
     clip_point = (white - 64) if white >= 1000 else white
-    wb = _numbers(_pick(tags, "WB_RGGBLevels", prefer="SR2"))
+    wb = _white_balance_levels(tags)
     serial = str(_pick(tags, "BodySerialNumber") or _pick(tags, "SerialNumber") or "").strip()
     info = RawInfo(
         body_key=hashlib.sha256(serial.encode()).hexdigest()[:16] if serial.strip("0") else None,
@@ -649,6 +674,9 @@ def decode_metadata(path: Path, *, tags: dict | None = None) -> RawInfo:
         sequence_number=_first_int(_pick(tags, "SequenceImageNumber")),
     )
     suffix = path.suffix.lower()
+    if suffix == ".cr3":
+        from .level import canon_level
+        info.camera_level = canon_level(tags)
     if suffix in JPEG_SUFFIXES:
         with Image.open(path) as image:
             if image.format not in {"JPEG", "MPO"}:
@@ -845,6 +873,30 @@ def _review_color(rgb: np.ndarray, gains: np.ndarray, matrix: np.ndarray) -> np.
     return linear
 
 
+def _repair_sony_white(rgb, linear):
+    """Suppress false magenta where *all three* camera channels hit white.
+
+    Equal clipped sensor values multiplied by strong blue and red WB gains
+    can drive green near zero in the camera matrix. There is no recoverable
+    hue at this limit. Leave real colored lights and partial clipping alone.
+    """
+    for top in range(0, len(rgb), 128):
+        part = slice(top, top+128)
+        r, g, b = np.moveaxis(rgb[part], -1, 0)
+        floor = np.minimum(np.minimum(r, b), g)
+        mask = floor > 61000
+        if not mask.any():
+            continue
+        target = linear[part]
+        px = target[mask]
+        # Blend over the shoulder to avoid a hard contour at sensor white.
+        strength = np.clip((floor[mask].astype(np.float32)-61000)/4000, 0., 1.)
+        rb = np.minimum(px[:, 0], px[:, 2])
+        strength *= np.clip((.75*rb-px[:, 1])/.5, 0., 1.)
+        strength *= np.clip((.55-px[:, 1])/.30, 0., 1.)
+        target[mask] = px + strength[:, None]*(px.max(axis=1, keepdims=True)-px)
+
+
 def _render_rawpy(path: Path, *, half_size: bool, retain_negative: bool = False) -> np.ndarray:
     """LibRaw with as-shot white balance in the fitted linear sRGB basis.
 
@@ -900,6 +952,8 @@ def _render_rawpy(path: Path, *, half_size: bool, retain_negative: bool = False)
                 linear = np.tensordot(linear, matrix, axes=([2], [1])).astype(np.float32)
                 if not retain_negative:
                     linear = np.maximum(linear, 0)
+            if sat is not None:
+                _repair_sony_white(rgb, linear)
     oriented = apply_libraw_flip(linear, flip)
     if flip in (0, 1) and oriented is linear:
         if check is not None:

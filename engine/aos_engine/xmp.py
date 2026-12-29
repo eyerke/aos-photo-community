@@ -653,7 +653,109 @@ _DEVELOP = (
 )
 
 
-def read_lightroom_sidecar(path: Path, *, source_orientation: int | None = None, review_fields: set[str] | None = None) -> dict | None:
+def _finish_stamp(attrs):
+    # Ignore rating and keyword changes, but invalidate the extra rendering
+    # step when another editor changes the underlying develop settings.
+    fields = sorted((name, value) for (prefix, name), value in attrs.items() if prefix == "crs")
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def _native_finish(attrs):
+    raw = attrs.get(("aos", "RenderV1"), "")
+    if not raw or len(raw) > 2048:
+        return None
+    try:
+        record = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or record.get("stamp") != _finish_stamp(attrs):
+        return None
+    result = {}
+    if "optics" in record:
+        from .camera_finish import valid
+        if not valid(record["optics"]):
+            return None
+        result["optics"] = record["optics"]
+        if "radial" in record:
+            from .portrait_lens import valid as valid_lens
+            if not valid_lens(record["radial"]):
+                return None
+            result["radial"] = record["radial"]
+    if "linear_cast" in record:
+        from .portrait_color import valid_cast
+        if not valid_cast(record["linear_cast"]):
+            return None
+        result["linear_cast"] = record["linear_cast"]
+    if "skin_response" in record:
+        from .portrait_color import valid as valid_skin
+        if not valid_skin(record["skin_response"]):
+            return None
+        result["skin_response"] = record["skin_response"]
+    matrix = record.get("color")
+    if matrix is not None:
+        if not (isinstance(matrix, list) and len(matrix) == 8 and
+                all(isinstance(row, list) and len(row) == 3 and
+                    all(type(v) in (int, float) and abs(v) <= 2 for v in row) for row in matrix)):
+            return None
+        result["finish_color"] = matrix
+    if record.get("detail") is True:
+        result["portrait_detail"] = True
+    return result or None
+
+
+def write_native_finish(text, rows, intensity):
+    """Save just the frame's frozen color transform and detail switch.
+
+    Adobe controls stay independently usable. Never store a face box,
+    thumbnail, training example or external resource reference.
+    """
+    first = rows[0] if rows else {}
+    record = {}
+    if intensity == 1 and any(r.get("source") == "xmp" for r in rows):
+        native = first.get("native_finish") or {}
+        if native.get("optics"):
+            record["optics"] = native["optics"]
+            if native.get("radial"):
+                record["radial"] = native["radial"]
+        if native.get("linear_cast") is not None:
+            from .portrait_color import valid_cast
+            if not valid_cast(native["linear_cast"]):
+                raise ValueError("Invalid cast calibration")
+            record["linear_cast"] = native["linear_cast"]
+        if native.get("skin_response") is not None:
+            from .portrait_color import valid as valid_skin
+            if not valid_skin(native["skin_response"]):
+                raise ValueError("Invalid skin calibration")
+            record["skin_response"] = native["skin_response"]
+        if native.get("finish_color"):
+            record["color"] = native["finish_color"]
+        if native.get("portrait_detail"):
+            record["detail"] = True
+    elif intensity == 1:
+        if first.get("finish_color"):
+            record["color"] = first["finish_color"]
+        if first.get("portrait_detail") and not any(
+                r.get("override") is not None and r["name"] in ("Texture", "Clarity2012") for r in rows):
+            record["detail"] = True
+    if not record and "RenderV1" not in text:
+        return text
+    # This can be the first XMP operation in a worker. Generic ns0:xmpmeta
+    # prefixes make some readers classify the entire sidecar as plain text.
+    _register(text)
+    root = ET.fromstring(text)
+    key = _q("aos", "RenderV1")
+    for desc in _descriptions(root):
+        desc.attrib.pop(key, None)
+        for child in desc.findall(key):
+            desc.remove(child)
+    if record:
+        record["stamp"] = _finish_stamp(_properties(text))
+        _description(root).set(key, json.dumps(record, separators=(",", ":")))
+    return _serialize(root)
+
+
+def read_lightroom_sidecar(path: Path, *, source_orientation: int | None = None,
+                           review_fields: set[str] | None = None, include_detail: bool = False) -> dict | None:
     """Develop sliders, crop, rating, label, and pick from a sidecar beside a raw.
 
     ``photoshop:Urgency`` is used as the pick only when it is -1, 0, or 1 and
@@ -671,6 +773,10 @@ def read_lightroom_sidecar(path: Path, *, source_orientation: int | None = None,
         return None
     sliders: dict[str, float] = {}
     controls = _DEVELOP if review_fields is None else set(_DEVELOP) | SIGNED_INT
+    # The editor supports both detail sliders. Keep the default comparison
+    # contract limited to the original controls for other callers.
+    if include_detail and review_fields is None:
+        controls = (*_DEVELOP, "Texture", "Clarity2012")
     for name in controls:
         raw = attrs.get(("crs", name))
         if raw in (None, ""):
@@ -698,8 +804,26 @@ def read_lightroom_sidecar(path: Path, *, source_orientation: int | None = None,
         if any(("crs", name) in attrs for name in TONE_CURVES):
             raise ValueError("Expected point sequences for tone curves")
         review["curves"] = parse_tone_curves(text, strict=True) if review_fields.intersection(TONE_CURVES) else {}
+    native = _native_finish(attrs) if include_detail else None
+    if include_detail and "Studio Y · Light brush " in text:
+        from .portrait_brush import read
+        brushes = read(text, source_orientation or orientation or 1)
+        if brushes:
+            native = dict(native or {}, light_brushes=brushes)
+    if include_detail and "Studio Y · Face light " in text:
+        from .subject_finish import read_masks
+        masks = read_masks(text, source_orientation or orientation or 1)
+        if masks:
+            native = dict(native or {}, face_radials=masks)
+    if include_detail and "Regions" in text:
+        from .region_xmp import read_regions
+        regions = read_regions(text)
+        if regions:
+            native = dict(native or {}, regions=regions)
     return {
         **review,
+        **({"native_finish": native} if native else {}),
+        **({"metadata_only": True} if include_detail and NAMESPACES["crs"] not in text else {}),
         "sliders": {name: value for name, value in sliders.items() if name not in {"CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle"}},
         "crop_sliders": {name: sliders[name] for name in ("CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle") if name in sliders},
         "recipe": recipe_from_lightroom(sliders, relative_orientation(source_orientation, orientation)),
@@ -832,3 +956,81 @@ def read_back(path: Path) -> dict:
         raise RuntimeError(proc.stderr.decode()[:400])
     payload = json.loads(proc.stdout.decode())
     return payload[0] if payload else {}
+
+
+def _adobe_color(element):
+    """Accept only a self-contained Adobe Color recipe, never unrelated metadata."""
+    if element is None or element.tag != _q("crs", "Look"):
+        return None
+    names = {"Look", "Amount", "Group", "x-default", "Name", "Parameters", "CameraProfile",
+             "ConvertToGrayscale", "LensBlur", "LookTable", "Version", "ProcessVersion",
+             "ToneCurveName2012", "SupportsAmount", "SupportsMonochrome", "SupportsOutputReferred",
+             "UUID", *TONE_CURVES}
+    allowed = {_q("crs", k) for k in names} | {_q("rdf", k) for k in ("Description", "Seq", "li")}
+    # Lightroom also writes RDF resources inline and scalar fields as
+    # attributes. Normalize both forms before validating the allowlist.
+    for node in list(element.iter()):
+        if node.get(_q("rdf", "parseType")) == "Resource":
+            del node.attrib[_q("rdf", "parseType")]
+            children = list(node)
+            node[:] = []
+            ET.SubElement(node, _q("rdf", "Description")).extend(children)
+        if node.tag == _q("rdf", "Description"):
+            for key in list(node.attrib):
+                if key in allowed and key.startswith("{"+NAMESPACES["crs"]+"}"):
+                    ET.SubElement(node, key).text = node.attrib.pop(key)
+    if element.findtext("rdf:Description/crs:Name", namespaces=NAMESPACES) != "Adobe Color":
+        return None
+    for node in element.iter():
+        if node.tag not in allowed or node.attrib:
+            return None
+        value = (node.text or "").strip()
+        if value not in ("", "Adobe Standard", "Adobe Color", "Profiles", "False", "True"):
+            if not re.fullmatch(r'[A-F0-9]{32}|"?\d{1,3}(?:\.\d{1,4})?"?|\d{1,3}, ?\d{1,3}', value):
+                return None
+        node.text = value or None
+        node.tail = None
+    for node in element.iter(_q("rdf", "Description")):
+        node[:] = sorted(node, key=lambda child: child.tag)
+    return element
+
+
+def personal_finish(text, values):
+    from .personal_develop import STATIC
+
+    result = {k: float(values[k]) for k in STATIC if k in values and math.isfinite(float(values[k]))}
+    desc = _description(ET.fromstring(text))
+    look = _adobe_color(desc.find(_q("crs", "Look")))
+    if look is not None and values.get("CameraProfile") == "Adobe Standard":
+        result["look"] = ET.tostring(look, encoding="unicode")
+    curves = parse_tone_curves(text, strict=True)
+    if curves:
+        result["curves"] = {k: _curve_points(points) for k, points in curves.items()}
+    return result
+
+
+def add_personal_finish(text, finish):
+    """Apply frozen personal settings to a new packet. Manual controls win."""
+    from .personal_develop import STATIC, DETAIL
+
+    root = ET.fromstring(text)
+    desc = _description(root)
+    for name in (*STATIC, *DETAIL[2:]):
+        if name in finish and _q("crs", name) not in desc.attrib:
+            value = float(finish[name])
+            low = -100 if name.startswith(("Parametric", "SaturationAdjustment")) else 0
+            if low <= value <= (150 if name == "Sharpness" else 100):
+                _set_attr(desc, "crs", name, format_crs(name, value))
+    if finish.get("look") and desc.find(_q("crs", "Look")) is None:
+        look = _adobe_color(ET.fromstring(finish["look"]))
+        if look is not None:
+            desc.append(look)
+    if finish.get("curves") and not parse_tone_curves(text):
+        linear = True
+        for name, points in finish["curves"].items():
+            if name in TONE_CURVES:
+                points = _curve_points(points)
+                _set_curve(desc, name, points)
+                linear &= points == ["0, 0", "255, 255"]
+        _set_attr(desc, "crs", "ToneCurveName2012", "Linear" if linear else "Custom")
+    return _serialize(root)

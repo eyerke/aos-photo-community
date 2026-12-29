@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Profile Studio · Studio Y Photo</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--panel:light-dark(#fff,#232324);--ink:light-dark(#202020,#fafafa);--sub:light-dark(#69686b,#b6b6ba);--line:light-dark(#e9e8e9,#3b3b3e);--fill:light-dark(#f3f3f5,#333335);--mat:light-dark(#efeeee,#141415)}
+body{margin:0;background:var(--panel);color:var(--ink);font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+button,select,input{font:inherit;color:inherit;min-width:0}button,select{cursor:pointer}button{font-weight:550;background:var(--fill);border:0;border-radius:22px;padding:10px 16px;transition:filter .12s}
+button:hover{filter:brightness(.92)}:focus-visible{outline:3px solid #589bf4;outline-offset:3px}
+.primary{background:var(--ink);color:var(--panel)}
+header,.line,footer,section,nav,main{display:flex;align-items:center}
+header{height:65px;padding:0 24px;gap:24px;border-bottom:1px solid var(--line)}header b{font-size:18px;letter-spacing:-1px}header span{color:var(--sub)}
+header button{margin-left:auto}
+main{align-items:stretch;min-height:610px;height:calc(100dvh - 65px)}
+section{position:relative;flex:1;min-width:0;flex-direction:column;background:var(--mat);padding:18px 20px 10px}
+nav{background:var(--panel);padding:3px;border-radius:40px;gap:2px}
+nav button{background:transparent;font-size:13px;padding:7px 16px}
+[aria-pressed=true]{background:var(--fill)}
+#stage{flex:1;min-height:0;width:100%;position:relative;margin:18px 0 12px}
+canvas{position:absolute;width:100%;height:100%;object-fit:contain;inset:0}
+aside{border-left:1px solid var(--line);width:330px;padding:26px;overflow:auto}
+h1{font-size:23px;letter-spacing:-.85px;margin:0 0 18px}
+#name,select{display:block;background:var(--fill);padding:11px;border:none;border-radius:10px;width:100%;margin:7px 0 14px}
+.line,footer{justify-content:space-between;gap:12px}
+.line button{background:transparent;color:var(--sub);font-size:13px;padding:6px 0}
+hr{border:0;border-top:1px solid var(--line);margin:20px 0}
+label{display:block;font-size:13px;font-weight:530}
+output{float:right;font-variant-numeric:tabular-nums;color:var(--sub)}
+input[type=range]{width:100%;appearance:none;background:var(--line);height:5px;border-radius:8px;margin:15px 0 21px;display:block;cursor:ew-resize}
+#reds{background:linear-gradient(90deg,#b5a79f,#de8172)}#warmth{background:linear-gradient(90deg,#84aadb,#ddd9cf,#e4af61)}
+#light{background:linear-gradient(90deg,#776d63,#d7baa1,#f7e6d6)}
+input::-webkit-slider-thumb{appearance:none;width:17px;height:17px;border:1px solid #0002;background:white;border-radius:50%;box-shadow:0 1px 4px #0003}
+small,p,summary{line-height:1.45;color:var(--sub);font-size:12px}summary{cursor:pointer}
+aside>button{width:100%;margin:5px 0}
+#rail{display:flex;gap:5px;max-width:100%;overflow:auto;padding:5px 3px 9px}
+#rail button{flex:none;padding:2px;border:2px solid transparent;border-radius:9px;background:none}
+#rail button[aria-pressed=true]{border-color:var(--ink)}
+#rail img{display:block;width:48px;height:55px;object-fit:cover;border-radius:5px}
+footer{font-size:12px;color:var(--sub);margin-bottom:5px}
+#status{min-height:18px;margin:8px 0}
+@media(max-width:740px){header{padding:0 14px;gap:10px;height:56px}header span{display:none}main{display:block;height:auto}section{height:60dvh;min-height:380px;padding:10px}aside{width:100%;padding:18px;border:none}#rail img{height:40px;width:35px}h1{font-size:20px;margin-bottom:9px}}
+</style>
+<header><b>Studio Y Photo</b><span>Profile Studio</span><button id="open">Open profile</button><input hidden id="file" type="file" accept=".json"></header>
+<main>
+<section aria-label="Photo preview">
+<nav aria-label="Compare versions"><button id="before">Previous</button><button id="trained">Retrained</button><button id="edited" aria-pressed="true">My edit</button></nav>
+<div id="stage"><canvas aria-label="Selected photo"></canvas></div>
+<footer><span id="caption"></span><span id="count"></span></footer>
+<div id="rail" role="group" aria-label="Preview photos"></div>
+</section>
+<aside>
+<h1>Profile Studio</h1>
+<label>Profile name<input id="name" maxlength="64" autocomplete="off"></label>
+<small id="summary"></small>
+<hr>
+<div class="line"><b>Finish</b><button id="reset">Reset dials</button></div>
+<div id="sliders" style="margin-top:16px"></div>
+<small>Midtone light lifts faces and nearby tones. The red channel also affects skin.</small>
+<hr>
+<button id="save" class="primary">Save profile</button>
+<button id="xmp">Export photo XMP</button>
+<p role="status" id="status"></p>
+<details><summary>How profiles work</summary>
+<p>Save downloads a reusable profile with your dials and the trained finish model. Open it here to keep editing. The Mac app’s active profile stays unchanged.</p>
+<p>The preview approximates your dials on a small render. Export writes the current photo’s settings to a separate XMP. Check it in Lightroom before using on a full shoot.</p>
+<p>This offline page contains private photo previews. Keep the page on your Mac.</p>
+</details>
+</aside>
+</main>
+<script>
+const data=/*PRIVATE_DATA*/null
+const $=id=>document.getElementById(id)
+const keys=['warmth','reds','light','contrast'], names=['Highlight warmth','Red channel','Midtone light','Contrast']
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true})
+let selected=0, mode='edited', version=0, dirty=false, pending=0, cache={}
+const current=()=>data.samples[selected]
+const dials=()=>Object.fromEntries(keys.map(k=>[k,Number($(k).value)]))
+const message=t=>$('status').textContent=t
+function channels(){
+ return current().channels.map((points,c)=>{
+  let prev=-1
+  return points.map(([x,y],i)=>{
+   let v=y
+   keys.forEach((k,j)=>v+=Number($(k).value)/100*data.basis[j][c][i])
+   prev=Math.max(prev+1,Math.min(y,x-16),Math.min(Math.max(y,x+16),Math.round(v)))
+   return [x,prev]
+  })
+ })
+}
+function render(){
+ const img=mode==='before'?cache.before:cache.after
+ if(!img)return
+ if(canvas.width!==img.width||canvas.height!==img.height){canvas.width=img.width;canvas.height=img.height}
+ ctx.drawImage(img,0,0)
+ if(mode!=='edited')return
+ const lut=channels().map((points,c)=>{
+  const base=current().channels[c]
+  return Uint8ClampedArray.from({length:256},(_,v)=>{
+   const j=Math.max(1,base.findIndex(p=>p[1]>=v)),a=base[j-1][1],b=base[j][1]
+   return points[j-1][1]+(v-a)/(b-a)*(points[j][1]-points[j-1][1])
+  })
+ })
+ const frame=ctx.getImageData(0,0,img.width,img.height),p=frame.data
+ for(let i=0;i<p.length;i+=4){p[i]=lut[0][p[i]];p[i+1]=lut[1][p[i+1]];p[i+2]=lut[2][p[i+2]]}
+ ctx.putImageData(frame,0,0)
+}
+function compare(key){
+ mode=key
+ for(const b of document.querySelectorAll('nav button')) b.setAttribute('aria-pressed',b.id===key)
+ cancelAnimationFrame(pending);pending=requestAnimationFrame(render)
+}
+for(const b of document.querySelectorAll('nav button')) b.onclick=()=>compare(b.id)
+async function choose(i){
+ const token=++version;selected=i;cache={};message('')
+ const photo=current()
+ $('caption').textContent=photo.filename.replace(/\.xmp$/i,'.ARW')
+ $('count').textContent=(i+1)+' / '+data.samples.length
+ const btn=$('rail').children[i]
+ for(const b of $('rail').children)b.setAttribute('aria-pressed',b===btn)
+ btn.scrollIntoView({block:'nearest',inline:'nearest'})
+ ctx.clearRect(0,0,canvas.width,canvas.height)
+ try{
+  const load=async url=>{const im=new Image();im.src=url;await im.decode();return im}
+  const [before,after]=await Promise.all([load(photo.before),load(photo.after)])
+  if(token!==version)return
+  cache={before,after};render()
+ }catch{if(token===version)message('Preview unavailable. Select another frame.')}
+}
+data.samples.forEach((photo,i)=>{
+ const btn=document.createElement('button'),img=new Image()
+ img.src=photo.after;img.alt=photo.filename;btn.append(img);btn.onclick=()=>choose(i);$('rail').append(btn)
+})
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('input,select')||!['ArrowLeft','ArrowRight'].includes(e.key))return
+ e.preventDefault();choose((selected+(e.key==='ArrowLeft'?-1:1)+data.samples.length)%data.samples.length)
+})
+keys.forEach((k,i)=>{
+ const label=document.createElement('label'),out=document.createElement('output'),dial=document.createElement('input')
+ label.htmlFor=k;label.textContent=names[i];out.id=k+'Value';out.setAttribute('for',k)
+ dial.type='range';dial.min=-100;dial.max=100;dial.id=k;dial.setAttribute('aria-label',names[i])
+ dial.oninput=()=>{dirty=true;refresh();message('')};dial.ondblclick=()=>{dial.value=0;dial.oninput()}
+ label.append(out);$('sliders').append(label,dial)
+})
+function refresh(){
+ for(const k of keys)$(k+'Value').textContent=(Number($(k).value)>0?'+':'')+$(k).value
+ compare('edited')
+}
+function restore(profile){
+ $('name').value=profile.name
+ keys.forEach(k=>$(k).value=profile.dials[k])
+ dirty=false;refresh()
+}
+$('name').oninput=()=>dirty=true
+$('reset').onclick=()=>{keys.forEach(k=>$(k).value=0);dirty=true;refresh();message('')}
+function download(name,body,type){
+ const url=URL.createObjectURL(new Blob([body],{type})),link=document.createElement('a')
+ link.href=url;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+$('save').onclick=()=>{
+ const name=$('name').value.trim()
+ if(!name){message('Give the profile a name.');$('name').focus();return}
+ const profile={...data.profile,name,dials:dials()}
+ download(name.replace(/[^a-z0-9 _-]/gi,'_')+'.json',JSON.stringify(profile),'application/json')
+ dirty=false;message('Profile download requested. Your active profile is unchanged.')
+}
+$('open').onclick=()=>$('file').click()
+$('file').onchange=async e=>{
+ const file=e.target.files[0];e.target.value='';if(!file)return
+ try{
+  if(file.size>100000)throw Error()
+  const v=JSON.parse(await file.text())
+  if(v.format!==data.profile.format||v.base!==data.profile.base||v.protect!==data.profile.protect||
+     JSON.stringify(v.subject)!==JSON.stringify(data.profile.subject)||
+     v.localExposure!==data.profile.localExposure||
+     JSON.stringify(v.model)!==JSON.stringify(data.profile.model)||typeof v.name!=='string'||!v.name.trim()||
+     !keys.every(k=>Number.isInteger(v.dials[k])&&Math.abs(v.dials[k])<=100))throw Error()
+  if(dirty&&!confirm('Replace unsaved changes with this profile?'))return
+  restore(v);message('Profile opened.')
+ }catch{message('Choose a profile saved from this version of Profile Studio.')}
+}
+$('xmp').onclick=()=>{
+ const crs='http://ns.adobe.com/camera-raw-settings/1.0/',rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'
+ const xml=new DOMParser().parseFromString(current().xmp,'application/xml')
+ try{
+  channels().forEach((points,c)=>{
+   const name='ToneCurvePV2012'+['Red','Green','Blue'][c]
+   const fields=Array.from(xml.getElementsByTagNameNS(crs,name)).filter(el=>el.parentElement?.parentElement?.localName==='RDF')
+   if(fields.length!==1)throw Error()
+   const nodes=fields[0].getElementsByTagNameNS(rdf,'li')
+   if(nodes.length!==points.length)throw Error()
+   points.forEach(([x,y],i)=>nodes[i].textContent=x+', '+y)
+  })
+  compare('edited');download(current().filename,new XMLSerializer().serializeToString(xml),'application/rdf+xml')
+  message('XMP download requested for '+current().filename)
+ }catch{message('Could not verify these curves. No XMP written.')}
+}
+const subject=data.profile.subject
+$('summary').textContent=subject
+ ? 'Subject aware · '+subject.scene.count+' edits · '+subject.face.count+' face samples'
+ : 'Trained on '+data.profile.model.pairs+' edits across '+data.profile.model.shoots+' shoots'
+restore(data.profile);choose(0)
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}})
+</script>
+</html>

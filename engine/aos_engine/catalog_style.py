@@ -2,13 +2,12 @@
 from contextlib import closing
 from pathlib import Path
 import hashlib
-import math
 import sqlite3
 
 from .catalog import closed_catalog_stamp
-from .develop_text import parse_develop_text
+from .training_edits import from_catalog
 from .raw_decode import RAW_SUFFIXES, content_hash, file_identity
-from .train import KEY_SLIDERS, pack_features, load_booster
+from .train import load_booster
 
 
 def scan(path):
@@ -38,18 +37,7 @@ def scan(path):
                         or raw.is_symlink() or not raw.is_file() or getattr(raw.stat(), "st_flags", 0) & 0x40000000):
                     skipped += 1
                     continue
-                parsed = parse_develop_text(row["text"], check_fields=frozenset(KEY_SLIDERS))
-                values = {k: float(parsed[k]) for k in KEY_SLIDERS if k in parsed}
-                if (not all(math.isfinite(v) for v in values.values())
-                        or abs(values.get("Exposure2012", 0)) > 5
-                        or any(abs(v) > 100 for k,v in values.items() if k not in ("Exposure2012","Temperature","Tint"))
-                        or abs(values.get("Tint", 0)) > 150):
-                    raise ValueError
-                if parsed.get("WhiteBalance") == "As Shot" or not 2000 <= values.get("Temperature", 0) <= 50000:
-                    values.pop("Temperature", None)
-                    values.pop("Tint", None)
-                if not any(values.values()) or not {"Exposure2012","Temperature"}.intersection(values):
-                    raise ValueError
+                values = from_catalog(row["text"])
                 if raw in items:
                     items[raw] = None
                 else:
@@ -69,7 +57,7 @@ def scan(path):
 
 
 def build(path, preview, revision, holdout, progress=None):
-    from .personal_style import _features, _values
+    from .personal_style import _training_row
     report, items = scan(path)
     if revision != report["revision"]:
         raise ValueError("The catalog or originals changed. Check the catalog again.")
@@ -85,16 +73,14 @@ def build(path, preview, revision, holdout, progress=None):
         digest = content_hash(raw)
         if digest in seen:
             continue
-        features, signals, temp, tint, pixels = _features(raw, preview, {})
+        sample = _training_row(values, raw, preview, {})
         if file_identity(raw) != identity:
             raise ValueError("A training original changed.")
-        if not pixels:
+        if sample is None:
             continue
         seen.add(digest)
         target = validation if str(raw.parent) == holdout else training
-        target.append(dict(features=pack_features(features, [], [], signals), sliders=_values(values,temp,tint),
-                           group="personal", relevance=0, pixels_available=True, engine_features=features,
-                           signals=signals, catalog="personal", measured=list(values)))
+        target.append(sample)
     if scan(path)[0]["revision"] != revision:
         raise ValueError("The catalog or originals changed during training. Check again.")
     if holdout and not validation:

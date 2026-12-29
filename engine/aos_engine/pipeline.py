@@ -292,6 +292,120 @@ def portrait_light(linear: np.ndarray, faces: list[dict], sliders: dict) -> dict
     return adjusted
 
 
+def portrait_feedback(linear, sliders, meta, faces, bounds):
+    """Meter a small developed proof. Return bounded, portable Lightroom adjustments."""
+    from .local_masks import _face_boxes
+
+    limits = np.asarray(bounds, dtype=float)
+    if (not faces or limits.shape != (2, 3) or not np.isfinite(limits).all()
+            or np.any(limits[0] > limits[1])):
+        return {}
+    h, w = linear.shape[:2]
+    step = max(1, max(h, w)//640)
+    proof = apply_develop(linear[::step, ::step], sliders, meta.get("as_shot_temp") or 5500,
+                          meta.get("as_shot_tint") or 0, camera=meta.get("camera"))
+    samples = []
+    for x, y, end_x, end_y in _face_boxes(faces, proof.shape[1], proof.shape[0]):
+        dx, dy = end_x-x, end_y-y
+        if min(dx, dy) < 16:
+            continue
+        pixels = proof[y+round(.18*dy):y+round(.85*dy),
+                       x+round(.18*dx):x+round(.82*dx)].reshape(-1, 3)
+        light = pixels @ np.array([.2126, .7152, .0722])
+        low, mid, high = np.percentile(light, [20, 55, 90])
+        if mid < .08 or high-low < .045:
+            continue
+        r, g, b = np.median(pixels[(light >= low) & (light <= high)], axis=0)
+        samples.append([mid, (r-b)/(g+.1), (g-(r+b)*.5)/(g+.1)])
+    if not samples:
+        return {}
+    # A group counts once. Disagreement between faces is evidence against
+    # applying a global white balance shift to the whole scene.
+    med = np.median(samples, axis=0)
+    delta = np.clip(med, limits[0], limits[1])-med
+    floor, white = np.percentile(proof[::3, ::3].mean(axis=2), [3, 94])
+    changes = {}
+    def adjust(key, amount):
+        if key in sliders and key in RANGES:
+            value = round(float(np.clip(sliders[key]+amount, *RANGES[key])),
+                          2 if key == "Exposure2012" else 0)
+            if value != sliders[key]:
+                changes[key] = value
+
+    # Only lift shaded faces against a much brighter background. A high
+    # black point and a bright subject instead suggest veiling flare.
+    if delta[0] > .025 and white > .82 and white-med[0] > .38:
+        adjust("Exposure2012", min(.6, 2.45*delta[0]))
+        adjust("Highlights2012", -min(18, 85*delta[0]))
+    elif delta[0] < -.02:
+        haze = float(np.clip((floor-.19)*4, 0, 1))
+        adjust("Exposure2012", max(-.8, 2.65*delta[0]-.29*haze))
+        if haze:
+            adjust("Blacks2012", -18*haze)
+            adjust("Shadows2012", -12*haze)
+    if med[0] < .88:
+        # Use a wide dead band. Avoid trying to neutralize intentional
+        # warmth or changing a subject's natural complexion.
+        spread = np.ptp(samples, axis=0)
+        # Mixed overhead and window light can leave the background blue
+        # and the subjects amber. Let the subjects vote independently
+        # on the two axes. Don't warm a whole group for one shaded face.
+        def agree(axis):
+            values = np.asarray(samples)[:, axis]
+            edge = limits[int(delta[axis] < 0), axis]
+            return np.mean((edge-values)*np.sign(delta[axis]) > 0) >= .75
+
+        if abs(delta[1]) > .04 and spread[1] < .22 and agree(1):
+            # Meter in reciprocal kelvin. A fixed 300 K correction has
+            # several times the effect at tungsten WB as it does outdoors.
+            current = float(sliders.get("Temperature", 0))
+            if current >= 2000:
+                shift = np.clip(54*delta[1], -12., 12.)
+                wanted = 1e6/max(20., 1e6/current-shift)
+                adjust("Temperature", np.clip(wanted-current, -460, 460))
+        if abs(delta[2]) > .018 and spread[2] < .07 and agree(2):
+            adjust("Tint", np.clip(-94*delta[2], -8, 8))
+    return changes
+
+
+def protect_face_highlights(linear, sliders, meta, faces):
+    """Test the main face separately when sun and shade split a portrait."""
+    from .local_masks import _face_boxes
+
+    lift = float(sliders.get("Exposure2012", 0))
+    if lift <= .1 or not faces or not linear.size:
+        return 0.
+    boxes = _face_boxes(faces, linear.shape[1], linear.shape[0])
+    if not boxes:
+        return 0.
+    x, y, right, bottom = max(boxes, key=lambda b: (b[2]-b[0])*(b[3]-b[1]))
+    w, h = right-x, bottom-y
+    if min(w, h) < 24:
+        return 0.
+    # Ignore the bright background around hair, ears and the chin.
+    step = max(1, max(w, h)//128)
+    region = linear[y+round(.18*h):bottom-round(.18*h):step,
+                    x+round(.18*w):right-round(.18*w):step]
+
+    def trial(reduction):
+        rgb = apply_develop(region, {**sliders, "Exposure2012": lift-reduction},
+                            meta.get("as_shot_temp") or 5500, meta.get("as_shot_tint") or 0,
+                            meta.get("camera"))
+        return float(np.mean(rgb.min(axis=2) > .93)), np.percentile(rgb.mean(axis=2), [20, 90])
+
+    whites, (shadow, bright) = trial(0.)
+    if whites < .025 or bright < .9 or bright-shadow < .3:
+        return 0.
+    # Stop as soon as highlights recover. Do not chase speculars or
+    # darken the whole portrait when the sensor has already clipped.
+    maximum = min(.6, lift)
+    for reduction in (maximum/3, 2*maximum/3, maximum):
+        remaining, (_, high) = trial(reduction)
+        if remaining < .01 and high < .9 and remaining < whites/2:
+            return reduction
+    return 0.
+
+
 def protect_highlights(linear: np.ndarray, sliders: dict, meta: dict) -> float:
     """Reduce a predicted lift only when a trial render recovers white detail."""
     lift = float(sliders.get("Exposure2012", 0))
@@ -383,8 +497,10 @@ def apply_guardrails(sliders: dict, meta: dict, preset: dict) -> tuple[dict, lis
         out["Highlights2012"] = -70
         notes.append("compressed-arw-highlights")
     if bit_depth == 12:
-        if out.get("Shadows2012", 0) > 20:
-            out["Shadows2012"] = 20
+        # Only relax the generic cap for a camera and session with measured edits.
+        limit = max(20, min(65, meta.get("personal_shadow_limit", 20)))
+        if out.get("Shadows2012", 0) > limit:
+            out["Shadows2012"] = limit
             notes.append("12bit-shadows")
         anchor = float(preset["base_preset"].get("Exposure2012", 0.4))
         if out.get("Exposure2012", 0) > anchor + 1.5:
@@ -857,5 +973,5 @@ def estimate_straighten(linear: np.ndarray) -> dict:
     angle = float(np.median(near))
     confidence = float(near.size / line.size)
     apply = confidence > 0.6 and 0.5 <= abs(angle) <= 5.0
-    # crs:CropAngle = −measured tilt (§8.10). Sign still needs the §10.6 check.
+    # Native rotation is clockwise. The XMP writer converts to counterclockwise.
     return {"angle": round(-angle, 2), "confidence": round(confidence, 3), "apply": apply}

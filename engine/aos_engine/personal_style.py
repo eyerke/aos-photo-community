@@ -12,13 +12,14 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from collections import Counter
 
 from aos_engine.brains import shipped_brain_dir
 from aos_engine.config import repo_root
 from aos_engine.features import as_shot_temp_tint, features_from_preview
-from aos_engine.raw_decode import decode_metadata, extract_preview, file_hash, is_frame_file
+from aos_engine.raw_decode import decode_metadata, extract_preview, file_hash, is_frame_file, file_identity, content_hash
 from aos_engine.train import KEY_SLIDERS, pack_features, signals_from_frame, train_models
-from aos_engine.xmp import parse_xmp_sliders
+from aos_engine.training_edits import from_xmp, local_file, read_sidecar
 
 MIN_FRAMES = 8
 VERSION = "personal-style-1"
@@ -54,8 +55,9 @@ def find_pairs(folder: Path) -> list[tuple[Path, Path]]:
 
 
 def _sliders(text: str, as_shot_temp: float, as_shot_tint: float) -> dict[str, float] | None:
-    parsed = parse_xmp_sliders(text)
-    if "Exposure2012" not in parsed and "Temperature" not in parsed:
+    try:
+        parsed = from_xmp(text).values
+    except ValueError:
         return None
     return _values(parsed, as_shot_temp, as_shot_tint)
 
@@ -83,7 +85,8 @@ def _values(parsed, as_shot_temp, as_shot_tint):
 
 def _features(raw: Path, preview_dir: Path, cache: dict) -> tuple[list[float], dict, float, float, bool]:
     digest = file_hash(raw)
-    cached = cache.get(digest)
+    key = file_identity(raw)
+    cached = cache.get(key)
     if cached is not None:
         return cached
     info = decode_metadata(raw)
@@ -112,43 +115,85 @@ def _features(raw: Path, preview_dir: Path, cache: dict) -> tuple[list[float], d
         "catalog": "personal",
     }
     signals = signals_from_frame(frame, embedding={"pixels_available": pixels}, catalog="personal")
+    signals["orientation"] = getattr(info, "orientation", 1)
     packed = (engine_features, signals, temp, tint, pixels)
-    cache[digest] = packed
+    cache[key] = packed
     return packed
 
 
-def build_rows(folder: Path, preview_dir: Path) -> tuple[list[dict], int]:
-    """Return training rows and the number of raw+xmp pairs that were skipped."""
+def _develop_sample(text, raw, preview_dir, signals):
+    """Use the same upright preview for sidecars and embedded Lightroom edits."""
+    from .personal_develop import describe, portrait_light_features, raw_level, sample
+
+    try:
+        preview = preview_dir / f"{file_hash(raw)}.jpg"
+        orientation = signals.get("orientation", 1)
+        develop = sample(text, describe(preview, orientation), signals)
+        if develop:
+            develop["level"] = raw_level(raw)
+            develop["lighting"] = portrait_light_features(preview, orientation)
+        return develop
+    except (ValueError, OSError):
+        return None  # Keep usable basic sliders when the preview is missing.
+
+
+def _training_row(edit, raw, preview, cache):
+    features, signals, temp, tint, pixels = _features(raw, preview, cache)
+    if not pixels:
+        return None
+    return dict(group="personal", relevance=0, pixels_available=True, catalog="personal",
+                features=pack_features(features, [], [], signals), engine_features=features,
+                signals=signals, sliders=_values(edit.values, temp, tint),
+                measured=sorted(edit.values), develop=_develop_sample(edit, raw, preview, signals),
+                detail={k: edit.values[k] for k in ("Texture", "Clarity2012") if k in edit.values},
+                local_adjustments=edit.local_adjustments,
+                companion=any(raw.with_suffix(ext).is_file() for ext in (".acr", ".ACR")))
+
+
+def build_rows(folder: Path, preview_dir: Path, *, holdout=None, validation=None, progress=None):
+    """Reserve all originals from the validation shoot, including renamed copies."""
     preview_dir.mkdir(parents=True, exist_ok=True)
-    cache: dict = {}
-    rows: list[dict] = []
+    cache, rows, reserved = {}, [], set()
     skipped = 0
-    for index, (raw, sidecar) in enumerate(find_pairs(folder)):
+    pairs = find_pairs(folder)
+    uses = Counter((p.parent, p.stem.casefold()) for p, _ in pairs)
+    held = Path(holdout).resolve() if holdout else None
+    if held:
+        if validation is None or held == folder.resolve() or not held.is_relative_to(folder.resolve()):
+            raise ValueError("Choose a validation shoot inside the training folder.")
+        for path in held.rglob("*"):
+            if is_frame_file(path):
+                if not local_file(path):
+                    raise ValueError("Validation requires local originals.")
+                reserved.add(content_hash(path))
+        pairs.sort(key=lambda pair: not pair[0].resolve().is_relative_to(held))
+    seen = set()
+    for index, (raw, sidecar) in enumerate(pairs):
+        if progress and index % max(1, len(pairs)//100) == 0:
+            progress(.1+.7*index/len(pairs), f"Reading local RAWs · {index+1} of {len(pairs)}")
+        target = validation if held and raw.resolve().is_relative_to(held) else rows
         try:
-            text = sidecar.read_text(encoding="utf-8", errors="replace")
-            engine_features, signals, temp, tint, pixels = _features(raw, preview_dir, cache)
-            measured = parse_xmp_sliders(text)
-            if not {"Exposure2012", "Temperature"}.intersection(measured):
+            if uses[(raw.parent, raw.stem.casefold())] != 1 or not local_file(raw):
+                raise ValueError("Ambiguous or offline original")
+            before = file_identity(raw), file_identity(sidecar)
+            edit, _ = read_sidecar(sidecar)
+            digest = content_hash(raw)
+            if digest in seen or (held and (digest in reserved) != (target is validation)):
                 skipped += 1
                 continue
-            sliders = _values(measured, temp, tint)
-        except Exception as exc:
-            print(f"Skipping {raw.name}: {exc}", file=sys.stderr)
+            row = _training_row(edit, raw, preview_dir, cache)
+        except (ValueError, OSError, TypeError, OverflowError):
             skipped += 1
             continue
-        rows.append(
-            {
-                "group": "personal",
-                "features": pack_features(engine_features, [], [], signals),
-                "sliders": sliders,
-                "measured": list(measured),
-                "relevance": index % 5,
-                "pixels_available": pixels,
-                "engine_features": engine_features,
-                "signals": signals,
-                "catalog": "personal",
-            }
-        )
+        if before != (file_identity(raw), file_identity(sidecar)):
+            raise ValueError("Training inputs changed. Check the folder again.")
+        if row is None:
+            skipped += 1
+            continue
+        seen.add(digest)
+        target.append(row)
+    if held and not validation:
+        raise ValueError("Choose an available folder for validation.")
     return rows, skipped
 
 
@@ -191,7 +236,7 @@ def train_personal(folder: Path, dest: Path | None = None, *, revision=None, hol
     if dest.is_symlink() or (dest.exists() and any(dest.iterdir()) and not (dest/"manifest.json").is_file()):
         raise RuntimeError("Choose an empty folder or an existing profile.")
     if dest.exists():
-        allowed = {name+".txt" for name in KEY_SLIDERS} | {"cull_lambdarank.txt","manifest.json"}
+        allowed = {name+".txt" for name in KEY_SLIDERS} | {"cull_lambdarank.txt","manifest.json","personal-develop.json"}
         if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in dest.iterdir()):
             raise RuntimeError("Profile folder contains unrelated files. Choose an empty location.")
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -209,7 +254,7 @@ def train_personal(folder: Path, dest: Path | None = None, *, revision=None, hol
         else:
             if not folder.is_dir():
                 raise RuntimeError("Choose a folder of edited originals.")
-            rows, skipped = build_rows(folder, preview)
+            rows, skipped = build_rows(folder, preview, holdout=holdout, validation=validation, progress=progress)
         if len(rows) < MIN_FRAMES:
             raise RuntimeError(f"Found {len(rows)} usable edits. Need at least {MIN_FRAMES} for training. Skipped {skipped}.")
         if progress:
@@ -221,13 +266,28 @@ def train_personal(folder: Path, dest: Path | None = None, *, revision=None, hol
                                 data_source="personal-favorites" if favorite_rows is not None else source,
                                 relative_wb=False, note="Personal slider fit.", rounds=40)
         manifest = _keep_shipped_cull(stage, manifest)
+        if any(r.get("develop") for r in rows):
+            from .personal_develop import fit as fit_develop
+            details = fit_develop(stage, [r.get("develop") for r in rows])
+            if details:
+                manifest["personal_develop"] = details
         if finished:
-            from .finish_color import fit
+            from .finish_color import fit, session_calibrations
+            manifest["session_finish"] = session_calibrations(rows)
             manifest["finish_color"] = fit(rows)
             manifest["note"] = "Local RAW and Lightroom JPEG pairs. Culling is unchanged."
         if revision:
             manifest["note"] = "Local Lightroom master edits. The shipped cull model is unchanged."
         manifest["validation"] = {"count":len(validation), "errors":catalog_style.score(stage, validation)}
+        if not finished and favorite_rows is None:
+            from .scene_meter import transfer_support
+            manifest["coverage"] = {
+                **transfer_support(rows),
+                "measured": {name: sum(name in r["measured"] for r in rows) for name in KEY_SLIDERS},
+                "upright_samples": sum(bool(r["develop"]) for r in rows),
+                "local_adjustments_excluded": sum(r["local_adjustments"] for r in rows),
+                "companion_files_seen": sum(r["companion"] for r in rows),
+            }
         manifest["skipped"] = skipped
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         if progress:

@@ -140,6 +140,32 @@ def skin_mask(image: np.ndarray, faces: Iterable[Any] | None = None) -> np.ndarr
     return guided_filter(_luma(rgb), chroma, radius=radius, eps=1.5e-4)
 
 
+def portrait_detail(image, faces, texture, clarity):
+    """Reduce fine luminance variation inside cheeks while preserving strong edges."""
+    strength = min(.65, -texture/35., -clarity/28.)
+    if not faces or strength <= 0:
+        return image
+    out = image
+    for x, y, right, bottom in _face_boxes(faces, image.shape[1], image.shape[0]):
+        h, w = bottom-y, right-x
+        if min(w, h) < 36:
+            continue
+        face = image[y:bottom, x:right]
+        luma = _luma(face)
+        radius = min(12, max(2, round(min(w, h)/52)))
+        base = guided_filter(luma, luma, radius, eps=.0025)
+        yy, xx = np.ogrid[:h, :w]
+        ellipse = ((xx/w-.5)/.48)**2 + ((yy/h-.5)/.5)**2
+        mask = np.clip((1-ellipse)*3, 0, 1).astype(np.float32)
+        mask *= skin_mask(face, [{"bbox": [0, 0, 1, 1]}])
+        delta = np.clip(base-luma, -.035, .035) * mask * strength
+        # Preserve the original color differences and any wide-gamut headroom.
+        if out is image:
+            out = image.copy()
+        out[y:bottom, x:right] = face + delta[..., None]
+    return out
+
+
 def normalize_local(raw: dict | None) -> dict[str, Any]:
     base = dict(DEFAULT_LOCAL)
     if not isinstance(raw, dict):

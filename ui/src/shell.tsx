@@ -7,7 +7,7 @@ import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom"
 
 import { Modal } from "./components/ui/dialog.tsx"
-import { Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive } from "lucide-react"
+import { Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive, CircleCheck } from "lucide-react"
 import { api, type Shoot } from "./lib/api.ts"
 import { cn } from "./lib/cn.ts"
 import { emitShortcut, nativeAccelerator, typingTarget } from "./shortcuts.tsx"
@@ -17,6 +17,7 @@ function titleForReturn(path:string) {
   if (path.includes("/loupe") || path.includes("/cull")) return "Cull"
   if (path.includes("/consistency")) return "Consistency"
   if (path === "/sources") return "Sources"
+  if (path.startsWith("/review")) return "Review"
   if (path.startsWith("/styles")) return "Presets"
   if (path === "/import") return "Import"
   if (path === "/onboarding") return "Personal style"
@@ -30,6 +31,7 @@ const TABS = [
   { id: "cull", label: "Cull" },
   { id: "edit", label: "Edit" },
   { id: "consistency", label: "Consistency" },
+  { id: "review", label: "Review" },
   { id: "presets", label: "Presets" },
 ] as const
 
@@ -40,6 +42,10 @@ export function Shell() {
   const fromFinder = location.state?.fromFinder === true
   const navigate = useNavigate()
   const [shoots, setShoots] = useState<Shoot[]>([])
+  const [portraits, setPortraits] = useState(false)
+  useEffect(() => {
+    void api<{available:boolean}>("/portraits/available").then(r => setPortraits(r.available)).catch(() => {})
+  }, [])
   const [more, setMore] = useState(false)
   const [statusText, setStatusText] = useState("")
   const [viewSlot,setViewSlot] = useState<HTMLDivElement | null>(null)
@@ -71,6 +77,7 @@ export function Shell() {
       case "settings": if (location.pathname !== "/settings") navigate("/settings",{state:settingsState}); break
       case "import": navigate("/import"); break
       case "library": navigate("/shoots"); break
+      case "review": navigate("/review"); break
       case "presets": navigate("/styles"); break
     }
   })
@@ -260,6 +267,7 @@ export function Shell() {
   const currentId = shootId || shoots[0]?.id
   const active = useMemo(() => {
     const path = location.pathname
+    if (path.startsWith("/review")) return "review"
     if (path.startsWith("/styles") || path === "/onboarding") return "presets"
     if (path.includes("/edit") || path.endsWith("/write") || path.endsWith("/before") || path.endsWith("/kickstart")) return "edit"
     if (path.includes("/consistency")) return "consistency"
@@ -269,6 +277,7 @@ export function Shell() {
 
   function href(id: (typeof TABS)[number]["id"]) {
     if (id === "shoots") return "/shoots"
+    if (id === "review") return "/review"
     if (id === "presets") return "/styles"
     if (!currentId) return "/shoots"
     if (id === "edit" && active === "edit" && currentFrame) return location.pathname + location.search
@@ -285,14 +294,16 @@ export function Shell() {
   const resumeSetup = path === "/onboarding" && new URLSearchParams(location.search).get("from") === "welcome"
   const detail = path.startsWith("/styles/") || path === "/onboarding"
   const writing = !!shootId && path.endsWith("/write")
-  const secondary = detail || writing || ["/import", "/settings", "/sources", "/states"].includes(path)
+  const reviewing = path.startsWith("/review/")
+  const secondary = reviewing || detail || writing || ["/import", "/settings", "/sources", "/states"].includes(path)
   const back = resumeSetup ? {to:"/welcome?resume=style", label:"Continue setup"}
+    : reviewing ? {to:"/review", label:"Back to Review"}
     : detail ? {to:"/styles", label:"Back to Presets", state:{cover:location.state?.cover}}
     : writing ? {to:`/shoots/${shootId}/edit` + (location.state?.activeId ? "/" + location.state.activeId : ""), label:"Back to Editor"}
     : fromFinder ? {to:"/shoots?view=photos", label:"Back to photo results"}
     : shootId || secondary ? {to:"/shoots", label:"Back to Library"} : null
   const tabs = TABS.filter((tab) =>
-    shootId ? ["cull", "edit", "consistency"].includes(tab.id) : ["shoots", "presets"].includes(tab.id),
+    shootId ? ["cull", "edit", "consistency"].includes(tab.id) : ["shoots", "presets"].includes(tab.id) || tab.id === "review" && (portraits || active === "review"),
   )
   return (
     <StatusContext.Provider value={{ text: statusText, setText: setStatusText }}>
@@ -303,6 +314,7 @@ export function Shell() {
         {cinema && <button className="exit-cinema" onClick={() => setCinema(false)}>Exit cinema · Esc</button>}
         {cinema && macWindow && <div data-tauri-drag-region="" className="cinema-titlebar" aria-hidden="true"/>}
         <header className="studio-head cinema-hide" data-workspace={secondary?"detail":shootId?"shoot":"library"} data-mac-window={macWindow} data-tauri-drag-region="deep">
+          {reviewing && <div className="portrait-head" ref={setSearchSlot}/>}
           {active==="cull" && !secondary && <div className="cull-view-slot" ref={setViewSlot}/>}
           {!secondary && !shootId && <div className="header-search" ref={setSearchSlot}>
             <button className="open-search" title="Search library (⌘K)" aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" onClick={()=>setSearchOpen(true)}>
@@ -380,6 +392,7 @@ export function Shell() {
             </div>
 
             <NavLink to="/styles"><Layers/>Presets &amp; personal style</NavLink>
+            {portraits && <NavLink to="/review"><CircleCheck/>Review &amp; profiles</NavLink>}
             <NavLink to="/sources"><HardDrive/>Sources</NavLink>
             {currentId && <>
               <hr/>

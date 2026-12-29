@@ -73,3 +73,21 @@ def test_legacy_jpeg_float_cache_remains_readable_offline(data_root):
     np.save(data_root / "linear/frm_old-sat15360-orient-rgbcam-f32.npy", image)
     engine.working_limit = 0
     assert np.array_equal(engine._linear(dict(id="frm_old", path="offline.jpg")), image)
+
+
+def test_offline_sony_cache_refreshes_on_reconnect(data_root, tmp_path, monkeypatch):
+    engine = service.Engine(data_root)
+    path = tmp_path/"portrait.ARW"
+    frame = dict(id="frm_sony", path=str(path), filename=path.name)
+    prior = np.ones((8, 8, 3), np.float32)
+    corrected = prior*.63
+    legacy = data_root/"linear/frm_sony-sat15360-orient-rgbcam-f32.npy"
+    np.save(legacy, prior)
+    assert np.array_equal(engine._linear(frame), prior)
+    path.touch()
+    monkeypatch.setattr(service, "render_linear", lambda *_args, **_kwargs: corrected)
+    assert np.array_equal(engine._linear(frame), corrected)
+    path.unlink()
+    assert np.array_equal(engine._linear(frame, cache_only=True), corrected)
+    assert legacy.exists()
+    assert engine.clear_preview_cache(linear_only=True)["removed"] == 2

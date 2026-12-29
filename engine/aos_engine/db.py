@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS frames (
   width INTEGER,
   height INTEGER,
   orientation INTEGER,
+  camera_level REAL,
   bit_depth INTEGER,
   compressed INTEGER,
   white_level INTEGER,
@@ -259,6 +260,9 @@ class DB:
         self._lock = threading.Lock()
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            # Multiple engines can open the same catalog during a batch. Keep
+            # schema inspection, migrations and view replacement atomic.
+            conn.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(frames)")}
             if "body_key" not in columns:
                 conn.execute("ALTER TABLE frames ADD COLUMN body_key TEXT")
@@ -293,6 +297,8 @@ class DB:
                 conn.execute("ALTER TABLE frames ADD COLUMN is_retouched_copy INTEGER DEFAULT 0")
             if "retouch_recipe_json" not in columns:
                 conn.execute("ALTER TABLE frames ADD COLUMN retouch_recipe_json TEXT")
+            if "camera_level" not in columns:
+                conn.execute("ALTER TABLE frames ADD COLUMN camera_level REAL")
             if "raf_ev" not in columns:
                 conn.execute("ALTER TABLE frames ADD COLUMN raf_ev INTEGER NOT NULL DEFAULT 0")
             pred_columns = {row[1] for row in conn.execute("PRAGMA table_info(predictions)")}

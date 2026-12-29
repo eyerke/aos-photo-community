@@ -4,6 +4,12 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.5] - 2026-12-28
+
+- Review a batch of portrait edits on Macs with a verified local profile archive. Compare the saved look to a neutral preview, approve an edit, mark it for work or skip it. Resume, undo and collect approved XMPs in a separate folder.
+- See how many rated edits you would deliver untouched. The score excludes skipped and unseen photos. Choosing another profile affects future batches only.
+- Keep calibrated portrait face detection consistent between local runs and the packaged engine. Check the Mac portrait runtime during packaging. Personal profiles and review data stay on the photographer’s Mac.
+
 ## [1.5.4] - 2026-12-27
 
 - Start with a sample or import a folder directly from the new welcome screen. Personalization and OpenAI critique are optional. An unavailable sample no longer completes setup.

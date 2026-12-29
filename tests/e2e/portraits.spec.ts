@@ -1,0 +1,101 @@
+import { expect, test } from "@playwright/test"
+
+// Exercise the UI state machine without any private profiles, RAWs or delivery votes.
+test("review decisions, undo, filters, stale saves and profile rollback", async ({page}) => {
+  await page.setViewportSize({width:1100,height:720})
+  const photos = Array.from({length:4}, (_,i) => ({
+    name:"Test"+i+".ARW", raw:"raw"+i, vote:"", exposure:0, temperature:5600, reasons:[],
+    priority:i < 2 ? "First" : "Routine",
+  }))
+  let revision = 1, current = "Portrait 204", previous = "Portrait 203"
+  const score = () => {
+    const count = (value:string) => photos.filter(p => p.vote === value).length
+    const kept=count("keep"), adjusted=count("adjust"), skipped=count("skip")
+    return {reviewed:kept+adjusted+skipped, kept, adjusted, skipped, untouched_fraction:kept+adjusted ? kept/(kept+adjusted) : null}
+  }
+  const batch = {name:"Trial", id:"sample", total:photos.length, profile:current, cover:photos[0].raw}
+  let exported = false
+  await page.route(/\/engine\/portraits(\/|$)/, async route => {
+    const url = new URL(route.request().url()).pathname.split("/portraits")[1]
+    if (url === "/available") return route.fulfill({json:{available:true}})
+    if (!url) return route.fulfill({json:{
+      profiles:[current,previous].map(name => ({name,...score()})), current,previous, batches:[{...batch,...score()}],unavailable:[],
+    }})
+    if (url.includes("/photo/")) return route.fulfill({contentType:"image/svg+xml",
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><rect width="400" height="600" fill="#123"/></svg>'})
+    if (url === "/sample") return route.fulfill({json:{...batch,...score(),revision:String(revision),records:photos,linked:true}})
+    const data = route.request().postDataJSON()
+    if (url === "/select") {
+      previous=current
+      current=data.name
+      return route.fulfill({json:{current,previous}})
+    }
+    if (data.revision !== String(revision)) return route.fulfill({status:409,json:{detail:"Review changed"}})
+    if (url === "/sample/approved") {
+      exported=true
+      return route.fulfill({json:{count:score().kept,opened:true}})
+    }
+    if (url !== "/sample/decision") return route.abort()
+    photos.find(r => r.raw === data.raw)!.vote=data.vote
+    return route.fulfill({json:{revision:String(++revision),...score()}})
+  })
+  const button=(name:string)=>page.getByRole("button",{name,exact:true})
+  const meter=page.locator(".pr-score strong")
+  const ready=async()=>expect(button("Approve")).toBeEnabled()
+  const key=(key:string)=>page.keyboard.press(key)
+  await page.goto("/review")
+  await page.locator(".pr-versions button").filter({hasText:"203"}).first().click()
+  await expect(button("Return to Portrait 204")).toBeVisible()
+  await page.locator(".pr-batch").click()
+  await ready()
+  await expect(page.locator(".pr-identity")).toContainText("Portrait 204")
+  await expect(meter).toHaveText("—")
+  await key("s")
+  await expect(page.locator(".pr-progress")).toContainText("1 of 4")
+  await expect(meter).toHaveText("—")
+  await ready()
+  await key("a")
+  await expect(meter).toHaveText("100%")
+  await ready()
+  await key("n")
+  await expect(meter).toHaveText("50%")
+  await key("Meta+z")
+  await expect(meter).toHaveText("100%")
+  await ready()
+  await key("c")
+  await expect(page.locator(".pr-before img")).toBeVisible()
+  await button("RAW").click()
+  await expect(button("Approve")).toBeDisabled()
+  await button("Edited").click()
+  await key("j")
+  await page.keyboard.type("test2")
+  await key("Enter")
+  await ready()
+  await expect(page.locator(".pr-info h3")).toHaveText("Test2.ARW")
+  await key("a")
+  await expect(page.locator(".pr-score")).toContainText("2 of 2 rated")
+  await page.reload()
+  await expect(page.locator(".pr-info h3")).toHaveText("Test3.ARW")
+  await ready()
+  await key("n")
+  await expect(page.getByText("Review complete")).toBeVisible()
+  await expect(meter).toHaveText("66.7%")
+  await page.locator(".pr-filter button").filter({hasText:"Approved"}).click()
+  await ready()
+  await button("Save 2 approved XMPs").click()
+  await expect(page.getByText("Opened in Finder")).toBeVisible()
+  expect(exported).toBe(true)
+  await button("Clear decision").click()
+  await expect(meter).toHaveText("50%")
+  await ready()
+  revision++
+  await button("Needs work").click()
+  await expect(page.getByRole("alert")).toContainText("Review changed")
+  await expect(meter).toHaveText("50%")
+  await button("Reload").click()
+  await ready()
+  await page.getByRole("link",{name:"Back to Review"}).click()
+  await button("Return to Portrait 204").click()
+  await expect(button("Return to Portrait 203")).toBeVisible()
+  expect(current).toBe("Portrait 204")
+})

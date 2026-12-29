@@ -1,6 +1,6 @@
 [package]
 name = "aos-photo"
-version = "1.5.4"
+version = "1.5.5"
 description = "AOS Photo — local AI photo editor"
 authors = ["AOS Photo contributors"]
 edition = "2021"

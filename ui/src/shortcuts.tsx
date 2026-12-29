@@ -1,5 +1,5 @@
 export type ShortcutRow = {
-  group: "Cull" | "Edit" | "View"
+  group: "Cull" | "Edit" | "View" | "Review"
   keys: string
   action: string
   bound: string
@@ -7,6 +7,12 @@ export type ShortcutRow = {
 
 /** Darkroom map. `bound` is where the key actually runs. */
 export const SHORTCUTS: ShortcutRow[] = [
+  { group: "Review", keys: "A / N / S", action: "Approve untouched / Needs work / Skip", bound: "Portrait review" },
+  { group: "Review", keys: "⌘Z", action: "Undo a review decision", bound: "Portrait review" },
+  { group: "Review", keys: "J", action: "Jump by photo name or number", bound: "Portrait review" },
+  { group: "Review", keys: "C", action: "Compare RAW and edited", bound: "Portrait review" },
+  { group: "Review", keys: "\\", action: "Hold to see the RAW", bound: "Portrait review" },
+  { group: "Review", keys: "← →", action: "Previous / next match", bound: "Portrait review" },
   { group: "Cull", keys: "⌘A / ⌘D", action: "Select / clear visible photos", bound: "Grid" },
   { group: "Cull", keys: "P", action: "Pick / Keeper", bound: "Cull, loupe, and edit" },
   { group: "Cull", keys: "X", action: "Reject", bound: "Cull, loupe, and edit except Crop" },

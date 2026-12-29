@@ -168,6 +168,9 @@ def create_app(root: Path | None = None) -> FastAPI:
         _POOL.submit(run)
         return {"job_id": job["id"]}
 
+    from aos_photo.portrait_routes import register_portraits
+    register_portraits(app, guard, _spawn)
+
     @app.post("/train")
     def train(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
@@ -524,6 +527,26 @@ def create_app(root: Path | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, detail={"code": "E-TRN-01", "message": str(exc)}) from exc
         return engine.personal_style_status()
+
+    def returned_settings(body, approve):
+        from .learning import returned_xmp
+        try:
+            return returned_xmp(engine.db, body, approve=approve)
+        except (ValueError, OSError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else "Check the local RAW and XMP."
+            raise HTTPException(409, detail={"code": "E-TRN-02", "message": message}) from exc
+
+    @app.post("/personal-style/review-xmp")
+    def review_xmp(body: dict, authorization: str | None = Header(default=None),
+                   access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return returned_settings(body, False)
+
+    @app.post("/personal-style/approve-xmp")
+    def approve_xmp(body: dict, authorization: str | None = Header(default=None),
+                    access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        return returned_settings(body, True)
 
     @app.post("/personal-style/activate")
     def personal_style_activate(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):

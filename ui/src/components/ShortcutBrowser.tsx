@@ -3,7 +3,7 @@ import {Search, X} from "lucide-react"
 import {useState} from "react"
 import {SHORTCUTS} from "../shortcuts.tsx"
 
-const groups = ["All","Cull","Edit","View"] as const
+const groups = ["All","Cull","Edit","View","Review"] as const
 export function ShortcutBrowser() {
   const [query,setQuery]=useState("")
   const [group,setGroup]=useState<typeof groups[number]>("All")

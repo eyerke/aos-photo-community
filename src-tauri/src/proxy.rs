@@ -147,6 +147,7 @@ fn proxy_engine(
 
 fn forward_response(response: ureq::Response) -> Response<Cursor<Vec<u8>>> {
     let status = StatusCode(response.status());
+    let cache = response.header("cache-control").map(str::to_owned);
     let content_type = response
         .header("content-type")
         .unwrap_or("application/octet-stream")
@@ -163,6 +164,12 @@ fn forward_response(response: ureq::Response) -> Response<Cursor<Vec<u8>>> {
     let mut outgoing = Response::from_data(bytes).with_status_code(status);
     if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()) {
         outgoing = outgoing.with_header(header);
+    }
+    // Keep private review previews out of the desktop webview’s disk cache.
+    if let Some(value) = cache {
+        if let Ok(header) = Header::from_bytes(&b"Cache-Control"[..], value.as_bytes()) {
+            outgoing = outgoing.with_header(header);
+        }
     }
     outgoing
 }
@@ -396,16 +403,20 @@ mod tests {
                         && header.value.as_str() == "Bearer test-token"
                 });
                 let url = request.url().to_string();
-                let (status, body) = if url.starts_with("/health")
-                    || (url.starts_with("/status") && authorized)
-                {
-                    (200, br#"{"ok":true}"#.to_vec())
-                } else if url.starts_with("/status") {
-                    (401, br#"{"detail":"no"}"#.to_vec())
-                } else {
-                    (404, b"no".to_vec())
-                };
-                let response = Response::from_data(body).with_status_code(status);
+                let (status, body) =
+                    if url.starts_with("/health") || (url.starts_with("/status") && authorized) {
+                        (200, br#"{"ok":true}"#.to_vec())
+                    } else if url.starts_with("/status") {
+                        (401, br#"{"detail":"no"}"#.to_vec())
+                    } else {
+                        (404, b"no".to_vec())
+                    };
+                let response = Response::from_data(body)
+                    .with_status_code(status)
+                    .with_header(
+                        Header::from_bytes(&b"Cache-Control"[..], &b"private, no-store"[..])
+                            .unwrap(),
+                    );
                 let _ = request.respond(response);
             }
         });
@@ -432,11 +443,9 @@ mod tests {
             .into_string()
             .unwrap();
         assert!(health.contains("\"ok\":true"));
-        let status = ureq::get(&format!("{base}/engine/status"))
-            .call()
-            .unwrap()
-            .into_string()
-            .unwrap();
+        let response = ureq::get(&format!("{base}/engine/status")).call().unwrap();
+        assert_eq!(response.header("cache-control"), Some("private, no-store"));
+        let status = response.into_string().unwrap();
         assert!(status.contains("\"ok\":true"));
         let first = received.recv_timeout(Duration::from_secs(2)).unwrap();
         let second = received.recv_timeout(Duration::from_secs(2)).unwrap();

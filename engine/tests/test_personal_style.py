@@ -50,7 +50,10 @@ def _shoots(tmp_path: Path, count: int) -> Path:
     (root / "IMG_0001.xmp").write_text(XMP.format(exposure="0.20"), encoding="utf-8")
     for index in range(2, count + 1):
         raw = root / f"IMG_{index:04d}.ARW"
-        os.link(first, raw)
+        # Different filenames pointing at the same bytes count as one original.
+        shutil.copyfile(first, raw)
+        with raw.open("ab") as stream:
+            stream.write(bytes([index]))
         (root / f"IMG_{index:04d}.xmp").write_text(XMP.format(exposure=f"{index / 10:.2f}"), encoding="utf-8")
     (root / "._IMG_0001.ARW").write_bytes(b"appledouble")
     (root / "notes.txt").write_text("not a raw", encoding="utf-8")
