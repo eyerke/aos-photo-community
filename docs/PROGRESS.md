@@ -1,8 +1,15 @@
 # Studio—Y Photo · Progress and release plan
 
-**Updated December 28, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
+**Updated December 29, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.5.6](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.6) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.5.7](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.7) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+
+**Studio—Y Photo 1.5.7 · December 29, 2026 · Mac build 1571**
+
+- Preview a change across a scene before applying it. Drag control names, use Shift for fine adjustments, resize the filmstrip and hold backslash in Presets to check the original.
+- Agency OS LLC signed both the app and the disk image. Apple accepted both submissions. Both tickets were stapled and verified with Gatekeeper.
+- Exercised the packaged app on public samples, including RAW import, edit, undo, sidecar conflict protection, export, disconnect and restart recovery. Portrait 204 stays frozen.
+- [Mac installer](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.7/Studio-Y-Photo-macOS-arm64-notarized.dmg) · SHA-256 `919867594cd32f1b902db40ea73ecc0168c64e97b91d53333346d8936503324b`
 
 **Lightroom Classic verification · 1.5.6 · December 28, 2026**
 

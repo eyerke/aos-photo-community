@@ -101,3 +101,24 @@
 }
 .folder-recovery {flex-wrap:wrap;gap:4px 12px;line-height:1.45}
 .folder-recovery button {color:var(--ink);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+
+.folder-source {display:flex;align-items:center;gap:8px}
+.folder-source .folder-choose {display:flex;align-items:center;justify-content:center;gap:7px;padding:0 15px;height:42px;order:2;border-radius:15px;border:1px solid var(--separator);font-size:13px}
+.folder-choose:hover {background:var(--tray)}
+.folder-choose strong {font-weight:550;letter-spacing:-.01em}
+.folder-source[data-empty=true] {
+  display:grid;gap:0;grid-template-columns:minmax(0,1fr);background:var(--paper-soft);
+  border-radius:21px;border:1px solid var(--separator);overflow:hidden
+}
+.folder-source[data-empty=true] .folder-choose {
+  order:0;width:100%;flex-direction:column;height:clamp(88px,14vh,138px);gap:10px;
+  font-size:15px;border:none;border-radius:0
+}
+.folder-source[data-empty=true] .folder-choose:focus-visible {outline-offset:-3px}
+.folder-source[data-empty=true] .source-location {width:100%;border-top:1px solid var(--separator)}
+:root .studio-import .folder-source[data-empty=true] .source-location input {
+  border:none;border-radius:0;box-shadow:none;background:transparent;text-align:center;height:41px
+}
+:root .studio-import .folder-source[data-empty=true]:is(:focus-within,[data-drag=true]) {border-color:var(--accent-tint)}
+.folder-source[data-drag=true] {background:var(--accent-soft)}
+.folder-available {font-variant-numeric:tabular-nums}

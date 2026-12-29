@@ -1,9 +1,10 @@
 import { LABEL_COLOR, checkEyes } from "./review.ts"
 import "../styles/darkroom.css"
 import type {ComparePair} from "./useComparePair.ts"
-import { Bookmark, Check, Flag, X, ScanEye, Star, Pin } from "lucide-react"
+import { Bookmark, Check, Copy, Flag, X, ScanEye, Star, Pin } from "lucide-react"
 import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { Workspace, type PhotoPosition } from "../lib/photoWorkspace.ts"
+import { memo, useContext, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 
 import { PreviewMap } from "../components/PreviewMap.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
@@ -54,6 +55,7 @@ export function InfoOverlay({ frame, proof }: { frame: Frame; proof?: boolean })
 export type OverlayBox = { id: string; bbox: number[]; color: string }
 
 type ZoomProps = {
+  rememberPosition?:(id:string,position:PhotoPosition)=>void
   onProof?: (image: HTMLImageElement | null) => void
   active?: boolean
   peers?: readonly string[]
@@ -123,7 +125,7 @@ export function ZoomStage(props: ZoomProps) {
   return <PhotoStage key={src} {...props} pending={pending} remember={remember}/>
 }
 
-function PhotoStage({ onProof, detailId, peers=[], active=true, thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceBox, pending, remember }: ZoomProps & {
+function PhotoStage({ rememberPosition, onProof, detailId, peers=[], active=true, thumbnail, src, alt, testId, mode, custom, onCustom, onMode, zoomToken, nudge, boxes, faceBox, pending, remember }: ZoomProps & {
   pending:boolean
   remember:(url:string)=>void
 }) {
@@ -192,10 +194,11 @@ function PhotoStage({ onProof, detailId, peers=[], active=true, thumbnail, src, 
   const dimensions = ready ? natural : screen
   const face = mode==="face" && dimensions && faceBox ? faceZoom(view.w,view.h,dimensions.w,dimensions.h,faceBox) : null
   const center=reviewCenter(custom,detailId)
+  const actual=mode==="custom" && custom.width && dimensions ? custom.width/dimensions.w : custom.scale
   const position = face ?? {
-    scale:custom.scale,
-    panX:view.w/2-center.x*(dimensions?.w ?? 1)*custom.scale,
-    panY:view.h/2-center.y*(dimensions?.h ?? 1)*custom.scale,
+    scale:actual,
+    panX:view.w/2-center.x*(dimensions?.w ?? 1)*actual,
+    panY:view.h/2-center.y*(dimensions?.h ?? 1)*actual,
   }
   const raw = placedImage(face ? "custom" : mode, position.scale, position.panX, position.panY,
     view.w, view.h, dimensions?.w ?? 1, dimensions?.h ?? 1)
@@ -208,6 +211,14 @@ function PhotoStage({ onProof, detailId, peers=[], active=true, thumbnail, src, 
 
   const movable=placed.width>view.w+.5 || placed.height>view.h+.5
   const fitView=mode==="fit" || (mode==="face" && !face)
+  useLayoutEffect(()=>{
+    if (!ready || !detailId || !view.w || !view.h) return
+    rememberPosition?.(detailId,{
+      width:fitView ? 0 : placed.width,
+      x:visibleCenter(view.w,placed.width,placed.panX),
+      y:visibleCenter(view.h,placed.height,placed.panY),
+    })
+  },[rememberPosition,detailId,ready,view.w,view.h,fitView,placed.width,placed.height,placed.panX,placed.panY])
   function moveTo(point:{x:number;y:number},scale:number, independent=false) {
     const base = mode==="custom" ? custom : {x:.5,y:.5,scale}
     onCustom(moveReview(base,point,scale,detailId,peers,independent))
@@ -742,12 +753,14 @@ const StripSlot = memo(function StripSlot({item,index,active,selected,reference,
   item:Frame;index:number;active:boolean;selected:boolean;reference:boolean;multiple:boolean;editFrames?:boolean
   src:string;activate:(id:string,index:number,event:StripEvent)=>void
 }) {
+  const marks=[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+(item.rating===1?" star":" stars"):"",item.label,
+    selected?"Selected":"",reference?"Reference":"",item.is_retouched_copy?"Retouched copy":""].filter(Boolean)
   return (
     <button
       type="button"
-      title={item.filename}
+      title={[item.filename,...marks].join(" · ")}
       aria-label={item.filename}
-      aria-description={[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+" stars":"",item.label,selected?"Selected":"",reference?"Reference":""].filter(Boolean).join(", ")}
+      aria-description={marks.join(", ")}
       aria-current={active ? "true" : undefined}
       data-testid={editFrames ? "filmstrip-frame" : "filmstrip-slot"}
       data-selected={selected ? "true" : "false"}
@@ -755,19 +768,15 @@ const StripSlot = memo(function StripSlot({item,index,active,selected,reference,
       className="filmstrip-slot"
       onClick={event=>activate(item.id,index,event)}
     >
-      <PhotoThumb src={src} className="h-full w-full" eager={active} />
+      <PhotoThumb src={src} eager={active} />
       {reference && <span className="strip-reference" aria-hidden="true"><Pin size={11} fill="currentColor"/></span>}
       <span className="strip-badges" aria-hidden="true">
-        {editFrames && selected && (multiple || !active) && <i className="strip-selected"><Check size={11}/></i>}
-        {item.pick===1 ? <Check/> : item.pick===-1 ? <X className="strip-reject"/> : null}
+        {item.pick===1 ? <Flag className="strip-pick"/> : item.pick===-1 ? <X className="strip-reject"/> : null}
         {item.label && LABEL_COLOR[item.label] && <i className="strip-color" style={{background:LABEL_COLOR[item.label]}}/>}
         {!!item.rating && item.rating>0 && <span><Star/>{item.rating}</span>}
+        {item.is_retouched_copy && <Copy data-testid="retouched-badge"/>}
       </span>
-      {item.is_retouched_copy ? (
-        <span className="absolute bottom-0 left-0 right-0 truncate bg-black/75 text-[9px] text-white" data-testid="retouched-badge">
-          Retouched Copy
-        </span>
-      ) : null}
+      {selected && (multiple || !active) && <i className="strip-selected" aria-hidden="true"><Check size={11}/></i>}
     </button>
   )
 })
@@ -798,6 +807,8 @@ export function Filmstrip({
     else handlers.current.onOpen(id,index,event)
   },[])
   const strip = useRef<HTMLDivElement>(null)
+  const memory=useContext(Workspace)
+  const restored=useRef(false)
   const [range, setWindow] = useState({start:0, end:60, stride:74})
   const activeIndex = frames.findIndex(f=>f.id===activeId)
   const large = frames.length > 160
@@ -813,12 +824,18 @@ export function Filmstrip({
       const style = getComputedStyle(node)
       const stride = slot.offsetWidth + parseFloat(style.columnGap)
       const viewport = node.clientWidth - 2 * parseFloat(style.paddingLeft)
+      if (!restored.current && activeIndex>=0) {
+        const offset=memory?.stripOffset(activeId)
+        if(offset!=null) node.scrollLeft=activeIndex*stride-offset
+        restored.current=true
+      }
       if (follow && activeIndex >= 0) {
         const left = activeIndex * stride
         const right = left + slot.offsetWidth
         if (left < node.scrollLeft) node.scrollLeft = left
         else if (right > node.scrollLeft + viewport) node.scrollLeft = right - viewport
       }
+      if(activeIndex>=0)memory?.scroll(activeId,activeIndex*stride-node.scrollLeft)
       if (!large) return
       const start = Math.max(0, Math.floor(node.scrollLeft / stride) - 8)
       const end = Math.ceil((node.scrollLeft+node.clientWidth) / stride) + 8
@@ -840,9 +857,9 @@ export function Filmstrip({
     node.addEventListener("scroll",scroll,{passive:true})
     update(true)
     return ()=>{observer.disconnect();node.removeEventListener("scroll",scroll);node.removeEventListener("wheel",wheel)}
-  },[activeIndex,large,frames.length,range.stride])
+  },[activeIndex,large,frames.length,range.stride,activeId,memory])
   return (
-    <div ref={strip} className="filmstrip" aria-label="Photos" role="group" data-testid="filmstrip">
+    <div id="photo-filmstrip" ref={strip} className="filmstrip" aria-label="Photos" role="group" data-testid="filmstrip">
       {start > 0 && <span aria-hidden="true" style={{flex:`0 0 ${start*range.stride-6}px`}}/>}
       {frames.slice(start,end).map((item, offset) => (
         <StripSlot key={item.id} item={item} index={start+offset} active={item.id===activeId}

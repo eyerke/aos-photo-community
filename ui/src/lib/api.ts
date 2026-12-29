@@ -1,5 +1,6 @@
 export type Shoot = {
   covers?: string[]
+  chosen_cover?: string | null
   cover_id?: string | null
   id: string
   name: string

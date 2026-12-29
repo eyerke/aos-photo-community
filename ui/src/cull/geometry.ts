@@ -241,14 +241,14 @@ export function burstItems<T extends BurstFrame>(frames: T[], expanded: Readonly
 
 // Zoom levels refer to decoded preview pixels. A normalized focal point keeps
 // separate before/after panes aligned through resizes and aspect changes.
-export type Inspection = { scale: 0 | 1 | 2; x: number; y: number }
+export type Inspection = { width?:number; scale: 0 | 1 | 2; x: number; y: number }
 
 export function boundedOffset(view: number, size: number, offset: number) {
   return size <= view ? (view-size)/2 : Math.min(0, Math.max(view-size, offset))
 }
 
 type Center = { x:number; y:number }
-export type ReviewZoom = Center & { scale:number; offsets?:Record<string,Center> }
+export type ReviewZoom = Center & { width?:number; scale:number; offsets?:Record<string,Center> }
 
 // Each pane has its own JPEG dimensions and available space. Share the point
 // in the photograph, never pixel offsets from the edge of another pane.
@@ -292,10 +292,10 @@ export function inspectionBox(w:number, h:number, imageW:number, imageH:number, 
       top:boundedOffset(h,height,h/2-(y+fh*(focus.portrait ? .85 : .5))*height)}
   }
   if (!focus?.scale) return containBox(w,h,imageW,imageH)
-  const width = imageW * focus.scale
-  const height = imageH * focus.scale
+  const width = focus.width ?? imageW * focus.scale
+  const height = imageH * width / imageW
   return {
-    width, height, scale:focus.scale,
+    width, height, scale:width / imageW,
     left:boundedOffset(w,width,w/2-focus.x*width),
     top:boundedOffset(h,height,h/2-focus.y*height),
   }

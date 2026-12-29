@@ -6,18 +6,34 @@ import {Expand, ArrowRight, ChevronLeft, ChevronRight} from "lucide-react"
 import {api, previewUrl} from "../lib/api.ts"
 import {PhotoThumb} from "./PhotoThumb.tsx"
 
-// Give three unequal negatives the same displayed height. Only header previews
-// use this geometry. Review cells keep their stable keyboard and scroll positions.
-export function AlbumCover({ids}:{ids:string[]}) {
-  const [ratios,setRatios] = useState<Record<string,number>>({})
-  const widths = ids.map(id => ratios[id] ?? 1)
-  const aspect = widths.reduce((a,b)=>a+b,0)
-  return <span className="album-cover" style={{
-    gridTemplateColumns: widths.map(r=>`minmax(0,${r}fr)`).join(" "),
-    aspectRatio: String(Math.min(5,Math.max(1.9,aspect))),
+// Set narrow portraits side by side. For wider covers, stack the supporting
+// photographs in a second column. Never trim a frame to fill the mosaic.
+export function AlbumCover({ids,eager}:{ids:string[];eager:boolean}) {
+  const [ratios,setRatios]=useState<Record<string,number>>({})
+  const widths=ids.map(id=>ratios[id] ?? 1.5)
+  const [lead,...others]=widths
+  const row=ids.length===2 || widths.every(width=>width<.94)
+  const height=others.reduce((sum,r)=>sum+1/r,0)
+  const right=1/height
+  const aspect=Math.min(3.5,Math.max(1.15,row ? widths.reduce((sum,r)=>sum+r,0) : lead+right))
+  const artwork=useRef<HTMLSpanElement>(null)
+  // Distribute space by the natural width of each album on single-row shelves.
+  useLayoutEffect(()=>{
+    const card=artwork.current?.closest("article")
+    card?.style.setProperty("--cover-weight",String(aspect))
+    return ()=>{card?.style.removeProperty("--cover-weight")}
+  },[aspect])
+  return <span ref={artwork} className="album-cover" data-row={row} style={row ? {
+    gridTemplateColumns:widths.map(r=>`minmax(0,${r}fr)`).join(" "),
+    gridTemplateRows:"minmax(0,1fr)",
+    aspectRatio:String(aspect),
+  } : {
+    gridTemplateColumns:`minmax(0,${lead}fr) minmax(0,${right}fr)`,
+    gridTemplateRows:others.map(r=>`minmax(0,${2/(r*height)}fr)`).join(" "),
+    aspectRatio:String(aspect),
   }}>
-    {ids.map(id=><PhotoThumb key={id} eager src={previewUrl(id)} onNatural={({w,h})=>{
-      if (w>0 && h>0) setRatios(values=>({...values,[id]:w/h}))
+    {ids.map(id=><PhotoThumb key={id} eager={eager} src={previewUrl(id)} onNatural={({w,h})=>{
+      if (w>0 && h>0)setRatios(old=>({...old,[id]:w/h}))
     }}/>)}
   </span>
 }

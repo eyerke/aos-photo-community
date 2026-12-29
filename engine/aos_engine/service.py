@@ -391,22 +391,30 @@ class Engine:
 
     # ----- shoots -----
     def list_shoots(self) -> list[dict]:
-        rows = self.db.query("""SELECT shoots.*,
-            (SELECT id FROM frames WHERE shoot_id=shoots.id AND preview_path IS NOT NULL
-             ORDER BY pick DESC, rating DESC, captured_at, id LIMIT 1) AS cover_id
-            FROM shoots ORDER BY created_at DESC""")
+        rows = self.db.library_rows()
         notice = None
         ey = self.presets.get("ey")
         if ey and ey.get("update_notice"):
             notice = ey["update_notice"]
-        if len(rows) == 1:
-            # Three small previews for a single-shoot library, never the full frame payload.
-            rows[0]["covers"] = [r["id"] for r in self.db.query(
-                "SELECT id FROM frames WHERE shoot_id=? AND preview_path IS NOT NULL ORDER BY captured_at, id LIMIT 3",
-                (rows[0]["id"],))]
         for row in rows:
             row["update_notice"] = notice if row.get("preset_id") == "ey" else None
         return rows
+
+    def choose_cover(self, shoot_id: str, frame_id: str | None) -> bool:
+        with self.db.transaction() as conn:
+            if frame_id is None:
+                if not conn.execute("SELECT 1 FROM shoots WHERE id=?", (shoot_id,)).fetchone():
+                    return False
+                conn.execute("DELETE FROM shoot_covers WHERE shoot_id=?", (shoot_id,))
+            else:
+                exists = conn.execute(
+                    "SELECT 1 FROM frames WHERE shoot_id=? AND id=? AND preview_path IS NOT NULL",
+                    (shoot_id, frame_id)).fetchone()
+                if not exists:
+                    return False
+                conn.execute("INSERT OR REPLACE INTO shoot_covers(shoot_id,frame_id) VALUES(?,?)",
+                             (shoot_id, frame_id))
+        return True
 
     def get_shoot(self, shoot_id: str) -> dict | None:
         row = self.db.query_one("SELECT * FROM shoots WHERE id = ?", (shoot_id,))
@@ -2139,7 +2147,7 @@ class Engine:
         if not shoot:
             raise KeyError(shoot_id)
         preset = self.presets.get(shoot.get("preset_id") or "ey", shoot.get("preset_version"))
-        report = measure(self.list_frames(shoot_id), self.predictions_for(shoot_id), preset or {})
+        report = measure(self.list_frames(shoot_id, include_embeddings=False), self.predictions_for(shoot_id), preset or {})
         report["can_undo"] = bool(self._lighting_undo.get(shoot_id))
         return report
 
@@ -2167,11 +2175,57 @@ class Engine:
         if len(stack) > 12:
             del stack[0]
 
-    def match_lighting_group(self, shoot_id: str, group_id: str, reference_id: str | None = None) -> dict:
+    def _save_lighting_rows(self, frame_id: str, rows: list[dict], old_rows: list[dict]) -> None:
+        # One preview for all three controls. Never leave a changed recipe behind
+        # if the source went offline between the comparison and the match.
+        sql = "UPDATE predictions SET sliders_json=? WHERE frame_id=?"
+        self.db.execute(sql, (json.dumps(rows), frame_id))
+        try:
+            if not self._rerender(frame_id):
+                raise RuntimeError("Reconnect the source to update this photo.")
+        except Exception:
+            self.db.execute(sql, (json.dumps(old_rows), frame_id))
+            raise
+
+    def _match_one(self, shoot_id: str, target_id: str, source_id: str) -> None:
+        with self._preview_lock:
+            source, target = self.prediction(source_id), self.prediction(target_id)
+            if not source or not target:
+                raise RuntimeError("Edit both photos before matching.")
+            names = {"Exposure2012", "Temperature", "Tint"}
+            values = {r["name"]: r["value"] for r in source["sliders"] if r["name"] in names}
+            previous = {r["name"]: r for r in target["sliders"] if r["name"] in names}
+            if values.keys() != names or previous.keys() != names:
+                raise RuntimeError("Both photos need exposure and white balance settings.")
+            if any(row.get("locked") for row in previous.values()):
+                raise RuntimeError("Unlock exposure and white balance on the comparison photo first.")
+            rows = [dict(row) for row in target["sliders"]]
+            for row in rows:
+                if row["name"] in names:
+                    value = values[row["name"]]
+                    row.update(value=value, override=value, source="sync",
+                               clamped=not row["band_lo"] <= value <= row["band_hi"])
+            self._save_lighting_rows(target_id, rows, target["sliders"])
+            stack = self._lighting_undo.setdefault(shoot_id, [])
+            stack.append([{"frame_id": target_id, "previous": previous,
+                           "matched": {r["name"]: r for r in rows if r["name"] in names}}])
+            del stack[:-12]
+
+    def match_lighting_group(self, shoot_id: str, group_id: str, reference_id: str | None = None,
+                             target_id: str | None = None) -> dict:
         if not self.get_shoot(shoot_id):
             raise KeyError(shoot_id)
         members = self._lighting_members(shoot_id, group_id)
-        source_id = reference_id if reference_id and any(frame["id"] == reference_id for frame in members) else members[0]["id"]
+        ids = [frame["id"] for frame in members]
+        if reference_id is not None and reference_id not in ids:
+            raise KeyError(reference_id)
+        if target_id is not None:
+            if target_id not in ids or not reference_id or target_id == reference_id:
+                raise RuntimeError("Choose two different photos in this group.")
+            self._match_one(shoot_id, target_id, reference_id)
+            return {"shoot_id": shoot_id, "group_id": group_id, "reference_id": reference_id,
+                    "applied": [target_id], "count": 1}
+        source_id = reference_id or ids[0]
         source = self.prediction(source_id)
         if not source:
             raise RuntimeError("Run edit first. Matching reads that group's sliders.")
@@ -2241,7 +2295,21 @@ class Engine:
         stack = self._lighting_undo.get(shoot_id) or []
         if not stack:
             return {"shoot_id": shoot_id, "restored": 0}
-        snap = stack.pop()
+        with self._preview_lock:
+            if not stack:
+                return {"shoot_id": shoot_id, "restored": 0}
+            if stack[-1] and "matched" in stack[-1][0]:
+                item = stack[-1][0]
+                frame_id = item["frame_id"]
+                pred = self.prediction(frame_id) or {}
+                rows = pred.get("sliders") or []
+                if {r["name"]: r for r in rows if r["name"] in item["matched"]} != item["matched"]:
+                    raise RuntimeError("Lighting has changed since matching. Your newer settings are safe.")
+                original = [item["previous"].get(r["name"], r) for r in rows]
+                self._save_lighting_rows(frame_id, original, rows)
+                stack.pop()
+                return {"shoot_id": shoot_id, "restored": 1, "can_undo": bool(stack)}
+            snap = stack.pop()
         restored = 0
         for item in snap:
             frame_id = item["frame_id"]

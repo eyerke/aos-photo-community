@@ -1,12 +1,12 @@
 {
   "name": "ui",
   "private": true,
-  "version": "1.5.6",
+  "version": "1.5.7",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -b --pretty false",
-    "test": "tsc --ignoreConfig --types node --module nodenext --moduleResolution nodenext --target es2022 --outDir /tmp/ui-test --rewriteRelativeImportExtensions src/cull/view.test.ts src/edit/meter.test.ts src/edit/spotCheck.test.ts && node --test /tmp/ui-test/cull/view.test.js /tmp/ui-test/edit/meter.test.js /tmp/ui-test/edit/spotCheck.test.js && node scripts/lint-thumbs.mjs",
+    "test": "tsc --ignoreConfig --types node --module nodenext --moduleResolution nodenext --target es2022 --outDir /tmp/ui-test --rewriteRelativeImportExtensions src/cull/view.test.ts src/edit/meter.test.ts src/edit/spotCheck.test.ts src/lib/lightingReview.test.ts && node --test /tmp/ui-test/cull/view.test.js /tmp/ui-test/edit/meter.test.js /tmp/ui-test/edit/spotCheck.test.js /tmp/ui-test/lib/lightingReview.test.js && node scripts/lint-thumbs.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint && node scripts/lint-thumbs.mjs",
     "lint:thumbs": "node scripts/lint-thumbs.mjs",

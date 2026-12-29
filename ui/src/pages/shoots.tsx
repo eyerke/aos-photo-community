@@ -165,13 +165,17 @@ export function ShootsPage() {
   // requesting additional files or resizing rows during lazy scrolling.
   const shape = filtered.slice(0,3).reduce((sum,s)=>sum+(orientations[s.cover_id??""]??0),0)
   const empty = shoots?.length === 0 && !activity.length && !error
+  const progress = place?.progress
+  const resumeLabel = recent && place && (place.mode==="loupe"?"Loupe":"Edit") + " · " + (progress?.picks
+    ? formatInt(progress.position)+" of "+formatInt(progress.total)+" picks"
+    : "Photo "+formatInt(place.position)+" of "+formatInt(recent.frame_count)+(progress ? " · "+progress.position+"/"+progress.total+" filtered":""))
   const resume = recent && place && <Link data-testid="library-continue" className="library-continue"
         state={place.review ? {review: place.review} : undefined}
         to={`/shoots/${recent.id}/${place.mode}/${encodeURIComponent(place.frameId)}`}>
         <PhotoThumb src={previewUrl(place.frameId)} eager />
         <div>
           <strong>{recent.name}</strong>
-          <span>{place.mode === "loupe" ? "Loupe" : "Edit"} · Photo {formatInt(place.position)} of {formatInt(recent.frame_count)}</span>
+          <span>{resumeLabel}</span>
         </div>
         <span>Continue <ArrowRight size={15} /></span>
       </Link>
@@ -284,10 +288,10 @@ export function ShootsPage() {
             </span>
             <strong>{current.name}</strong>
             <small>{recent && place ?
-              `${place.mode==="loupe"?"Loupe":"Edit"} · Photo ${formatInt(place.position)} of ${formatInt(recent.frame_count)}` :
+              resumeLabel :
               `${isEdited(current)?"Edit":"Cull"} · ${formatInt(current.frame_count)} ${current.frame_count===1?"photo":"photos"}`}</small>
             {recent && place && <span className="bookmark-progress" aria-hidden="true">
-              <span style={{width:100*place.position/recent.frame_count+"%"}}/>
+              <span style={{width:100*(progress ? progress.position/progress.total : place.position/recent.frame_count)+"%"}}/>
             </span>}
           </Link>
         </div>}
@@ -395,15 +399,15 @@ export function ShootsPage() {
           const pinned = pins.has(s.id)
           const date = new Date(s.shot_at || s.created_at)
           return (
-            <article key={s.id} className={layout === "grid" && s.covers?.length === 3 ? "studio-triptych" : undefined}>
+            <article key={s.id} className={layout === "grid" && (s.covers?.length ?? 0) > 1 ? "studio-triptych" : undefined}>
               <Link
                 className="studio-cover"
                 data-testid="shoot-row"
                 aria-label={`Open ${s.name}`}
                 to={`/shoots/${s.id}/cull`}
               >
-                {layout === "grid" && s.covers?.length === 3 ? (
-                  <AlbumCover key={s.covers.join(",")} ids={s.covers}/>
+                {layout === "grid" && s.covers && s.covers.length > 1 ? (
+                  <AlbumCover key={s.covers.join(",")} ids={s.covers} eager={index<3}/>
                 ) : s.cover_id ? (
                   <PhotoThumb src={previewUrl(s.cover_id)} eager={index < 6} alt={s.name}
                     onNatural={index<3 ? ({w,h})=>{
@@ -446,7 +450,7 @@ export function ShootsPage() {
         })}
       </div>}
       {!photos && layout==="grid" && library.length===1 && filtered.length===1 &&
-        filtered[0].covers?.length===3 && filtered[0].frame_count>3 &&
+        filtered[0].covers && filtered[0].covers.length>0 && filtered[0].frame_count>filtered[0].covers.length &&
         <AlbumStrip key={filtered[0].id} shoot={filtered[0].id} covers={filtered[0].covers}/>}
       </div>
     </div>

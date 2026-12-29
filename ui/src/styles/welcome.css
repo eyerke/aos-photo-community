@@ -108,3 +108,8 @@
   .welcome-art {display:none}
   [data-home=true] .welcome-choices {grid-template-columns:repeat(auto-fit,minmax(min(184px,100%),1fr))}
 }
+.welcome-progress {align-items:center;flex-wrap:wrap}
+.welcome-progress small {color:var(--sub);font-size:12px;margin-left:5px}
+.welcome-content .welcome-selection {align-self:flex-start;padding:8px 12px;border-radius:18px;font-size:12px;background:color-mix(in srgb,var(--action) 5%,transparent);color:var(--sub)}
+.welcome-selection span {color:var(--action);font-weight:550;margin-right:8px}
+.welcome-selection:hover {background:color-mix(in srgb,var(--action) 9%,transparent)}

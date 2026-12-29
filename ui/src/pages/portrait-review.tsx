@@ -1,10 +1,11 @@
-import { useContext, useEffect, useEffectEvent, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
 import {
   ArrowRight, Check, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDashed,
   Columns2, FolderDown, FolderOpen, Images, LockKeyhole, Search, SkipForward, SlidersHorizontal, Undo2,
 } from "lucide-react"
+import { SceneStudio } from "./scene-studio.tsx"
 import { FinishInLightroom } from "./portrait-lightroom.tsx"
 import { HeaderSearch } from "../status.ts"
 import { typingTarget } from "../shortcuts.tsx"
@@ -64,10 +65,14 @@ function Collect({ path, review, disabled }: {path: string; review: Review; disa
 
 export function PortraitReview({ id, initial, reload }: { id: string; initial: Review; reload: () => void }) {
   const header = useContext(HeaderSearch)
+  const [studio,setStudio] = useState(false)
   const [review, setReview] = useState(initial)
+  const syncReceipt = useCallback((receipt: Review["lightroom"]) => {
+    setReview(value => ({...value,lightroom:receipt,lightroom_job:null}))
+  },[])
   const [filter, setFilter] = useState<Filter>("all")
   const [search, setSearch] = useState("")
-  const [focus, setFocus] = useState<string | null>(() => initial.records.find(r => !r.vote)?.raw ?? null)
+  const [focus, setFocus] = useState<string | null>(() => initial.records.find(r => r.scene_adjusted && !r.vote)?.raw ?? initial.records.find(r => !r.vote)?.raw ?? null)
   const [mode, setMode] = useState<Mode>("Edited")
   const [peek, setPeek] = useState(false)
   const [loaded, setLoaded] = useState("")
@@ -162,7 +167,7 @@ export function PortraitReview({ id, initial, reload }: { id: string; initial: R
   }
 
   const onShortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (typingTarget(e.target) || e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey ||
+    if (studio || typingTarget(e.target) || e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey ||
         document.querySelector('[role="dialog"],[role="alertdialog"]')) return
     if (e.metaKey || e.ctrlKey) {
       if (e.code === "KeyZ" && history.length) {
@@ -206,6 +211,15 @@ export function PortraitReview({ id, initial, reload }: { id: string; initial: R
     }
   }, [])
 
+  if (studio) return <SceneStudio id={id} review={review} initial={photo?.raw} close={raw => {
+    setStudio(false)
+    if (raw) {
+      setFilter("all")
+      setSearch("")
+      move(raw)
+    }
+  }}/>
+
   return <div className="pr-review">
     {header && createPortal(<>
       <div className="pr-identity"><strong>{review.name}</strong><span><LockKeyhole size={12}/>{review.profile}</span></div>
@@ -215,7 +229,12 @@ export function PortraitReview({ id, initial, reload }: { id: string; initial: R
             title={option === "RAW" ? "Hold \\ to see the original" : option === "Compare" ? "Compare (C)" : "Show saved edit"}
             onClick={() => setMode(option)}>{option === "Compare" && <Columns2 size={14}/>}{option}</button>)}
       </div>
-      <button className="pr-undo" title="Undo last decision (⌘Z)" disabled={blocked || !history.length} onClick={undoLast}><Undo2 size={16}/>Undo</button>
+      <div className="sc-actions">
+        {review.parent && <Link className="pr-btn" to={"/review/"+review.parent}
+          title={"Before the last " + review.changed + " changes"}>Previous version</Link>}
+        <button className="pr-btn" disabled={!review.linked || blocked} onClick={() => setStudio(true)}><Images size={16}/>Scenes</button>
+        <button className="pr-undo" title="Undo last decision (⌘Z)" disabled={blocked || !history.length} onClick={undoLast}><Undo2 size={16}/>Undo</button>
+      </div>
     </>, header)}
     <section className="pr-studio" aria-label="Photo review">
       <div className="pr-canvas">
@@ -255,7 +274,7 @@ export function PortraitReview({ id, initial, reload }: { id: string; initial: R
       </>}
     </section>
     <aside className="pr-rail" aria-label="Review progress">
-      <FinishInLightroom path={path} review={review} disabled={busy || !!error} setExporting={setExporting}/>
+      <FinishInLightroom path={path} review={review} disabled={busy || !!error} setExporting={setExporting} syncReceipt={syncReceipt}/>
       <div className="pr-score">
         <h2>Deliver untouched</h2>
         <strong>{percent(review)}</strong>

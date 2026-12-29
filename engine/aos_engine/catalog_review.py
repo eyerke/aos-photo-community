@@ -243,8 +243,8 @@ def _differences(raw, record, details):
     return changes
 
 
-def compare_catalog(path, frames, expected=None):
-    """Read only selected paths' develop blobs. Never guess from a basename."""
+def read_masters(path, frames, expected=None):
+    """Read only matching master records, with a stamp for a final recheck."""
     src, stamp = closed_catalog_stamp(path)
     token = hashlib.sha256(repr(stamp).encode()).hexdigest()
     if expected is not None and token != expected:
@@ -285,6 +285,12 @@ def compare_catalog(path, frames, expected=None):
     except (sqlite3.Error, TypeError, ValueError) as exc:
         raise CatalogError("E-CAT-03", "Couldn’t read this Lightroom catalog. Check its format.") from exc
 
+    return src, stamp, token, matches
+
+
+def compare_catalog(path, frames, expected=None):
+    """Read only selected paths' develop blobs. Never guess from a basename."""
+    src, stamp, token, matches = read_masters(path, frames, expected)
     items = {}
     comparisons = {}
     for frame in frames:

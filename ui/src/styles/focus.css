@@ -122,8 +122,26 @@
 :root .review-details [data-testid=eye-zoom-face] {padding:0}
 :root .review-details [data-testid=eye-zoom-face] figure {border-radius:12px}
 :root .review-details [data-testid=eye-zoom-strip] h2 {font-size:15px;letter-spacing:-.02em}
-:root .review-details .review-meta {border:0;margin-top:4px}
-:root .review-details .review-meta:has(>span:only-child:empty) {display:none}
+/* Keep the photograph clear during face review, even at 100%. */
+:root .review-details .face-navigator {
+  position:static;transform:none;justify-content:center;gap:4px;margin-top:10px;
+  background:var(--tray);border:none;box-shadow:none;color:var(--ink);border-radius:14px;
+  backdrop-filter:none;white-space:normal;font-size:13px;font-weight:510;
+}
+.review-details .face-navigator button:only-child {width:100%}
+.review-details .face-navigator button:hover {background:var(--hover)}
+.review-details .face-navigator span {text-align:center}
+.review-details .face-navigator button:only-child::after {
+  content:"F";margin-left:auto;font:12px ui-monospace,monospace;color:var(--muted)
+}
+:root .review-details .review-meta {
+  display:grid;gap:5px;padding:16px 10px 8px;font-size:12px;line-height:1.4;
+  border:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums
+}
+.review-meta strong {font-size:14px;font-weight:590;letter-spacing:-.02em;color:var(--ink)}
+.review-meta .capture-settings {color:var(--ink)}
+.review-meta .original-finder {margin-top:6px}
+:root .review-details .review-meta:empty {display:none}
 :root .review-head .film-toggle,.edit-strip>.film-toggle {
   display:grid;place-items:center;border-radius:50%;width:31px;height:31px;min-width:31px;align-self:center;
   color:var(--muted);background:var(--tray);margin-inline:4px
@@ -133,16 +151,12 @@
 .film-rest {flex:1}
 :root .edit-strip[data-folded=true] .strip-nav {display:flex;gap:10px;align-items:center}
 :root .edit-strip[data-folded=true] {min-height:44px}
-:root .filmstrip .filmstrip-slot {border-radius:10px}
 @media(max-width:700px) {
   :root .edit-strip[data-folded=true] .strip-nav>span {display:none}
   .edit-strip>.film-toggle {margin-inline:0}
   :root .review-head .review-links {gap:1px}
 }
 :root[data-theme] .filmstrip,:root[data-theme] .edit-strip {background:var(--page);border-color:var(--separator)}
-:root[data-theme] .filmstrip .filmstrip-slot {background:var(--mat)}
-:root .filmstrip .filmstrip-slot[data-active=true] {box-shadow:0 0 0 1px var(--page),0 0 0 3px var(--accent-tint)}
-:root .filmstrip .filmstrip-slot[data-selected=true]:not([data-active=true]) {box-shadow:0 0 0 1px var(--accent)}
 :root .edit-strip>.film-toggle {margin-left:8px}
 :root .studio-inspector .adjustment-toolbar .preview-looks {font-weight:540;color:var(--ink);background:var(--tray);padding-inline:9px;gap:5px}
 :root .studio-inspector .adjustment-toolbar .preview-looks:hover {background:var(--tint)}
@@ -197,4 +211,12 @@
   .look-workspace .look-wipe {height:clamp(148px,32dvh,360px)}
   .look-actions {flex-wrap:wrap;gap:6px}
   .look-actions p {width:100%;font-size:12px}
+}
+:root .review-details .review-overview:has(.review-tags:empty) p {margin-bottom:0}
+:root .review-details [data-testid=eye-zoom-strip]:has([data-testid=eye-zoom-empty]) {
+  flex-direction:row;justify-content:space-between;align-items:baseline;gap:6px;
+  padding:5px 10px;background:transparent;box-shadow:none
+}
+:root .review-details [data-testid=eye-zoom-strip]:has([data-testid=eye-zoom-empty]) h2 {
+  font-size:13px;letter-spacing:-.01em;white-space:nowrap
 }

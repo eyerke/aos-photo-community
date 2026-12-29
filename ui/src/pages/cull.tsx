@@ -1,3 +1,8 @@
+import { usePhotoInspector, useWorkspaceView } from "../lib/photoWorkspace.ts"
+import "../styles/darkroom.css"
+import "../styles/inspection.css"
+import {useExpressions} from "../cull/useExpressions.ts"
+import {ExpressionStrip} from "../cull/Expressions.tsx"
 import {comparePartner} from "../cull/compare.ts"
 import {useComparePair, type ComparePair} from "../cull/useComparePair.ts"
 import { useStripVisibility } from "../cull/useStripVisibility.tsx"
@@ -1431,10 +1436,7 @@ function ReviewSession() {
   const frames = useMemo(()=>queue ? allFrames.filter(f=>queue.has(f.id)) : allFrames,[queue,allFrames])
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
   const film=useStripVisibility("review")
-  const [inspector, setInspector] = useState(() => {
-    const setting=readPreference("studio-loupe-details")
-    return setting ? setting==="open" : window.innerWidth>=900
-  })
+  const [inspector, setInspector] = usePhotoInspector("loupe")
   const [issue, setIssue] = useState("")
   const [loaded, setLoaded] = useState(false)
   const decision = usePhotoDecision(shootId, updated =>
@@ -1446,8 +1448,10 @@ function ReviewSession() {
   const [view, setView] = useState<"loupe" | "survey" | "compare">("loupe")
   const [surveyLayout, setSurveyLayout] = useState<"2up" | "4up">("2up")
   const inspect = useLocation().state?.inspect === true
-  const [zoomMode, setZoomMode] = useState<ZoomMode>(inspect ? "face" : "fit")
-  const [customZoom, setCustomZoom] = useState({ scale: 1, x: .5, y: .5 })
+  const {root:workspaceRoot,entry,remember}=useWorkspaceView(frameId,"loupe")
+  const [zoomMode, setZoomMode] = useState<ZoomMode>(inspect ? "face" : entry?.width ? "custom" : "fit")
+  const [customZoom, setCustomZoom] = useState<{scale:number; x:number; y:number; width?:number}>(()=>
+    entry?.width ? {scale:1,x:entry.x,y:entry.y,width:entry.width} : {scale:1,x:.5,y:.5})
   const [zoomToken, setZoomToken] = useState(0)
   const [nudge, setNudge] = useState<{ factor: number; id: number } | null>(null)
   const [compareNote, setCompareNote] = useState<string | null>(null)
@@ -1511,9 +1515,12 @@ function ReviewSession() {
     (before, after) => setFrames(current=>mergeSwap(current, before, after)))
   const libraryIndex = queue ? allFrames.indexOf(frame) : index
   const resumeReview = useMemo(() => review && {...review, autoAdvance}, [review, autoAdvance])
-  useLibraryPlace(shootId, frame?.id === frameId ? frameId : undefined, "loupe", libraryIndex, resumeReview)
+  useLibraryPlace(shootId, frame?.id === frameId ? frameId : undefined, "loupe", libraryIndex, resumeReview,
+    frames.length<allFrames.length ? index : -1, frames.length, review?.v2Filter==="picked")
   const focus = useFaceFocus(frame,zoomMode,setZoomMode)
   const faceBox = focus.box
+  const canCompareFaces=view==="loupe" && !preview.src && !(focus.anchor && !faceBox)
+  const expressions=useExpressions(frame,allFrames,canCompareFaces,faceBox,focus.choose)
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
 
   useEffect(() => {
@@ -1682,6 +1689,13 @@ function ReviewSession() {
   const groupFrames = allFrames.filter((item) => (item.group_id || item.id) === (frame.group_id || frame.id))
   const v2 = frameV2Meta(frame, groupFrames.length ? groupFrames : [frame], false)
   const stMeta = V2_STATE_META[v2.state]
+  const frameDetail=frame.blur==null ? null : frame.blur ? "Frame looks soft" : focus.faces.length ? null : "No blur flagged"
+  const faceTools=<FaceNavigator focus={focus} proof={!!preview.src}/>
+  const exposureInfo=[frame.focal ? frame.focal+" mm" : null,frame.aperture ? "ƒ/"+frame.aperture : null,
+    frame.shutter,frame.iso ? "ISO "+frame.iso : null].filter(Boolean).join("  ·  ")
+  const fileInfo=[frame.filename.match(/\.([a-z0-9]{2,6})$/i)?.[1].toUpperCase(),
+    frame.width && frame.height ? frame.width.toLocaleString()+" × "+frame.height.toLocaleString() : null,
+    frame.bit_depth ? frame.bit_depth+" bit" : null].filter(Boolean).join("  ·  ")
 
   const original = frame.blink_patch ? previewUrl(frame.id,"original") : previewUrl(frame.id, "full")
   const proof = preview.src
@@ -1690,6 +1704,7 @@ function ReviewSession() {
   }))
   const src = proof || original
   const boxes: OverlayBox[] = []
+  if(expressions.visible && expressions.box)boxes.push({id:"expression",bbox:expressions.box,color:"var(--accent-tint)"})
   if (eyeHot && !proof) {
     for (const [index, face] of (frame.blink_faces || []).entries()) {
       if (face.bbox && face.bbox.length >= 4) boxes.push({ id: `blink-${index}`, bbox: face.bbox, color: "#e06a5f" })
@@ -1710,34 +1725,28 @@ function ReviewSession() {
   }
 
 
+  const dock=<ReviewDock frame={frame} flag={flag} decision={decision}
+    auto={autoAdvance} toggleAuto={()=>setAutoAdvance(v=>!v)}/>
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
-      <header className="review-head cinema-hide">
-        <div className="review-jump">
-          <button title={fromFinder?"Photo results (G)":"Grid (G)"} aria-label={fromFinder?"Back to photo results":"Back to grid"} onClick={()=>backToGrid()}><LayoutGrid/></button>
-          {pair.referenceId ? <CandidateNav pair={pair} frames={frames}/> : <>
-            <button aria-label="Previous photo" disabled={!navigation[position-1]} onClick={()=>showPhoto(navigation[position-1].id)}><ChevronLeft/></button>
-            <PhotoJump frames={navigation} position={position} visit={showPhoto}/>
-            <button aria-label="Next photo" disabled={!navigation[position+1]} onClick={()=>showPhoto(navigation[position+1].id)}><ChevronRight/></button>
-          </>}
-        </div>
+    <div ref={workspaceRoot} className="loupe-workspace relative flex h-full min-h-0 flex-col overflow-hidden">
+      <header className="loupe-tools cinema-hide" data-view={view}>
+        <div className="review-head">
+          <div className="review-jump">
+            <button title={fromFinder?"Photo results (G)":"Grid (G)"} aria-label={fromFinder?"Back to photo results":"Back to grid"} onClick={backToGrid}><LayoutGrid/></button>
+          </div>
         <div className="review-modes">
           <button aria-label="Loupe" aria-pressed={view==="loupe"} title="Loupe" onClick={()=>{setView("loupe");setCompareNote(null)}}><Maximize2/><span>Loupe</span></button>
           <button aria-label="Compare" aria-pressed={view==="compare"} title="Compare (C)" onClick={toggleCompare}><Columns2/><span>Compare</span></button>
           <button aria-label="Survey" aria-pressed={view==="survey"} title="Survey (N)" onClick={toggleSurvey}><GalleryHorizontal/><span>Survey</span></button>
         </div>
-        {view!=="survey" && <div className="review-zoom" role="group" aria-label="Zoom">
-          {(["fit", "fill", "100", "200"] as const).map(preset=>
-            <button key={preset} aria-pressed={zoomMode===preset || (zoomMode==="custom" && String(Math.round(customZoom.scale*100))===preset)}
-              onClick={()=>setZoomMode(preset)}>
-              {preset==="fit"?"Fit":preset==="fill"?"Fill":preset+"%"}
-            </button>)}
-        </div>}
+        </div>
+        {view==="loupe" && dock}
+        <div className="review-head">
         <div className="review-links">
-          {film.toggle}
           {view==="loupe" && <Keywords key={frame.id} shoot={shootId} ids={[frame.id]} filename={frame.filename}/>}
-          {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>{storePreference("studio-loupe-details",inspector?"closed":"open");setInspector(v=>!v)}}><PanelRight/></button>}
+          {view==="loupe" && <button aria-label="Photo details" aria-controls="review-details" aria-expanded={inspector} onClick={()=>setInspector(!inspector)}><PanelRight/></button>}
           <button className="review-edit" title="Edit photo (D)" onClick={()=>developPhoto(frame.id)}>{view==="survey" ? "Edit photo" : "Edit"} <ArrowRight/></button>
+        </div>
         </div>
       </header>
       {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}
@@ -1778,13 +1787,22 @@ function ReviewSession() {
         </div>
       ) : (
         <div className="review-stage flex min-h-0 flex-1 flex-col md:flex-row">
-          <div className="relative min-h-0 min-w-0 flex-1 bg-black" data-photo-stage="" data-frame-id={frame.id}>
+          <div className="relative min-h-0 min-w-0 flex-1 bg-black" data-photo-stage="" data-frame-id={frame.id}
+            onClick={e=>{
+              if(!expressions.available || e.detail!==1 || !(e.target instanceof HTMLImageElement) ||
+                e.target.dataset.testid!=="loupe-image" || e.metaKey || e.shiftKey || e.altKey || e.ctrlKey)return
+              const rect=e.target.getBoundingClientRect()
+              const x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height
+              const match=expressions.faces.filter(({box:[u,v,w,h]})=>x>=u && x<=u+w && y>=v && y<=v+h)
+              if(match.length===1){focus.fit();expressions.select(match[0].box)}
+            }}>
             <ZoomStage
               detailId={frame.id}
               src={src}
               thumbnail={proof || frame.blink_patch ? undefined : previewUrl(frame.id)}
               alt={frame.filename}
               testId="loupe-image"
+              rememberPosition={remember}
               onProof={proof ? preview.loaded : undefined}
               imageW={frame.width}
               imageH={frame.height}
@@ -1798,7 +1816,7 @@ function ReviewSession() {
               faceBox={faceBox}
             />
             {info && <InfoOverlay frame={frame} proof={!!proof} />}
-            <FaceNavigator focus={focus} proof={!!proof} />
+            {!inspector && faceTools}
           </div>
           {inspector && <PanelDivider side="review"/>}
           <aside id="review-details" hidden={!inspector} className="review-details cinema-hide" data-testid="key-faces">
@@ -1816,7 +1834,7 @@ function ReviewSession() {
                 <span>Original photo</span>
                 <span title={decisionSummary(frame)}>{stMeta.label}</span>
               </div>
-              <p data-testid="eye-badge">{[frame.eyes && eyeLabel(frame),frame.blur!=null && (frame.blur ? "Soft" : "In focus")].filter(Boolean).join(" · ")}</p>
+              <p data-testid="eye-badge">{[frame.eyes && eyeLabel(frame),frameDetail].filter(Boolean).join(" · ")}</p>
             </> : <>
             <div className="review-summary">
               <span data-testid="loupe-state-pill" style={{color:stMeta.textColor}}>{stMeta.label}</span>
@@ -1824,19 +1842,24 @@ function ReviewSession() {
             </div>
             <p data-testid="loupe-reason">{decisionSummary(frame).replace(/ · Eyes: can't tell/g,"").replace(/^Kept: best available frame in B[0-9]+/, v2.groupSize > 1 ? "Highest ranked in this burst" : "Selected by AI")}</p>
             <div className="review-tags">
-              {frame.eyes && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame)}</span>}
-              {frame.blur != null && <span>{frame.blur ? "Soft" : "In focus"}</span>}
+              {frame.eyes && frame.eyes!=="no_faces" && (focus.faces.length!==1 || eyeLabel(frame)!=="Eyes open") && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame)}</span>}
+              {frameDetail && <span title="Overall frame assessment. Inspect individual faces below.">{frameDetail}</span>}
             </div>
             </>}
             </section>
             {inspector && <EyeZoomStrip proof={proof ? preview : undefined} sources={sources} frameId={frame.id} selected={focus.box} onFocusFace={focus.choose}/>}
-            <div className="review-meta">
-              <span data-testid="loupe-camera">{friendlyCamera(frame.camera)}</span>
-              {frame.iso != null && <span>ISO {frame.iso}</span>}
-              {frame.aperture && <span>ƒ/{frame.aperture}</span>}
-              {frame.focal && <span>{frame.focal} mm</span>}
-            </div>
-            {inspector && <RevealOriginal key={frame.id} id={frame.id}/>}
+            {inspector && faceTools}
+            {expressions.available && <button className="expressions-trigger" aria-pressed={expressions.visible}
+              title="Click a face or hold V to compare the burst" aria-keyshortcuts="V" onClick={expressions.toggle}>
+              <ScanEye size={16}/>Compare expressions<kbd>V</kbd>
+            </button>}
+            <section className="review-meta" aria-label="Photo information">
+              {frame.camera && <strong data-testid="loupe-camera">{friendlyCamera(frame.camera)}</strong>}
+              {frame.lens && <span>{frame.lens}</span>}
+              {exposureInfo && <span className="capture-settings">{exposureInfo}</span>}
+              {fileInfo && <span>{fileInfo}</span>}
+              {inspector && <RevealOriginal key={frame.id} id={frame.id}/>}
+            </section>
             {(frame.iso || 0) >= 3200 && (
               <p className="mt-4 text-[12px] text-[var(--warn)]" title="High ISO. Run Denoise in Lightroom.">
                 Denoise suggested
@@ -1846,18 +1869,44 @@ function ReviewSession() {
         </div>
       )}
       <div className="loupe-decisions">
-      {decision.feedback}
-      {view!=="survey" && <ReviewDock frame={frame} flag={flag} decision={decision}
-        auto={autoAdvance} toggleAuto={()=>setAutoAdvance(v=>!v)}/>}
+        {decision.feedback}
+        {view==="compare" && dock}
       </div>
-      {film.visible && <Filmstrip
+      <div data-folded={!film.visible} className="edit-strip photo-rail cinema-hide" data-expressions={expressions.visible}>
+        <ExpressionStrip frame={frame} view={expressions}/>
+        <div className="strip-nav">
+          <span title={frame.filename}>{frame.filename}</span>
+          <div>
+          {pair.referenceId ? <CandidateNav pair={pair} frames={frames}/> : <>
+            <button aria-label="Previous photo" disabled={!navigation[position-1]} onClick={()=>showPhoto(navigation[position-1].id)}><ChevronLeft/></button>
+            <PhotoJump frames={navigation} position={position} visit={showPhoto}/>
+            <button aria-label="Next photo" disabled={!navigation[position+1]} onClick={()=>showPhoto(navigation[position+1].id)}><ChevronRight/></button>
+          </>}
+          </div>
+        </div>
+        {film.toggle}
+        {film.visible && <PanelDivider side="film"/>}
+      {film.visible ? <Filmstrip
         frames={frames}
         activeId={frame.id}
         selected={selected}
         referenceId={pair.referenceId}
         onOpen={id=>{if(pair.referenceId) return pair.visit(id);if(view==="compare" && !selected.has(id)) setView("loupe");showPhoto(id)}}
         onMeta={id=>{if(view==="compare") setView("loupe");setSelectedIds(current=>current.includes(id)?current.filter(item=>item!==id):[...current,id])}}
-      />}
+      /> : <div className="film-rest"/>}
+        {view!=="survey" && <div className="inspection-zoom" role="group" aria-label="Zoom">
+          {(["fit","fill","100","200"] as const).map(preset=>
+            <button key={preset} aria-pressed={zoomMode===preset || (zoomMode==="custom" && !customZoom.width && String(Math.round(customZoom.scale*100))===preset)}
+              onClick={()=>setZoomMode(preset)}>
+              {preset==="fit"?"Fit":preset==="fill"?"Fill":preset+"%"}
+            </button>)}
+          <select aria-label="Loupe scale" value={zoomMode} onChange={e=>setZoomMode(e.target.value as ZoomMode)}>
+            <option value="fit">Fit</option><option value="fill">Fill</option><option value="100">100%</option><option value="200">200%</option>
+            {zoomMode==="custom" && <option value="custom">Detail</option>}
+            {zoomMode==="face" && <option value="face">Face</option>}
+          </select>
+        </div>}
+      </div>
     </div>
   )
 }

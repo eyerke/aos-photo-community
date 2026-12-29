@@ -86,6 +86,7 @@ test("styles, settings, consistency", async ({ page }) => {
 
   await openSample(page)
   await page.getByRole("link", { name: "Consistency" }).click()
-  await expect(page.getByTestId("d01-score")).toContainText(/Out of 100|No shared lighting groups/)
+  await page.getByText("Detailed measurements",{exact:true}).click()
+  await expect(page.getByTestId("d01-score")).toContainText(/Score .*\/100|Groups \d+/)
   await page.screenshot({ path: shot("11-consistency") })
 })

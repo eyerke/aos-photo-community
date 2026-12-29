@@ -205,4 +205,6 @@ def register_portraits(app, guard, spawn):
             return Response(desk.preview(key, raw, kind), media_type='image/webp',
                             headers={'Cache-Control': 'private, no-store'})
 
+    from .scene_routes import register_scenes
+    register_scenes(router, desk, engine, spawn, change, exporting, checked)
     app.include_router(router)

@@ -2,6 +2,9 @@ export type Vote = "keep" | "adjust" | "skip" | ""
 export type Photo = {
   raw: string
   name: string
+  scene?: string
+  camera?: string
+  scene_adjusted?: boolean
   priority: string
   reasons: string[]
   vote: Vote
@@ -32,6 +35,8 @@ export type LightroomReceipt = {
   unchanged: number
 }
 export type Review = Score & {
+  parent?: string
+  changed?: number
   lightroom?: LightroomReceipt | null
   lightroom_job?: string | null
   revision: string

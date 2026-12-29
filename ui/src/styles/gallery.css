@@ -331,7 +331,7 @@ body { text-rendering: optimizeLegibility; }
 /* Multiple shoots share a stable contact sheet. Cap the row width for small
    collections so a pair of portraits doesn't expand to fill a large monitor. */
 :root .studio-grid:has(>article:nth-child(2)) {
-  grid-template-columns:repeat(auto-fill,minmax(min(100%,248px),1fr));
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,272px),1fr));
   gap:28px 18px;
   --cover-aspect:1;
 }
@@ -350,3 +350,57 @@ body { text-rendering: optimizeLegibility; }
 @media(max-width:1120px) {
   .selection-actions .preview-launch span {display:none}
 }
+
+/* One lead photograph and up to two distinct moments from the shoot. */
+:root .studio-grid .studio-triptych .album-cover {
+  display:grid;gap:3px;width:100%;overflow:hidden
+}
+:root .studio-grid .studio-triptych .album-cover .photo-thumb {display:block;height:100%;min-height:0;min-width:0;width:100%;aspect-ratio:auto}
+:root .studio-grid .studio-triptych .album-cover>:first-child,
+:root .studio-grid .studio-triptych .album-cover[data-row=true]>* {grid-row:1/-1}
+:root .studio-grid .studio-triptych .studio-cover {aspect-ratio:auto}
+:root .studio-grid:has(>article:nth-child(2)) .studio-triptych .library-meta>div>a {font-size:16px}
+:root .studio-grid:has(>article:nth-child(2)) .studio-triptych .library-meta p {font-size:12px}
+:root .studio-grid:has(>article:nth-child(2)) .studio-triptych .studio-cover {display:block;aspect-ratio:auto}
+:root .studio-grid:has(>article:nth-child(2)) .studio-triptych .album-cover {max-height:min(85cqw,48vh)}
+@media(min-width:900px) {
+  :root .studio-grid .studio-triptych:only-child .album-cover {max-height:55vh;gap:5px}
+}
+.cover-feedback {
+  position:fixed;inset:auto auto 102px 50%;z-index:50;transform:translateX(-50%);width:max-content;
+  max-width:90vw;padding:10px 18px;border-radius:24px;background:var(--primary);color:var(--on-primary);
+  box-shadow:0 4px 20px #0002;font-size:13px;font-weight:540;pointer-events:none;
+}
+
+.sample-controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sample-controls .studio-input {width:auto;max-width:100%;flex:1;min-width:150px}
+.sample-hint {font-size:13px;line-height:1.5;color:var(--muted);margin:10px 0 18px}
+.style-survey {display:grid;gap:20px 14px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.style-survey:is([data-count="2"],[data-count="4"]){grid-template-columns:repeat(2,minmax(0,1fr))}
+.style-survey[data-count="1"] {grid-template-columns:minmax(0,1fr)}
+.style-survey .photo-thumb {display:block;width:100%;aspect-ratio:1.45;max-height:30vh;border-radius:14px;overflow:hidden;background:var(--mat)}
+.style-survey:is([data-count="1"],[data-count="2"]) .photo-thumb {max-height:50vh}
+.style-survey figcaption {display:flex;align-items:center;gap:10px;margin-top:8px}
+.style-survey figcaption span {flex:1;min-width:0}
+.style-survey strong,.style-survey small,.sample-picker span {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:540}
+.style-survey small {font-weight:450;color:var(--muted);font-size:12px}
+.style-survey figcaption button {font-size:12px;font-weight:540;padding:7px 12px;border-radius:18px;background:var(--tray)}
+.style-survey figcaption button:hover {background:var(--tint)}
+.sample-picker {margin-top:15px;grid-template-columns:repeat(auto-fill,minmax(145px,1fr))}
+.sample-picker button:hover {color:var(--accent-tint)}
+.sample-picker span {margin-top:6px}
+@media(max-width:650px){.style-survey:not(.sample-picker) {grid-template-columns:1fr}}
+:root .studio-grid:has(>article:nth-child(2)) .studio-triptych {grid-column:auto}
+
+/* Keep short rows of different portrait and landscape mosaics aligned. */
+@container(min-width:580px){
+  :root .studio-grid:has(>.studio-triptych:nth-child(2):last-child):not(:has(>article:not(.studio-triptych))) {
+    display:flex
+  }
+}
+@container(min-width:875px){
+  :root .studio-grid:has(>.studio-triptych:nth-child(3):last-child):not(:has(>article:not(.studio-triptych))) {
+    display:flex
+  }
+}
+:root .studio-grid .studio-triptych {flex:var(--cover-weight,2) 1 0;min-width:min(235px,100%)}

@@ -216,7 +216,8 @@ class PortraitDesk:
                 cover = hero['raw'] if self.source(key) else None
                 batches.append(dict(id=key, name=folder.name, profile=name, total=len(records), cover=cover,
                                     modified=(folder/'Review.csv').stat().st_mtime, **stats))
-                totals[profile].append((batches[-1]['modified'], records))
+                if not (folder/'Scene.json').exists():
+                    totals[profile].append((batches[-1]['modified'], records))
             except (ValueError, TypeError, AttributeError, KeyError, OSError, csv.Error):
                 invalid.append(folder.name)
         profiles = []
@@ -233,7 +234,12 @@ class PortraitDesk:
         for row in review['records']:
             if row['vote']:
                 _sidecar(folder, row)
-        return dict(revision=revision, name=folder.name, profile=known[review['profile']],
+        branch = {}
+        if (folder/'Scene.json').exists():
+            info = json.loads(_file(folder/'Scene.json').read_bytes())
+            if info["parent"] in dict(self.folders()):
+                branch = dict(parent=info["parent"], changed=info["changed"])
+        return dict(revision=revision, name=folder.name, profile=known[review['profile']], **branch,
                     records=review['records'], linked=self.source(key) is not None,
                     **_stats(review['profile'], review['records']))
 
@@ -337,7 +343,9 @@ class PortraitDesk:
             raise ValueError("Locate the RAW folder")
         previous = xmp.find_sidecar(source/record['name'])
         stamp = previous.lstat() if previous else None
+        original = _file(source/record['name']).stat()
         identity = (raw, record['xmp'], source, previous,
+                    (original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns, original.st_ctime_ns),
                     (stamp.st_ino, stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns) if stamp else None)
         # A cached edit must never queue behind a strip of cold RAWs. Coalesce
         # identical requests and give the current photo the next available slot.

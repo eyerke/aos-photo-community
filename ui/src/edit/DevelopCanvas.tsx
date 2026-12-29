@@ -1,10 +1,11 @@
+import { type PhotoPosition } from "../lib/photoWorkspace.ts"
 import { PreviewMap } from "../components/PreviewMap.tsx"
 import type {Warnings} from "./meter.ts"
 import type {LivePreview} from "./livePreview.ts"
 import {LiveAfter,type LiveSettings} from "./LiveAfter.tsx"
 import type {SliderRow} from "../lib/api.ts"
 import { ChevronsLeftRight } from "lucide-react"
-import { useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react"
 import { FitPhoto, type FitPlacement } from "../components/FitPhoto.tsx"
 import type { Inspection } from "../cull/geometry.ts"
 import "../styles/inspection.css"
@@ -12,6 +13,8 @@ import "../styles/inspection.css"
 export type ViewMode = "after" | "before" | "split" | "side"
 
 type Props = {
+  entry?:PhotoPosition
+  rememberPosition?:(id:string,position:PhotoPosition)=>void
   warnings?: Warnings
   repaired?: boolean
   settings?: LiveSettings
@@ -66,7 +69,7 @@ function Divider({box,value,change}:{box:FitPlacement;value:number;change:(n:num
 }
 
 // Both panes share a normalized center, never a translation of the toolbar or divider.
-export function DevelopCanvas({warnings,repaired,settings,preview,rows,onRetry,hidden,subject,reference,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
+export function DevelopCanvas({entry,rememberPosition,warnings,repaired,settings,preview,rows,onRetry,hidden,subject,reference,before,after,frame,mode,scale,onScale,geometry,peek}:Props) {
   const [attempt,retry]=useState(0)
   const [box,setBox]=useState<FitPlacement|null>(null)
   const [editedBox,setEditedBox]=useState<FitPlacement|null>(null)
@@ -81,11 +84,11 @@ export function DevelopCanvas({warnings,repaired,settings,preview,rows,onRetry,h
     : .5
   const drag=useRef<{id:number;x:number;y:number;cx:number;cy:number;w:number;h:number}|null>(null)
   const [split,setSplit] = useState(50)
-  const [anchor,setCenter] = useState<{x:number;y:number}>()
+  const [anchor,setCenter] = useState<{x:number;y:number}|undefined>(()=>entry?.width ? {x:entry.x,y:entry.y} : undefined)
   const center=useMemo(()=>anchor ?? (subject
     ? {x:subject[0]+subject[2]/2,y:subject[1]+subject[3]/2}
     : {x:.5,y:.5}),[anchor,subject])
-  const zoom=useMemo(()=>geometry ? undefined : {...center,scale},[center,scale,geometry])
+  const zoom=useMemo(()=>geometry ? undefined : {...center,scale,width:entry?.width || undefined},[center,scale,geometry,entry?.width])
   const [lastScale,setLastScale]=useState(scale)
   if(scale!==lastScale) {
     setLastScale(scale)
@@ -101,6 +104,14 @@ export function DevelopCanvas({warnings,repaired,settings,preview,rows,onRetry,h
   const showRepair = repaired && !failedAfter && !peek && !geometry && !!editedBox
   const mapBefore = mode==="before" || failedAfter
   const mapBox = mapBefore ? box : editedBox
+  useLayoutEffect(()=>{
+    if (hidden || geometry || !mapBox?.width || !mapBox.height) return
+    rememberPosition?.(frame,{
+      width:scale ? mapBox.width : 0,
+      x:(mapBox.viewW/2-mapBox.left)/mapBox.width,
+      y:(mapBox.viewH/2-mapBox.top)/mapBox.height,
+    })
+  },[frame,mapBox,hidden,geometry,rememberPosition,scale])
   // Preserve pan, zoom and divider state, but let the visible face panes
   // exclusively own the live transform, proof request and histogram feed.
   if(hidden) return null

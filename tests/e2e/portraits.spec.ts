@@ -159,3 +159,57 @@ test("Finish in Lightroom exports the entire batch with no approvals and restore
   expect(asks).toBe(4)
   await expect(page.locator(".pr-score strong")).toHaveText("—")
 })
+
+test("scene review protects votes, saves only the previewed subset and compares returns",async({page})=>{
+  await page.setViewportSize({width:1100,height:720})
+  const records=["a","b","c"].map((raw,i)=>({raw,name:raw+".ARW",vote:i===2?"keep":"",
+    camera:"Sony",scene:"ambient",priority:"Routine",time:"2026-07-07T14:12:00",
+    exposure:0,temperature:5200,reasons:[]}))
+  const edits={a:{Exposure2012:.05},b:{Exposure2012:.04}}
+  let saved:unknown, votes=0
+  const offer={field:"Exposure2012",camera:"Sony",scene:"ambient",change:.15,trained:6,held:2,before:.3,after:.15}
+  const btn=(name:string)=>page.getByRole("button",{name,exact:true})
+  await page.route("**/engine/jobs/return",r=>r.fulfill({json:{status:"done",result:{
+    total:3,skipped:0,changed:[{raw:"a",values:{Exposure2012:.3}}],offers:[offer],input:"XMP"}}}))
+  await page.route("**/engine/portraits/**",route=>{
+    const url=new URL(route.request().url()).pathname
+    const ok=(json:unknown)=>route.fulfill({json})
+    if(url.endsWith("/available"))return ok({available:true})
+    if(url.includes("/photo/")||url.endsWith("/tile"))return route.fulfill({contentType:"image/svg+xml",
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="430"/>'})
+    if(url.endsWith("/measure"))return ok({boxes:[]})
+    if(url.endsWith("/scenes"))return ok({groups:[["a","b","c"]],revision:"rev",lessons:[],exported:true})
+    if(url.endsWith("/render"))return ok({image:"UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"})
+    if(url.endsWith("/match"))return ok({token:"proposed",edits})
+    if(url.endsWith("/feedback"))return ok({job_id:"return"})
+    if(url.endsWith("/trial"))return ok({...offer,id:"trial"})
+    if(url.endsWith("/save")){saved=route.request().postDataJSON();return ok({key:"copy",changed:1})}
+    if(url.endsWith("/decision"))votes++
+    return ok({profile:"Portrait 204",name:"Test",linked:true,kept:1,adjusted:0,skipped:0,
+      reviewed:1,untouched_fraction:1,revision:"rev",records,parent:url.endsWith("/copy")?"sample":undefined})
+  })
+  await page.goto("/review/sample")
+  await btn("Scenes").click()
+  await btn("Lightroom").click()
+  await btn("Compare edits").click()
+  await expect(page.getByText(/1 changed · 2 with no detected change/)).toBeVisible()
+  await btn("Save to try in Edit one").click()
+  await expect(btn("Available in Edit one")).toBeVisible()
+  await btn("Edit one").click()
+  await expect(btn("Try Exposure +0.15 EV")).toBeVisible()
+  await page.keyboard.press("a")
+  await page.keyboard.press("c")
+  await expect(btn("Compare")).toHaveAttribute("aria-pressed","true")
+  await page.keyboard.press("c")
+  await page.getByRole("slider",{name:"Exposure",exact:true}).press("ArrowRight")
+  await expect(btn("Preview matches")).toBeEnabled()
+  await btn("Preview matches").click()
+  await expect(page.locator(".sc-choices button").last()).toBeDisabled()
+  await btn("Only this photo").click()
+  await btn("Save 1 change").click()
+  await expect(page).toHaveURL(/review\/copy/)
+  expect(saved).toEqual({token:"proposed",selected:["a"],revision:"rev"})
+  await page.getByRole("link",{name:"Previous version"}).click()
+  await expect(page).toHaveURL(/review\/sample/)
+  expect(votes).toEqual(0)
+})

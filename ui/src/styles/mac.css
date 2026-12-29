@@ -231,7 +231,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
 }
 .edit-strip, .edit-strip .filmstrip { background: #202022; }
 .edit-strip .strip-nav { color: var(--muted); }
-.edit-strip .filmstrip-slot { border-radius: 7px; }
 .studio-editbar .studio-actions > [aria-expanded=true] { background: #ffffff10; color: white; }
 .studio-editbar .studio-actions > [data-testid=favorite-edit][aria-pressed=true] { color: #ff7e92; }
 

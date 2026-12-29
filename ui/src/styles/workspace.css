@@ -149,8 +149,6 @@
   .develop-layout .studio-actions span {display:none}
 }
 @media(max-height:540px) {
-  .filmstrip {height:54px; min-height:54px; padding-block:4px}
-  .filmstrip-slot {width:44px; height:44px; min-width:44px; min-height:44px; flex-basis:44px}
   .studio-inspector [data-testid="histogram"] {display:none}
   .studio-tools {position:static}
   .studio-tools button {padding:2px}

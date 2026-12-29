@@ -97,6 +97,8 @@ function EyeDetails({ capture, proof, sources, selected, frameId, compact = fals
       {payload?.detected && showFaces && (
         <div className="flex min-h-0 flex-col gap-2 overflow-auto">
           {payload.crops.map((crop,index) => {
+            // Soft crops warrant a human check even when the eye classifier is positive.
+            const checkEyes=crop.eyes_open && !crop.sharp
             const source = proof && sources?.find(item=>sameBox(item.bbox,crop.bbox))
             return (
             <article key={crop.face_idx} className="min-w-0 rounded-md border border-[var(--line)] bg-[var(--panel)] p-2" data-testid="eye-zoom-face">
@@ -137,18 +139,19 @@ function EyeDetails({ capture, proof, sources, selected, frameId, compact = fals
                   data-testid="eye-zoom-sharp"
                   className={`rounded px-1.5 py-0.5 text-[10px] ${crop.sharp ? "bg-[var(--accent-soft)] text-[var(--accent-tint)]" : "bg-[var(--raised)] text-[var(--warn)]"}`}
                 >
-                  {crop.sharp ? "Sharp" : "Soft"}
+                  {crop.sharp ? "Sharp face" : "Soft face"}
                 </span>
                 <span
                   data-testid="eye-zoom-eyes"
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${crop.eyes_open==null ? "bg-[var(--raised)] text-[var(--muted)]" : crop.eyes_open ? "bg-[var(--accent-soft)] text-[var(--good)]" : "bg-[var(--raised)] text-[var(--bad)]"}`}
+                  title={checkEyes ? "AI suggests open eyes. Zoom in to confirm on this soft face." : undefined}
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${checkEyes || crop.eyes_open==null ? "bg-[var(--raised)] text-[var(--muted)]" : crop.eyes_open ? "bg-[var(--accent-soft)] text-[var(--good)]" : "bg-[var(--raised)] text-[var(--bad)]"}`}
                 >
-                  {crop.eyes_open==null ? "Uncertain" : crop.eyes_open ? "Eyes open" : crop.eyes==="partial" ? "Partial" : "Eyes closed"}
+                  {checkEyes ? "Check eyes" : crop.eyes_open==null ? "Uncertain" : crop.eyes_open ? "Eyes open" : crop.eyes==="partial" ? "Partial" : "Eyes closed"}
                 </span>
                 </>}
-                <span className="num rounded bg-[var(--raised)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+                {payload.crops.length>1 && <span className="num rounded bg-[var(--raised)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
                   {index+1} / {payload.crops.length}
-                </span>
+                </span>}
               </div>
             </article>
           )})}

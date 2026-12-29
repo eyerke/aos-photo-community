@@ -420,3 +420,175 @@ test("a cropped portrait keeps its original aligned and confirmations off the ph
   expect(page.url()).toBe(url)
   await page.request.post(geometry,{data:{aspect:"original",crop:null}})
 })
+
+test("Loupe and Edit preserve the inspected detail, rail and inspector across resolutions", async ({page})=>{
+  await openSample(page,0,true)
+  const t=(id:string)=>page.getByTestId(id)
+  const edit=t("after-image"),loupe=t("loupe-image")
+  const sample=async(image:Locator)=>{
+    await expect(image).toBeVisible()
+    await expect.poll(()=>image.evaluate(el=>el.style.width)).toMatch(/px$/)
+    const photo=(await image.boundingBox())!
+    const tile=(await t("filmstrip").locator(".filmstrip-slot").first().boundingBox())!
+    return {x:photo.x+.58*photo.width,y:photo.y+.45*photo.height,width:photo.width,strip:tile.x,base:tile.y}
+  }
+  const close=async(image:Locator,expected:Awaited<ReturnType<typeof sample>>)=>{
+    await expect.poll(async()=>{
+      const shot=await sample(image)
+      return Math.max(...(Object.keys(shot) as (keyof typeof shot)[]).map(k=>Math.abs(expected[k]-shot[k])))
+    }).toBeLessThanOrEqual(2)
+  }
+  await page.getByRole("separator",{name:"Editing panel width"}).press("ArrowLeft")
+  const fit=await sample(edit)
+  await page.keyboard.press("e")
+  await close(loupe,fit)
+  await page.getByRole("button",{name:"100%",exact:true}).click()
+  await expect.poll(()=>pixels(loupe)).toBe(1)
+  const pane=(await page.locator(".review-stage .photo-stage").boundingBox())!
+  await page.mouse.move(pane.x+pane.width/2,pane.y+pane.height/2)
+  await page.mouse.down()
+  await page.mouse.move(pane.x+pane.width/2-120,pane.y+pane.height/2+70,{steps:6})
+  await page.mouse.up()
+  const zoomed=await sample(loupe)
+  expect(zoomed.width).toBeGreaterThan(fit.width)
+  await page.keyboard.press("d")
+  await close(edit,zoomed)
+  await page.keyboard.down("\\")
+  await close(t("before-image"),zoomed)
+  await page.keyboard.up("\\")
+  await close(edit,zoomed)
+  await page.keyboard.press("e")
+  await close(loupe,zoomed)
+  await page.locator(".review-edit").click()
+  await close(edit,zoomed)
+  await t("zoom-preview-1").click()
+  await expect.poll(()=>pixels(edit)).toBe(1)
+  const native=await sample(edit)
+  await page.keyboard.press("e")
+  await close(loupe,native)
+  await page.keyboard.press("ArrowRight")
+  await expect(page.getByTestId("loupe-filename")).toHaveText(/0010/)
+  await expect.poll(async()=>(await sample(loupe)).width).toBeLessThan(native.width)
+})
+
+test("the same photo stays on screen during a cold Loupe to Edit switch",async({page})=>{
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const path="/shoots/"+sample.id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  const id=frames[0].id
+  await page.goto(path+"/loupe/"+id)
+  await expect(page.getByTestId("loupe-image")).toBeVisible()
+  const bridge=page.locator(".photo-bridge")
+  let release!:()=>void
+  const hold=new Promise<void>(resolve=>{release=resolve})
+  await page.route("**/engine/frames/"+id,async route=>{await hold;await route.continue()})
+  try {
+    await page.keyboard.press("d")
+    await expect(bridge).toBeVisible({timeout:1500})
+    expect(await bridge.evaluate((c:HTMLCanvasElement)=>c.getContext("2d")!.getImageData(c.width/2,c.height/2,1,1).data[3])).toBe(255)
+  }finally{release()}
+  await expect(page.getByTestId("after-image")).toBeVisible()
+  await expect(bridge).toBeHidden()
+  await page.keyboard.press("ArrowRight")
+  await expect(page).toHaveURL(new RegExp(frames[1].id+"$"))
+  await expect(bridge).toBeHidden()
+})
+
+test("a collapsed inspector stays out of the way in both photo workspaces",async({page})=>{
+  await openSample(page,0)
+  const panel=page.getByRole("button",{name:"Editing panel",exact:true})
+  await panel.click()
+  await expect(page.getByTestId("edit-panel")).toBeHidden()
+  await page.keyboard.press("e")
+  const details=page.getByRole("button",{name:"Photo details",exact:true})
+  await expect(details).toHaveAttribute("aria-expanded","false")
+  await details.click()
+  await expect(details).toHaveAttribute("aria-expanded","true")
+  await page.keyboard.press("d")
+  await expect(page.getByTestId("edit-panel")).toBeVisible()
+})
+
+test("the filmstrip resizes without moving the selected photo or covering its marks",async({page})=>{
+  await openSample(page,1)
+  const strip=page.getByTestId("filmstrip")
+  const grip=page.getByRole("separator",{name:"Filmstrip height"})
+  const active=strip.locator("[aria-current=true]")
+  const name=await active.getAttribute("aria-label")
+  const url=page.url()
+  await expect(strip).toHaveCSS("height","88px")
+  const box=(await grip.boundingBox())!
+  const x=box.x+box.width/2,y=box.y+box.height/2
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x,y-30,{steps:6})
+  await expect(strip).toHaveCSS("height","118px")
+  await page.mouse.up()
+  await grip.press("ArrowUp")
+  await expect(strip).toHaveCSS("height","126px")
+  expect(page.url()).toBe(url)
+  await expect(active.locator('[data-thumb-status=ready]')).toBeVisible()
+  const rect=(await active.locator("img").boundingBox())!
+  const marks=(await active.locator(".strip-badges").boundingBox())!
+  expect(rect.y+rect.height).toBeLessThan(marks.y)
+  const offset=await active.evaluate(el=>el.getBoundingClientRect().left)
+  await page.keyboard.press("e")
+  await expect(page.getByTestId("loupe-image")).toBeVisible()
+  await expect(strip).toHaveCSS("height","126px")
+  await expect(active).toHaveAttribute("aria-label",name!)
+  expect(Math.abs(await active.evaluate(el=>el.getBoundingClientRect().left)-offset)).toBeLessThan(2)
+  await page.reload()
+  await expect(grip).toHaveAttribute("aria-valuenow","126")
+  await grip.press("Home")
+  await expect(strip).toHaveCSS("height","66px")
+  await grip.dblclick()
+  await expect(strip).toHaveCSS("height","88px")
+})
+
+test("scrub a label with fine control, cancel or save once and undo",async({page})=>{
+  await openSample(page)
+  const writes:string[]=[]
+  // Undo returns a previously unmodified prediction to AI via reset-slider.
+  // A pre-existing override is restored via overrides instead.
+  page.on("request",req=>{
+    if(/\/(overrides|reset-slider)$/.test(req.url()))writes.push(req.postDataJSON().slider)
+  })
+  const row=page.locator('[data-slider="Exposure2012"]')
+  const label=row.locator(".scrub-label")
+  const slider=row.getByRole("slider")
+  const value=async()=>Number(await slider.getAttribute("aria-valuenow"))
+  const original=await value()
+  for(const name of ["Exposure","Contrast","Highlights","Shadows","Whites","Blacks","Tint"]){
+    const control=page.getByRole("slider",{name,exact:true})
+    const min=Number(await control.getAttribute("aria-valuemin"))
+    const max=Number(await control.getAttribute("aria-valuemax"))
+    expect(max).toBeGreaterThan(0)
+    expect(min).toEqual(-max)
+  }
+  const box=(await label.boundingBox())!
+  const x=box.x+12,y=box.y+box.height/2
+  const sign=original>0?-1:1
+  for(const cancel of [true,false]){
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+24*sign,y,{steps:4})
+    await expect.poll(value).toBeCloseTo(original+.24*sign)
+    await page.keyboard.down("Shift")
+    await page.mouse.move(x+40*sign,y,{steps:4})
+    await page.keyboard.up("Shift")
+    await expect.poll(value).toBeCloseTo(original+.28*sign)
+    await expect(page.getByTestId("histogram")).toContainText("Live estimate")
+    expect(writes).toEqual([])
+    if(cancel)await page.keyboard.press("Escape")
+    await page.mouse.up()
+    if(cancel){
+      await expect.poll(value).toBeCloseTo(original)
+      await expect(page.getByTestId("histogram")).toContainText("Clipping")
+      expect(writes).toEqual([])
+    }
+  }
+  await expect.poll(()=>writes).toEqual(["Exposure2012"])
+  await page.getByRole("button",{name:"Undo adjustment"}).click()
+  await expect.poll(value).toBeCloseTo(original)
+  await expect.poll(()=>writes).toEqual(["Exposure2012","Exposure2012"])
+})

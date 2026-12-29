@@ -6,11 +6,11 @@ import type { LightroomReceipt, Review } from "../lib/portraits.ts"
 type Conflict = {state:"confirm"; token:string; conflicts:number; total:number}
 type Outcome = LightroomReceipt | Conflict | {state:"restored"}
 type Props = {
-  path:string; review: Review; disabled:boolean; setExporting:(active:boolean) => void
+  path:string; review: Review; disabled:boolean; setExporting:(active:boolean) => void; syncReceipt:(v:Review["lightroom"])=>void
 }
 
-export function FinishInLightroom({path, review, disabled, setExporting}:Props) {
-  const [receipt,setReceipt] = useState(review.lightroom)
+export function FinishInLightroom({path, review, disabled, setExporting, syncReceipt}:Props) {
+  const receipt = review.lightroom
   const [job,setJob] = useState(review.lightroom_job)
   const [progress,setProgress] = useState({message:"Checking originals", value:0})
   const [conflict,setConflict] = useState<Conflict>()
@@ -34,16 +34,16 @@ export function FinishInLightroom({path, review, disabled, setExporting}:Props) 
         const result = done.result as Outcome
         if (result.state === "confirm") setConflict(result)
         else if (result.state === "restored") {
-          setReceipt(null)
+          syncReceipt(null)
           setNote("Previous sidecars restored. Your RAWs are unchanged.")
-        } else setReceipt(result)
+        } else syncReceipt(result)
       } catch (e) {
         if (signal.aborted) return
         setError((e as Error).message.replace(/^HandoffError: /, ""))
         // Reconnect to the on-disk receipt. Never retry a mutating request.
         try {
           const current = await api<Review>(path, {signal})
-          if (!signal.aborted) setReceipt(current.lightroom)
+          if (!signal.aborted) syncReceipt(current.lightroom)
         } catch { /* Keep the original error. */ }
       } finally {
         if (!signal.aborted) {setJob(null); setExporting(false)}
@@ -51,7 +51,7 @@ export function FinishInLightroom({path, review, disabled, setExporting}:Props) 
     }
     void watch(job)
     return () => control.abort()
-  }, [job, path, setExporting])
+  }, [job, path, setExporting, syncReceipt])
 
   async function start(options: {confirm?:string; restore?:string} = {}) {
     if (active || disabled || !review.linked) return
@@ -100,6 +100,11 @@ export function FinishInLightroom({path, review, disabled, setExporting}:Props) 
       </> : <>
         {receipt.state === "ready" ? <>
           <strong><CheckCircle2 size={16}/> {amount} ready for Lightroom</strong>
+          <dl className="lr-outcome" aria-label="Sidecar results">
+            <div><dt>Written</dt><dd>{receipt.total-receipt.unchanged}</dd></div>
+            <div><dt>Backed up</dt><dd>{receipt.backed}</dd></div>
+            <div><dt>Unchanged</dt><dd>{receipt.unchanged}</dd></div>
+          </dl>
           <p>Import the RAWs into Lightroom Classic.</p>
           <details><summary>Already imported?</summary>
             <p>Back up your catalog first. Select the photos, then choose Metadata → Read Metadata from File. This can replace catalog edits.</p>
@@ -120,7 +125,7 @@ export function FinishInLightroom({path, review, disabled, setExporting}:Props) 
         <Share size={15}/>Finish in Lightroom
       </button>
       <p>{review.linked ? `All ${amount} photos · XMPs beside RAWs` : "Connect the RAW folder to export."}</p>
-      {review.linked && <p>Close Lightroom. XMPs are backed up first.</p>}
+      {review.linked && <p>Close Lightroom. XMPs are backed up first. Catalog-only edits can’t be checked here.</p>}
     </>}
     {error && <p role="alert">{error}</p>}
     {note && <p role="status">{note}</p>}

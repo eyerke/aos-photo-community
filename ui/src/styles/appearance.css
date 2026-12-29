@@ -80,7 +80,6 @@
 .appearance-picker button { white-space: nowrap; flex-basis: auto; }
 [data-theme=light] {
   input[class~="bg-black/30"], select[class~="bg-black/30"] { background: var(--raised); }
-  .strip-badges > svg:not(.strip-reject) { color: #85e2cf; }
   .compare-name[aria-pressed=true], .retry-preview, .wipe-line:is(:hover,:focus-visible) svg { color: white; }
   .review-trigger .is-reject { color: var(--bad); }
   .review-links .review-edit:enabled:hover { color: white; background: #005149; }

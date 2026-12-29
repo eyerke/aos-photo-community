@@ -55,6 +55,12 @@ test("large filmstrips mount a window and let reviewers reach the last photo", a
   const strip = page.getByTestId("filmstrip")
   await expect(strip.getByLabel("1500.jpg")).toBeInViewport()
   expect(await page.getByTestId("filmstrip-slot").count()).toBeLessThan(80)
+  const grip=page.getByRole("separator",{name:"Filmstrip height"})
+  for(const key of ["End","Home","Enter"]){
+    await grip.press(key)
+    await expect(strip.getByLabel("1500.jpg")).toBeInViewport({ratio:.98})
+    expect(await page.getByTestId("filmstrip-slot").count()).toBeLessThan(80)
+  }
   const left=await strip.evaluate(e=>e.scrollLeft)
   await strip.hover()
   await page.mouse.wheel(0,340)
@@ -264,4 +270,79 @@ test("a face stays enlarged on the screen image while its detail response is pen
   await expect(image).toBeVisible()
   await expect(screen).toHaveCount(0)
   await expect.poll(()=>image.evaluate(el=>el.clientHeight/el.parentElement!.clientHeight)).toBeGreaterThan(1.8)
+})
+
+test("expressions follow a unique burst track, expose uncertain matches and never select a different frame",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_LIBRARY!=="1","Requires an isolated library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const path="/shoots/"+sample.id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames?review=true")).json()
+  const [a,b,c]=frames
+  const face=(x:number,key:string)=>({bbox:[x,.38,.14,.2],person_key:key,eye_open_score:.96,main:true})
+  for(const item of [a,b,c])Object.assign(item,{group_id:"burst",blink_faces:[],open_eye_alternate_id:null})
+  a.faces=[face(.2,"left"),face(.6,"right")]
+  b.faces=[face(.2,"right"),face(.6,"left")]
+  c.faces=[face(.2,"left"),face(.6,"left")]
+  frames.push({...a,id:"missing",filename:"missing.ARW",faces:[]},{...a,id:"other",filename:"other.ARW",group_id:"other"})
+  const writes:string[]=[]
+  page.on("request",req=>{if(req.method()!=="GET" && req.url().includes("/engine/frames/"))writes.push(req.url())})
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
+  await page.goto(path+"/loupe/"+a.id)
+  const image=page.getByTestId("loupe-image")
+  const strip=page.getByTestId("expressions")
+  await expect(image).toBeVisible()
+  await page.keyboard.down("v")
+  await expect(strip.locator("figure")).toHaveCount(4)
+  await expect(strip.getByLabel("Correct match in "+b.filename)).toHaveValue("1")
+  await expect(strip.getByLabel("Correct match in "+c.filename)).toHaveValue("-1")
+  await expect(strip.getByText("No face",{exact:true})).toBeVisible()
+  await expect.poll(()=>strip.locator("img").first().evaluate(el=>el.clientHeight/el.parentElement!.clientHeight)).toBeGreaterThan(1.5)
+  await page.keyboard.up("v")
+  await expect(strip).toHaveCount(0)
+  const bounds=await image.boundingBox()
+  await image.click({position:{x:bounds!.width*.27,y:bounds!.height*.45}})
+  await expect(strip).toBeVisible()
+  await strip.getByLabel("Correct match in "+c.filename).selectOption("0")
+  await expect(strip.getByLabel("Correct match in "+c.filename)).toHaveValue("0")
+  await strip.getByRole("button",{name:"Close expressions"}).click()
+  await page.keyboard.press("f")
+  await page.getByRole("button",{name:/Compare expressions/}).click()
+  await expect(strip.getByLabel("Correct match in "+c.filename)).toHaveValue("0")
+  await strip.getByLabel("Subject in "+a.filename).selectOption("1")
+  await expect(strip.getByLabel("Subject in "+a.filename)).toHaveValue("1")
+  await expect(strip.getByLabel("Correct match in "+b.filename)).toHaveValue("0")
+  await expect(strip.getByLabel("Correct match in "+c.filename)).toHaveValue("-1")
+  await strip.getByRole("button",{name:"Close expressions"}).click()
+  await expect(strip).toHaveCount(0)
+  await expect(image).toHaveAttribute("alt",a.filename)
+  expect(writes).toEqual([])
+})
+
+test("a soft face stays distinct from overall focus and review stays off the canvas",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Use an isolated sample library")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const path="/shoots/"+shoots.find((s:{frame_count:number})=>s.frame_count>0).id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  const frame=frames[0], bbox=[.25,.3,.25,.25]
+  Object.assign(frame,{faces:[{bbox,eye_open_score:.97,main:true}],blink_faces:[],blur:0,eyes:"open",shutter:"1/250"})
+  await page.route("**/engine"+path+"/frames?review=true",route=>route.fulfill({json:{frames}}))
+  const preview="/frames/"+frame.id+"/preview"
+  await page.route("**/engine/frames/"+frame.id+"/eye-zoom",route=>route.fulfill({json:{
+    frame_id:frame.id,faces:1,detected:true,crops:[{face_idx:0,bbox,face_url:preview,eye_url:preview,sharp:false,eyes_open:true}],
+  }}))
+  await page.goto(path+"/loupe/"+frame.id)
+  const details=page.getByTestId("key-faces")
+  await expect(details.getByTestId("eye-zoom-sharp")).toHaveText("Soft face")
+  await expect(details).not.toContainText("In focus")
+  await expect(details.getByTestId("eye-zoom-eyes")).toHaveText("Check eyes")
+  await expect(details.getByText("Eyes open",{exact:true})).toHaveCount(0)
+  await expect(details.getByRole("region",{name:"Photo information"})).toContainText("1/250")
+  await details.getByRole("button",{name:"Review face"}).click()
+  const face=page.getByRole("group",{name:"Face review"})
+  await expect(face).toContainText("Face 1 of 1")
+  await page.getByRole("button",{name:"Photo details"}).click()
+  await expect(details).toBeHidden()
+  await face.getByLabel("End face review").click()
+  await expect(face).toContainText("Review face")
 })

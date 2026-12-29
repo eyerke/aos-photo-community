@@ -8,7 +8,7 @@ const baseURL = "http://127.0.0.1:" + process.env.AOS_UI_PORT
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: process.env.AOS_STUDIO_WELCOME === "1" ? ["welcome.spec.ts"] : process.env.AOS_STUDIO_LIBRARY === "1"
-    ? ["adjustments.spec.ts", "burst.spec.ts", "compare.spec.ts", "appearance.spec.ts", "finder.spec.ts", "library.spec.ts", "inspection.spec.ts", "review.spec.ts"]
+    ? ["adjustments.spec.ts", "burst.spec.ts", "compare.spec.ts", "appearance.spec.ts", "finder.spec.ts", "library.spec.ts", "lighting.spec.ts", "inspection.spec.ts", "review.spec.ts"]
     : ["portraits.spec.ts", "byok.spec.ts", "ballot.spec.ts", "appearance.spec.ts", "group-repair.spec.ts", "backup.spec.ts", "delivery.spec.ts", "folders.spec.ts", "import-preview.spec.ts", "keyboard.spec.ts", "shoots.spec.ts", "shortlist.spec.ts", "sidecars.spec.ts"],
   outputDir: "./test-results/studio",
   workers: 1,

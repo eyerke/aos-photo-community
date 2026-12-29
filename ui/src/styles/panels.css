@@ -166,3 +166,28 @@
   :root .library-sidebar .library-sections #shoot-stages button {min-height:55px}
   .library-sections + .library-sections,.library-shortcuts {margin-top:8px}
 }
+.quick-starters {display:flex;gap:6px;margin-block:10px 16px}
+.quick-rank {
+  display:inline-grid;place-items:center;font-variant-numeric:tabular-nums;
+  width:17px;height:17px;border-radius:50%;font-size:10px;background:var(--primary);color:var(--on-primary)
+}
+
+/* A short signed offset shows direction. The taller marker is the original prediction. */
+.studio-slider .slider-zero,.studio-slider .slider-offset {position:absolute;pointer-events:none;border-radius:4px}
+.studio-slider .slider-zero {width:1px;height:8px;top:50%;transform:translate(-50%,-50%);background:var(--muted)}
+.studio-slider .slider-offset {height:100%;background:var(--ink)}
+.studio-slider:is([data-changed=true],:focus-within,[data-scrubbing=true]) .slider-offset {background:var(--accent-tint)}
+.studio-slider .scrub-label {cursor:ew-resize;touch-action:none;user-select:none;-webkit-user-select:none;padding-block:6px}
+.studio-slider:is([data-scrubbing=true],:has(.scrub-label:hover)) .scrub-label {color:var(--accent-tint)}
+.studio-slider[data-scrubbing=true]>span:last-child {display:flex}
+.studio-slider[data-scrubbing=true] .slider-thumb {outline:4px solid var(--accent-soft)}
+:root .studio-inspector .studio-slider .adjustment-value {font-size:12px;font-weight:510}
+:root .studio-inspector .studio-slider>span:first-child {font-size:13px}
+@media(min-width:920px) and (pointer:fine){
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider {
+    grid-template-columns:67px minmax(0,1fr) 85px;column-gap:5px;min-height:36px
+  }
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider>span:nth-child(2) {height:30px}
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .adjustment-value {width:64px;padding-inline:2px}
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider button {width:20px}
+}

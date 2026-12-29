@@ -31,6 +31,7 @@ export function WelcomePage() {
     return ()=>{controller.abort();task.current?.abort()}
   },[])
   useEffect(()=>{ heading.current?.focus({preventScroll:true}) },[step])
+  const stages=["Workflow","Privacy","Personal style","Start"]
   function go(next:number) {
     setError("")
     setStep(next)
@@ -91,8 +92,9 @@ export function WelcomePage() {
         <span style={{backgroundImage:"url(/welcome/"+art+".webp)"}}/>
       </div>}
       <div className="welcome-content" key={step}>
-        {step>0 && <div className="welcome-progress" aria-label={"Step "+step+" of 4"} role="img">
+        {step>0 && <div className="welcome-progress" aria-label={"Step "+step+" of 4, "+stages[step-1]} role="img">
           {[1,2,3,4].map(n=><span key={n} data-active={n<=step}/>)}
+          <small>{step} of 4 · {stages[step-1]}</small>
         </div>}
         <h1 id="welcome-title" tabIndex={-1} ref={heading} aria-label={titles[step]}>{step===0 ? <PhotoWordmark/> : titles[step]}</h1>
         {step===0 && <>
@@ -129,6 +131,9 @@ export function WelcomePage() {
         </>}
         {step===4 && <>
           <p>Try the included photos or choose a folder of your own. You’ll review every pick before export.</p>
+          <button className="welcome-selection" onClick={()=>go(1)} disabled={!!busy}>
+            <Aperture size={16}/><span>{genre ? workflows[genre][1] : "Starter Profile"}</span>Change
+          </button>
           <div className="welcome-choices">{start}{own}</div>
           <small>Replay this tour anytime in Settings.</small>
         </>}

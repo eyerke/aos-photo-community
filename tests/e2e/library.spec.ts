@@ -343,7 +343,11 @@ test("full size look comparison previews without applying edits", async ({page})
   await expect(preset).toHaveText(original)
   await open.click()
   await choice.click()
-  await picker.getByRole("button",{name:"Choose look"}).click()
+  await picker.getByRole("button",{name:"Across shoot"}).click()
+  const survey=page.getByTestId("style-survey")
+  await expect(survey.getByLabel("Preview style").locator("option:checked")).toHaveText("Crisp Monochrome")
+  await expect(survey.locator("figure img").first()).toBeVisible()
+  await survey.getByRole("button",{name:"Choose look"}).click()
   await expect(preset).toHaveText("Crisp Monochrome")
   expect(writes).toEqual([])
 })
@@ -716,5 +720,164 @@ test("culling tools fit the window and keep the photo group through resizing",as
         Math.abs(rect.width - rect.height * img.naturalWidth / img.naturalHeight)<1
     }))).toBe(true)
     await expect(t("edit-selection")).toBeInViewport({ratio:1})
+  }
+})
+
+test("choose a shoot cover from Loupe, then restore automatic selection without changing picks",async({page})=>{
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const shoot=shoots.find((s:{frame_count:number})=>s.frame_count===3)
+  const path="/shoots/"+shoot.id
+  const frames=async()=> (await (await page.request.get("/engine"+path+"/frames")).json()).frames
+  const before=await frames()
+  const other=before.find((f:{id:string})=>f.id!==shoot.cover_id)
+  const writes:string[]=[]
+  page.on("request",r=>{ if (r.method()==="POST" && r.url().endsWith("/cover"))writes.push(r.url()) })
+  await page.goto(path+"/loupe/"+other.id)
+  await expect(page.getByTestId("loupe-image")).toBeVisible()
+  await page.keyboard.press("b")
+  await expect(page.getByText("Shoot cover updated")).toBeVisible()
+  await page.goto("/shoots")
+  const row=page.getByTestId("shoot-row").filter({hasText:shoot.name}).first()
+  await expect(row.locator("img").first()).toHaveAttribute("src",new RegExp(other.id))
+  await page.goto(path+"/edit/"+other.id)
+  await page.getByRole("button",{name:"More tools"}).click()
+  await page.getByRole("button",{name:"Restore automatic cover"}).click()
+  await expect(page.getByText("Automatic cover restored")).toBeVisible()
+  await page.goto("/shoots")
+  await expect(row.locator("img").first()).toHaveAttribute("src",new RegExp(shoot.cover_id))
+  expect(writes).toHaveLength(2)
+  expect(await frames()).toEqual(before)
+})
+
+test("Across shoot renders each sampled original and replaces only the requested slot",async({page})=>{
+  const writes:string[]=[]
+  page.on("request",r=>{if (r.method()!=="GET" && /overrides|apply|presets|train|geometry/.test(r.url()))writes.push(r.url())})
+  await page.goto("/styles")
+  await page.getByRole("button",{name:"Across shoot"}).click()
+  const modal=page.getByTestId("style-survey")
+  const images=modal.locator("figure img")
+  await expect(images).toHaveCount(2)
+  const sources=async()=>images.evaluateAll(nodes=>Promise.all(nodes.map(async e=>{
+    const img=e as HTMLImageElement
+    await img.decode()
+    return img.getAttribute("src")
+  })))
+  const first=await sources()
+  expect(first[0]).toContain("/looks/")
+  expect(first[1]).not.toBe(first[0])
+  await modal.getByLabel("Preview style").selectOption({index:1})
+  expect((await sources())[0]).not.toEqual(first[0])
+  await modal.getByText("Previous style").click()
+  expect(await sources()).toEqual(first)
+  await modal.getByText("Show originals").click()
+  expect((await sources())[1]).toContain("/preview")
+  await modal.getByText("Show style").click()
+  await modal.getByText("Swap",{exact:true}).last().click()
+  await modal.locator(".sample-picker button").first().click()
+  const last=await sources()
+  expect(last[0]).toBe(first[0])
+  expect(last[1]).not.toBe(first[1])
+  await page.keyboard.press("Escape")
+  await expect(modal).toBeHidden()
+  expect(writes).toEqual([])
+})
+
+test("quick delivery remembers only successful presets and carries the exact Lightroom selection",async({page})=>{
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const sample=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const path="/shoots/"+sample.id
+  const {frames}=await (await page.request.get("/engine"+path+"/frames")).json()
+  const t=(name:string)=>page.getByTestId(name)
+  const button=(name:string)=>page.getByRole("button",{name:new RegExp("^"+name)})
+  let success=true
+  const deliveries:string[][]=[]
+  await page.route("**/export/delivery",route=>{
+    deliveries.push(route.request().postDataJSON().preset_ids)
+    return route.fulfill({json:{job_id:"route-test"}})
+  })
+  await page.route("**/export/delivery/jobs/route-test",route=>route.fulfill({json:{
+    job_id:"route-test",status:success?"done":"error",message:success?"":"Test interruption",
+    total:1,completed:success?1:0,file_count:success?1:0,output_folder:"/example",
+    result:{files:success?["private-name.jpg"]:[],skipped:[]},
+  }}))
+  await page.goto(path+"/edit/"+frames[1].id)
+  await t("open-export").click()
+  await expect(t("repeat-formats")).toHaveCount(0)
+  await button("Client JPEGs").click()
+  await t("export-confirm").click()
+  await expect(button("New export")).toBeVisible()
+  expect(await page.evaluate(()=>localStorage.getItem("studio-last-formats"))).toBe('["web"]')
+  success=false
+  await page.reload()
+  await t("open-export").click()
+  await t("repeat-formats").click()
+  await expect(button("Client JPEGs")).toHaveAttribute("aria-pressed","true")
+  await button("Print").first().click()
+  await t("export-confirm").click()
+  await expect(page.getByText("Test interruption").first()).toBeVisible()
+  expect(deliveries).toEqual([["web"],["print"]])
+  expect(await page.evaluate(()=>localStorage.getItem("studio-last-formats"))).toBe('["web"]')
+  await page.reload()
+  await t("open-export").click()
+  await button("Finish in Lightroom").click()
+  await expect(t("write-page")).toContainText("1 of 3 selected")
+  await expect(page.getByRole("radio",{name:/Beside originals/})).toBeChecked()
+  await expect(page.locator(".xmp-safety")).toContainText("Catalog-only")
+  await expect(t("xmp-files").locator("label").filter({hasText:frames[1].filename}).locator("input")).toBeChecked()
+})
+
+test("preset previews register with the original, release on blur and leave edits alone",async({page})=>{
+  const writes:string[]=[]
+  page.on("request",req=>{if(req.method()!=="GET" && /\/(overrides|apply|prediction)$/.test(req.url()))writes.push(req.url())})
+  await page.goto("/styles")
+  const card=page.getByTestId("style-card").first()
+  const look=card.locator(".look-cover img")
+  await expect(card.locator(".look-cover")).toHaveAttribute("data-thumb-status","ready")
+  await look.evaluate((img:HTMLImageElement)=>img.decode())
+  const original=card.getByAltText("Original")
+  const toggle=page.getByRole("button",{name:"Original",exact:true})
+  const source=await look.getAttribute("src")
+  await page.keyboard.down("\\")
+  await expect(card.locator(".original-cover")).toHaveAttribute("data-thumb-status","ready")
+  await original.evaluate((img:HTMLImageElement)=>img.decode())
+  await expect(toggle).toHaveAttribute("aria-pressed","true")
+  expect(await original.boundingBox()).toEqual(await look.boundingBox())
+  await page.keyboard.up("\\")
+  await expect(original).toHaveCount(0)
+  await page.keyboard.down("\\")
+  await page.evaluate(()=>window.dispatchEvent(new Event("blur")))
+  await expect(original).toHaveCount(0)
+  await page.keyboard.up("\\")
+  await toggle.click()
+  await expect(original).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(original).toHaveCount(0)
+  await expect(look).toHaveAttribute("src",source!)
+  expect(writes).toEqual([])
+})
+
+test("mixed shoot covers share a baseline and preserve whole portrait frames",async({page})=>{
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const photos=["test-1","test-2","test-3","test-4","test-5"]
+  await page.route("**/engine/shoots",route=>route.fulfill({json:{shoots:[
+    {...shoots[0],id:"portraits",name:"Portraits",covers:photos.slice(0,3)},
+    {...shoots[0],id:"landscapes",name:"Landscapes",covers:photos.slice(3)},
+  ]}}))
+  await page.route("**/engine/frames/test-*/preview*",route=>{
+    const [w,h]=/test-[123]/.test(route.request().url())?[400,600]:[600,400]
+    return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"><rect width="100%" height="100%"/></svg>'})
+  })
+  await page.goto("/shoots")
+  const covers=page.locator(".album-cover")
+  await expect(covers).toHaveCount(2)
+  await expect(covers.locator('[data-thumb-status="ready"]')).toHaveCount(5)
+  const baseline=()=>covers.evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().bottom))
+  await expect.poll(async()=>{const [a,b]=await baseline();return Math.abs(a-b)}).toBeLessThan(2)
+  const portraits=page.getByLabel("Open Portraits").locator("img")
+  await expect(portraits).toHaveCount(3)
+  for(const image of await portraits.all()){
+    await expect(image).toHaveCSS("object-fit","contain")
+    const rect=(await image.boundingBox())!
+    expect(Math.abs(rect.width/rect.height-2/3)).toBeLessThan(.03)
   }
 })

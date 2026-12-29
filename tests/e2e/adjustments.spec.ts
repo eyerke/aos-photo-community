@@ -531,3 +531,22 @@ test("spot check follows saved exposure changes, respects undo and leaves other 
   await stop()
   await expect(bar).toHaveCount(0)
 })
+
+test("portrait quick set keeps the photographer’s order without applying adjustments",async({page})=>{
+  test.skip(process.env.AOS_STUDIO_TEST!=="1","Use a disposable catalog")
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  await page.goto("/shoots/"+shoots.find((s:{status:string})=>s.status==="edited").id+"/edit")
+  const panel=page.getByTestId("edit-panel")
+  const changed:string[]=[]
+  page.on("request",r=>{if(r.method()==="POST" && r.url().includes("/overrides"))changed.push(r.url())})
+  await panel.getByRole("button",{name:"Quick",exact:true}).click()
+  await panel.getByLabel("Customize quick adjustments").click()
+  const dialog=page.getByTestId("choose-sliders")
+  await dialog.getByRole("button",{name:"Portrait",exact:true}).click()
+  await dialog.getByRole("button",{name:"Done",exact:true}).click()
+  await page.reload()
+  await expect(panel.getByLabel("Clarity value")).toBeVisible()
+  expect(await panel.locator(".quick-panel input").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))))
+    .toEqual(["Exposure","Temp","Tint","Highlights","Texture","Clarity"].map(n=>n+" value"))
+  expect(changed).toEqual([])
+})

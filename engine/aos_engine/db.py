@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS shoots (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS shoot_covers (
+  shoot_id TEXT PRIMARY KEY REFERENCES shoots(id) ON DELETE CASCADE,
+  frame_id TEXT NOT NULL REFERENCES frames(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS burst_history (
   shoot_id TEXT PRIMARY KEY REFERENCES shoots(id) ON DELETE CASCADE,
   token TEXT NOT NULL,
@@ -248,6 +253,8 @@ CREATE TABLE IF NOT EXISTS photo_retouch_versions (
 CREATE INDEX IF NOT EXISTS idx_faces_by_frame ON faces(shoot_id, frame_id);
 CREATE INDEX IF NOT EXISTS idx_patches_by_hero ON blink_patches(shoot_id, hero_frame_id, undone_at);
 CREATE INDEX IF NOT EXISTS idx_frames_shoot ON frames(shoot_id, sort_index);
+CREATE INDEX IF NOT EXISTS idx_library_preview ON frames(shoot_id, pick DESC, rating DESC, captured_at, id)
+  WHERE preview_path IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_frames_group ON frames(shoot_id, group_id);
 CREATE INDEX IF NOT EXISTS idx_retouch_photo ON photo_retouch_versions(photo_id, version_number);
 """
@@ -406,6 +413,31 @@ class DB:
                 conn.execute("BEGIN IMMEDIATE")
                 yield conn
 
+    def library_rows(self) -> list[dict]:
+        """Fetch only the header and a bounded set of cover candidates per shoot."""
+        with self._lock, self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                """SELECT s.*, f.id AS chosen_cover FROM shoots s
+                   LEFT JOIN shoot_covers c ON c.shoot_id=s.id
+                   LEFT JOIN frames f ON f.id=c.frame_id AND f.shoot_id=s.id AND f.preview_path IS NOT NULL
+                   ORDER BY s.created_at DESC""")]
+            for row in rows:
+                # The index stops a large wedding from materializing every frame.
+                # Always include the chosen photograph, even if it ranks below the shortlist.
+                candidates = conn.execute(
+                    """SELECT id,group_id,file_hash,duplicate_of,pick,blur,misfire,eyes,scene_id
+                       FROM frames WHERE shoot_id=? AND preview_path IS NOT NULL
+                       ORDER BY pick DESC, rating DESC, captured_at, id LIMIT 48""", (row["id"],)).fetchall()
+                if row["chosen_cover"]:
+                    lead = conn.execute(
+                        """SELECT id,group_id,file_hash,duplicate_of,pick,blur,misfire,eyes,scene_id
+                           FROM frames WHERE id=? AND shoot_id=?""", (row["chosen_cover"], row["id"])).fetchone()
+                    if lead:
+                        candidates.insert(0, lead)
+                covers = _library_covers(candidates, row["chosen_cover"])
+                row.update(covers=covers, cover_id=covers[0] if covers else None)
+        return rows
+
     def execute(self, sql: str, args: tuple = ()) -> None:
         with self._lock:
             with self._connect() as conn:
@@ -424,3 +456,24 @@ class DB:
     def query_one(self, sql: str, args: tuple = ()) -> dict[str, Any] | None:
         rows = self.query(sql, args)
         return rows[0] if rows else None
+
+def _library_covers(candidates: list[sqlite3.Row], chosen: str | None) -> list[str]:
+    """Prefer distinct scenes, then different bursts. Leave space rather than repeat a moment."""
+    if not candidates:
+        return []
+    clean = [r for r in candidates if (r["pick"] or 0) >= 0 and not (
+        r["duplicate_of"] or r["blur"] or r["misfire"] or r["eyes"] == "closed")]
+    lead = candidates[0] if chosen or not clean else clean[0]
+    selected = [lead]
+    for distinct_scene in (True, False):
+        for row in clean:
+            if any(row["id"] == other["id"] or row["id"] == other["duplicate_of"] or
+                   any(row[k] and row[k] == other[k] for k in ("file_hash", "group_id")) or
+                   (distinct_scene and row["scene_id"] == other["scene_id"]) for other in selected):
+                continue
+            selected.append(row)
+            if len(selected) == 3:
+                break
+        if len(selected) == 3:
+            break
+    return [r["id"] for r in selected]

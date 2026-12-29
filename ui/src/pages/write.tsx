@@ -65,14 +65,14 @@ const fields = [
 export default function WritePage() {
   const {shootId} = useParams()
   const {state} = useLocation()
-  return <WriteShoot key={shootId} base={"/shoots/"+shootId} initial={state?.selection} active={state?.activeId}/>
+  return <WriteShoot key={shootId} base={"/shoots/"+shootId} adjacent={state?.beside===true} initial={state?.selection} active={state?.activeId}/>
 }
 
-function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?:string}) {
+function WriteShoot({base,initial,active,adjacent}:{base:string;adjacent:boolean;initial?:string[];active?:string}) {
   const [plan,setPlan] = useState<Plan>()
   const [attempt,setAttempt] = useState(0)
   const [selected,setSelected] = useState(new Set<string>())
-  const [beside,setBeside] = useState(false)
+  const [beside,setBeside] = useState(adjacent)
   const [confirmed,confirm] = useState(false)
   const [working,setBusy] = useState(false)
   const [browsing,setBrowsing] = useState(false)
@@ -382,6 +382,10 @@ function WriteShoot({base,initial,active}:{base:string;initial?:string[];active?
             <input type="radio" name="destination" disabled={busy} checked={beside===adjacent}
               onChange={()=>{setBeside(adjacent);invalidate()}}/>
           </label>)}</div>
+          {beside && !only && <div className="xmp-safety" aria-live="polite">
+            <strong>{chosen.length-existing} new · {existing} existing {existing===1?"sidecar":"sidecars"}</strong>
+            <p>{guarding && !unchecked ? "Check masks and retouching in Lightroom." : "Catalog-only edits are unchecked. Close Lightroom and select a catalog below."}</p>
+          </div>}
           {beside && !only && <details className="xmp-iptc">
             <summary>Lightroom catalog <span>{!guarding?"Optional":!chosen.length?"Select photos":unchecked?"Check needed":flagged.length?flagged.length+" flagged":"Checked"}</span></summary>
             <p>Close Lightroom first. Compare ratings, picks, crop, curves, color grading, calibration, grain and vignette with adjacent XMP. Review masks and retouching manually.</p>

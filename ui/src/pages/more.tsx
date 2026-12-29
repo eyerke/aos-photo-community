@@ -1,3 +1,6 @@
+import { typingTarget } from "../shortcuts.tsx"
+import { SettingsSearch } from "../components/SettingsSearch.tsx"
+import { StyleSurvey } from "../edit/StyleSurvey.tsx"
 import { Wipe } from "../components/Wipe.tsx"
 import { AppearancePicker } from "../components/AppearancePicker.tsx"
 import { CatalogPicker } from "../components/CatalogPicker.tsx"
@@ -132,11 +135,74 @@ function SavedEdits() {
   </>
 }
 
+type ExamplePhoto = {id:string;name:string;shoot?:string}
+
+function PresetGallery({cover,examples,choose,looks,compare}:{
+  cover:string; examples:ExamplePhoto[]; choose:(id:string)=>void; looks:Preset[]; compare?:Preset[]
+}) {
+  const navigate=useNavigate()
+  const [ratio,setRatio]=useState(1.5)
+  const [original,setOriginal]=useState(false)
+  const [holding,setHolding]=useState(false)
+  const peeking=!!cover && (original || holding)
+  useEffect(()=>{
+    if(compare || !cover)return
+    const release=()=>setHolding(false)
+    const down=(e:KeyboardEvent)=>{
+      if(e.key==="Escape"){release();setOriginal(false);return}
+      if(e.key!=="\\" || e.defaultPrevented || e.isComposing || e.repeat || e.metaKey || e.ctrlKey ||
+        e.altKey || typingTarget(e.target) || document.querySelector('[role="dialog"]'))return
+      e.preventDefault()
+      setHolding(true)
+    }
+    const up=(e:KeyboardEvent)=>{if(e.key==="\\" || e.code==="Backslash")release()}
+    window.addEventListener("keydown",down)
+    window.addEventListener("keyup",up)
+    window.addEventListener("blur",release)
+    return ()=>{
+      release()
+      setOriginal(false)
+      window.removeEventListener("keydown",down)
+      window.removeEventListener("keyup",up)
+      window.removeEventListener("blur",release)
+    }
+  },[cover,compare])
+  return <>
+    {cover && looks.length>0 && <div className="look-source">
+      {examples.length>1 && <div className="look-examples" role="group" aria-label="Preview photos">
+        {examples.slice(0,10).map(item=><button key={item.id} title={item.name} aria-label={item.name} aria-pressed={cover===item.id}
+          onClick={()=>choose(item.id)}>
+          <PhotoThumb src={previewUrl(item.id)}/>
+        </button>)}
+      </div>}
+      {!compare && <button type="button" className="look-original" aria-pressed={peeking} aria-label="Original" aria-keyshortcuts={"\\"}
+        title="Toggle original · Hold backslash to peek" onClick={()=>setOriginal(!peeking)}>
+        <ScanLine size={15}/>Original<kbd aria-hidden="true">\</kbd>
+      </button>}
+    </div>}
+    {compare ? <CompareLooks photo={cover} options={compare}/> : <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-3" data-testid="starter-presets"
+      data-portrait={ratio<.94} data-original={peeking}>
+      {looks.map(preset=><button key={preset.id} data-testid="style-card" data-starter={preset.id} aria-label={preset.display_name}
+        className="min-w-0 text-left text-[13px] font-medium hover:text-[var(--accent-tint)]"
+        onClick={()=>navigate("/styles/"+preset.id,{state:{cover}})}>
+        {cover && <span className="preset-frame" style={{aspectRatio:Math.min(2,Math.max(.56,ratio))}}>
+          <PhotoThumb className="look-cover" src={"/engine/frames/"+cover+"/looks/"+preset.id+"?v="+preset.version}
+            onNatural={({w,h})=>setRatio(w/h)}/>
+          {peeking && <PhotoThumb eager className="original-cover" src={previewUrl(cover)} alt="Original"/>}
+        </span>}
+        <span className="block truncate rounded-md py-2">{preset.display_name}</span>
+      </button>)}
+    </div>}
+  </>
+}
+
 export function StylesPage({setup=false}:{setup?:boolean}) {
   const navigate = useNavigate()
   const preferred = useLocation().state?.cover
   const [cover, setCover] = useState("")
-  const [examples, setExamples] = useState<{id: string; name: string}[]>([])
+  const [examples, setExamples] = useState<ExamplePhoto[]>([])
+  const [survey,setSurvey]=useState(false)
+  const previewShoot=examples.find(item=>item.id===cover)?.shoot
   const [presets, setPresets] = useState<Preset[] | null>(null)
   const [profile, setProfile] = useState<PersonalStyle | null>(null)
   const [customName, setCustomName] = useState("My look")
@@ -171,13 +237,13 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     void api<PersonalStyle>("/personal-style").then(setProfile).catch(() => setError("Couldn’t read the active profile. Reload to try again."))
     if(setup) return
     void api<{shoots:Shoot[]}>("/shoots").then(async ({shoots}) => {
-      const options = shoots.flatMap(s => s.cover_id ? [{id: s.cover_id, name: s.name}] : [])
+      const options = shoots.flatMap(s => s.cover_id ? [{id: s.cover_id, name: s.name, shoot:s.id}] : [])
       setExamples(options)
       const last = preferred || sessionStorage.getItem("aos-active-frame")
       if (last) {
-        const frame = await api<Frame>("/frames/"+encodeURIComponent(last)).catch(()=>null)
+        const frame = await api<Frame & {shoot_id?:string}>("/frames/"+encodeURIComponent(last)).catch(()=>null)
         if (frame && !frame.preview_only) {
-          setExamples([{id:frame.id, name:frame.filename}, ...options.filter(o=>o.id!==frame.id)])
+          setExamples([{id:frame.id, name:frame.filename, shoot:frame.shoot_id}, ...options.filter(o=>o.id!==frame.id)])
           setCover(current=>current || frame.id)
           return
         }
@@ -436,6 +502,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
         </details>
   </div>
 
+  const surveyLooks = [...new Set([...starters,...builtin,...custom])]
   return (
     <div className="mx-auto h-full max-w-4xl overflow-auto px-4 py-6 md:px-8" data-testid="presets-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -446,29 +513,19 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
             {examples.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>}
+        {previewShoot && surveyLooks.length>0 && <Button onClick={()=>setSurvey(true)}>Across shoot</Button>}
         {cover && active.length>1 && <Button aria-pressed={compare} onClick={()=>setCompare(!compare)}><ChevronsLeftRight size={15}/>{compare?"Show grid":"Compare"}</Button>}
         <Button variant="primary" onClick={() => navigate("/onboarding")}>Create a style</Button>
       </div>
       <p className="mt-2 max-w-2xl text-[13px] text-[var(--muted)]">{cover ? "Base looks on your photo, before AI adjustments." : "Choose a starting look or train a style from your own edits."}</p>
-      {examples.length>1 && <div className="look-examples" role="group" aria-label="Preview photos">
-        {examples.slice(0,10).map(item=><button key={item.id} title={item.name} aria-label={item.name} aria-pressed={cover===item.id}
-          onClick={()=>setCover(item.id)}>
-          <PhotoThumb src={previewUrl(item.id)}/>
-        </button>)}
-      </div>}
+      {survey && previewShoot && surveyLooks.length>0 && <StyleSurvey key={cover} shoot={previewShoot} cover={cover}
+        looks={surveyLooks} close={()=>setSurvey(false)}/>}
       {error && <p className="mt-3 text-[13px] text-[var(--bad)]" role="alert">{error}</p>}
       {message && <p className="mt-3 text-[13px] text-[var(--good)]" data-testid="preset-page-message">{message}</p>}
       {loadFailed && <p role="alert">Couldn’t read presets. <Button onClick={load}>Retry</Button></p>}
       {active.length === 0 && presets && <p className="mt-6">{copy["EM-PRS-01"]}</p>}
-      {compare && cover && active.length>1 ? <CompareLooks photo={cover} options={[...starters,...builtin,...custom]}/> :
-      <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-3" data-testid="starter-presets">
-        {[...starters,...builtin].map(preset=><button key={preset.id} data-testid="style-card" data-starter={preset.id}
-          className="min-w-0 text-left text-[13px] font-medium hover:text-[var(--accent-tint)]"
-          onClick={()=>navigate(`/styles/${preset.id}`,{state:{cover}})}>
-          {cover && <PhotoThumb className="look-cover" src={`/engine/frames/${cover}/looks/${preset.id}?v=${preset.version}`}/>}
-          <span className="block truncate rounded-md py-2">{preset.display_name}</span>
-        </button>)}
-      </div>}
+      <PresetGallery cover={cover} examples={examples} choose={setCover} looks={[...starters,...builtin]}
+        compare={compare && cover && active.length>1 ? surveyLooks : undefined}/>
       <details className="studio-disclosure mt-7"><summary>Custom presets {custom.length ? "· "+custom.length : ""}</summary>
       <section className="mt-8" data-testid="custom-presets">
         <h2 className="text-[13px] font-medium">Custom presets</h2>
@@ -649,7 +706,7 @@ export function StyleDetailPage() {
             <Input className="mt-1" value={dupName} onChange={(event) => setDupName(event.target.value)} />
           </label>
           <p className="mt-2 text-[12px] text-[var(--muted)]">Parent {preset.name} {preset.version}</p>
-          <p className="text-[12px] text-[var(--muted)]">Version 1.5.6</p>
+          <p className="text-[12px] text-[var(--muted)]">Version 1.5.7</p>
           <Button
             className="mt-3"
             variant="primary"
@@ -707,7 +764,10 @@ export function SettingsPage() {
   const tabs = [["General",SlidersHorizontal],["Storage",HardDrive],["Privacy",ShieldCheck],["Providers",KeyRound],["About",Info]] as const
   return (
     <div className="prefs">
-      <h1>Settings</h1>
+      <div className="prefs-heading">
+        <h1>Settings</h1>
+        <SettingsSearch select={item=>{setTab(item);if(!clearing)setConfirm(null)}}/>
+      </div>
       <div className="prefs-grid">
       <nav aria-label="Settings sections">
         {tabs.map(([item,Icon]) => (

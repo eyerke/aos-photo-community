@@ -4,6 +4,20 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.7] - 2026-12-29
+
+### Added
+
+- Refine one frame, preview the effect across its scene and undo a batch change. Optional Lightroom feedback stays on this Mac.
+- Drag an adjustment name for a live preview. Hold Shift for finer steps or press Escape to cancel.
+- Resize the filmstrip in Loupe and Edit. Hold the backslash key in Presets to compare the original in place.
+- Pick a shoot cover, check expressions across a burst and return to a filtered selection.
+
+### Changed
+
+- Improved photo alignment when switching tools, face review, portrait previews and the visibility of ratings and color labels.
+- Kept the Portrait 204 baseline unchanged.
+
 ## [1.5.6] - 2026-12-28
 
 - **Finish in Lightroom** places the entire portrait batch’s XMPs beside their matching RAWs. No approvals are required. Review filters and ratings stay as they were.

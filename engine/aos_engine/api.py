@@ -749,6 +749,16 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
         return row
 
+    @app.post("/shoots/{shoot_id}/cover")
+    def set_cover(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        frame_id = body.get("frame_id")
+        if "frame_id" not in body or (frame_id is not None and (not isinstance(frame_id, str) or not frame_id)):
+            raise HTTPException(400, detail="Choose a photo or reset the cover.")
+        if not engine.choose_cover(shoot_id, frame_id):
+            raise HTTPException(404, detail="That preview is no longer in this shoot.")
+        return {"chosen_cover": frame_id}
+
     @app.post("/shoots/{shoot_id}/relink/check")
     def check_folder(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
         guard(authorization, None)
@@ -970,7 +980,10 @@ def create_app(root: Path | None = None) -> FastAPI:
     def match_lighting(shoot_id: str, group_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         try:
-            return engine.match_lighting_group(shoot_id, group_id, (body or {}).get("reference_id"))
+            params = body or {}
+            if "target_id" in params and not params["target_id"]:
+                raise RuntimeError("Choose a photo to match.")
+            return engine.match_lighting_group(shoot_id, group_id, params.get("reference_id"), params.get("target_id"))
         except KeyError:
             raise HTTPException(404, detail={"code": "E-CON-01", "message": "That lighting group isn't in this shoot."})
         except RuntimeError as exc:

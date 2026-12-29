@@ -1,13 +1,14 @@
+import { createWorkspace, Workspace } from "./lib/photoWorkspace.ts"
 import { QuickOpen } from "./components/QuickOpen.tsx"
 import { ShortcutBrowser } from "./components/ShortcutBrowser.tsx"
 import { FrameFocus, CullViewSlot, HeaderSearch, StatusContext, type ReviewFocus } from "./status.ts"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from "react"
+import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom"
 
 import { Modal } from "./components/ui/dialog.tsx"
-import { Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive, CircleCheck } from "lucide-react"
+import { Image as CoverIcon, Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive, CircleCheck } from "lucide-react"
 import { api, type Shoot } from "./lib/api.ts"
 import { cn } from "./lib/cn.ts"
 import { emitShortcut, nativeAccelerator, typingTarget } from "./shortcuts.tsx"
@@ -56,6 +57,38 @@ export function Shell() {
   const inEditor = useMatch("/shoots/:shootId/edit/:frameId")
   const inLoupe = useMatch("/shoots/:shootId/loupe/:frameId")
   const currentFrame = inEditor?.params.frameId || inLoupe?.params.frameId
+  const [photoWorkspace]=useState(createWorkspace)
+  const bridge=useRef<HTMLCanvasElement>(null)
+  const surface=inLoupe ? "loupe" : inEditor ? "edit" : undefined
+  useLayoutEffect(()=>{
+    if(!surface)return photoWorkspace.clear()
+    if(bridge.current)return photoWorkspace.bridge(bridge.current,currentFrame,surface)
+  },[photoWorkspace,currentFrame,surface])
+  const [coverStatus,setCoverStatus]=useState("")
+  const [savingCover,setSavingCover]=useState(false)
+  const coverTarget=currentFrame || (location.pathname.endsWith("/cull") ? focus?.id : undefined)
+  const chosen=shoots.find(row=>row.id===shootId)?.chosen_cover
+  useEffect(()=>{
+    if(!coverStatus) return
+    const hide=window.setTimeout(()=>setCoverStatus(""),3200)
+    return ()=>window.clearTimeout(hide)
+  },[coverStatus])
+  async function chooseCover(id:string|null){
+    if(!shootId || savingCover)return
+    setSavingCover(true)
+    try{
+      await api("/shoots/"+shootId+"/cover",{method:"POST",body:JSON.stringify({frame_id:id})})
+      setShoots(list=>list.map(row=>row.id===shootId?{...row,chosen_cover:id}:row))
+      setCoverStatus(id ? "Shoot cover updated" : "Automatic cover restored")
+    } catch {
+      setCoverStatus("Couldn’t update this cover. Check that the photo is available.")
+    } finally {setSavingCover(false)}
+  }
+  const coverKey=useEffectEvent(()=>{
+    if(!coverTarget)return false
+    void chooseCover(coverTarget)
+    return true
+  })
   const [cinema, setCinema] = useState(false)
 
   const workspace = location.pathname.split("/").slice(0,4).join("/")
@@ -103,6 +136,11 @@ export function Shell() {
       }
       if (typingTarget(event.target)) return
       if (nativeAccelerator(event)) return
+      if(!event.defaultPrevented && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey &&
+        !event.shiftKey && event.key.toLowerCase()==="b" && coverKey()){
+        event.preventDefault()
+        return
+      }
       if (event.key === "?" || (event.shiftKey && event.key === "/")) {
         event.preventDefault()
         setShortcutsOpen((open) => !open)
@@ -367,11 +405,13 @@ export function Shell() {
           >
             <HeaderSearch.Provider value={searchSlot}>
               <CullViewSlot.Provider value={viewSlot}>
-                <FrameFocus.Provider value={setFocus}><Outlet /></FrameFocus.Provider>
+                <FrameFocus.Provider value={setFocus}><Workspace.Provider value={photoWorkspace}><Outlet /></Workspace.Provider></FrameFocus.Provider>
               </CullViewSlot.Provider>
             </HeaderSearch.Provider>
           </Suspense>
         </main>
+        <canvas ref={bridge} className="photo-bridge" hidden aria-hidden="true"/>
+        {coverStatus && <div className="cover-feedback" role="status">{coverStatus}</div>}
         <span className="sr-only" role="status" data-testid="status-bar">
           {statusText}
         </span>
@@ -396,6 +436,10 @@ export function Shell() {
             <NavLink to="/sources"><HardDrive/>Sources</NavLink>
             {currentId && <>
               <hr/>
+              {coverTarget && <button disabled={savingCover} aria-keyshortcuts="B" onClick={()=>void chooseCover(coverTarget)}>
+                <CoverIcon/>Use as shoot cover<kbd aria-hidden="true">B</kbd>
+              </button>}
+              {chosen && <button disabled={savingCover} onClick={()=>void chooseCover(null)}><Images/>Restore automatic cover</button>}
               <NavLink to={targetEdit+"?panel=portrait"}><WandSparkles/>Retouch</NavLink>
               <NavLink data-testid="footer-curves" to={targetEdit+"?panel=curves"}>
                 <ChartSpline/>Tone curves

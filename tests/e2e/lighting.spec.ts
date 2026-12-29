@@ -34,6 +34,9 @@ test("compare rendered frames, change the reference, match and undo", async ({pa
   const search = page.getByRole("searchbox")
   await search.fill("no-such-group")
   await page.getByText("Clear filters").click()
+  // A previous test may have put this group into exception review. Open
+  // the manual group tools explicitly to exercise the full-group command.
+  await t("lighting-group").filter({hasText:group.id}).first().click()
   await page.getByRole("button",{name:"Before",exact:true}).click()
   await expect(photos.last()).toHaveAttribute("src",/render\?which=before/)
   await t("swap-reference").click()
@@ -69,7 +72,7 @@ test("settings recover from read and save failures and require cache confirmatio
   await toggle.click()
   await expect(page.getByRole("alert")).toContainText("Couldn’t save")
   expect(await toggle.isChecked()).toBe(initial)
-  await page.getByText("Manage",{exact:true}).click()
+  await page.getByRole("button",{name:/Local storage/}).click()
   await page.getByText("Clear preview cache",{exact:true}).click()
   await expect(page.getByText(/Recover up to/)).toBeVisible()
   await page.getByText("Cancel",{exact:true}).click()
@@ -109,4 +112,52 @@ test("preset comparison and training resume without duplicate jobs",async ({page
   status="done"
   await expect(page.getByTestId("preset-page-message")).toContainText("trained")
   expect(starts).toBe(1)
+})
+
+test("review explains the exception, preserves deliberate lighting and targets only one photo",async({page})=>{
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const shoot=shoots.find((s:{status:string;frame_count:number})=>s.status==="edited" && s.frame_count===3)
+  const base="/shoots/"+shoot.id
+  const {frames}=await (await page.request.get("/engine"+base+"/frames")).json()
+  const report=await (await page.request.get("/engine"+base+"/consistency")).json()
+  report.groups=[{id:"portrait",kind:"burst",count:3,frames:frames.map((f:{id:string;filename:string},i:number)=>({
+    id:f.id,filename:f.filename,exposure:i===2?1.7:0,tint:5,temperature:4800,
+  }))}]
+  report.outliers=[]
+  await page.route("**/engine"+base+"/consistency",route=>route.fulfill({json:report}))
+  const requests:unknown[]=[]
+  await page.route("**/engine"+base+"/lighting-groups/**",route=>{
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({json:{count:1}})
+  })
+  await page.goto(base+"/consistency")
+  await expect(page.getByText("1 to review",{exact:true})).toBeVisible()
+  await expect(page.locator(".check-reason")).toContainText("Exposure is 1.7 EV higher")
+  await expect(page.getByTestId("lighting-thumb").last()).toHaveAttribute("href",base+"/edit/"+frames[2].id)
+  await fits(page)
+  await page.getByText("Keep as shot",{exact:true}).click()
+  await expect(page.getByText("Review complete",{exact:true})).toBeVisible()
+  await expect(page.getByTestId("match-lighting")).toHaveCount(0)
+  expect(requests).toEqual([])
+  await page.getByText("Revisit kept",{exact:true}).click()
+  await page.getByTestId("match-photo").click()
+  await expect(page.getByTestId("consistency-notice")).toContainText("Matched 1 photo")
+  expect(requests).toEqual([{reference_id:frames[0].id,target_id:frames[2].id}])
+})
+
+test("settings search finds controls by purpose and clears with Escape",async({page})=>{
+  await page.goto("/settings")
+  const search=page.getByRole("combobox",{name:"Search settings"})
+  await search.fill("disk")
+  await expect(page.getByRole("option",{name:/Preview cache/})).toBeVisible()
+  await search.press("Enter")
+  await expect(page.getByRole("region",{name:"Storage"})).toBeVisible()
+  await search.fill("not a setting")
+  await expect(page.getByText("No settings found")).toBeVisible()
+  await search.press("Escape")
+  await expect(search).toHaveValue("")
+  await search.fill("key")
+  await page.getByRole("option",{name:/API key/}).click()
+  await expect(page.getByRole("region",{name:"Providers"})).toBeVisible()
+  await fits(page)
 })

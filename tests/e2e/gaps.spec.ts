@@ -88,8 +88,7 @@ test("consistency charts use measure notes", async ({ page }) => {
   await openSample(page)
   await page.getByRole("link", { name: "Consistency" }).click()
   const waiting = page.getByTestId("consistency-empty")
-  const score = page.getByTestId("d01-score")
-  await expect(waiting.or(score)).toBeVisible({ timeout: 20_000 })
+  await expect(waiting.or(page.getByTestId("consistency"))).toBeVisible({ timeout: 20_000 })
   if (await waiting.isVisible()) {
     await expect(waiting).toHaveText("Edit this shoot to see consistency.")
     await page.getByRole("link", { name: "Edit" }).click()
@@ -97,6 +96,7 @@ test("consistency charts use measure notes", async ({ page }) => {
     await expect(page.getByTestId("exposure-slider")).toBeVisible({ timeout: 180_000 })
     await page.getByRole("link", { name: "Consistency" }).click()
   }
+  await page.getByText("Detailed measurements",{exact:true}).click()
   await expect(page.getByTestId("d01-score")).toContainText("D-01")
   await expect(page.getByTestId("chart-white-balance-spread")).toContainText("Based on slider settings.")
   await expect(page.getByTestId("chart-skin")).toContainText("Skin tone variation hasn’t been measured.")

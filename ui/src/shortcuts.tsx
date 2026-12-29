@@ -13,6 +13,8 @@ export const SHORTCUTS: ShortcutRow[] = [
   { group: "Review", keys: "C", action: "Compare RAW and edited", bound: "Portrait review" },
   { group: "Review", keys: "\\", action: "Hold to see the RAW", bound: "Portrait review" },
   { group: "Review", keys: "← →", action: "Previous / next match", bound: "Portrait review" },
+  { group: "Cull", keys: "V", action: "Hold to compare expressions", bound: "Loupe, within a burst" },
+  { group: "Cull", keys: "B", action: "Use photo as shoot cover", bound: "Grid, Loupe and Edit" },
   { group: "Cull", keys: "⌘A / ⌘D", action: "Select / clear visible photos", bound: "Grid" },
   { group: "Cull", keys: "P", action: "Pick / Keeper", bound: "Cull, loupe, and edit" },
   { group: "Cull", keys: "X", action: "Reject", bound: "Cull, loupe, and edit except Crop" },

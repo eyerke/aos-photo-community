@@ -267,10 +267,12 @@ export function Backup({folder="",onUsePrimary}:{folder?:string;onUsePrimary?:(p
     if(onUsePrimary)onUsePrimary(path)
     else navigate("/import",{state:{backupPath:path}})
   }
+  const receiptForFolder=folder && run?.state==="verified" &&
+    [run.summary.source,...run.summary.destinations].some(path=>path.replace(/\/+$/,"")===folder.replace(/\/+$/,""))
   return <>
     <Button className="backup-launch" disabled={loadingLatest} aria-busy={loadingLatest} data-testid="open-backup" aria-label="Back up photos" title="Back up photos" onClick={show}>
       {running?<LoaderCircle size={16} className="motion-safe:animate-spin"/>:<ShieldCheck size={16}/>}
-      <span>{running?percent+"%":run?.state==="paused"?"Paused":"Backup"}</span>
+      <span>{running?percent+"%":run?.state==="paused"?"Paused":receiptForFolder?"Backup receipt":"Backup"}</span>
     </Button>
     {open && <Modal open title={title} testId="backup-dialog" onOpenChange={value=>{if(!busy)setOpen(value)}}
       footer={<div className="backup-footer">

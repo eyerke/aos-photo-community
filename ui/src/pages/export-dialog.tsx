@@ -1,3 +1,5 @@
+import { useNavigate } from "react-router-dom"
+import { readPreference, storePreference } from "../lib/library.ts"
 import { usePickerFocus } from "../lib/usePickerFocus.ts"
 import { AddToPhotos } from "../components/AddToPhotos.tsx"
 import { invoke, isTauri } from "@tauri-apps/api/core"
@@ -288,6 +290,16 @@ function DeliveryReceipt({ job, frames, shoot, escapeRef }: {
   </>
 }
 
+// Only a successful delivery can offer repeat settings. Do not retain a
+// shoot, destination, template, client details, watermark or metadata.
+const lastFormatKey="studio-last-formats"
+function previousFormats():string[] {
+  try {
+    const ids=JSON.parse(readPreference(lastFormatKey) || "[]")
+    return Array.isArray(ids) && ids.every(id=>typeof id==="string") ? [...new Set<string>(ids)] : []
+  } catch { return [] }
+}
+
 export function ExportDialog({
   open,
   shootId,
@@ -305,6 +317,8 @@ export function ExportDialog({
   onExported: (file: string, skipped: number) => void
   onError: (message: string) => void
 }) {
+  const navigate=useNavigate()
+  const [lastFormats,rememberFormats]=useState(previousFormats)
   const receiptEscape = useRef<(()=>void)|null>(null)
   const [builtin, setBuiltin] = useState<ExportPreset[]>([])
   const [custom, setCustom] = useState<ExportPreset[]>([])
@@ -398,6 +412,7 @@ export function ExportDialog({
   }, [open, shootId])
 
   const chosen = selected.flatMap(id => [...builtin, ...custom].filter(item => item.id === id))
+  const repeat=lastFormats.map(id=>[...builtin,...custom].find(item=>item.id===id))
   const source = chosen.length === 1 ? chosen[0] : null
   const [includeSource, setIncludeSource] = useState(true)
   const [credit, setCredit] = useState<Record<string, string>>({})
@@ -455,6 +470,15 @@ export function ExportDialog({
   }
   const examples = chosen.map(item=>exampleName(item,0))
   const fileCount = photos.length * chosen.reduce((n, item) => n + (item.xmp && item.format !== "xmp" ? 2 : 1), 0)
+
+  function pickFormats(ids:string[]) {
+    setQuickSize(false)
+    setResizeMode("none")
+    setAllowUpscale(false)
+    setPairSidecar(undefined)
+    setPresetMessage("")
+    setSelected(ids)
+  }
 
   function togglePreset(id: string) {
     setQuickSize(false)
@@ -543,7 +567,7 @@ export function ExportDialog({
     } catch { /* Private browsing may disable storage. Polling still works. */ }
   }
 
-  async function track(id: string) {
+  async function track(id: string, formats?:string[]) {
     remember(id)
     setJobId(id)
     setPrevious(null)
@@ -564,6 +588,11 @@ export function ExportDialog({
         setLoadError(message)
         onError(message)
         return
+      }
+      if (formats && done.status==="done" && !done.result?.skipped?.length && !done.result?.remaining?.length &&
+          !done.result?.gallery_error && !done.result?.interrupted && done.completed===done.total) {
+        storePreference(lastFormatKey,JSON.stringify(formats))
+        rememberFormats(formats)
       }
       const file = done.file_count === 1 ? done.result?.files?.[0] : done.output_folder
       onExported(file || done.output_folder, done.result?.skipped?.length ?? 0)
@@ -630,7 +659,7 @@ export function ExportDialog({
           watermark,
         }),
       })
-      await track(started.job_id)
+      await track(started.job_id,resume ? undefined : selected)
     } catch (err) {
       const message = err instanceof Error ? err.message : "Export failed."
       setLoadError(message)
@@ -791,6 +820,23 @@ export function ExportDialog({
           {(storage.free_bytes / 1024 ** 3).toFixed(1)} GiB available on the export drive. Export pauses to keep {storage.reserve_bytes / 1024 ** 3} GiB free.
         </p>}
       {photos.length !== frameIds.length && <p role="alert">Some photos are unavailable. Reopen the shoot and check your selection.</p>}
+      <div className="delivery-routes" role="group" aria-label="Quick delivery">
+        {[["web","Client JPEGs","2,048 px"],["print","Print","Full resolution"]].map(([id,label,size])=>
+          <button key={id} type="button" disabled={savingPreset || !builtin.some(item=>item.id===id)}
+            aria-pressed={source?.id===id && resizeMode==="none"} onClick={()=>pickFormats([id])}>
+            <strong>{label}</strong><span>{size}</span>
+          </button>)}
+        <button type="button" disabled={savingPreset || !frameIds.length} onClick={()=>{
+          onOpenChange(false)
+          navigate("/shoots/"+shootId+"/write",{state:{selection:frameIds,activeId:frameIds[0],beside:true}})
+        }}>
+          <strong>Finish in Lightroom</strong><span>Review XMPs…</span>
+        </button>
+        {repeat.length>0 && repeat.every(Boolean) && <button type="button" disabled={savingPreset} data-testid="repeat-formats"
+          title={repeat.map(item=>item?.name).join(" + ")} onClick={()=>pickFormats(lastFormats)}>
+          <strong>Last presets</strong><span>{repeat.map(item=>item?.name).join(" + ")}</span>
+        </button>}
+      </div>
       <div className="delivery-layout mt-4 grid gap-6 md:grid-cols-2">
         <section>
           <div className="flex flex-wrap items-center justify-between gap-1">

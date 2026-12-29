@@ -10,7 +10,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { Button } from "../components/ui/button.tsx"
 import { copy } from "../copy.ts"
 import { api, ApiError, waitJob, type Job, type PresetInfo } from "../lib/api.ts"
-import { formatInt } from "../lib/format.ts"
+import { formatBytes, formatInt } from "../lib/format.ts"
 import { useStatusBar } from "../status.ts"
 
 type Inspect = {
@@ -118,6 +118,14 @@ export function ImportPage() {
   const [skipFilter, setSkipFilter] = useState("")
   const [inspection, setInspection] = useState<{ path: string; row: Inspect | null } | null>(null)
   const folderPath = path.trim()
+  const [available,setAvailable]=useState<number>()
+  useEffect(()=>{
+    const controller=new AbortController()
+    api<{free_bytes?:number}>("/settings",{signal:controller.signal,cache:"no-store"})
+      .then(info=>{if(!controller.signal.aborted)setAvailable(info.free_bytes)})
+      .catch(()=>{/* Import can continue if the disk report is unavailable. */})
+    return ()=>controller.abort()
+  },[])
   const inspected = !!folderPath && inspection?.path === folderPath
   const report = inspected ? inspection.row : null
   const pairs = report?.excluded_jpegs ?? 0
@@ -360,17 +368,18 @@ export function ImportPage() {
               {loadingSample ? "Loading sample…" : "Try sample shoot"}
             </button>
           </div>
-          {!folderPath && !loadingSample && <button type="button" className="folder-well"
-            data-drag={drop.hover} onClick={event => { rememberBrowse(event.currentTarget); void browse() }}>
-            <FolderOpen size={32} strokeWidth={1.45}/>
-            <strong>{drop.hover ? "Release to preview" : drop.ready ? "Drop a folder, paste with ⌘V or click to choose" : "Choose a photo folder"}</strong>
-          </button>}
-          <div className="flex items-center gap-2">
+          <div className="folder-source" data-empty={!folderPath} data-drag={drop.hover}>
+            <button type="button" className="folder-choose" aria-label="Browse"
+              onClick={event => {rememberBrowse(event.currentTarget); void browse()}}>
+              <FolderOpen size={folderPath?16:31} strokeWidth={1.55}/>
+              <strong>{choose ? "Choosing…" : folderPath ? "Browse" : drop.hover ? "Release to preview" :
+                drop.ready ? "Drop a folder or click to browse" : "Choose a photo folder"}</strong>
+            </button>
             <div className="source-location" title={folderPath || undefined}>
             <input
               id="path" data-folder-target=""
               data-testid="import-path"
-              placeholder={drop.ready ? "Drop a folder from Finder or paste its path" : "Paste a folder path"}
+              placeholder={drop.ready ? "Or paste a folder from Finder with ⌘V" : "Or paste a folder path"}
               className="studio-input w-full" data-drop={drop.hover || undefined}
               value={path}
               onPaste={event => {
@@ -392,10 +401,6 @@ export function ImportPage() {
             />
             {!!inspect?.count && <SourceFolder path={folderPath} sample={samplePath === folderPath}/>}
             </div>
-            <Button onClick={event => { rememberBrowse(event.currentTarget); void browse() }}>
-              <FolderOpen size={16} />
-              {choose ? "Choosing…" : "Browse"}
-            </Button>
           </div>
           {dropError && <div role="alert" className="folder-problem folder-recovery mt-2">
             <span>{dropError}</span>
@@ -410,6 +415,7 @@ export function ImportPage() {
                 <div>
                   <strong><CircleCheck size={15}/> {formatInt(inspect.count)} {inspect.count === 1 ? "photo" : "photos"} found</strong>
                   <p>{[formats, ...inspect.cameras].filter(Boolean).join(" · ")}</p>
+                  {available!=null && <p className="folder-available">{formatBytes(available)} available for previews on this Mac</p>}
                   {pairs>0 && <div className="import-pairs">
                     <label><input type="checkbox" checked={includePairs} onChange={e=>setIncludePairs(e.target.checked)}/>
                       Include {formatInt(pairs)} paired {pairs===1?"JPEG":"JPEGs"}

@@ -122,6 +122,9 @@ def lighting_groups(frames: list[dict], predictions: dict[str, dict]) -> list[di
                 {
                     "id": frame["id"],
                     "filename": frame.get("filename"),
+                    "exposure": exposure,
+                    "temperature": temp,
+                    "tint": tint,
                     "width": frame.get("width"),
                     "height": frame.get("height"),
                 }

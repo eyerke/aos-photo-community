@@ -9,15 +9,6 @@
 .strip-nav button:enabled:hover,.look-jump:hover {background:var(--hover);color:var(--ink)}
 .strip-outside {padding:8px;font-size:12px;text-align:center}
 .strip-outside button {color:var(--accent-tint)}
-.strip-badges {position:absolute;inset:auto 2px 2px;gap:2px;pointer-events:none;font-size:10px;font-weight:600;line-height:14px}
-.strip-badges>svg,.strip-badges span {border-radius:4px;background:#101114e6;height:15px}
-.strip-badges>svg {padding:2px;width:15px;color:var(--accent-tint);stroke-width:3}
-.strip-badges .strip-reject {color:#ff958e}
-.strip-badges span {margin-left:auto;padding:0 3px;gap:2px;color:#ffda98}
-.strip-badges span svg {width:9px;height:9px;fill:currentColor}
-.filmstrip .filmstrip-slot {border-radius:6px}
-.filmstrip-slot[data-active=false]:hover {border-color:var(--muted)}
-.filmstrip-slot:has([data-testid="retouched-badge"]) .strip-badges {inset:2px 2px auto}
 .studio-inspector .look-settings {scroll-margin-top:84px;border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
 .look-settings h3 {gap:7px;font-size:13px;font-weight:500;color:var(--accent-tint)}
 .studio-inspector .adjustment-toolbar {padding-block:3px;border-top:0}
@@ -114,9 +105,8 @@
   .selection-actions [data-testid=edit-selection] svg,.export-size {display:none}
 }
 .studio-head nav a[aria-disabled=true] {opacity:.45;cursor:default}
-.strip-selected {position:absolute;left:1px;bottom:calc(100% + 5px);display:grid;place-items:center;background:var(--accent-tint);color:#08221f;border-radius:50%;width:15px;height:15px;box-shadow:0 1px 4px #0009}
+.strip-selected {position:absolute;left:1px;top:1px;display:grid;place-items:center;background:var(--accent-tint);color:#08221f;border-radius:50%;width:15px;height:15px;box-shadow:0 1px 4px #0009}
 .strip-selected svg {stroke-width:3}
-.filmstrip-slot:has([data-testid=retouched-badge]) .strip-selected {bottom:auto;top:calc(100% + 3px)}
 
 .darkroom-filters .manual-review {color:var(--muted);font-size:12px;white-space:nowrap;padding-inline:6px;font-variant-numeric:tabular-nums}
 @media (max-width:720px) {.darkroom-filters .manual-review {display:none}}
