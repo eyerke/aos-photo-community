@@ -27,7 +27,7 @@ export function reviewKey(event:KeyboardEvent, frame:Frame): Decision | undefine
 
 function describe(body:Decision) {
   if (body.undo) return "Restored"
-  if (body.pick !== undefined) return body.pick === 1 ? "Picked" : body.pick === -1 ? "Rejected" : "Unflagged"
+  if (body.pick !== undefined) return body.pick === 1 ? "Flagged" : body.pick === -1 ? "Rejected" : "Unflagged"
   if (body.rating !== undefined) return body.rating ? body.rating + " ★" : "Rating cleared"
   return body.label || "Label cleared"
 }

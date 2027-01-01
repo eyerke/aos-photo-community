@@ -11,7 +11,7 @@ export type Field = typeof tools[number][0]
 export type Moves = Partial<Record<Field,number>>
 export type Lesson = {
   id?:string; camera:string; scene:string; field:Field; change:number
-  trained:number; held:number; before:number; after:number
+  trained:number; held:number; before:number; after:number; improved?:number; input?:"Catalog"|"XMP"
 }
 export type Scenes = {revision:string; groups:string[][]; lessons:Lesson[]; exported:boolean}
 export type Measure = {face:number[]|null; boxes:number[][]; light:number; clip:number}

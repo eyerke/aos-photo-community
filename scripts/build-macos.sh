@@ -117,7 +117,7 @@ main() {
   fi
   npm install --prefix "$tool_dir" @tauri-apps/cli@2
   local tauri="$tool_dir/node_modules/.bin/tauri"
-  "$tauri" icon "$ROOT/src-tauri/icons/icon.png" --output "$ROOT/src-tauri/icons"
+  bash "$ROOT/scripts/build-mac-icon.sh" "$tauri"
 
   cd "$ROOT/src-tauri"
   "$tauri" build --target aarch64-apple-darwin --bundles app --config "$ROOT/src-tauri/tauri.resources.json"
@@ -131,6 +131,13 @@ main() {
   plist_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
   if [[ "$plist_id" != "$BUNDLE_ID" ]]; then
     echo "CFBundleIdentifier is ${plist_id}, expected ${BUNDLE_ID}." >&2
+    exit 1
+  fi
+  # Launch Services reads the bundle resource, independent of the web view.
+  local app_icon
+  app_icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"
+  if [[ "${app_icon%.icns}" != "icon" ]] || ! cmp -s "$ROOT/src-tauri/icons/icon.icns" "$app/Contents/Resources/icon.icns"; then
+    echo "Bundled Dock icon is missing or stale." >&2
     exit 1
   fi
   bash "$ROOT/scripts/build-installer.sh" "$app" "$dmg"

@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router-dom"
 import { readPreference, storePreference } from "../lib/library.ts"
 import { usePickerFocus } from "../lib/usePickerFocus.ts"
 import { AddToPhotos } from "../components/AddToPhotos.tsx"
@@ -120,7 +119,7 @@ function previewFilename(
   return safeToken(stem.replace(/__/g, "_"))
 }
 
-function describePreset(item: ExportPreset) {
+function describePreset(item: ExportPreset, size?: string) {
   if (item.format === "xmp") return "Separate files with edits and ratings"
   const edge = item.percent ? `${item.percent}%` : item.long_edge ? `${item.long_edge} px long edge` : item.short_edge ? `${item.short_edge} px short edge` : "Full size"
   const quality = item.format === "tiff" ? "16-bit TIFF" : `JPEG ${item.quality}`
@@ -128,7 +127,7 @@ function describePreset(item: ExportPreset) {
     .filter(Boolean)
     .join(" · ")
   const profile = item.icc === "display-p3" ? "Display P3" : "sRGB"
-  return [quality + ", " + profile, item.builtin && item.long_edge ? item.long_edge + " px" : edge, extra].filter(Boolean).join(" · ")
+  return [quality + ", " + profile, size || (item.builtin && item.long_edge ? item.long_edge + " px" : edge), extra].filter(Boolean).join(" · ")
 }
 
 function formatSize(bytes: number) {
@@ -300,11 +299,21 @@ function previousFormats():string[] {
   } catch { return [] }
 }
 
+export type StudioExport = {
+  frames: Pick<Frame,"id"|"filename"|"rating">[]
+  skipped: number
+  destination: string
+  review: {scope:string; anchor?:string; folder:string; stamp:string}
+  options: {template:string; start:number; preset:string; edge?:number}
+}
+
 export function ExportDialog({
+  studio,
   open,
   shootId,
   frameIds,
   frames,
+  onLightroom,
   onOpenChange,
   onExported,
   onError,
@@ -312,23 +321,24 @@ export function ExportDialog({
   open: boolean
   shootId: string
   frameIds: string[]
-  frames: Frame[]
+  frames: StudioExport["frames"]
+  studio?:StudioExport
+  onLightroom: () => void
   onOpenChange: (open: boolean) => void
   onExported: (file: string, skipped: number) => void
   onError: (message: string) => void
 }) {
-  const navigate=useNavigate()
   const [lastFormats,rememberFormats]=useState(previousFormats)
   const receiptEscape = useRef<(()=>void)|null>(null)
   const [builtin, setBuiltin] = useState<ExportPreset[]>([])
   const [custom, setCustom] = useState<ExportPreset[]>([])
-  const [selected, setSelected] = useState<string[]>(["print"])
+  const [selected, setSelected] = useState<string[]>([studio?.options.preset ?? "print"])
   const [framing, setFraming] = useState<Framing>("smart")
   const [overrides, setOverrides] = useState<Record<string, Framing>>({})
   const [gallery, setGallery] = useState(false)
-  const [template, setTemplate] = useState("{original}")
-  const [resizeMode, setResizeMode] = useState("none")
-  const [resizeValue, setResizeValue] = useState("2048")
+  const [template, setTemplate] = useState(studio?.options.template ?? "{original}")
+  const [resizeMode, setResizeMode] = useState(studio?.options.edge ? "long_edge":"none")
+  const [resizeValue, setResizeValue] = useState(String(studio?.options.edge ?? 2048))
   const [allowUpscale, setAllowUpscale] = useState(false)
   const [sharpen, setSharpen] = useState<(typeof SHARPEN)[number]>("Preset")
   const [text, setText] = useState("")
@@ -414,7 +424,7 @@ export function ExportDialog({
   const chosen = selected.flatMap(id => [...builtin, ...custom].filter(item => item.id === id))
   const repeat=lastFormats.map(id=>[...builtin,...custom].find(item=>item.id===id))
   const source = chosen.length === 1 ? chosen[0] : null
-  const [includeSource, setIncludeSource] = useState(true)
+  const [includeSource, setIncludeSource] = useState(!studio)
   const [credit, setCredit] = useState<Record<string, string>>({})
   // Never render the previous client's fields for a new shoot or selection.
   const deliveryKey = open ? storageKey : null
@@ -437,9 +447,12 @@ export function ExportDialog({
   const social = chosen.some(item => item.aspect === "4:5")
   const canGallery = chosen.length === 1 && chosen[0].format === "jpeg" && !chosen[0].xmp
   const includeGallery = canGallery && gallery
-  const [simpleName,setSimpleName]=useState(false)
-  const [prefix,setPrefix]=useState("")
-  const [start,setStart]=useState("1")
+  const numberedDraft=studio?.options.template.match(/^([^{}]+?)([-_ ])(\{seq:0\d+d\})$/)
+  const [simpleName,setSimpleName]=useState(!!numberedDraft)
+  const [prefix,setPrefix]=useState(numberedDraft?.[1] ?? "")
+  const sequence=numberedDraft?.[3] ?? "{seq:04d}"
+  const separator=numberedDraft?.[2] ?? "-"
+  const [start,setStart]=useState(String(studio?.options.start ?? 1))
   const [limit,setLimit]=useState("")
   const numbered=/\{seq(?::0?\d+d|[34])?\}/.test(template)
   const startAt=numbered ? Number(start) : 1
@@ -449,6 +462,17 @@ export function ExportDialog({
   const invalidWidth = Array.from(template.matchAll(/\{seq:(\d+)d\}/g)).some(m => Number(m[1]) > 12)
   const [quickSize,setQuickSize] = useState(false)
   const compact = quickSize && source?.id==="web" && resizeMode==="long_edge" && resizeValue==="1600" && !allowUpscale
+  function activeSize(item:ExportPreset) {
+    if (!studio || item.format==="xmp" || !selected.includes(item.id) || resizeMode==="none") return undefined
+    if (invalidSize) return "Check size"
+    if (resizeMode==="percent") return resizeValue+"%"
+    return resizeValue+" px "+(resizeMode==="long_edge"?"long":"short")+" edge"
+  }
+  function displayName(item:ExportPreset) {
+    if (compact && item.id==="web") return "Compact JPEG"
+    if (activeSize(item) && (item.id==="print" || item.id==="archive")) return item.format==="tiff" ? "Sized TIFF" : "Sized JPEG"
+    return item.name
+  }
   const canCompact = (source?.id==="print" || source?.id==="web") && resizeMode==="none" && builtin.some(p=>p.id==="web")
   function compactDelivery(enabled:boolean) {
     setQuickSize(enabled)
@@ -463,7 +487,7 @@ export function ExportDialog({
     const preset = item.id
     const ext = item.format === "tiff" ? ".tif" : item.format === "xmp" ? ".xmp" : ".jpg"
     const folder = chosen.length > 1 ? safeToken(preset) + "/" : ""
-    const suffix = !includeGallery && chosen.length === 1 && !template.includes("{preset}") ? "_" + safeToken(preset) : ""
+    const suffix = !studio && !includeGallery && chosen.length === 1 && !template.includes("{preset}") ? "_" + safeToken(preset) : ""
     const photo = photos[index]
     const name = previewFilename(template, {...sample, original:photo?.filename ?? "", rating:photo?.rating ?? 0, seq:index+(badStart?1:startAt), preset}) + suffix
     return folder + name + ext + (item.xmp && ext !== ".xmp" ? " + XMP" : "")
@@ -645,6 +669,7 @@ export function ExportDialog({
         method: "POST",
         body: JSON.stringify(resume ? { resume_job: resume } : {
           frame_ids: frameIds,
+          ...(studio ? {studio_delivery:studio.review} : {}),
           preset_ids: selected,
           gallery: includeGallery,
           ...(!includeSource ? {include_source_metadata: false} : {}),
@@ -706,7 +731,7 @@ export function ExportDialog({
             {finished && <Button variant="ghost" size="sm" disabled={sharing || adding} onClick={() => { setCredit({}); setIncludeSource(true); setJob(null); setCopied(false); setLoadError(null) }}>New export</Button>}
             {!busy && !job && !recovered && !disconnected && <div className="export-summary" role="status">
               {fileCount>0 ? <><strong>{fileCount} {fileCount===1?"file":"files"}{includeGallery?" + gallery":""}</strong>
-                <span>{chosen.map(preset=>compact && preset.id==="web"?"Compact JPEG":preset.name).join(" · ")}</span></> : "Choose an export preset"}
+                <span>{chosen.map(preset=>[displayName(preset),activeSize(preset)].filter(Boolean).join(" · ")).join(" · ")}</span></> : "Choose an export preset"}
             </div>}
             {!finished && (busy || job) && (
               <div>
@@ -815,6 +840,14 @@ export function ExportDialog({
           <div aria-live="polite" data-testid="delivery-count">{photos.length} {photos.length === 1 ? "photo" : "photos"} · {fileCount} {fileCount === 1 ? "file" : "files"}{includeGallery ? " + gallery" : ""}</div>
         </div>
       </div>
+      {studio && <div className="my-3 grid gap-1 text-xs" data-testid="studio-delivery">
+        <strong>{({frame:"This photo",stars:"Five stars",scene:"This scene",story:"Story",shoot:"Whole shoot",shortlist:"Flagged photos",group:"Reviewed group"} as Record<string,string>)[studio.review.scope]} · Edited copies only</strong>
+        {studio.skipped>0 && <span>{studio.skipped} unedited or rejected skipped</span>}
+        <details>
+          <summary className="cursor-pointer py-1">Save in {studio.review.folder}{resizeMode === "long_edge" && !invalidSize ? " · "+resizeValue+" px long edge" : ""}</summary>
+          <span className="select-all break-all text-[var(--muted)]">{studio.destination}</span>
+        </details>
+      </div>}
       {storage?.free_bytes != null && storage.free_bytes < 8 * 1024 ** 3 &&
         <p className="mt-3 text-xs text-[var(--warn)]" role="status" data-testid="delivery-storage">
           {(storage.free_bytes / 1024 ** 3).toFixed(1)} GiB available on the export drive. Export pauses to keep {storage.reserve_bytes / 1024 ** 3} GiB free.
@@ -828,7 +861,7 @@ export function ExportDialog({
           </button>)}
         <button type="button" disabled={savingPreset || !frameIds.length} onClick={()=>{
           onOpenChange(false)
-          navigate("/shoots/"+shootId+"/write",{state:{selection:frameIds,activeId:frameIds[0],beside:true}})
+          onLightroom()
         }}>
           <strong>Finish in Lightroom</strong><span>Review XMPs…</span>
         </button>
@@ -861,8 +894,8 @@ export function ExportDialog({
                   onChange={() => togglePreset(item.id)}
                 />
                 <span>
-                  <span className="font-medium text-[var(--ink)]">{compact && item.id==="web" ? "Compact JPEG" : item.name}</span>
-                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">{compact && item.id==="web" ? "JPEG 85 · sRGB · 1600 px max · No upscaling" : describePreset(item)}</span>
+                  <span className="font-medium text-[var(--ink)]">{displayName(item)}</span>
+                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">{compact && item.id==="web" ? "JPEG 85 · sRGB · 1600 px max · No upscaling" : describePreset(item,activeSize(item))}</span>
                 </span>
               </label>
             ))}
@@ -875,7 +908,7 @@ export function ExportDialog({
                 <input type="checkbox" aria-label={item.name} disabled={savingPreset} className="mt-0.5" checked={selected.includes(item.id)} onChange={() => togglePreset(item.id)} />
                 <span className="min-w-0 flex-1">
                   <span className="font-medium text-[var(--ink)]">{item.name}</span>
-                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">Custom · {describePreset(item)}</span>
+                  <span className="mt-0.5 block text-[11px] text-[var(--faint)]">Custom · {describePreset(item,activeSize(item))}</span>
                 </span>
                 <button type="button" className="text-[11px] text-[var(--faint)]" aria-label={`Delete ${item.name}`} disabled={savingPreset} data-testid={`export-preset-delete-${item.id}`} onClick={() => void removeCustom(item.id)}>
                   Delete
@@ -925,7 +958,7 @@ export function ExportDialog({
               <select aria-label="Naming pattern" value="" onChange={e => {
                 const custom=e.target.value==="custom-numbered"
                 setSimpleName(custom)
-                setTemplate(custom ? (prefix.trim() ? prefix.trim()+"-" : "")+"{seq:04d}" : e.target.value)
+                setTemplate(custom ? (prefix.trim() ? prefix.trim()+separator : "")+sequence : e.target.value)
               }}>
                 <option value="" disabled>Patterns</option>
                 <option value="{original}">Original name</option>
@@ -942,7 +975,7 @@ export function ExportDialog({
               value={prefix} onChange={e=>{
                 const name=e.target.value.replace(/[{}]/g,"")
                 setPrefix(name)
-                setTemplate((name.trim()?name.trim()+"-":"")+"{seq:04d}")
+                setTemplate((name.trim()?name.trim()+separator:"")+sequence)
               }}/> : <Input id="delivery-name" aria-invalid={invalidWidth} maxLength={180} data-testid="export-template" className="mt-1 h-8" value={template} onChange={event => setTemplate(event.target.value)} />}
             {numbered && <label className="mt-2 flex items-center justify-between gap-2">Start number
               <Input className="h-8 w-28" type="number" min={1} max={999999999} aria-invalid={badStart} value={start} onChange={e=>setStart(e.target.value)}/>
@@ -955,9 +988,9 @@ export function ExportDialog({
                 {shoot && photos.length>1 && chosen.length>0 && <details className="mt-1 text-[var(--muted)]">
                   <summary className="cursor-pointer py-1">Preview names · {photos.length} photos</summary>
                   <p className="mb-1">Export copies only. Existing names may get a numbered suffix.</p>
-                  {(photos.length>4 ? [0,1,photos.length-1] : photos.map((_,i)=>i)).map(index=>
+                  {(photos.length>4 && !studio ? [0,1,photos.length-1] : photos.map((_,i)=>i)).map(index=>
                     <div key={index} className="py-1">
-                      {index>1 && photos.length>4 && <div>…</div>}
+                      {!studio && index>1 && photos.length>4 && <div>…</div>}
                       {photos[index].filename}
                       {chosen.map(item=><div key={item.id} className="text-[var(--ink)]">→ {exampleName(item,index)}</div>)}
                     </div>)}

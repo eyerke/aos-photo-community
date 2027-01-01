@@ -152,6 +152,8 @@ def _contact_sheet(folder: Path, rows: list[dict]) -> Path:
 
 
 def _render_group(engine: Engine, folder: Path, name: str, lr_by_name: dict[str, dict], out_dir: Path) -> list[dict]:
+    from .sony_white import render_values
+
     out_dir.mkdir(parents=True, exist_ok=True)
     job = engine.create_job("import", None)
     imported = engine.import_folder(str(folder), name, job["id"])
@@ -170,7 +172,8 @@ def _render_group(engine: Engine, folder: Path, name: str, lr_by_name: dict[str,
         base = out_dir / f"{stem}_base.jpg"
         ai = out_dir / f"{stem}_ai.jpg"
         render_export_jpeg(Path(frame["path"]), base, neutral_sliders(as_shot, as_tint), as_shot_temp=as_shot, as_shot_tint=as_tint)
-        render_export_jpeg(Path(frame["path"]), ai, app_sliders, as_shot_temp=as_shot, as_shot_tint=as_tint)
+        render_export_jpeg(Path(frame["path"]), ai, render_values(frame["id"], pred.get("sliders"), app_sliders),
+                           as_shot_temp=as_shot, as_shot_tint=as_tint)
         lr = lr_by_name.get(frame["filename"].lower())
         lr_path = None
         if lr:

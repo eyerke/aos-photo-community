@@ -86,16 +86,19 @@
 :root .studio-inspector .adjustment-toolbar {padding:2px 0 10px}
 :root .studio-inspector .adjustment-toolbar button[aria-label=Histogram][aria-pressed=true] {background:var(--tray);color:var(--ink)}
 .slider-views {
-  display:grid;grid-template-columns:1fr 1fr 1.35fr;border-radius:18px;padding:3px;
-  background:var(--tray);gap:2px;margin:0 0 12px
+  display:grid;grid-template-columns:minmax(36px,.8fr) minmax(42px,1fr) minmax(76px,1.35fr);gap:2px;
 }
 .slider-views button {
-  color:var(--muted);font-size:12px;letter-spacing:-.01em;font-weight:530;border-radius:16px;
-  display:flex;align-items:center;justify-content:center;gap:5px;height:28px
+  color:var(--muted);font-size:12px;letter-spacing:-.01em;font-weight:530;
+  display:flex;align-items:center;justify-content:center;gap:5px;height:34px;
+  position:relative;border-radius:6px;
 }
 .slider-views button:hover {color:var(--ink);background:var(--tray)}
-.slider-views button[aria-pressed=true] {color:var(--ink);background:var(--paper);box-shadow:0 1px 4px #0002;font-weight:600}
-:root[data-theme=dark] .slider-views button[aria-pressed=true] {background:#474749}
+.slider-views button[aria-pressed=true] {color:var(--ink);font-weight:640}
+.slider-views button[aria-pressed=true]::after {
+  content:"";position:absolute;bottom:-1px;height:2px;border-radius:1px;
+  width:26px;background:currentColor;
+}
 .slider-views button span {font-size:11px;color:var(--accent-tint);font-variant-numeric:tabular-nums}
 :root .studio-inspector .adjustment-panel {border-radius:18px;padding-inline:14px}
 :root .studio-inspector .adjustment-section {font-size:15px;letter-spacing:-.025em}
@@ -107,13 +110,10 @@
 :root .studio-inspector .studio-slider>span:nth-child(2)>span:first-child {height:4px}
 :root .studio-inspector .studio-slider>span:nth-child(2):active .slider-thumb {outline:4px solid var(--accent-soft)}
 :root .studio-inspector .quick-panel {padding-inline:17px;padding-bottom:12px}
-.quick-caption,.quick-footer {display:flex;gap:8px;align-items:center}
-:root .studio-inspector .quick-panel .quick-caption {
-  justify-content:space-between;padding:13px 0 10px;letter-spacing:-.02em;font-size:15px
-}
-.quick-caption strong {font-weight:610}
-.quick-caption button {padding:5px 8px;font-size:12px;letter-spacing:-.01em;font-weight:540;background:var(--tray);border-radius:15px}
-.quick-caption button:hover {background:var(--tint)}
+.quick-footer {display:flex;gap:8px;align-items:center}
+:root .studio-inspector .quick-panel {padding-top:10px}
+.adjustment-picker:has(.adjustment-search + .adjustment-search) {gap:1px}
+.adjustment-picker .adjustment-search {flex:none}
 :root .studio-inspector .quick-panel .studio-slider {display:block;margin:0 0 6px;padding-top:3px}
 :root .studio-inspector .quick-panel .studio-slider>span:first-child {display:flex;font-size:13px;font-weight:510}
 :root .studio-inspector .quick-panel .studio-slider>span:first-child>span:last-child {flex-direction:row-reverse}
@@ -139,32 +139,22 @@
   .quick-footer button:last-child {padding-inline:10px}
 }
 
-.library-sidebar .photo-sets {display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 3px 0}
-:root .library-sidebar .library-sections .photo-sets button {
-  gap:6px;font-size:13px;justify-content:center;padding:4px;min-height:34px;border-radius:18px;
-  background:var(--paper);box-shadow:0 1px 3px #0001,inset 0 0 0 1px var(--separator)
-}
-:root .library-sidebar .library-sections .photo-sets button svg {width:15px;height:15px;fill:currentColor}
-:root .library-sidebar .library-sections .photo-sets button:last-child svg {color:#c17a17}
-:root[data-theme=dark] .library-sidebar .library-sections .photo-sets button {background:#333336}
-:root[data-theme] .library-sidebar .library-sections .photo-sets button:hover {box-shadow:0 0 0 1px var(--muted)}
-:root[data-theme] .library-sidebar .library-sections .photo-sets button[aria-pressed=true] {color:var(--on-primary);background:var(--primary)}
-:root[data-theme] .library-sidebar .library-sections .photo-sets button[aria-pressed=true] svg {color:inherit}
-#shoot-stages:not([hidden]) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:4px}
-:root .library-sidebar .library-sections #shoot-stages button {
-  flex-direction:column;position:relative;align-items:center;justify-content:center;gap:6px;padding:8px 0;
-  font-size:12px;letter-spacing:-.015em;min-height:66px;font-weight:530;
-}
-:root .library-sidebar .library-sections #shoot-stages button svg {width:21px;height:21px;color:var(--ink)}
-:root .library-sidebar .library-sections #shoot-stages button[aria-pressed=true] svg {color:var(--accent-tint)}
-:root .library-sidebar .library-sections #shoot-stages button>span {
-  position:absolute;right:3px;top:2px;min-width:16px;border-radius:10px;font-size:10px;
-  padding-inline:3px;line-height:16px;letter-spacing:-.02em;background:var(--selected);color:var(--ink)
-}
-:root .library-sidebar .library-sections #shoot-stages button:has(span) svg {margin-right:12px}
-@media(max-height:750px) {
-  :root .library-sidebar .library-sections #shoot-stages button {min-height:55px}
-  .library-sections + .library-sections,.library-shortcuts {margin-top:8px}
+
+/* A single source list for collections and shoot stages. */
+.library-sidebar .photo-sets {display:grid;gap:2px;grid-template-columns:1fr 1fr;padding:4px 0;border-block:1px solid var(--separator);margin:6px 0 0}
+:root .library-sidebar .library-sections .photo-sets button {gap:7px;font-size:13px;padding-inline:9px;min-height:34px}
+:root .library-sidebar .library-sections .photo-sets button svg {width:15px;height:15px}
+#shoot-stages:not([hidden]) {display:grid;gap:1px}
+:root .library-sidebar .library-sections #shoot-stages button {font-size:14px;min-height:36px}
+:root .library-sidebar .library-sections #shoot-stages button svg {width:18px;height:18px}
+:root[data-theme] .library-window .library-sidebar .library-sections button[aria-pressed=true] {background:var(--paper);color:var(--ink);box-shadow:0 1px 4px #0001,inset 0 0 0 1px var(--separator);font-weight:560}
+:root[data-theme] .library-window .library-sidebar .library-sections button[aria-pressed=true] span {color:var(--muted)}
+:root[data-theme] .library-window .library-sidebar .library-sections button:not([aria-pressed=true]) svg {color:var(--rail-icon)}
+:root[data-theme] .library-window .library-sidebar .library-sections button[aria-pressed=true] svg {color:var(--accent-tint)}
+:root[data-theme] .library-sidebar .library-sections .rail-disclosure,:root[data-theme] .library-sidebar .library-shortcuts h2 {font-weight:560;font-size:13px;color:var(--muted)}
+@media(max-height:780px) {
+  :root .library-sidebar .library-sections #shoot-stages button {min-height:31px;padding-block:4px}
+  .library-sections + .library-sections,.library-shortcuts {margin-top:7px}
 }
 .quick-starters {display:flex;gap:6px;margin-block:10px 16px}
 .quick-rank {
@@ -183,7 +173,7 @@
 .studio-slider[data-scrubbing=true] .slider-thumb {outline:4px solid var(--accent-soft)}
 :root .studio-inspector .studio-slider .adjustment-value {font-size:12px;font-weight:510}
 :root .studio-inspector .studio-slider>span:first-child {font-size:13px}
-@media(min-width:920px) and (pointer:fine){
+@media(min-width:920px) and (max-height:739px) and (pointer:fine){
   :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider {
     grid-template-columns:67px minmax(0,1fr) 85px;column-gap:5px;min-height:36px
   }
@@ -191,3 +181,166 @@
   :root .studio-inspector .adjustment-panel:not(.quick-panel) .adjustment-value {width:64px;padding-inline:2px}
   :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider button {width:20px}
 }
+/* Give precise adjustments the full width of the inspector. */
+@media(min-width:920px) and (min-height:740px) and (pointer:fine){
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider {
+    display:block;min-height:45px;margin-bottom:4px
+  }
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider>span:first-child {display:flex;height:23px}
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider>span:first-child>span:last-child {flex-direction:row-reverse;gap:4px}
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider>span:nth-child(2) {display:flex;height:22px;margin-inline:3px;width:auto}
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider .adjustment-value {font-size:13px;width:78px;padding-inline:3px}
+  :root .studio-inspector .adjustment-panel:not(.quick-panel) .studio-slider button {width:23px;height:22px}
+}
+
+/* The filmstrip follows the image across Loupe and Edit. Keep all three
+   rows on the same column when resizing either inspector. */
+.loupe-content {display:contents}
+@media(min-width:1120px) {
+  .editing-workspace:has(.studio-inspector:not([hidden])),
+  .loupe-content:has(.review-details:not([hidden])) {
+    display:grid;min-height:0;flex:1;
+    grid-template: minmax(0,1fr) auto auto / minmax(0,1fr) auto;
+  }
+  .editing-workspace .develop-layout:has(.studio-inspector:not([hidden])),
+  .loupe-content .review-stage:has(.review-details:not([hidden])) {display:contents}
+  .editing-workspace .develop-layout>section,.loupe-content .review-stage>[data-photo-stage] {grid-area:1/1;min-width:0}
+  .loupe-content:has(.review-details:not([hidden])) {background:#050506}
+  .editing-workspace .panel-divider.editor,.loupe-content .panel-divider.review {grid-area:1/2/4;justify-self:start;margin:0;z-index:13;background:transparent}
+  .editing-workspace .studio-inspector,.loupe-content .review-details {grid-area:1/2/4;min-height:0}
+  :is(.editing-workspace,.loupe-content) .loupe-decisions {grid-area:2/1}
+  :is(.editing-workspace,.loupe-content) .photo-rail {grid-area:3/1;min-width:0}
+  :is(.editing-workspace,.loupe-content) .photo-rail .filmstrip {min-width:0}
+}
+
+/* Use a single inspector surface with hairline section boundaries. */
+:root[data-theme] .editing-workspace .studio-inspector {
+  --inspector-well:var(--page);--inspector-face:var(--paper-soft);
+  background:var(--inspector-well);border-color:var(--separator);
+  padding:10px 16px 22px 19px;overscroll-behavior:contain;scrollbar-width:thin;
+}
+:root[data-theme] .editing-workspace .panel-divider.editor {background:transparent}
+:root[data-theme] .editing-workspace .studio-tools {
+  gap:1px;border:0;padding:4px 0 8px;margin:0 -5px;
+  background:var(--inspector-well);box-shadow:0 -10px 0 var(--inspector-well)
+}
+:root[data-theme] .editing-workspace .studio-tools button {
+  border-radius:11px;font-size:11px;font-weight:500;min-width:0;gap:5px;
+  color:var(--muted);padding-inline:0
+}
+:root[data-theme] .editing-workspace .studio-tools button:is(:hover,:focus-visible) {color:var(--ink);background:var(--tray)}
+:root[data-theme] .editing-workspace .studio-tools button[aria-pressed=true] {
+  color:var(--ink);background:var(--accent-soft);box-shadow:none;font-weight:600
+}
+:root .editing-workspace .studio-inspector [data-testid=histogram] {
+  margin:0 3px 5px;padding:1px 0 6px;border-radius:0;border-bottom:1px solid var(--separator)
+}
+:root .editing-workspace .studio-inspector .adjustment-toolbar {padding:2px 0 9px;gap:2px}
+:root[data-theme] .editing-workspace .adjustment-toolbar .look-jump {background:var(--tray);box-shadow:none;padding-inline:9px}
+:root[data-theme] .editing-workspace .adjustment-toolbar .look-jump:is([aria-pressed=true],[aria-expanded=true]) {background:var(--accent-soft);color:var(--accent-tint)}
+.adjustment-picker,.find-adjustment {display:flex;align-items:center;gap:6px;margin-bottom:5px}
+.adjustment-picker {border-bottom:1px solid var(--line);margin:0 5px 3px}
+.adjustment-picker .slider-views {flex:1;min-width:0}
+.find-adjustment {
+  min-height:34px;margin-top:9px;color:var(--muted);border-radius:17px;background:var(--tray);padding-inline:11px 3px
+}
+.find-adjustment:focus-within {box-shadow:inset 0 0 0 1.5px var(--accent-tint)}
+.find-adjustment input {flex:1;min-width:0;background:none;font-size:13px;color:var(--ink);outline:none}
+.find-adjustment input::-webkit-search-cancel-button {display:none}
+.find-adjustment button,.adjustment-search {display:grid;place-items:center;width:30px;height:30px;border-radius:50%;color:var(--muted)}
+.adjustment-search {width:34px;height:34px}
+:is(.find-adjustment button,.adjustment-search):hover {background:var(--tint);color:var(--ink)}
+.adjustment-no-match {padding:24px 6px;font-size:13px;text-align:center;color:var(--muted)}
+.adjustment-no-match button {display:block;margin:8px auto;color:var(--accent-tint);padding:5px}
+:root .editing-workspace .studio-inspector .adjustment-panel {
+  border-radius:0;box-shadow:none;border:0;border-bottom:1px solid var(--separator);
+  background:transparent;margin:0;padding:0 4px 2px
+}
+:root .editing-workspace .studio-inspector .adjustment-section {
+  min-height:42px;padding:10px 0 9px;font-weight:600;letter-spacing:-.016em;font-size:15px
+}
+:root .editing-workspace .studio-inspector .adjustment-section svg:first-child {color:var(--muted);stroke-width:1.65}
+:root .editing-workspace .studio-inspector .adjustment-panel .studio-slider {margin-bottom:4px}
+:root .editing-workspace .studio-inspector .studio-slider>span:nth-child(2)>span:first-child {height:3px}
+:root .editing-workspace .studio-inspector .studio-slider>span:nth-child(2) {height:20px;cursor:pointer;margin-inline:4px}
+:root .editing-workspace .studio-inspector .adjustment-panel .slider-thumb {
+  width:14px;height:14px;background:#fff;border:0;
+  box-shadow:0 0 0 .6px #0002,0 1px 2px #0002,0 2px 5px #0001
+}
+:root .editing-workspace .studio-inspector .studio-slider:is(:focus-within,[data-scrubbing=true]) .slider-thumb {
+  box-shadow:0 0 0 1.5px var(--accent-tint),0 0 0 5px var(--accent-soft)
+}
+:root .editing-workspace .studio-inspector .studio-slider .adjustment-value {font-size:13px;font-variant-numeric:tabular-nums;font-weight:520}
+:root .editing-workspace .studio-inspector .studio-slider[data-changed=false] .adjustment-value:not(:focus) {color:var(--muted)}
+:root .editing-workspace .studio-inspector .adjustment-panel>div {padding-bottom:5px}
+:root .editing-workspace .studio-inspector .quick-panel .studio-slider {margin-bottom:9px}
+:root .editing-workspace .studio-inspector .quick-panel .studio-slider>span:nth-child(2) {height:25px}
+.adjustment-readout {
+  pointer-events:none;position:absolute;bottom:24px;left:50%;transform:translateX(-50%);
+  display:flex;align-items:baseline;gap:10px;z-index:4;border-radius:30px;
+  padding:9px 16px;background:#161619d9;backdrop-filter:blur(18px) saturate(120%);
+  box-shadow:0 3px 15px #0002,inset 0 0 0 1px #ffffff29;color:#ededf0;
+  font-size:13px;letter-spacing:-.01em;white-space:nowrap
+}
+.adjustment-readout strong {font-size:14px;font-weight:590;color:white;font-variant-numeric:tabular-nums}
+.adjustment-readout small {
+  font-size:12px;font-variant-numeric:tabular-nums;padding-left:10px;border-left:1px solid #ffffff4d
+}
+@media(min-width:760px) {
+  .editing-workspace:has(.adjustment-readout) .studio-slider>span:last-child:not(:has([role=alert])) {display:none}
+}
+@media(max-width:759px) {
+  .adjustment-readout small {display:none}
+}
+.develop-layout>section:has(.clip-dismiss,.edit-feedback) .adjustment-readout {bottom:68px}
+@media(max-height:740px),(max-width:1023px) {
+  :root[data-theme] .editing-workspace .studio-tools button {min-height:40px}
+  :root .editing-workspace .studio-inspector .adjustment-section {min-height:36px;padding-block:7px}
+  :root .editing-workspace .studio-inspector .adjustment-panel .studio-slider {margin-bottom:2px}
+}
+
+/* Keep pinned and recent shoots together without moving the resume action. */
+:root .library-sidebar .sidebar-shoots h2 {padding:0}
+.sidebar-shoots h2>button {
+  width:100%;display:flex;align-items:center;justify-content:space-between;
+  color:var(--muted);font-size:13px;font-weight:560;min-height:32px;padding:5px 11px
+}
+.sidebar-shoots h2>button:hover {color:var(--ink)}
+.sidebar-shoots h2>button[aria-expanded=false] svg {transform:rotate(-90deg)}
+.sidebar-shoots+.sidebar-shoots {margin-top:7px}
+:root .library-sidebar .sidebar-shoots .shoot-shortcut a {
+  display:flex;align-items:center;gap:10px;padding:6px 0 6px 9px;min-height:48px
+}
+:root .library-sidebar .sidebar-shoots .photo-thumb {flex:none;width:32px;height:38px;border-radius:6px}
+.shortcut-text {min-width:0;display:flex;flex-direction:column;gap:3px}
+.shortcut-text strong,.shortcut-text small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shortcut-text strong {color:var(--ink);font-size:13px;line-height:17px;font-weight:540;letter-spacing:-.012em}
+.shortcut-text small {font-size:11px;color:var(--muted);line-height:14px;font-variant-numeric:tabular-nums}
+:root .library-sidebar .shoot-shortcut button {flex:none}
+
+/* Keep the exact frame available without a second gallery in the sidebar. */
+:root[data-theme] .library-sidebar .rail-resume .shoot-bookmark {
+  display:grid;grid-template-columns:clamp(42px,4vw,54px) minmax(0,1fr);
+  gap:2px 12px;align-items:center;padding:12px;background:var(--paper);border:1px solid var(--separator);
+  border-radius:16px;box-shadow:0 2px 5px #00000008
+}
+:root[data-theme=dark] .library-sidebar .rail-resume .shoot-bookmark {background:#303033}
+:root .library-sidebar .rail-resume .bookmark-cover {
+  grid-area:1/1/4/2;align-self:center;width:100%;aspect-ratio:.78;border-radius:7px;background:var(--mat)
+}
+:root .library-sidebar .rail-resume .bookmark-heading {
+  grid-column:2;display:flex;align-items:center;justify-content:space-between;min-height:18px;
+  color:var(--accent-tint);font-size:12px;margin:0
+}
+:root .library-sidebar .rail-resume .bookmark-heading svg {width:14px;height:14px;box-sizing:border-box;padding:0;background:none;color:inherit}
+:root .library-sidebar .rail-resume .shoot-bookmark strong {font-size:15px}
+:root .library-sidebar .rail-resume .bookmark-progress {grid-column:1/-1;margin:8px 1px 0;height:3px}
+:root .library-sidebar .rail-resume .shoot-bookmark:hover {box-shadow:var(--elevation);border-color:var(--accent-tint)}
+:root .editing-workspace .studio-inspector .adjustment-toolbar[hidden] {display:none}
+:root .editing-workspace .studio-inspector .studio-slider .slider-pin {
+  display:grid;place-items:center;opacity:1;color:var(--muted);margin-right:auto;min-width:24px
+}
+:root .editing-workspace .studio-inspector .studio-slider .slider-pin[aria-pressed=true] {color:var(--accent-tint)}
+:root .editing-workspace .studio-inspector .studio-slider:has(.slider-pin) {display:block;padding-top:4px}
+:root .editing-workspace .studio-inspector .studio-slider:has(.slider-pin)>span:first-child {display:flex}
+:root .editing-workspace .studio-inspector .studio-slider:has(.slider-pin)>span:first-child>span:last-child {flex-direction:row-reverse}

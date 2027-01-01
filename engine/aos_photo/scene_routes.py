@@ -155,6 +155,10 @@ def register_scenes(router, desk, engine, spawn, change, exporting, checked):
             if (not job or job["kind"] != "scene-feedback" or job['status'] != 'done' or result.get('review') != key
                     or result.get('revision') != body.revision or body.index >= len(result.get('offers', []))):
                 raise HTTPException(409, "Scan the returned edits again.")
-            item = result['offers'][body.index]
+            item = dict(result['offers'][body.index])
+            if 'improved' not in item:
+                raise HTTPException(409, "Rescan to check each validation scene.")
+            if result.get('input') in ('Catalog', 'XMP'):
+                item['input'] = result['input']
             saved = feedback.remember(desk, key, body.revision, item, result["receipt"])
             return dict(item, id=saved)

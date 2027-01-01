@@ -10,12 +10,12 @@ from aos_engine.finished_edits import read_final
 from aos_engine.train import KEY_SLIDERS
 
 PROFILE = "personal-local"
-GOOD = {"files": ["delivery.jpg"]}
+GOOD = {"files": [f"{i}.jpg" for i in range(4)], "origins": [str(i) for i in range(4)]}
 
 
 def mock_edits(tmp_path):
     db = DB(tmp_path/"scratch.db")
-    rows = [{"name":"Exposure2012", "value":v, "predicted":0., "override":v, "source":"manual-after"}
+    rows = [{"name":"Exposure2012", "value":v, "predicted":0., "override":v, "individual_value":v, "source":"manual-after"}
             for v in (.2, .2, 2., .3)]
     for i, row in enumerate(rows):
         db.execute("""INSERT INTO frames(id,shoot_id,filename,path,file_hash,camera)
@@ -77,7 +77,7 @@ def test_rendered_files_with_camera_exif_never_teach_raw_edits(tmp_path):
 
 
 def test_only_individual_manual_overrides_count():
-    row = dict(name="Exposure2012", source="manual-after", override=.6, value=.6, predicted=.45, learned=.05)
+    row = dict(name="Exposure2012", source="manual-after", override=.6, value=.6, individual_value=.6, predicted=.45, learned=.05)
     assert learning._corrections([row])["Exposure2012"] == pytest.approx(.2)
     for source in ("sync","xmp","preset","manual-after-scene","raw","manual-before","match-look"):
         assert not learning._corrections([{**row,"source":source}])
@@ -136,3 +136,104 @@ def test_camera_raw_namespace_and_identity(tmp_path):
     write()
     with pytest.raises(ValueError):
         read_final(name,raw,signals)
+
+
+def test_only_receipted_rendered_origins_teach(tmp_path):
+    db = mock_edits(tmp_path)
+    learning.configure(db, True)
+    before = learning.begin(db, "s", {})
+    learning.complete(db, "s", before, {"files": ["image.jpg"]})
+    learning.complete(db, "s", before, {"files": ["image.jpg"], "origins": ["0", "1"]})
+    assert not learning.status(db, PROFILE)["examples"]
+    learning.complete(db, "s", before, {"files": ["image.jpg", "also.tif", "only.xmp"],
+                                          "origins": ["1", "1", "2"]})
+    assert [r["identity"] for r in db.query("SELECT identity FROM style_corrections")] == ["identity1"]
+
+
+@pytest.mark.parametrize("change", ["enable", "reset", "cycle", "edit", "none"])
+def test_queued_export_binds_opt_in_and_correction(client, monkeypatch, change):
+    from aos_photo import routes_export
+
+    engine = client.app.state.engine
+    db = engine.db
+    db.execute("INSERT INTO shoots(id,name,path,status,created_at) VALUES ('s','Test','/','edited','now')")
+    db.execute("""INSERT INTO frames(id,shoot_id,filename,path,file_hash,camera)
+                  VALUES ('f','s','photo.arw','/photo.arw','unique','A')""")
+    row = dict(name="Texture", source="manual-after", override=-4, value=-4, individual_value=-4, predicted=0)
+    db.execute("""INSERT INTO predictions(frame_id,shoot_id,prediction_id,sliders_json,
+                  preset,model_version,intensity) VALUES ('f','s','p',?,'ey@1',?,1)""",
+               (json.dumps([row]), PROFILE))
+    queued = []
+    monkeypatch.setattr(routes_export._POOL, "submit", queued.append)
+    monkeypatch.setattr(routes_export, "run_delivery",
+                        lambda *args, **kw: {"files": ["delivery.jpg"], "origins": ["f"]})
+    learning.configure(db, change != "enable")
+    response = client.post("/shoots/s/export/delivery", headers={"Authorization":"Bearer test-token"},
+                           json={"preset_ids":["web"], "frame_ids":["f"]})
+    assert response.status_code == 200 and len(queued) == 1
+    if change == "cycle":
+        learning.configure(db, False)
+    if change in ("enable", "cycle", "reset"):
+        learning.configure(db, True, reset=change == "reset")
+    if change == "edit":
+        db.execute("UPDATE predictions SET prediction_id='new'")
+    queued.pop()()
+    assert engine.get_job(response.json()["job_id"])["status"] == "done"
+    assert learning.status(db, PROFILE)["examples"] == int(change == "none")
+
+
+def test_assistant_moves_are_not_individual_manual_feedback():
+    from aos_engine.studio_edits import slider_moves
+    target = dict(name="Texture", predicted=0., value=0., band_lo=-15, band_hi=15)
+    slider_moves({"Texture":target}, {"Texture":-5})
+    assert target["value"] == -5
+    assert not learning._corrections([target])
+
+
+def test_existing_catalog_protects_unattributed_votes(tmp_path):
+    import sqlite3
+    with sqlite3.connect(tmp_path/"scratch.db") as conn:
+        conn.execute("""CREATE TABLE style_corrections (
+            version TEXT NOT NULL, identity TEXT NOT NULL, camera TEXT NOT NULL,
+            deltas TEXT NOT NULL, PRIMARY KEY(version, identity))""")
+        conn.execute("INSERT INTO style_corrections VALUES (?, 'identity0', 'A', ?)",
+                     (PROFILE, json.dumps({"Exposure2012": -.2})))
+    db = mock_edits(tmp_path)
+    learning.configure(db, True)
+    learning.complete(db, "s", learning.begin(db, "s", {}), GOOD)
+    records = db.query("SELECT * FROM style_corrections ORDER BY identity")
+    assert [r["origin"] for r in records] == ["legacy", "delivery", "delivery", "delivery"]
+    assert json.loads(records[0]["deltas"]) == {"Exposure2012": -.2}
+    assert learning.status(DB(tmp_path/"scratch.db"), PROFILE)["examples"] == 4
+
+
+def test_delivery_cannot_invalidate_an_approved_lightroom_return(tmp_path):
+    from test_personal_pilot import returned
+
+    db = DB(tmp_path/"approval.db")
+    body = returned(db, tmp_path, "a")
+    learning.configure(db, True)
+    rows = json.loads(db.query_one("SELECT sliders_json FROM predictions")["sliders_json"])
+    rows[1].update(value=5, override=5, source="manual-after", individual_value=5)
+    db.execute("UPDATE predictions SET sliders_json=?", (json.dumps(rows),))
+    captured = learning.begin(db, "s", {})
+    revision = learning.returned_xmp(db, body)["revision"]
+    learning.returned_xmp(db, dict(body, revision=revision, approved=True), approve=True)
+    receipt = {"files":["a.jpg"], "origins":["a"]}
+    for snapshot in (captured, learning.begin(db, "s", {})):
+        learning.complete(db, "s", snapshot, receipt)
+        vote = db.query_one("SELECT * FROM style_corrections")
+        assert vote["origin"] == "lightroom"
+        assert json.loads(vote["deltas"])["Texture"] == -8
+
+
+def test_earlier_delivery_cannot_replace_later_vote(tmp_path):
+    db = mock_edits(tmp_path)
+    learning.configure(db, True)
+    learning.complete(db, "s", learning.begin(db, "s", {}), GOOD)
+    before = learning.begin(db, "s", {})
+    db.execute("UPDATE style_corrections SET deltas=? WHERE identity='identity1'",
+               (json.dumps({"Exposure2012": -.12}),))
+    learning.complete(db, "s", before, GOOD)
+    assert json.loads(db.query_one("SELECT deltas FROM style_corrections WHERE identity='identity1'")["deltas"]) == {"Exposure2012": -.12}
+    assert all(len(digest) == 32 for digest in before[1].values())

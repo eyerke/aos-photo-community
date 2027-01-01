@@ -26,6 +26,18 @@ export function formatTemp(value: number): string {
   return `${formatInt(Math.round(value))} K`
 }
 
+export function adjustmentDigits(name: string): number {
+  return name === "Exposure2012" ? 2 : 0
+}
+
+// The Changed filter and both readouts should agree even when the engine
+// keeps more precision in the prediction than in the applied value.
+export function adjustmentDelta(name: string, value: number, predicted: number): number {
+  const digits = adjustmentDigits(name)
+  const delta = Number(value.toFixed(digits)) - Number(predicted.toFixed(digits))
+  return delta === 0 ? 0 : delta
+}
+
 export function formatSlider(name: string, value: number): string {
   if (name === "Exposure2012") return formatEV(value)
   if (name === "Temperature") return formatTemp(value)

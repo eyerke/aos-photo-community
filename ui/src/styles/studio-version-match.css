@@ -1,0 +1,287 @@
+.sb-detail .sb-versions {
+  background: var(--soft);
+  margin-bottom: 6px;
+}
+.sv-source,
+.sv-nav,
+.sv-source button,
+.sv-nav button,
+.sv-choices button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sv-source {
+  gap: 15px;
+  margin: 12px 0 17px;
+}
+.sv-source span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 580;
+  letter-spacing: -0.018em;
+}
+.sv-source select,
+.sv-nav select {
+  color: var(--ink);
+  border: none;
+  background: var(--soft);
+  border-radius: 9px;
+  padding: 7px;
+  max-width: 50%;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.sv-source button,
+.sv-nav button {
+  font-weight: 520;
+  min-height: 30px;
+  background: var(--soft);
+  padding: 5px 9px;
+  flex-shrink: 0;
+}
+.sv-choices {
+  display: grid;
+  gap: 4px;
+}
+.sv-choices > button {
+  padding: 7px;
+  gap: 14px;
+  text-align: left;
+}
+.sv-choices img {
+  width: 58px;
+  height: 60px;
+  object-fit: contain;
+  background: var(--soft);
+  border-radius: 6px;
+}
+.sv-choices span {
+  flex: 1;
+  display: grid;
+}
+.sv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(286px, 34%);
+  gap: 24px;
+  height: clamp(360px, calc(86vh - 150px), 584px);
+}
+.sv-photo,
+.sv-aside {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.sv-canvas {
+  background: #17181a;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+  border-radius: 15px;
+  overflow: hidden;
+}
+.sv-canvas img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  position: absolute;
+  inset: 0;
+}
+.sv-canvas span,
+.sv-canvas button,
+.sv-canvas small {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 6px 10px;
+  background: #141416bf;
+  color: white;
+  backdrop-filter: blur(14px);
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 520;
+}
+.sv-canvas button {
+  left: auto;
+  right: 12px;
+  outline: 1px solid #ffffff36;
+  outline-offset: -1px;
+}
+.sy-borrow .sv-canvas button:hover:not(:disabled) {
+  background: #080809d6;
+}
+.sv-canvas small {
+  top: auto;
+  bottom: 12px;
+}
+.sv-nav {
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 30px;
+  font-size: 12px;
+}
+.sv-nav select {
+  background: none;
+  max-width: calc(100% - 94px);
+}
+.sv-nav button {
+  border-radius: 50%;
+  width: 30px;
+  justify-content: center;
+  padding: 0;
+}
+.sv-aside {
+  justify-content: space-between;
+}
+.sv-options {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.sv-options h3 {
+  font-size: 19px;
+  letter-spacing: -0.035em;
+  font-weight: 610;
+  margin-bottom: 10px;
+}
+.sv-rail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(21%, 1fr));
+  gap: 6px;
+  padding: 2px;
+}
+.sv-rail button {
+  position: relative;
+  height: clamp(68px, 10.5vh, 104px);
+  padding: 3px;
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  overflow: hidden;
+}
+.sv-rail button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+}
+.sv-rail img {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  border-radius: 7px;
+  object-fit: contain;
+}
+.sv-rail span {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  font-size: 11px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 6px;
+  background: #161618c9;
+  color: white;
+  font-variant-numeric: tabular-nums;
+}
+.sv-options details {
+  margin: 13px 0 6px;
+  line-height: 1.5;
+}
+.sv-options summary {
+  cursor: pointer;
+  font-weight: 540;
+}
+.sv-options p {
+  margin-top: 7px;
+}
+.sv-aside .sb-bottom {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+@media (max-width: 740px) {
+  .sv-grid {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    gap: 12px;
+  }
+  .sv-photo {
+    height: clamp(255px, 36vh, 400px);
+  }
+  .sv-source {
+    flex-wrap: wrap;
+  }
+  .sv-source small,
+  .sv-source select {
+    max-width: 100%;
+  }
+  .sv-rail button {
+    height: 66px;
+  }
+}
+.sv-canvas.sy-wipe {
+  height: auto;
+}
+.sv-canvas .sv-right {
+  left: auto;
+  right: 12px;
+}
+.sy-borrow .sv-canvas button {
+  color: white;
+  font-size: 12px;
+  font-weight: 540;
+}
+.sv-canvas.sy-wipe i svg {
+  color: #181818;
+  width: 12px;
+}
+.sv-compare {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 14px;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 520;
+}
+.sv-compare select {
+  color: var(--ink);
+  border: none;
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 6px 8px;
+  min-width: 115px;
+}
+.sv-canvas input:focus-visible {
+  outline-offset: 0;
+}
+@media (min-height: 820px) and (min-width: 741px) {
+  .sv-rail[data-count="4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sv-rail[data-count="4"] button,
+  .sv-rail[data-count="2"] button {
+    height: clamp(88px, 12vh, 135px);
+  }
+}
+.sy-borrow .sv-by-photo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 35px;
+  border-radius: 10px;
+  gap: 4px;
+  color: var(--ink);
+  font-weight: 530;
+  font-size: 12px;
+}
+.sy-borrow .sv-by-photo:hover:not(:disabled) {
+  background: var(--paper-soft);
+}

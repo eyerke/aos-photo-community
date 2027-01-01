@@ -9,6 +9,7 @@ See docs/API.md.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -88,7 +89,10 @@ def create_app(root: Path | None = None) -> FastAPI:
         if not engine.get_shoot(shoot_id):
             raise HTTPException(404, detail="Shoot not found")
         from aos_photo.proof import proof_sheet
-        return proof_sheet(engine, shoot_id)
+        report = proof_sheet(engine, shoot_id)
+        settings = engine.db.query_one("SELECT workflow FROM shoot_workflows WHERE shoot_id=?", (shoot_id,))
+        report["preselected"] = bool(settings and settings["workflow"] == "edit_only")
+        return report
 
     @app.get("/health")
     def health():
@@ -105,7 +109,18 @@ def create_app(root: Path | None = None) -> FastAPI:
             model = "unavailable"
         return {"ok": True, "engine": ENGINE_VERSION, "app": APP_VERSION, "model": model, "platform": "mac-apple-silicon"}
 
-    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None, revisions=None, metadata=None, catalog_check=None) -> dict:
+    def _xmp_request(shoot_id, body):
+        # The older export and sync URLs must not widen an explicit subset.
+        if "frame_ids" in body and body["frame_ids"] is None:
+            raise HTTPException(400, detail="Missing photo selection.")
+        if type(body.get("beside", False)) is not bool:
+            raise HTTPException(400, detail="Choose a sidecar destination.")
+        return _xmp_write(shoot_id, beside=body.get("beside") is True,
+                          frame_ids=body.get("frame_ids"), revisions=body.get("revisions"),
+                          metadata=body.get("metadata"), catalog_check=body.get("catalog_check"),
+                          edit_revisions=body.get("edit_revisions"))
+
+    def _xmp_write(shoot_id: str, beside: bool, frame_ids=None, revisions=None, metadata=None, catalog_check=None, edit_revisions=None) -> dict:
         selected = None
         if frame_ids is not None:
             if not isinstance(frame_ids, list) or not frame_ids or not all(isinstance(fid, str) and fid for fid in frame_ids):
@@ -118,6 +133,11 @@ def create_app(root: Path | None = None) -> FastAPI:
                 if (not isinstance(revisions, dict) or set(revisions) != selected
                         or not all(isinstance(value, str) and value for value in revisions.values())):
                     raise HTTPException(400, detail="Refresh the write plan and check the selected originals.")
+            if edit_revisions is not None and (
+                revisions is None or not isinstance(edit_revisions, dict) or set(edit_revisions) != selected
+                or not all(isinstance(v, str) and v for v in edit_revisions.values())
+            ):
+                raise HTTPException(400, detail="Refresh the handoff and check the selected edits.")
             from aos_engine.xmp import validate_iptc
 
             try:
@@ -138,7 +158,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                 if set(report["issues"]) != selected or any(report["issues"].values()):
                     raise HTTPException(409, detail="The catalog or XMP differs. Review the selection again.")
             result = engine.write_xmp(shoot_id, beside=beside, frame_ids=selected, revisions=revisions,
-                                      metadata=template, catalog_guard=catalog_guard)
+                                      metadata=template, catalog_guard=catalog_guard, edit_revisions=edit_revisions)
         except CatalogError as exc:
             raise HTTPException(409, detail=exc.message) from exc
         except OSError as exc:
@@ -170,6 +190,45 @@ def create_app(root: Path | None = None) -> FastAPI:
 
     from aos_photo.portrait_routes import register_portraits
     register_portraits(app, guard, _spawn)
+    from aos_photo.studio import register_studio
+    register_studio(app, guard, _spawn)
+
+    from .first_edit import FirstEdit
+    starters = FirstEdit(engine)
+    # Freeze the choice at startup. An old bookmark or local request cannot
+    # opt a library into the comparison experiment.
+    experimental_first_edit = os.environ.get("AOS_EXPERIMENTAL_FIRST_EDIT") == "1"
+    engine.db.execute("""UPDATE jobs SET status='error',step='interrupted',
+        message='Interrupted before saving. Compare again to retry.',
+        error='Interrupted before saving. Compare again to retry.'
+        WHERE kind='first-edit' AND status='running'""")
+
+    @app.get("/shoots/{shoot_id}/first-edit")
+    def first_status(shoot_id: str, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        return starters.status(shoot_id)
+
+    @app.post("/shoots/{shoot_id}/first-edit/{action}")
+    def first_action(shoot_id: str, action: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        if not experimental_first_edit and not (
+                action == "undo" or (action == "preferences" and body.get("action") == "reset")):
+            raise HTTPException(409, detail="Experimental edits are off. Use AI edit for this shoot.")
+        try:
+            if action == "preview":
+                return starters.preview(shoot_id, body)
+            if action == "preferences":
+                return starters.preferences(shoot_id, body)
+            if action == "apply":
+                plan = starters.approved(shoot_id, body)
+                return _spawn("first-edit", shoot_id, lambda job: starters.apply(plan, job))
+            if action == "undo":
+                return starters.undo(shoot_id, body.get("token"))
+            raise ValueError("Choose a supported editing action.")
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(409 if isinstance(exc, RuntimeError) else 400, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(409, detail="Check the drive and available space. Compare again.") from exc
 
     @app.post("/train")
     def train(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
@@ -220,7 +279,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         shoot_id = body.get("shoot_id")
         if not shoot_id:
             raise HTTPException(400, detail={"code": "E-XMP", "message": "shoot_id is required."})
-        return _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+        return _xmp_request(shoot_id, body)
 
     @app.post("/export")
     def export_root(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
@@ -229,12 +288,19 @@ def create_app(root: Path | None = None) -> FastAPI:
         shoot_id = body.get("shoot_id")
         if not shoot_id:
             raise HTTPException(400, detail={"code": "E-EXP", "message": "shoot_id is required."})
+        if "frame_ids" in body and body["frame_ids"] is None:
+            raise HTTPException(400, detail="Missing photo selection.")
         fmt = (body.get("format") or "xmp").lower()
         if fmt == "xmp":
-            return _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+            return _xmp_request(shoot_id, body)
         if fmt not in {"jpeg", "jpg", "tiff", "tif"}:
             raise HTTPException(400, detail={"code": "E-EXP", "message": "Export is xmp, jpeg, or tiff. xmp is the Lightroom round-trip."})
-        return engine.export_frames(shoot_id, body.get("frame_ids"), "jpeg" if fmt in {"jpeg", "jpg"} else "tiff")
+        try:
+            if any(k in body for k in ("preset", "preset_ids", "presets")):
+                raise ValueError("Use the delivery endpoint for presets.")
+            return engine.export_frames(shoot_id, body.get("frame_ids"), "jpeg" if fmt in {"jpeg", "jpg"} else "tiff")
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
 
     @app.get("/frames/{frame_id}/critique")
     def critique_preview(frame_id: str, authorization: str | None = Header(default=None)):
@@ -368,10 +434,13 @@ def create_app(root: Path | None = None) -> FastAPI:
         return Response(rgb_to_jpeg_bytes(image), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=120"})
 
     @app.get("/import/inspect")
-    def import_inspect(path: str, previews: bool = False, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+    def import_inspect(
+        path: str, previews: bool = False, large_previews: bool = False,
+        authorization: str | None = Header(default=None), access_token: str | None = Query(default=None),
+    ):
         guard(authorization, access_token)
         try:
-            return engine.inspect_folder(path, previews)
+            return engine.inspect_folder(path, previews, large_previews=large_previews)
         except OSError as exc:
             raise HTTPException(400, detail={"code": "E-ING-01", "message": "Import didn't complete. Files already imported are kept."}) from exc
 
@@ -448,7 +517,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     @app.get("/presets")
     def list_presets(authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
-        return {"presets": engine.presets.list()}
+        return {"presets": engine.presets.list(), "experimental_first_edit": experimental_first_edit}
 
     @app.post("/presets/custom")
     def save_custom_preset(body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
@@ -690,7 +759,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         if not isinstance(include_pairs, bool):
             raise HTTPException(400, detail="Choose whether to include paired JPEGs.")
         workflow = body.get("workflow", "import")
-        if workflow not in ("import", "cull", "edit"):
+        if workflow not in ("import", "cull", "edit", "edit_only"):
             raise HTTPException(400, detail="Unknown import workflow")
         preset = body.get("preset") or "ey"
         if not isinstance(preset, str) or engine.presets.get(preset) is None:
@@ -749,6 +818,29 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
         return row
 
+    @app.get("/shoots/{shoot_id}/workflow")
+    def shoot_workflow(shoot_id: str, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from aos_engine.workflow import workflow_detail
+        result = workflow_detail(engine, shoot_id)
+        if result is None:
+            raise HTTPException(404, detail="Shoot not found")
+        return result
+
+    @app.post("/shoots/{shoot_id}/workflow")
+    def set_finished(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        finished = body.get("finished")
+        if not isinstance(finished, bool):
+            raise HTTPException(400, detail="Choose Finished or In progress.")
+        with engine.db.transaction() as conn:
+            if not conn.execute("SELECT 1 FROM shoots WHERE id=?", (shoot_id,)).fetchone():
+                raise HTTPException(404, detail="Shoot not found")
+            conn.execute("""INSERT INTO shoot_workflows(shoot_id,finished) VALUES(?,?)
+                         ON CONFLICT(shoot_id) DO UPDATE SET finished=excluded.finished""",
+                         (shoot_id, int(finished)))
+        return {"finished": finished}
+
     @app.post("/shoots/{shoot_id}/cover")
     def set_cover(shoot_id: str, body: dict, authorization: str | None = Header(default=None)):
         guard(authorization, None)
@@ -792,6 +884,13 @@ def create_app(root: Path | None = None) -> FastAPI:
         guard(authorization, None)
         from .clock_sync import inspect_clocks, change_clock
         try:
+            if body.get("action") == "check-series":
+                if body.keys() != {"action"}:
+                    raise ValueError("Check capture times for one whole shoot.")
+                if not engine.get_shoot(shoot_id):
+                    raise HTTPException(404, detail="Open an available shoot.")
+                from .clock_gaps import report
+                return report(engine.db, shoot_id)
             if body.get("action") == "apply":
                 return change_clock(engine.db, shoot_id, body)
             return inspect_clocks(engine.db, shoot_id, body.get("reference"), body.get("other"))
@@ -803,7 +902,9 @@ def create_app(root: Path | None = None) -> FastAPI:
         guard(authorization, access_token)
         if review and not include_embeddings:
             history = engine.db.query_one("SELECT token FROM shortlist_history WHERE shoot_id=?", (shoot_id,))
-            return JSONResponse({"frames": engine.review_frames(shoot_id),
+            from .shortlist import target_guide
+            photos = engine.review_frames(shoot_id)
+            return JSONResponse({"frames": photos, "shortlist_target": target_guide(photos),
                                  "shortlist_undo": history["token"] if history else None})
         return {"frames": engine.list_frames(shoot_id, include_embeddings=include_embeddings)}
 
@@ -882,6 +983,28 @@ def create_app(root: Path | None = None) -> FastAPI:
         _POOL.submit(run)
         return {"job_id": job["id"]}
 
+    @app.post("/shoots/{shoot_id}/story-cull")
+    def prepare_story_cull(shoot_id: str, wedding: bool = False, authorization: str | None = Header(default=None)):
+        guard(authorization, None)
+        from aos_engine import story_cull
+
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail="Shoot unavailable.")
+        try:
+            return story_cull.prepare(engine, shoot_id, wedding=wedding)
+        except (RuntimeError, OSError) as exc:
+            raise HTTPException(409, detail="Check the local wedding model and previews." if wedding else "Check local previews and Apple Vision availability.") from exc
+
+    @app.post("/shoots/{shoot_id}/cull-learning")
+    def cull_learning(shoot_id: str, body: dict, authorization: str | None = Header(default=None),
+                      access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        from . import cull_learning as learning
+        try:
+            return learning.handle(engine, shoot_id, body)
+        except ValueError as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+
     @app.post("/shoots/{shoot_id}/select-top")
     def select_top(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
@@ -889,12 +1012,14 @@ def create_app(root: Path | None = None) -> FastAPI:
         if not engine.get_shoot(shoot_id):
             raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
         try:
-            if any(k in body and type(body[k]) is not bool for k in ("exact", "preview", "avoid_blinks")):
+            if any(k in body and type(body[k]) is not bool for k in ("exact", "preview", "avoid_blinks", "spread", "story", "wedding", "personal")):
                 raise ValueError
             if "n" in body and type(body["n"]) is not int:
                 raise ValueError
             if "revision" in body and not isinstance(body["revision"], str):
                 raise ValueError
+            if "must_keep" in body and not isinstance(body["must_keep"], dict):
+                raise HTTPException(400, detail="Invalid required photos.")
             for key in ("pinned", "excluded"):
                 ids = body.get(key, [])
                 if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
@@ -902,15 +1027,29 @@ def create_app(root: Path | None = None) -> FastAPI:
             n = body.get("n", 100)
         except (TypeError, ValueError):
             raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Select top N needs a number of photos."})
+        if body.get("preview") is not True and not body.get("revision"):
+            raise HTTPException(400, detail="Preview this shortlist before changing flags.")
         if n < 1:
             raise HTTPException(400, detail={"code": "E-CUL-01", "message": "Select top N needs at least one photo."})
         try:
-            return engine.select_top(shoot_id, n, exact=body.get("exact") is True,
-                                     preview=body.get("preview") is True,
+            return engine.select_top(shoot_id, n, exact=body.get("exact") is True, story=body.get("story") is True, wedding=body.get("wedding") is True, personal=body.get("personal") is True,
+                                     preview=body.get("preview") is True, spread=body.get("spread") is True,
                                      avoid_blinks=body.get("avoid_blinks") is True, revision=body.get("revision"),
-                                     pinned=body.get("pinned"), excluded=body.get("excluded"))
+                                     pinned=body.get("pinned"), excluded=body.get("excluded"),
+                                     must_keep=body.get("must_keep"))
         except RuntimeError as exc:
             raise HTTPException(400, detail={"code": "E-CUL-01", "message": str(exc)})
+
+    @app.post("/shoots/{shoot_id}/shortlist/alternatives")
+    def shortlist_alternatives(shoot_id: str, body: dict, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
+        guard(authorization, access_token)
+        if not engine.get_shoot(shoot_id):
+            raise HTTPException(404, detail="Open an available shoot.")
+        from .shortlist_alternates import review
+        try:
+            return review(engine.db, shoot_id, body)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400 if isinstance(exc, ValueError) else 409, detail=str(exc)) from None
 
     @app.post("/shoots/{shoot_id}/shortlist/undo")
     def undo_shortlist(shoot_id: str, body: dict, authorization: str | None = Header(default=None),
@@ -1061,6 +1200,8 @@ def create_app(root: Path | None = None) -> FastAPI:
                 body.get("scope") or "frame",
                 body.get("phase") or "after",
                 body.get("frame_ids"),
+                individual=body.get("individual") is True, shoot_id=shoot_id,
+                defer_preview=body.get("defer_preview") is True,
             )
         except KeyError:
             raise HTTPException(404, detail={"code": "E-EDT-01", "message": "Editing didn't complete. No changes were saved."})
@@ -1235,7 +1376,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                 locked=True,
             )
         except KeyError:
-            raise HTTPException(404, detail={"code": "E-CUL-01", "message": "Culling didn't complete. Your previous picks are unchanged."})
+            raise HTTPException(404, detail={"code": "E-CUL-01", "message": "Culling didn't complete. Your flags are unchanged."})
 
     @app.get("/frames/{frame_id}")
     def frame(frame_id: str, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
@@ -1245,6 +1386,9 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(404, detail={"code": "E-FRM", "message": "That frame isn't in the library."})
         pred = engine.prediction(frame_id)
         row["prediction"] = pred
+        ahead = getattr(engine, "review_ahead", None)
+        if pred and ahead is not None:
+            ahead.focus(row)
         favorite = engine.db.query_one("SELECT token FROM style_favorites WHERE frame_id=?", (frame_id,))
         row["favorite_token"] = favorite["token"] if favorite else None
         return row
@@ -1274,18 +1418,33 @@ def create_app(root: Path | None = None) -> FastAPI:
         if tier == "original":
             path = engine.original_preview(frame_id)
         else:
-            path = engine.full_preview(frame_id) if tier == "full" else engine.screen_preview(frame_id)
+            from .adobe_develop import preview as adobe_preview
+            path = adobe_preview(engine, frame_id, cached_only=tier != "full")
+            if not path:
+                path = engine.full_preview(frame_id) if tier == "full" else engine.screen_preview(frame_id)
         if not path or not Path(path).exists():
             raise HTTPException(404, detail={"code": "T-THM-01", "message": "Preview isn't available."})
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
     @app.get("/frames/{frame_id}/adjustment-proof")
-    def adjustment_proof(frame_id: str, control: str, value: float,
+    def adjustment_proof(frame_id: str, control: str, value: float, display: str = "native",
                          authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         headers = {"Cache-Control": "no-store"}
         try:
-            proof = engine.adjustment_proof(frame_id, control, value)
+            import math
+            from . import adobe_develop
+            if not math.isfinite(value):
+                raise ValueError("A finite adjustment is required.")
+            proof = None
+            if display == "editor":
+                try:
+                    proof = adobe_develop.slider(engine, frame_id, control, value)
+                except (OSError, RuntimeError, ValueError):
+                    # Never replace an accurate display estimate with a stale render.
+                    return Response(status_code=204, headers=headers)
+            if proof is None:
+                proof = engine.adjustment_proof(frame_id, control, value)
         except KeyError:
             raise HTTPException(404, detail="No saved edit for this photo.")
         except ValueError as exc:
@@ -1309,6 +1468,9 @@ def create_app(root: Path | None = None) -> FastAPI:
         if not pred:
             raise HTTPException(404, detail={"code": "EM-EDT-01", "message": "This shoot hasn't been edited yet."})
         path = pred.get("before_path") if which == "before" else pred.get("after_path")
+        if which == "after" and str(geometry) not in {"0", "false", "plain"}:
+            from .adobe_develop import preview as adobe_preview
+            path = adobe_preview(engine, frame_id) or path
         if path and which != "before" and str(geometry) in {"0", "false", "plain"}:
             plain = Path(path).with_name(Path(path).stem + "-plain.jpg")
             if plain.is_file():
@@ -1354,20 +1516,22 @@ def create_app(root: Path | None = None) -> FastAPI:
     def write_xmp(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         body = body or {}
-        if "frame_ids" in body and body["frame_ids"] is None:
-            raise HTTPException(400, detail="Missing photo selection.")
-        return _xmp_write(shoot_id, beside=body.get("beside") is True, frame_ids=body.get("frame_ids"), revisions=body.get("revisions"), metadata=body.get("metadata"), catalog_check=body.get("catalog_check"))
+        return _xmp_request(shoot_id, body)
 
     @app.post("/shoots/{shoot_id}/export")
     def export_route(shoot_id: str, body: dict | None = None, authorization: str | None = Header(default=None), access_token: str | None = Query(default=None)):
         guard(authorization, access_token)
         body = body or {}
+        if "frame_ids" in body and body["frame_ids"] is None:
+            raise HTTPException(400, detail="Missing photo selection.")
         fmt = (body.get("format") or "xmp").lower()
         if fmt == "xmp":
-            return _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+            return _xmp_request(shoot_id, body)
         if fmt not in {"jpeg", "jpg", "tiff", "tif"}:
             raise HTTPException(400, detail={"code": "E-EXP", "message": "Export is xmp, jpeg, or tiff."})
         try:
+            if "preset_ids" in body or "presets" in body:
+                raise ValueError("Use the delivery endpoint for multiple presets.")
             return engine.export_frames(
                 shoot_id,
                 body.get("frame_ids"),
@@ -1400,7 +1564,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         try:
             action = str(body.get("action") or "read")
             if action == "write":
-                result = _xmp_write(shoot_id, beside=bool(body.get("beside", False)))
+                result = _xmp_request(shoot_id, body)
                 result["action"] = "write"
                 return result
             return engine.xmp_sync(shoot_id, action, beside=bool(body.get("beside", False)))

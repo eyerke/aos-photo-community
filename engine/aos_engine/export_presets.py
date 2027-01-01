@@ -74,7 +74,20 @@ def preset_by_id(preset_id: str, custom: list[dict] | None = None) -> dict:
     for item in list(custom or []) + BUILTIN:
         if item.get("id") == preset_id:
             return dict(item)
-    return dict(BUILTIN[0])
+    raise ValueError("This export preset is unavailable. Choose another preset.")
+
+
+def selected_frames(frames, ids):
+    """Preserve catalog order and never silently deliver a subset of a request."""
+    if ids is None:
+        return frames
+    if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids):
+        raise ValueError("Choose photos to export.")
+    wanted = set(ids)
+    selected = [frame for frame in frames if frame["id"] in wanted]
+    if len(wanted) != len(ids) or len(selected) != len(ids):
+        raise ValueError("The photo selection changed. Review it before exporting.")
+    return selected
 
 
 def safe_token(value: str) -> str:

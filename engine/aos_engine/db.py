@@ -13,6 +13,11 @@ SCHEMA = """
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
 
+CREATE TABLE IF NOT EXISTS cull_preferences (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  data TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS shoots (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -27,6 +32,12 @@ CREATE TABLE IF NOT EXISTS shoots (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS shoot_workflows (
+  shoot_id TEXT PRIMARY KEY REFERENCES shoots(id) ON DELETE CASCADE,
+  workflow TEXT,
+  finished INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS shoot_covers (
   shoot_id TEXT PRIMARY KEY REFERENCES shoots(id) ON DELETE CASCADE,
   frame_id TEXT NOT NULL REFERENCES frames(id) ON DELETE CASCADE
@@ -38,6 +49,18 @@ CREATE TABLE IF NOT EXISTS burst_history (
   snapshot TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS staged_packets (
+  frame_id TEXT PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE,
+  destination TEXT NOT NULL,
+  digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS first_edits (
+  token TEXT PRIMARY KEY,
+  shoot_id TEXT NOT NULL REFERENCES shoots(id) ON DELETE CASCADE,
+  snapshot TEXT NOT NULL,
+  undone_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_first_shoot ON first_edits(shoot_id, undone_at);
 CREATE TABLE IF NOT EXISTS shortlist_history (
   shoot_id TEXT PRIMARY KEY REFERENCES shoots(id) ON DELETE CASCADE,
   token TEXT NOT NULL,
@@ -110,6 +133,20 @@ CREATE TABLE IF NOT EXISTS frames (
   raf_ev INTEGER NOT NULL DEFAULT 0
 );
 
+-- Local review annotations. Never used as approval, training data or a recipe.
+CREATE TABLE IF NOT EXISTS studio_light_kept (
+  shoot_id TEXT NOT NULL,
+  frame_id TEXT NOT NULL,
+  stamp TEXT NOT NULL,
+  receipt TEXT NOT NULL,
+  kept_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (shoot_id, frame_id, stamp)
+);
+CREATE TRIGGER IF NOT EXISTS forget_studio_light AFTER DELETE ON frames
+BEGIN
+  DELETE FROM studio_light_kept WHERE frame_id=OLD.id AND shoot_id=OLD.shoot_id;
+END;
+
 CREATE TABLE IF NOT EXISTS faces (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   frame_id TEXT NOT NULL,
@@ -142,6 +179,21 @@ CREATE TABLE IF NOT EXISTS blink_patches (
   undone_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS studio_batch_receipts (
+  shoot TEXT NOT NULL,
+  batch TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  state TEXT NOT NULL,
+  stamps TEXT NOT NULL,
+  sample TEXT,
+  saved_count INTEGER,
+  PRIMARY KEY(shoot,batch)
+);
+CREATE TRIGGER IF NOT EXISTS forget_studio_batches AFTER DELETE ON shoots
+BEGIN
+  DELETE FROM studio_batch_receipts WHERE shoot=OLD.id;
+END;
+
 CREATE TABLE IF NOT EXISTS edit_curves (
   frame_id TEXT PRIMARY KEY,
   curves_json TEXT NOT NULL
@@ -160,6 +212,7 @@ CREATE TABLE IF NOT EXISTS style_corrections (
   identity TEXT NOT NULL,
   camera TEXT NOT NULL,
   deltas TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'legacy',
   PRIMARY KEY(version, identity)
 );
 
@@ -198,6 +251,14 @@ CREATE TABLE IF NOT EXISTS overrides (
   previous REAL,
   scope TEXT,
   created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS pending_starter_batches (
+  token TEXT PRIMARY KEY,
+  shoot_id TEXT NOT NULL,
+  job_id TEXT,
+  device INTEGER NOT NULL,
+  inode INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -252,6 +313,8 @@ CREATE TABLE IF NOT EXISTS photo_retouch_versions (
 
 CREATE INDEX IF NOT EXISTS idx_faces_by_frame ON faces(shoot_id, frame_id);
 CREATE INDEX IF NOT EXISTS idx_patches_by_hero ON blink_patches(shoot_id, hero_frame_id, undone_at);
+CREATE INDEX IF NOT EXISTS idx_prediction_shoot ON predictions(shoot_id);
+CREATE INDEX IF NOT EXISTS idx_picked_shoot ON frames(shoot_id) WHERE pick=1;
 CREATE INDEX IF NOT EXISTS idx_frames_shoot ON frames(shoot_id, sort_index);
 CREATE INDEX IF NOT EXISTS idx_library_preview ON frames(shoot_id, pick DESC, rating DESC, captured_at, id)
   WHERE preview_path IS NOT NULL;
@@ -270,6 +333,10 @@ class DB:
             # Multiple engines can open the same catalog during a batch. Keep
             # schema inspection, migrations and view replacement atomic.
             conn.execute("BEGIN IMMEDIATE")
+            if "origin" not in {r[1] for r in conn.execute("PRAGMA table_info(style_corrections)")}:
+                conn.execute("ALTER TABLE style_corrections ADD COLUMN origin TEXT NOT NULL DEFAULT 'legacy'")
+            if "saved_count" not in {r[1] for r in conn.execute("PRAGMA table_info(studio_batch_receipts)")}:
+                conn.execute("ALTER TABLE studio_batch_receipts ADD COLUMN saved_count INTEGER")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(frames)")}
             if "body_key" not in columns:
                 conn.execute("ALTER TABLE frames ADD COLUMN body_key TEXT")
@@ -408,16 +475,19 @@ class DB:
     @contextmanager
     def transaction(self):
         """Keep a dependent read and its updates under one SQLite write lock."""
-        with self._lock:
-            with self._connect() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                yield conn
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
 
     def library_rows(self) -> list[dict]:
         """Fetch only the header and a bounded set of cover candidates per shoot."""
         with self._lock, self._connect() as conn:
             rows = [dict(r) for r in conn.execute(
-                """SELECT s.*, f.id AS chosen_cover FROM shoots s
+                """SELECT s.*, f.id AS chosen_cover, w.workflow, COALESCE(w.finished,0) AS finished,
+                   (SELECT COUNT(*) FROM frames WHERE shoot_id=s.id AND pick=1) AS pick_count,
+                   (SELECT COUNT(*) FROM predictions WHERE shoot_id=s.id) AS edited_count
+                   FROM shoots s
+                   LEFT JOIN shoot_workflows w ON w.shoot_id=s.id
                    LEFT JOIN shoot_covers c ON c.shoot_id=s.id
                    LEFT JOIN frames f ON f.id=c.frame_id AND f.shoot_id=s.id AND f.preview_path IS NOT NULL
                    ORDER BY s.created_at DESC""")]
@@ -439,19 +509,16 @@ class DB:
         return rows
 
     def execute(self, sql: str, args: tuple = ()) -> None:
-        with self._lock:
-            with self._connect() as conn:
-                conn.execute(sql, args)
+        with self._lock, self._connect() as conn:
+            conn.execute(sql, args)
 
     def executemany(self, sql: str, rows: list[tuple]) -> None:
-        with self._lock:
-            with self._connect() as conn:
-                conn.executemany(sql, rows)
+        with self._lock, self._connect() as conn:
+            conn.executemany(sql, rows)
 
     def query(self, sql: str, args: tuple = ()) -> list[dict[str, Any]]:
-        with self._lock:
-            with self._connect() as conn:
-                return [dict(row) for row in conn.execute(sql, args)]
+        with self._lock, self._connect() as conn:
+            return [dict(row) for row in conn.execute(sql, args)]
 
     def query_one(self, sql: str, args: tuple = ()) -> dict[str, Any] | None:
         rows = self.query(sql, args)

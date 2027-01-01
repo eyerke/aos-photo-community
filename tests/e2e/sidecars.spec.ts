@@ -19,7 +19,18 @@ test("review selection, stage sidecars, retry only failed photos and recheck des
   const base="/shoots/"+sampleId
   const {items}=await (await page.request.post("/engine"+base+"/write-plan")).json()
   const t=(id:string)=>page.getByTestId(id)
-  await page.goto(base+"/edit/"+items[0].id)
+  // The toolbar changes width when the review list and current edit arrive.
+  // Don't offer a moving target while the selection is unresolved.
+  let release!:()=>void
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  await page.route("**/engine"+base+"/frames?review=true",async route=>{
+    await gate
+    await route.continue()
+  },{times:1})
+  try {
+    await page.goto(base+"/edit/"+items[0].id)
+    await expect(page.getByLabel("More edit actions")).toBeDisabled()
+  } finally { release() }
   await page.getByLabel("More edit actions").click()
   await t("lightroom-review").click()
   await expect(t("write-xmp")).toHaveText("Write 1 XMP file")
@@ -51,7 +62,9 @@ test("review selection, stage sidecars, retry only failed photos and recheck des
     const frame_ids=body.frame_ids.slice(1)
     expect(Object.keys(body.revisions)).toEqual(body.frame_ids)
     const revisions=Object.fromEntries(frame_ids.map((id:string)=>[id,body.revisions[id]]))
-    const response=await route.fetch({data:{...body,frame_ids,revisions}})
+    expect(Object.keys(body.edit_revisions)).toEqual(body.frame_ids)
+    const edit_revisions=Object.fromEntries(frame_ids.map((id:string)=>[id,body.edit_revisions[id]]))
+    const response=await route.fetch({data:{...body,frame_ids,revisions,edit_revisions}})
     const result=await response.json()
     result.failures=[{frame_id:items[0].id,error:"Temporarily unavailable"}]
     await route.fulfill({json:result})
@@ -283,7 +296,7 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   await expect(comparison.getByRole("cell")).toHaveCount(8)
   const expand=page.getByRole("button",{name:"Show all 10 fields"})
   await expand.click()
-  await expect(comparison.getByRole("cell")).toHaveText(["5","4","1","0.5","Pick","Unflagged","12.5%","7.5%","-0.2°","0°","-14","0","53%","50%","214°","0°","13","0","-18","0"])
+  await expect(comparison.getByRole("cell")).toHaveText(["5","4","1","0.5","Flagged","Unflagged","12.5%","7.5%","-0.2°","0°","-14","0","53%","50%","214°","0°","13","0","-18","0"])
   await comparison.getByText("214°").click()
   await expect(t("xmp-files").locator("input:checked")).toHaveCount(3)
   for(const width of [320,740,1280]){
@@ -293,13 +306,13 @@ test("Lightroom check flags differing files and rechecks a changed catalog witho
   await page.getByRole("button",{name:"Show fewer fields"}).click()
   await expect(expand).toHaveAttribute("aria-expanded","false")
   await expect(page.getByText(/Masks or retouching detected/)).toBeVisible()
-  await page.getByRole("button",{name:"Review flagged (1)"}).click()
+  await page.getByRole("button",{name:"Review differences (1)"}).click()
   await expect(t("xmp-files").locator("input:checked")).toHaveCount(1)
   await expect(page.getByRole("button",{name:"Clear all"})).toHaveCount(0)
   await expect(t("write-xmp")).toBeDisabled()
   await page.getByRole("button",{name:"Show all photos"}).click()
   await expect(t("xmp-files").locator("input:checked")).toHaveCount(3)
-  await page.getByRole("button",{name:"Review flagged (1)"}).click()
+  await page.getByRole("button",{name:"Review differences (1)"}).click()
   await page.getByRole("button",{name:"Keep checked matches only"}).click()
   await expect(t("xmp-files").locator("input:checked")).toHaveCount(2)
   await t("catalog-newer").locator("input").check()
@@ -368,11 +381,11 @@ test("direct training reserves one folder and lets the photographer activate a p
   await expect(page.locator('.filmstrip-slot [data-thumb-status="ready"]')).toHaveCount(3)
   await page.getByTitle("Go to AI look and batch settings").click()
   await page.getByLabel("AI edit scope").selectOption("unedited")
-  await expect(t("run-edit")).toHaveText("AI edit 2")
+  await expect(t("run-edit")).toHaveText("Edit 2 photos")
   await page.screenshot({path:test.info().outputPath("trial.png")})
   const saved=(await detail(frames[0].id)).prediction.prediction_id
   await t("run-edit").click()
-  await expect(t("run-edit")).toHaveText("AI edit 0",{timeout:30000})
+  await expect(t("run-edit")).toHaveText("No photos to edit",{timeout:30000})
   expect((await detail(frames[0].id)).prediction.prediction_id).toBe(saved)
   expect((await detail(frames[2].id)).prediction.model_version).toBe(profile.previous.version)
 })
@@ -506,4 +519,267 @@ test("finished JPEG training and automatic learning stay under local control",as
   await t("train-personal-profile").click()
   expect((await request).postDataJSON()).toEqual({path:"local shoot",source:"finished"})
   await expect(t("preset-page-message")).toHaveText("Personal profile trained on this Mac.")
+})
+
+test("Color review follows the selection, waits for approval and preserves the sidecar draft on undo", async ({page})=>{
+  const base="/shoots/"+sampleId
+  const plan=await (await page.request.post("/engine"+base+"/write-plan")).json()
+  const [one,two]=plan.items
+  const key="a".repeat(64)
+  const actions:string[]=[]
+  let saved=false, writes=0
+  await page.route("**/engine"+base+"/write-plan",r=>r.fulfill({json:{...plan,items:[
+    {...one,color_review:{priority:1.2,token:"b".repeat(64)}},
+    {...two,color_review:saved?undefined:{priority:1.9,token:key}},
+  ]}}))
+  await page.route("**/engine"+base+"/write-xmp",r=>{ writes++; return r.abort() })
+  await page.route("**/engine/studio/"+sampleId+"/color-check",r=>{
+    const data=r.request().postDataJSON()
+    actions.push(data.action)
+    if(data.action==="review"){
+      expect(data).toEqual({action:"review",targets:{[two.id]:key}})
+      return r.fulfill({json:{key:"only-two",total:1,ready:1,available:1,items:[two]}})
+    }
+    if(data.action==="close")return r.fulfill({json:{closed:true}})
+    expect(data.confirm).toBe(true)
+    expect(data.key).toBe("only-two")
+    if(data.action==="compare"){
+      expect(data.frame).toBe(two.id)
+      const image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL3TQAAAABJRU5ErkJggg=="
+      return r.fulfill({json:{frame:two.id,current:image,studio:image,camera:image,reason:"closer",ticket:"measured",currentGap:26,cameraGap:7}})
+    }
+    expect(data).toEqual({action:"save",confirm:true,key:"only-two",choices:{[two.id]:"measured"}})
+    saved=true
+    return r.fulfill({json:{token:"one-step",frames:[two.id],count:1}})
+  })
+  await page.route("**/engine/studio/"+sampleId+"/adjust",r=>{
+    expect(r.request().postDataJSON()).toEqual({action:"undo",token:"one-step",confirm:true})
+    saved=false
+    return r.fulfill({json:{frames:[two.id],count:1}})
+  })
+  await page.goto(base+"/write")
+  const check=page.getByRole("button",{name:/Check color/})
+  const dlg=page.getByTestId("studio-color-set")
+  await expect(check).toContainText("2 photos")
+  await expect(check).toContainText("Possible warm cast. Compare with As Shot.")
+  await page.getByRole("button",{name:"IPTC only"}).click()
+  await expect(check).toHaveCount(0)
+  await page.getByRole("button",{name:"Edits + ratings"}).click()
+  await page.getByTestId("xmp-files").getByLabel(one.filename).uncheck()
+  await page.getByText("Beside originals",{exact:true}).click()
+  await page.getByText("IPTC metadata",{exact:false}).first().click()
+  const field=page.getByLabel("Creator",{exact:true})
+  await field.fill("Keep draft")
+  await expect(check).toContainText("1 photo")
+  await check.click()
+  const compare=dlg.getByRole("button",{name:"Compare in Photoshop"})
+  await expect(compare).toBeVisible()
+  expect(actions).toEqual(["review"])
+  await compare.click()
+  await dlg.getByRole("button",{name:/Compare$/}).click()
+  await expect(dlg.locator(".wb-pair figure:visible")).toHaveCount(3)
+  await page.setViewportSize({width:1490,height:980})
+  const photos=dlg.locator(".wb-pair img:visible")
+  await expect.poll(()=>photos.first().evaluate(img=>img.clientWidth)).toBeGreaterThan(420)
+  await expect(photos.last()).toBeInViewport({ratio:1})
+  await page.setViewportSize({width:880,height:730})
+  await expect(dlg.locator(".wb-pair figure:visible")).toHaveCount(2)
+  await expect(photos.last()).toBeInViewport({ratio:1})
+  await dlg.getByRole("button",{name:"Include As Shot"}).click()
+  expect(saved).toBeFalsy()
+  await dlg.getByRole("button",{name:"Use As Shot for 1 photo"}).click()
+  const undo=page.getByRole("button",{name:"Undo color changes"})
+  await expect(undo).toBeEnabled()
+  await expect(check).toHaveCount(0)
+  expect(saved).toBeTruthy()
+  await undo.click()
+  await expect(check).toBeEnabled()
+  expect(saved).toBeFalsy()
+  await expect(field).toHaveValue("Keep draft")
+  await expect(page.getByRole("radio",{name:/Beside originals/})).toBeChecked()
+  await expect(page.getByTestId("xmp-files").getByLabel(one.filename)).not.toBeChecked()
+  await expect(page.getByTestId("write-xmp")).toHaveText("Write 1 XMP file")
+  expect(writes).toBe(0)
+})
+
+test("Color review pages never widen a manual or stale selection", async ({page})=>{
+  const base="/shoots/"+sampleId
+  const plan=await (await page.request.post("/engine"+base+"/write-plan")).json()
+  const items=Array.from({length:13},(_,i)=>({...plan.items[0], id:"sample-"+i, filename:"sample-"+i+".ARW",
+    color_review:{token:String(i).padStart(64,"0"),priority:15-i}}))
+  let stale=false, comparisons=0
+  await page.route("**/engine"+base+"/write-plan",r=>r.fulfill({json:{...plan,items:stale?items.slice(0,12):items}}))
+  await page.route("**/engine/studio/"+sampleId+"/color-check",r=>{
+    const request=r.request().postDataJSON()
+    if(request.action==="close") return r.fulfill({json:{closed:true}})
+    if(request.action==="compare") comparisons++
+    expect(request).toEqual({action:"review",targets:{"sample-12":items[12].color_review.token}})
+    if(stale)return r.fulfill({status:409,json:{detail:"The selected edits changed."}})
+    return r.fulfill({json:{key:"manual",manual:true,total:1,ready:1,available:0,items:[items[12]]}})
+  })
+  await page.goto(base+"/write")
+  const button=page.getByRole("button",{name:/Check color/})
+  const dialog=page.getByTestId("studio-color-set")
+  await expect(button).toContainText("1–12 of 13")
+  await page.getByLabel("Next color checks").click()
+  await expect(button).toContainText("13 of 13")
+  await button.click()
+  await expect(dialog.getByText("sample-12.ARW")).toBeVisible()
+  await expect(dialog.getByRole("button",{name:"Compare in Photoshop"})).toHaveCount(0)
+  await dialog.getByRole("button",{name:"Close",exact:true}).click()
+  stale=true
+  await button.click()
+  await expect(dialog.getByRole("alert")).toContainText("selected edits changed")
+  await dialog.getByRole("button",{name:"Refresh selection"}).click()
+  await expect(button).toContainText("12 photos")
+  await expect(page.getByTestId("write-xmp")).toHaveText("Write 12 XMP files")
+  expect(comparisons).toBe(0)
+})
+
+test("Refine difficult photos without approving a batch or replaying interrupted work", async ({page})=>{
+  const base="/shoots/"+sampleId
+  const plan=await (await page.request.post("/engine"+base+"/write-plan")).json()
+  const items=Array.from({length:6},(_,i)=>({...plan.items[0],id:"color-"+i,filename:"Raw-"+i+".ARW",
+    color_review:{token:String(i).padStart(64,"0"),priority:10-i}}))
+  let resolveFirst!:()=>void
+  const gate=new Promise<void>(resolve=>{resolveFirst=resolve})
+  const trials:string[]=[]
+  const saves:unknown[]=[]
+  let interrupted=false
+  const image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL3TQAAAABJRU5ErkJggg=="
+  await page.route("**/engine"+base+"/write-plan",r=>r.fulfill({json:{...plan,items}}))
+  await page.route("**/engine/studio/"+sampleId+"/color-check",async r=>{
+    const args=r.request().postDataJSON()
+    if(args.action==="review")return r.fulfill({json:{key:"six",total:6,ready:6,available:6,items}})
+    if(args.action==="close")return r.fulfill({json:{closed:true}})
+    expect(args.key).toBe("six")
+    expect(args.confirm).toBe(true)
+    if(args.action==="compare"){
+      const t={frame:args.frame,current:image,camera:image,studio:image,currentGap:31,canRefine:true,
+        canRefineLight:args.frame==="color-1",canRefineShadows:args.frame==="color-1"}
+      return r.fulfill({json:{...t,...(
+        args.frame==="color-0" || args.frame==="color-4"
+          ? {reason:"closer",ticket:"asShot-"+args.frame,cameraGap:args.frame==="color-4"?5:17}
+          : args.frame==="color-5" ? {reason:"detail",canRefine:false}
+          : {reason:"clipping",clipping:true,cameraGap:10}
+      )}})
+    }
+    if(args.action==="refine"){
+      if (args.frame==="color-1") expect(args).toEqual({action:"refine",key:"six",confirm:true,frame:"color-1",allowCurve:true,allowShadow:true})
+      else expect(Object.keys(args).sort()).toEqual(["action","confirm","frame","key"])
+      trials.push(args.frame)
+      if(args.frame==="color-1")await gate
+      if(args.frame==="color-3" && !interrupted){
+        interrupted=true
+        return r.fulfill({status:409,json:{detail:"Photoshop was interrupted."}})
+      }
+      if(args.frame==="color-3")return r.fulfill({json:{frame:args.frame,unavailable:"Highlights at risk."}})
+      return r.fulfill({json:{frame:args.frame,camera:image,temperature:3100,tint:8,ticket:"verified-"+args.frame,
+        currentGap:31,cameraGap:5,reason:"closer",coverage:65,curve:[0,2,4,6,8,6,4,2,0],shadowChannel:"Blue",
+        currentLight:{gap:21,shift:-18,faces:[-12,-14]},cameraLight:{gap:10,shift:-6,faces:[-3,-4]}}})
+    }
+    expect(args.action).toBe("save")
+    saves.push(args.choices)
+    return r.fulfill({json:{frames:["color-0","color-1"],token:"saved",matched:1,count:2}})
+  })
+  await page.goto(base+"/write")
+  const dlg=page.getByTestId("studio-color-set")
+  const button=(name:string)=>dlg.getByRole("button",{name,exact:true})
+  const row=(i:number)=>dlg.locator(".cs-grid button").filter({hasText:"Raw-"+i+".ARW"})
+  await page.getByRole("button",{name:/Check color/}).click()
+  await button("Compare in Photoshop").click()
+  await row(0).click()
+  await button("Include As Shot").click()
+  await button("Refine color…").click()
+  await expect(dlg.getByText(/Up to six comparisons/)).toBeVisible()
+  await expect(dlg.locator(".cs-grid button")).toHaveCount(3)
+  for(const i of [0,4,5])await expect(row(i)).toHaveCount(0)
+  await row(2).click()
+  await expect(row(2)).toHaveAttribute("aria-pressed","false")
+  expect(trials).toEqual([])
+  await button("Refine 2 photos in Photoshop").click()
+  await expect.poll(()=>trials).toEqual(["color-1"])
+  await button("Pause").click()
+  resolveFirst()
+  await expect(button("Resume 1 photo in Photoshop")).toBeEnabled()
+  await expect(dlg.getByText(/Up to four comparisons/)).toBeVisible()
+  await expect(row(1)).toHaveCount(0)
+  await expect(row(2)).toHaveAttribute("aria-pressed","false")
+  await button("Resume 1 photo in Photoshop").click()
+  await expect(dlg.getByRole("alert")).toContainText("interrupted")
+  await button("Resume 1 photo in Photoshop").click()
+  await expect(row(1)).toContainText("Refined")
+  expect(trials).toEqual(["color-1","color-3","color-3"])
+  expect(saves).toEqual([])
+  await expect(button("Use As Shot for 1 photo")).toBeEnabled()
+  await row(3).click()
+  await expect(dlg.getByText("Highlights at risk.",{exact:false})).toBeVisible()
+  await button("Back to review").click()
+  await row(1).click()
+  await expect(dlg.getByText(/3100 K · Tint \+8 · Editable point curve/)).toBeVisible()
+  await expect(dlg.getByText("White balance + curves")).toBeVisible()
+  await expect(dlg.getByText(/protects shadow detail in the blue channel/)).toBeVisible()
+  await expect(dlg.getByText("21 → 10")).toBeVisible()
+  const studio=dlg.locator(".wb-inspect").first()
+  await studio.click()
+  await expect(dlg.locator(".wb-inspect[data-zoom]")).toHaveCount(3)
+  await studio.press("ArrowRight")
+  await expect(dlg.getByText("Raw-1.ARW",{exact:true})).toBeVisible()
+  const box=(await studio.boundingBox())!
+  const x=box.x+box.width/2, y=box.y+box.height/2
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x+24,y+20,{steps:4})
+  await page.mouse.up()
+  await expect(dlg.locator(".wb-inspect[data-zoom]")).toHaveCount(3)
+  await expect(studio.locator("img")).toHaveCSS("transform", /matrix\(3,/)
+  await studio.click()
+  await expect(dlg.locator(".wb-inspect[data-zoom]")).toHaveCount(0)
+  expect(saves).toEqual([])
+  await dlg.getByText("What changes in Lightroom").click()
+  await expect(dlg.getByText(/Face brightness vs Studio/)).toContainText("#2 -14 → -4")
+  await expect(dlg.getByText(/Only the XMP white balance changes/)).toHaveCount(0)
+  await button("Include Refined").click()
+  expect(saves).toEqual([])
+  await button("Save XMP choices for 2 photos").click()
+  await expect(dlg).toHaveCount(0)
+  expect(saves).toEqual([{"color-0":"asShot-color-0","color-1":"verified-color-1"}])
+})
+
+test("a changed Studio edit comes first for review before any file is sent",async ({page})=>{
+  const base="/shoots/"+sampleId
+  const t=(id:string)=>page.getByTestId(id)
+  const {items}=await (await page.request.post("/engine"+base+"/write-plan")).json()
+  const target=items.at(-1)
+  await page.goto(base+"/write")
+  const rows=t("xmp-files").locator("label")
+  await expect(rows.last()).toContainText(target.filename)
+  const originalPreview=await rows.last().locator("img").getAttribute("src")
+  const approval=t("catalog-newer").locator("input")
+  if(await approval.isVisible()) await approval.check()
+  let sent=0
+  await page.route("**/shoots/*/write-xmp",route=>{sent++;return route.abort()})
+  const result=await page.request.post("/engine"+base+"/overrides",{data:{
+    frame_id:target.id,slider:"Exposure2012",individual:true,value:0.73,defer_preview:true,
+  }})
+  expect(result.ok()).toBeTruthy()
+  await t("write-xmp").click()
+  await expect(t("write-error")).toContainText("One edit changed")
+  await expect(rows.first()).toContainText(target.filename)
+  await expect(rows.first()).toContainText("Changed since review")
+  await expect(t("xmp-files").locator("input:checked")).toHaveCount(items.length)
+  expect(sent).toBe(0)
+  const thumb=rows.first().locator("img")
+  await expect(thumb).not.toHaveAttribute("src",originalPreview!)
+  await expect.poll(()=>thumb.evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  const studio=page.getByRole("button",{name:"Ask Studio",exact:true})
+  const launcher=await studio.boundingBox()
+  const write=await t("write-xmp").boundingBox()
+  expect(launcher!.y+launcher!.height).toBeLessThan(write!.y)
+  const back=await page.locator(".workspace-back").boundingBox()
+  const gap=back!.x-launcher!.x-launcher!.width
+  expect(gap).toBeGreaterThanOrEqual(4)
+  expect(gap).toBeLessThan(36)
+  await studio.click({trial:true})
+  await page.screenshot({path:test.info().outputPath("review-change.png")})
 })

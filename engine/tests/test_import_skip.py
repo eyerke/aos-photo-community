@@ -114,6 +114,7 @@ def test_mixed_import_receipt_and_review_projection(client, tmp_path):
     (root / "empty.jpg").touch()
     (root / "notes.txt").write_text("notes")
     (root / "hero.xmp").write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>')
+    (root / "unmatched.xmp").write_bytes((root / "hero.xmp").read_bytes())
     originals = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
     engine = client.app.state.engine
     report = engine.inspect_folder(str(root))
@@ -125,6 +126,8 @@ def test_mixed_import_receipt_and_review_projection(client, tmp_path):
         assert result["skip_reasons"]["empty.jpg"] == "Empty file"
         assert set(result["skip_reasons"]) == set(result["skipped"])
         assert ("hero.JPG" in result["skipped"]) != both
+        assert "hero.xmp" not in result["skipped"]
+        assert result["skip_reasons"]["unmatched.xmp"] == "Sidecar"
         url = f"/shoots/{result['shoot_id']}/frames"
         full = client.get(url, headers=token).json()["frames"]
         compact = client.get(url + "?review=true", headers=token).json()["frames"]
@@ -155,3 +158,34 @@ def test_cached_grid_thumbnail_never_loads_a_shoot_or_decodes_neighbors(data_roo
         monkeypatch.setattr(engine, method, unexpected)
     assert engine.screen_preview(frame["id"]) == frame["preview_path"]
     assert engine.screen_preview("missing") is None
+
+
+def test_import_large_previews_are_bounded_oriented_and_private(client, tmp_path):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    folder = tmp_path / "event"
+    folder.mkdir()
+    originals = {}
+    for n in range(5):
+        exif = Image.Exif()
+        exif[274] = 6 if n == 0 else 1
+        exif[315] = "private"
+        path = folder / f"{n}.jpg"
+        Image.new("RGB", (1600, 1200), "green").save(path, exif=exif)
+        originals[path] = path.read_bytes()
+
+    url = "/import/inspect"
+    headers = {"Authorization": "Bearer test-token"}
+    params = {"path": str(folder), "large_previews": True}
+    assert not client.get(url, headers=headers, params=params).json()["previews"]
+    params["previews"] = True
+    assert client.get(url, params=params).status_code == 401
+    result = client.get(url, headers=headers, params=params).json()
+    assert [row["name"] for row in result["previews"]] == ["0.jpg", "2.jpg", "4.jpg"]
+    for i, row in enumerate(result["previews"]):
+        with Image.open(BytesIO(base64.b64decode(row["jpeg"]))) as preview:
+            assert preview.size == ((720, 960) if i == 0 else (512, 384))
+            assert not preview.getexif()
+    assert {path: path.read_bytes() for path in folder.iterdir()} == originals

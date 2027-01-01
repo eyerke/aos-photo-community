@@ -1,0 +1,772 @@
+.sy-chat .sy-fab {
+  width: auto;
+  gap: 7px;
+  height: 43px;
+  padding: 0 16px 0 13px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.sy-chat .sy-fab svg {
+  width: 19px;
+  height: 19px;
+}
+.sy-chat[data-overlay="true"] {
+  visibility: hidden;
+  z-index: 30;
+}
+.sy-chat[data-wide="true"][data-open="true"] {
+  inset: 0 !important;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(350px, 28.7vw, 448px);
+  background: var(--paper);
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr);
+  z-index: 60;
+}
+.sy-chat[data-wide="true"][data-open="true"] .sy-window {
+  width: auto;
+  height: 100%;
+  box-shadow: none;
+  border-radius: 0;
+  min-width: 0;
+}
+.sy-chat[data-wide="true"] .sy-window > header {
+  height: 64px;
+  flex: none;
+  padding: 0 16px 0 20px;
+}
+.sy-chat[data-wide="true"] .sy-window:has(.sy-view) {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+}
+.sy-chat[data-wide="true"] .sy-window:has(.sy-view) > header {
+  padding-left: 90px;
+}
+.sy-chat[data-wide="true"] .sy-window:has(.sy-view) .sy-view {
+  background: #171819;
+  color: white;
+}
+.sy-chat[data-wide="true"] .sy-view > img {
+  object-fit: contain;
+  min-height: 0;
+}
+.sy-chat[data-wide="true"] .sy-mosaic > button {
+  height: 110px;
+}
+.sy-chat[data-wide="true"] .sy-wipe {
+  height: 200px;
+}
+.sy-chat[data-wide="true"] .sy-thread:has(.sy-wipe) .sy-reply:last-child .sy-wipe {
+  height: clamp(148px, 24vh, 296px);
+}
+.sy-chat .sy-menu label {
+  display: grid;
+  gap: 5px;
+  padding: 9px 12px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.sy-chat .sy-menu select {
+  background: var(--bubble);
+  color: var(--ink);
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: 9px;
+}
+.sy-chat .sy-start p {
+  font-size: 14px;
+  color: var(--quiet);
+  margin: -4px 0 17px;
+  max-width: 36ch;
+}
+.sy-chat .sy-look,
+.sy-chat .sy-ref button {
+  color: var(--quiet);
+  font-size: 12px;
+  gap: 9px;
+  padding: 3px 5px;
+}
+.sy-chat .sy-look img,
+.sy-chat .sy-ref img {
+  width: 42px;
+  height: 38px;
+  border-radius: 5px;
+  background: var(--bubble);
+}
+.sy-chat .sy-ref,
+.sy-strength {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 5px 0 9px;
+}
+.sy-chat .sy-ref {
+  justify-content: space-between;
+}
+.sy-chat .sy-strength {
+  border-radius: 14px;
+  padding: 3px;
+  background: var(--bubble);
+}
+.sy-chat .sy-strength button {
+  flex: 1;
+  font-size: 12px;
+}
+.sy-chat .sy-strength button[aria-pressed="true"] {
+  background: var(--paper);
+  box-shadow: 0 1px 3px #0002;
+}
+.sy-drop {
+  position: absolute;
+  inset: 8px;
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+  border-radius: 17px;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  font-size: 18px;
+  font-weight: 550;
+  outline: 2px dashed var(--sea);
+}
+.sy-chat .sc {
+  --stage: #151617;
+  --dim: #aaadaf;
+  --lit: #f7f7f8;
+  --panel: #222325;
+  --stroke: #ffffff14;
+  --aqua: #9ae4d0;
+  --bubble: #ffffff14;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: var(--stage);
+  color: var(--lit);
+  font-size: 13px;
+  isolation: isolate;
+}
+.sy-chat .sc :is(button, select) {
+  font-size: 12.5px;
+  white-space: nowrap;
+  padding: 0 11px;
+  border-radius: 9px;
+  min-height: 32px;
+  line-height: 1.12;
+}
+.sy-chat .sc button[aria-pressed="true"] {
+  background: #ffffff18;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #ffffff06;
+}
+.sy-chat .sc select {
+  background: var(--panel);
+  color: var(--lit);
+  border: 1px solid var(--stroke);
+  cursor: pointer;
+}
+.sy-chat .sc small {
+  color: var(--dim);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.sc-top,
+.sc-meta,
+.sc-bottom,
+.sc-quick,
+.sc-controls,
+.sc-compare,
+.sc-stars,
+.sc-top nav {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+.sc-top {
+  height: 64px;
+  background: #1c1d1f;
+  border-bottom: 1px solid var(--stroke);
+  justify-content: space-between;
+  padding: 0 20px;
+}
+body:has(.studio-head[data-mac-window="true"]) .sc-top {
+  padding-left: 91px;
+}
+.sc-top nav {
+  padding: 4px;
+  gap: 2px;
+  background: #10111296;
+  border-radius: 13px;
+  box-shadow: 0 1px 0 #ffffff08;
+}
+.sc-shoot {
+  max-width: 22%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.02em;
+  font-size: 14px;
+  font-weight: 550;
+}
+.sc .sc-top button {
+  color: #c2c4c7;
+}
+.sc .sc-top button svg {
+  width: 15px;
+  height: 15px;
+}
+.sc .sc-top .sc-mcp[data-active="true"] {
+  color: var(--aqua);
+}
+.sc .sc-note {
+  position: absolute;
+  top: 74px;
+  left: 50%;
+  translate: -50% 0;
+  background: #fff;
+  color: #222;
+  z-index: 3;
+  box-shadow: 0 1px 12px #0003;
+}
+.sc .sc-meta {
+  padding: 9px 20px;
+  height: 51px;
+  gap: 12px;
+}
+.sc .sc-meta > div:first-child {
+  margin-right: auto;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.sc .sc-meta strong {
+  font-size: 13px;
+  font-weight: 520;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc .sc-meta button,
+.sc .sc-quick button {
+  background: var(--panel);
+}
+.sc-surface {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 18px;
+  outline-offset: 3px;
+}
+.sc-image {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  isolation: isolate;
+}
+.sc-image > img {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: contain;
+  pointer-events: none;
+}
+.sc-live > i {
+  position: absolute;
+  width: 1px;
+  top: 0;
+  bottom: 0;
+  background: #fff;
+  box-shadow: 0 0 3px #111;
+}
+.sc-live > i:after {
+  content: "‹  ›";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  background: #fffffff0;
+  color: #222;
+  border-radius: 99px;
+  box-shadow: 0 2px 8px #0003;
+}
+.sc-live > input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: ew-resize;
+  appearance: none;
+}
+.sc-live:has(> input:focus-visible) {
+  outline: 2px solid var(--aqua);
+}
+.sc-compare,
+.sc-label {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  gap: 2px;
+  background: #111317bb;
+  backdrop-filter: blur(20px);
+  padding: 3px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px #ffffff15;
+}
+.sc-label {
+  left: 10px;
+  right: auto;
+  bottom: 11px;
+  color: white;
+  font-size: 12px;
+  padding: 9px 12px;
+}
+.sc-quick {
+  margin: 0 auto;
+  gap: 12px;
+}
+.sc-quick span {
+  color: var(--dim);
+  text-transform: capitalize;
+}
+.sc .sc-quick button[aria-pressed="true"] {
+  color: var(--aqua);
+}
+.sy-chat .sc-stars {
+  gap: 1px;
+}
+.sy-chat .sc-stars button {
+  padding: 0 4px;
+  background: transparent;
+}
+.sc-bottom {
+  padding: 15px 14px;
+  height: 85px;
+  border-top: 1px solid var(--stroke);
+  margin-top: 14px;
+  background: #1b1c1e;
+}
+.sc-bottom small {
+  min-width: 63px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sc-strip {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.sy-chat .sc-strip button {
+  padding: 2px;
+  flex: 1;
+  height: 52px;
+  max-width: 78px;
+  min-width: 0;
+  border-radius: 6px;
+  background: #101112;
+  border: 1.5px solid transparent;
+  opacity: 0.73;
+}
+.sy-chat .sc-strip button:hover,
+.sy-chat .sc-strip button[aria-current="true"] {
+  opacity: 1;
+}
+.sy-chat .sc-strip button[aria-current="true"] {
+  border-color: #f5f6f7;
+}
+.sc-strip button img {
+  border-radius: 3px;
+  object-fit: contain;
+}
+.sc-live-tools {
+  padding: 1px 3px 3px;
+  margin: 0 auto;
+  width: min(100%, 1010px);
+  flex-shrink: 0;
+}
+.sc-controls {
+  margin: 0 0 9px;
+  gap: 8px;
+}
+.sc-controls > span {
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-size: 12px;
+}
+.sc .sc-controls button {
+  background: var(--panel);
+}
+.sc .sc-live-tools p {
+  font-size: 12px;
+  color: #ffc2ad;
+  margin: 6px 0;
+}
+.sc-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 24px;
+}
+.sc-sliders label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #e5e6e7;
+  font-size: 12px;
+  cursor: pointer;
+  min-width: 0;
+}
+.sc-sliders label span {
+  min-width: 69px;
+}
+.sc-sliders output {
+  min-width: 34px;
+  text-align: right;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.sc-sliders label:focus-within output {
+  color: var(--aqua);
+}
+.sc-sliders input {
+  height: 25px;
+  min-width: 0;
+  flex: 1;
+  appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+}
+.sc-sliders input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sc-sliders input::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #56585a 49.4%, #c3c4c5 49.4% 50.6%, #56585a 50.6%);
+  height: 3px;
+  border-radius: 5px;
+}
+.sc-sliders input::-webkit-slider-thumb {
+  appearance: none;
+  border-radius: 50%;
+  height: 12px;
+  width: 12px;
+  background: #efefef;
+  box-shadow: 0 1px 4px #0006;
+  margin-top: -4.5px;
+}
+.sc-sliders input:hover::-webkit-slider-thumb {
+  background: var(--aqua);
+}
+.sy-chat .sc button.sc-primary {
+  background: var(--lit);
+  color: var(--stage);
+  padding: 0 16px;
+  border-radius: 18px;
+  font-weight: 600;
+}
+.sy-chat .sc button.sc-primary:hover {
+  background: var(--aqua);
+}
+.sc-pane {
+  --bubble: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --dim: var(--muted);
+  --panel: var(--paper);
+  --stroke: var(--line);
+  --lit: var(--ink);
+  --stage: var(--paper);
+  background: var(--page);
+  color: var(--ink);
+  padding: clamp(24px, 5vh, 80px) clamp(20px, 4vw, 70px);
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.sc-pane .assistant {
+  height: auto;
+  max-width: 800px;
+  padding: 0;
+  margin: auto;
+  display: block;
+}
+.sc-pane .assistant fieldset {
+  min-inline-size: 0;
+}
+.sy-chat .sc .sc-pane button {
+  white-space: normal;
+}
+.sc-pane .sc-finish {
+  max-width: 510px;
+  margin: 6vh auto;
+  display: grid;
+  gap: 18px;
+  font-size: 15px;
+}
+.sc-finish h2,
+.sc-empty h2 {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.045em;
+}
+.sc-finish label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sc-finish .sc-samples {
+  display: flex;
+  gap: 6px;
+  height: 160px;
+}
+.sc-finish .sc-samples img {
+  width: 24%;
+  background: var(--bubble);
+  border-radius: 7px;
+}
+.sc-finish button.sc-primary {
+  min-height: 44px;
+  font-size: 14px;
+}
+@media (max-width: 1350px) {
+  .sc-top .sc-shoot {
+    display: none;
+  }
+  .sc-top {
+    gap: 3px;
+    justify-content: center;
+  }
+  .sc .sc-top button {
+    padding: 0 9px;
+  }
+  .sc .sc-top nav button svg {
+    display: none;
+  }
+  .sc .sc-meta > small {
+    max-width: 42%;
+  }
+}
+@media (max-width: 1100px) {
+  .sc-top {
+    padding: 0 6px;
+  }
+  .sc .sc-top button {
+    font-size: 12px;
+    padding: 0 7px;
+  }
+  .sc-sliders {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sc .sc-meta > div > small {
+    display: none;
+  }
+  .sc-strip {
+    gap: 2px;
+  }
+  .sc .sc-meta {
+    gap: 4px;
+    padding: 6px 12px;
+  }
+  .sc .sc-meta > small {
+    max-width: 50%;
+  }
+  .sc-bottom {
+    padding: 9px 6px;
+    height: 73px;
+  }
+}
+@media (max-width: 930px) {
+  .sy-chat[data-wide="true"][data-open="true"] {
+    grid-template-columns: minmax(0, 1fr) 330px;
+  }
+  .sc-top .sc-mcp svg {
+    display: none;
+  }
+  .sc-top nav {
+    padding: 0;
+  }
+  .sc .sc-top button {
+    padding: 0 5px;
+  }
+  .sc .sc-meta button {
+    padding: 0 6px;
+  }
+  .sc-label {
+    font-size: 0;
+    display: none;
+  }
+}
+@media (max-height: 740px) {
+  .sc-bottom {
+    height: 63px;
+    padding-block: 6px;
+    margin-top: 8px;
+  }
+  .sc-top,
+  .sy-chat[data-wide="true"] .sy-window > header {
+    height: 53px;
+  }
+  .sc .sc-meta {
+    height: 40px;
+  }
+  .sc-surface {
+    gap: 7px;
+  }
+  .sc-sliders {
+    row-gap: 0;
+  }
+}
+.sy-chat[data-overlay="true"][data-overlay] {
+  visibility: visible;
+  z-index: 32;
+}
+.sy-chat .sy-group {
+  display: grid;
+  gap: 10px;
+}
+.sy-chat .sy-group > div:not(.sy-grid) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sy-chat .sy-group > .sy-source {
+  justify-content: flex-start !important;
+  gap: 12px;
+}
+.sy-chat .sy-group > .sy-source img {
+  width: 60px;
+  height: 66px;
+  background: #1b1c1e;
+  border-radius: 7px;
+}
+.sy-source small,
+.sy-summary span {
+  display: block;
+  margin-top: 3px;
+}
+.sy-chat .sy-group button {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.sy-chat .sy-group > .sy-primary {
+  justify-self: start;
+  min-height: 36px;
+  font-size: 13px;
+  padding-inline: 18px;
+}
+.sy-chat .sy-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  max-height: min(38vh, 420px);
+  overflow: auto;
+  padding: 3px;
+  overscroll-behavior: contain;
+}
+.sy-chat .sy-grid button {
+  position: relative;
+  background: #17181a;
+  padding: 3px;
+  height: 91px;
+  min-width: 0;
+  border-radius: 6px;
+}
+.sy-chat .sy-grid button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.sy-chat .sy-grid button svg {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--accent);
+  padding: 2px;
+  color: var(--paper);
+  border-radius: 50%;
+  stroke-width: 2.5;
+}
+.sy-chat .sy-grid button small {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  font-size: 10px;
+  color: white;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: #0009;
+}
+.sy-chat .sy-summary {
+  font-size: 12px;
+  color: var(--quiet);
+  margin: 9px 0;
+}
+.sy-chat .sy-summary summary {
+  cursor: pointer;
+}
+.sy-chat .sy-look {
+  margin: 12px 0 16px;
+  padding: 4px;
+  width: 100%;
+  text-align: left;
+  gap: 12px;
+}
+.sy-chat .sy-look span { display:grid; gap: 4px; flex:1 }
+.sy-chat .sy-look strong {font-size: 13px; color: var(--ink)}
+.sy-chat .sy-look small {font-size: 12px}
+.sy-chat .sy-look img {width: 88px; height: 64px; background: #191a1c; border-radius: 8px}
+.sy-chat .sy-look > svg {margin-right:6px}
+.sy-chat .sy-choices[data-variation="false"] > button[title] > svg {display:none}
+.sy-chat .sc .sc-sliders input::-webkit-slider-thumb {
+  background: white;
+  box-shadow: 0 1px 4px #0005;
+  width: 12px;
+  height: 12px;
+}
+.sy-chat .sc .sc-sliders input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #65696c 49.5%, #aaa 49.5% 50.5%, #65696c 50.5%);
+}
+.sy-chat .sc .sc-sliders input[type="range"] {
+  min-width: 12px;
+}
+
+/* Lazy images in WebKit can still decode an entire screen of RAW edits
+   behind the opaque Studio workspace. Keep the strip's slots and offset
+   mounted, and let the browser resume image loading when it is visible. */
+main[inert]:has(+ .sy-chat[data-wide="true"]) .edit-strip .photo-thumb img[loading="lazy"] {
+  display: none;
+}
+
+/* Exact selections have a single scope. Keep the count and clear action together. */
+.sy-chat .sy-group[data-exact=true]{grid-template-columns:minmax(0,1fr) auto;gap:12px 8px}
+.sy-chat .sy-group[data-exact=true] > :nth-child(n+3){grid-column:1/-1}
+.sy-chat .sy-group[data-exact=true] > .sy-source small{color:var(--quiet);font-size:12px}
+.sy-chat .sy-group[data-exact=true] .sy-grid{grid-template-columns:repeat(auto-fill,minmax(min(92px,100%),1fr));gap:7px}
+.sy-chat .sy-group[data-exact=true] .sy-grid button{border-radius:9px;height:108px}
+.sy-chat .sy-group[data-exact=true] .sy-grid button svg{width:16px;height:16px;right:6px;top:6px}
+.sy-chat .sy-group[data-exact=true] .sy-grid button small{left:6px;bottom:6px}
+.sy-chat .sy-group[data-exact=true] > .sy-primary{justify-self:stretch;min-height:39px}
+/* The stage filmstrip already provides direct access to every small-set preview. */
+.sy-chat .sy-examples[data-mirrored=true] > div:last-child,
+.sy-chat .sy-examples[data-mirrored=true] strong{display:none}
+.sy-chat .sy-examples[data-mirrored=true] {margin:4px 0;gap:0}
+.sy-chat .sy-examples[data-mirrored=true] > div:first-child {justify-content:flex-start}
+.sy-chat .sc-strip button {border-radius:8px;transition:opacity .15s,border-color .15s}
+.sy-chat .sc-strip button[aria-current=true]{border-color:var(--aqua);background:var(--stage)}

@@ -42,7 +42,7 @@ fi
 rm -rf "$ROOT/src-tauri/resources/engine" "$ROOT/src-tauri/.pyinstaller"
 mkdir -p "$ROOT/src-tauri/resources"
 export AOS_REPO_ROOT="$ROOT"
-"$VENV/bin/pyinstaller" --noconfirm --clean \
+"$VENV/bin/python" -m PyInstaller --noconfirm --clean \
   --workpath "$ROOT/src-tauri/.pyinstaller" \
   --distpath "$ROOT/src-tauri/resources" \
   "$ROOT/src-tauri/packaging/aos-engine.spec"
@@ -83,6 +83,9 @@ if [[ "$(uname -s)" == Darwin ]]; then
     -framework Vision -framework CoreGraphics -framework Foundation -framework CoreVideo \
     -install_name @rpath/libAOSFaces.dylib "$ROOT/src-tauri/packaging/FaceLandmarks.m" \
     -o "$internal/libAOSFaces.dylib"
+  xcrun clang -O2 -dynamiclib -fobjc-arc -mmacosx-version-min=14.0 \
+    -framework Vision -framework Foundation -install_name @rpath/libStudioScene.dylib \
+    "$ROOT/src-tauri/packaging/StoryVision.m" -o "$internal/libStudioScene.dylib"
   "$VENV/bin/python" "$ROOT/scripts/stage-mac-runtime.py"
   "$OUT" --check-portrait-runtime
 fi

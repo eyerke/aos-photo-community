@@ -90,7 +90,28 @@ def apply_transfer(engine, shoot_id, source_id, targets, groups, slider_names, c
                 recipe["spots"] = (crop if groups.get("heal") else current).get("spots") or []
                 new["crop_json"] = json.dumps(recipe)
             if groups.get("local_masks") and isinstance(json.loads(source["local_json"] or "null"), dict):
-                new["local_json"] = source["local_json"]
+                # A reviewed brush belongs to the pictured face. Never paste
+                # its coordinates onto a different frame, or erase theirs.
+                from aos_engine.studio_face_fill import KEY
+                from aos_engine.studio_color_proof import KEY as COLOR
+                incoming = json.loads(source["local_json"])
+                previous = json.loads(old["local_json"] or "null") or {}
+                if KEY in incoming or KEY in previous or COLOR in incoming or COLOR in previous:
+                    # Delivery white balance was proven for one RAW only.
+                    if incoming.keys() == {COLOR}:
+                        # No source masks to paste. Keep the target's masks.
+                        incoming = previous.copy()
+                    incoming.pop(COLOR, None)
+                    if COLOR in previous:
+                        incoming[COLOR] = previous[COLOR]
+                    incoming.pop(KEY, None)
+                    if KEY in previous:
+                        incoming[KEY] = previous[KEY]
+                        incoming["enabled"] = previous.get("enabled", True)
+                    if incoming != previous:
+                        new["local_json"] = json.dumps(incoming)
+                else:
+                    new["local_json"] = source["local_json"]
             if old != new:
                 _write(conn, fid, new)
                 changes[fid] = {"undo": old, "redo": new}

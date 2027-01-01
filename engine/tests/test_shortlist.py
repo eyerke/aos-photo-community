@@ -176,3 +176,46 @@ def test_group_eye_warnings_cover_secondary_faces_and_protect_manual_picks(clien
     assert catalog.get_frame("c")["pick"] == -1
     assert preview(pinned=["c"])["warning_ids"] == ["a"]
     assert set(preview()["selected_ids"]) == {"a","c"}
+
+
+@pytest.mark.parametrize("exact", [False, True])
+def test_shortlist_scope_and_full_restart_snapshot(catalog, client, exact):
+    from aos_engine.service import Engine
+    from aos_engine.shortlist import undo_last
+
+    db = catalog.db
+    db.execute("UPDATE frames SET rating=3,label='Red' WHERE id='d'")
+    db.execute("""INSERT INTO predictions(frame_id,shoot_id,sliders_json,crop_json,local_json)
+                 VALUES ('b','s','[{"value":2}]','{"left":0.1}','{"skin":0.2}')""")
+    db.execute("INSERT INTO edit_curves VALUES ('b','[0,128,255]')")
+    tables = ("frames", "predictions", "edit_curves", "overrides", "faces", "style_favorites",
+              "style_corrections", "blink_patches", "shoots")
+    def snapshot(store):
+        return {name: store.query(f"SELECT * FROM {name} ORDER BY rowid") for name in tables}
+
+    before = snapshot(db)
+    opts = dict(n=2, exact=exact, pinned=["d"], excluded=["b"])
+    assert client.post(URL, headers=AUTH, json=opts).status_code == 400
+    plan = client.post(URL, headers=AUTH, json={**opts,"preview":True}).json()
+    assert snapshot(db) == before
+    result = client.post(URL, headers=AUTH, json={**opts,"revision":plan["revision"]}).json()
+    restarted = Engine(catalog.root).db
+    assert result["selected_ids"] == plan["selected_ids"]
+    assert undo_last(restarted,"s",result["undo"])["skipped"] == 0
+    assert snapshot(Engine(catalog.root).db) == before
+
+
+def test_exact_ceiling_is_not_the_number_of_possible_manual_overrides(catalog):
+    db = catalog.db
+    db.execute("UPDATE frames SET duplicate_of='b' WHERE id='c'")
+    db.execute("UPDATE frames SET misfire=1 WHERE id='d'")
+    args = {"exact": True, "preview": True}
+    preview = catalog.select_top("s", 2, **args)
+    assert set(preview["available_ids"]) == {"b","c","d"}
+    assert preview["capacity"] == 2   # locked a and eligible b
+    assert catalog.select_top("s", 1, avoid_blinks=True, **args)["capacity"] == 1
+    assert catalog.select_top("s", 2, pinned=["c"], **args)["capacity"] == 3
+    assert catalog.select_top("s", 1, excluded=["b"], **args)["capacity"] == 1
+    with pytest.raises(RuntimeError, match="Only 2 photos"):
+        catalog.select_top("s", 3, **args)
+    assert catalog.select_top("s", 2, preview=True)["capacity"] is None

@@ -4,7 +4,13 @@ async function openSample(page: Page) {
   await page.goto("/shoots")
   const row = page.getByTestId("shoot-row").filter({ hasText: "sample-shoot" })
   await expect(row.first()).toBeVisible({ timeout: 20_000 })
-  await row.first().click()
+  const cover = row.first()
+  if ((await cover.getAttribute("href"))?.includes("/edit")) {
+    await cover.click()
+    await expect(page.getByTestId("proof-sheet")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await page.getByRole("link",{name:"Cull",exact:true}).click()
+  } else await cover.click()
 }
 
 test("preset detail lists versions and base sliders", async ({ page }) => {

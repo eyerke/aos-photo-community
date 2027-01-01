@@ -408,7 +408,18 @@ def _audit(summary, files, cancel, progress):
             if not os.path.samestat(root.lstat(), identity[i]):
                 raise BackupError(f"Destination changed · {root}")
             target = _target(root, str(Path(folder) / name))
-            check = _stamp(target)
+            try:
+                check = _stamp(target)
+            except FileNotFoundError as exc:
+                # A missing volume must still use the reconnect path. A missing
+                # file on a mounted destination needs a different recovery.
+                if not os.path.samestat(root.lstat(), identity[i]):
+                    raise BackupError(f"Destination changed · {root}") from exc
+                copy = "primary" if i == 0 else "second"
+                raise BackupError(
+                    f"Missing from the {copy} backup · {name}. Check the destination folder "
+                    "or rebuild from a complete copy."
+                ) from exc
             if check[:2] in identities:
                 raise BackupError(f"Both copies point to the same file · {name}")
             identities.add(check[:2])
@@ -609,6 +620,7 @@ def register_backups(app, guard):
     from fastapi import Depends, HTTPException, Query
 
     manager = BackupManager(app.state.engine)
+    app.state.backups = manager
 
     def checked(action):
         try:

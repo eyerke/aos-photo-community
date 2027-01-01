@@ -2,6 +2,9 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { moveReview, reviewCenter, reviewWheelFactor, visibleCenter, inspectionBox, gridTarget, burstItems, clampColumns, containBox, containNormBox, faceZoom, firstFaceBox, linkedBox, reviewFaces, hasEyeWarning, eyeLabel, uncertainEyes, fitScale, placedImage, virtualRange, zoomToward } from "./geometry.ts"
+import { printLayout } from "../lib/printLayout.ts"
+import { captureTime, timeQuery, shootTimeline } from "./timeline.ts"
+import { contactSheet, quietFlags } from "./contactSheet.ts"
 import { cullCommand } from "./keys.ts"
 import { faceProjection, projectedFaces } from "../edit/faceFraming.ts"
 import { emptyRecipe } from "../edit/recipe.ts"
@@ -103,6 +106,10 @@ test("cull keys match the Photo Mechanic map", () => {
   assert.deepEqual(cullCommand({ key: "z" }, "loupe"), { type: "zoom" })
   assert.deepEqual(cullCommand({ key: "c" }, "grid"), { type: "compare" })
   assert.deepEqual(cullCommand({key:"r"},"compare"),{type:"pin"})
+  assert.deepEqual(cullCommand({key:"s"},"compare"),{type:"swap"})
+  for(const modifier of ["shift","ctrl","meta","alt"]) assert.equal(cullCommand({key:"s",[modifier]:true},"compare"),null)
+  assert.equal(cullCommand({key:"s"},"grid"),null)
+  assert.equal(cullCommand({key:"s"},"loupe"),null)
   for(const place of ["loupe","grid"] as const) assert.equal(cullCommand({key:"r"},place),null)
   for(const modifier of ["shift","ctrl","meta","alt"]) assert.equal(cullCommand({key:"r",[modifier]:true},"compare"),null)
   assert.deepEqual(cullCommand({ key: "f" }, "loupe"), { type: "face-focus" })
@@ -304,4 +311,86 @@ test("pinned burst navigation skips the reference, respects bounds and handles s
   assert.equal(nextBurst(rows,4,1,"0"),rows[5])
   assert.equal(nextBurst(rows,5,1,"0"),undefined)
   assert.equal(nextBurst(rows,1,-1,"2"),undefined)
+})
+
+test("mixed contact sheets share a baseline and balance short automatic sets only",()=>{
+  const ratios=[1.5,2/3,2/3,2/3,1.5,1.5,2/3,2/3]
+  const sheet=contactSheet(ratios,5,1480,755,54,true)
+  assert.equal(sheet.columns,4)
+  assert.equal(sheet.count,2)
+  assert.ok(sheet.inset>0)
+  assert.ok(sheet.offsets[2]<=755-28)
+  assert.ok(sheet.offsets[1]>sheet.offsets[2]-sheet.offsets[1])
+  const custom=contactSheet(ratios,5,1480,755,54,false)
+  assert.equal(custom.columns,5)
+  assert.equal(custom.inset,0)
+  assert.equal(custom.template(1).match(/minmax/g)?.length,3)
+  assert.equal(contactSheet([],5,1440,700,54,true).range(0).end,0)
+})
+
+test("10,000 mixed frames keep a bounded scroll window at every row boundary",()=>{
+  const sizes=[2/3,1.5,1,NaN,0,Infinity,-1,12,.02]
+  const sheet=contactSheet(Array.from({length:10000},(_,i)=>sizes[i%sizes.length]),6,1400,840,54,true)
+  for(let row=0;row<sheet.count;row++){
+    const top=sheet.offsets[row]
+    const bottom=sheet.offsets[row+1]
+    assert.ok(bottom>top)
+    assert.equal(sheet.rowAt(top),row)
+    assert.equal(sheet.rowAt(bottom-.1),row)
+    const {start,end}=sheet.range(top)
+    assert.ok(start<=row && end>sheet.rowAt(top+839))
+    assert.ok((end-start)*sheet.columns<84)
+    assert.doesNotMatch(sheet.template(row),/NaN|Infinity/)
+  }
+})
+
+
+test("library and folder preview share uncropped one, two and three photo layouts", () => {
+  assert.equal(printLayout([]).composition, undefined)
+  assert.equal(printLayout([1.5,0]).composition, undefined)
+  assert.equal(printLayout([2/3]).ratio, 2/3)
+  const pair = printLayout([2/3,2/3])
+  assert.equal(pair.stacked, false)
+  assert.equal(pair.ratio, 4/3)
+  const wide = printLayout([1.5,1.5,1.5])
+  assert.equal(wide.stacked, true)
+  assert.equal(wide.ratio, 1)
+  const preview = printLayout([1.5,1.5,1.5],1.78)
+  assert.equal(preview.stacked, false)
+  assert.equal(preview.ratio, 2.25)
+  const mixed = printLayout([2/3,1.5,2/3],1.78)
+  assert.ok(Math.abs(mixed.ratio - (2/3 + 1/(2/3+1.5))) < 1e-10)
+  assert.equal(mixed.composition?.gridTemplateRows, (2/3)+"fr 1.5fr")
+})
+
+test("jump uses camera time and never substitutes midnight for missing EXIF",()=>{
+  assert.equal(captureTime("2026-05-06T00:04:09+09:00")?.label,"12:04 AM")
+  assert.equal(captureTime("2026:05:06 12:03:09")?.label,"12:03 PM")
+  assert.equal(captureTime("2026-05-06T21:11:03.339Z")?.time,"21:11")
+  for(const t of [null,"","2026-02-29T12:30","2026-01-01T25:00","2026-10-23"]) assert.equal(captureTime(t),undefined)
+  assert.equal(timeQuery("12:07 am"),"00:07")
+  assert.equal(timeQuery("12:07 PM"),"12:07")
+  assert.equal(timeQuery(" 9:22pm "),"21:22")
+  assert.equal(timeQuery("21:22"),"21:22")
+  for(const term of ["13:10pm","#13","12:60","24:00","0:00 am","photo.jpg"]) assert.equal(timeQuery(term),undefined)
+})
+
+test("jump groups camera hours across dates without reordering the filtered photo queue",()=>{
+  const queue=Array.from({length:500},(_,i)=>({captured_at:i%2?"2025-06-20T10:03:00":"2025-06-21T10:01:00"}))
+  queue[2].captured_at=""
+  const {times,chapters}=shootTimeline(queue)
+  assert.equal(times.length,500)
+  assert.deepEqual(chapters.map(c=>[c.day,c.label,c.indices.length]),[["Jun 20","10 AM",250],["Jun 21","10 AM",249]])
+  assert.deepEqual(chapters[1].indices.slice(0,3),[0,4,6])
+  assert.equal(shootTimeline(queue.slice(0,12)).chapters.length,0)
+  assert.equal(shootTimeline(Array(10000).fill(queue[0])).chapters.length,0)
+})
+
+test("reduce repetitive flags only on large fully decided and overwhelmingly flagged sets",()=>{
+  const frames=Array.from({length:500},(_,i)=>({pick:i<488?1:-1}))
+  assert.equal(quietFlags(frames),true)
+  assert.equal(quietFlags(frames.slice(0,5)),false)
+  assert.equal(quietFlags(frames.slice(-30)),false)
+  assert.equal(quietFlags([...frames,{pick:0}]),false)
+  assert.equal(quietFlags([...frames,{pick:null}]),false)
 })

@@ -1,8 +1,14 @@
 # Studio—Y Photo · Progress and release plan
 
-**Updated December 29, 2026** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
+**Updated January 1, 2027** · [Source](https://github.com/eyerke/aos-photo-community) · [Live build checks](https://github.com/eyerke/aos-photo-community/actions) · [Published releases](https://github.com/eyerke/aos-photo-community/releases)
 
-**Current state** — [Studio—Y Photo 1.5.7](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.7) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+**Current state** — [Studio—Y Photo 1.5.8](https://github.com/eyerke/aos-photo-community/releases/tag/v1.5.8) is available for Apple Silicon with public MIT source. A photographer can preview a folder, verify two backups, cull, edit and deliver a selection. The [official Mac download](../README.md#download) is signed by Agency OS LLC and notarized by Apple. Eight of the ten acceptance checks remain open. Two-camera recovery and the four WebKit display targets passed on their specified fixtures. Broad distribution and competitive claims still need independent validation.
+
+**Studio—Y Photo 1.5.8 · January 1, 2027 · Mac build 1584**
+
+- Choose temporary access to one shoot or persistent library access in External agents. The installed bridge can reopen Studio when a client requests a tool. Disconnect in Studio to stop sharing.
+- Verified the signed and notarized app and installer, upgrade and library reconnection. Portrait 204 remains frozen.
+- [Mac installer](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.8/Studio-Y-Photo-macOS-arm64-notarized.dmg) · SHA-256 `f0ada7fe1d860541b3afdf2246702dcae22f78705ebaef72322e68de0de4eab7`
 
 **Studio—Y Photo 1.5.7 · December 29, 2026 · Mac build 1571**
 

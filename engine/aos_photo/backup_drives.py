@@ -77,8 +77,12 @@ def drive_check(devices):
     if sys.platform == "darwin":
         try:
             names = _device_names(devices)
-            inventory = _inventory()
-            physical = _inventory("physical")
+            # A newly attached volume can briefly stall diskutil. Re-read both
+            # lists together once. Never cache a previous drive relationship.
+            try:
+                inventory, physical = _inventory(), _inventory("physical")
+            except subprocess.TimeoutExpired:
+                inventory, physical = _inventory(), _inventory("physical")
             if _device_names(devices) == names:
                 volumes = _resolve(names, inventory, physical)
         except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException,

@@ -1,3 +1,5 @@
+import { StudioChat } from "./components/StudioChat.tsx"
+import { acknowledgeShoot } from "./lib/importFlow.ts"
 import { createWorkspace, Workspace } from "./lib/photoWorkspace.ts"
 import { QuickOpen } from "./components/QuickOpen.tsx"
 import { ShortcutBrowser } from "./components/ShortcutBrowser.tsx"
@@ -8,7 +10,7 @@ import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, 
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom"
 
 import { Modal } from "./components/ui/dialog.tsx"
-import { Image as CoverIcon, Search, Keyboard, Settings, ChevronLeft, Ellipsis, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive, CircleCheck } from "lucide-react"
+import { Image as CoverIcon, Search, Keyboard, Settings, ChevronLeft, Ellipsis, Menu, Maximize, Images, FolderPlus, Layers, WandSparkles, ChartSpline, HardDrive, CircleCheck } from "lucide-react"
 import { api, type Shoot } from "./lib/api.ts"
 import { cn } from "./lib/cn.ts"
 import { emitShortcut, nativeAccelerator, typingTarget } from "./shortcuts.tsx"
@@ -39,10 +41,23 @@ const TABS = [
 export function Shell() {
   const match = useMatch("/shoots/:shootId/*")
   const shootId = match?.params.shootId
+  useEffect(()=>{ if (shootId) acknowledgeShoot(shootId) },[shootId])
   const location = useLocation()
   const fromFinder = location.state?.fromFinder === true
   const navigate = useNavigate()
   const [shoots, setShoots] = useState<Shoot[]>([])
+  useEffect(()=>{
+    let busy=false
+    async function check(){
+      if (busy) return
+      busy=true
+      try{await api("/studio/workflows",{method:"POST",body:JSON.stringify({action:"poll"})})}
+      catch { /* A disconnected engine retries when the app reconnects. */ }
+      finally {busy=false}
+    }
+    const timer=window.setInterval(check,8000)
+    return ()=>window.clearInterval(timer)
+  },[])
   const [portraits, setPortraits] = useState(false)
   useEffect(() => {
     void api<{available:boolean}>("/portraits/available").then(r => setPortraits(r.available)).catch(() => {})
@@ -134,7 +149,10 @@ export function Shell() {
         setSearchOpen(true)
         return
       }
-      if (typingTarget(event.target)) return
+      const adjustment=event.target instanceof HTMLElement && event.target.matches('#develop-inspector .studio-slider [role="slider"]')
+      const sliderShortcut=adjustment && (event.key==="?" || event.key==="\\" ||
+        ["r","q","z"].includes(event.key.toLowerCase()))
+      if (typingTarget(event.target) && !sliderShortcut) return
       if (nativeAccelerator(event)) return
       if(!event.defaultPrevented && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey &&
         !event.shiftKey && event.key.toLowerCase()==="b" && coverKey()){
@@ -259,11 +277,6 @@ export function Shell() {
         emitShortcut("heal-tool")
         return
       }
-      if (!meta && !event.shiftKey && !event.altKey && onEdit && (event.key === "x" || event.key === "X")) {
-        event.preventDefault()
-        emitShortcut("crop-orient")
-        return
-      }
       if (event.defaultPrevented) return
       if (!meta && !event.altKey && (onCull || onLoupe) && (event.key === "e" || event.key === "E" || event.key === " ")) {
         if (
@@ -333,11 +346,14 @@ export function Shell() {
   const detail = path.startsWith("/styles/") || path === "/onboarding"
   const writing = !!shootId && path.endsWith("/write")
   const reviewing = path.startsWith("/review/")
-  const secondary = reviewing || detail || writing || ["/import", "/settings", "/sources", "/states"].includes(path)
-  const back = resumeSetup ? {to:"/welcome?resume=style", label:"Continue setup"}
+  const secondary = reviewing || detail || writing || ["/import", "/settings", "/sources", "/states","/assistant"].includes(path)
+  const back = path==="/assistant" && location.state?.from ? {to:location.state.from,label:"Back"}
+    : resumeSetup ? {to:"/welcome?resume=style", label:"Continue setup"}
     : reviewing ? {to:"/review", label:"Back to Review"}
     : detail ? {to:"/styles", label:"Back to Presets", state:{cover:location.state?.cover}}
-    : writing ? {to:`/shoots/${shootId}/edit` + (location.state?.activeId ? "/" + location.state.activeId : ""), label:"Back to Editor"}
+    : writing && location.state?.fromWorkflow === true ? {to:"/shoots", label:"Back to Library"}
+    : writing ? {to:`/shoots/${shootId}/edit` + (location.state?.activeId ? "/" + location.state.activeId : ""),
+        label:location.state?.editor?.editorSelection?.proof ? "Back to proof sheet" : "Back to Editor", state:location.state?.editor}
     : fromFinder ? {to:"/shoots?view=photos", label:"Back to photo results"}
     : shootId || secondary ? {to:"/shoots", label:"Back to Library"} : null
   const tabs = TABS.filter((tab) =>
@@ -384,7 +400,7 @@ export function Shell() {
           <div className="studio-actions">
             {!secondary && <button title="More tools" aria-label="More tools" aria-haspopup="dialog" aria-expanded={more}
               onClick={event => { event.currentTarget.focus(); setMore(true) }}>
-              <Ellipsis size={18} />
+              {active==="edit" ? <Menu size={17}/> : <Ellipsis size={18} />}
             </button>}
             {settingsReturn ? <button className="workspace-back" aria-label={`Back to ${settingsReturn}`}
               title={`Back to ${settingsReturn}`} onClick={()=>navigate(-1)}>
@@ -410,6 +426,8 @@ export function Shell() {
             </HeaderSearch.Provider>
           </Suspense>
         </main>
+        {!cinema && path!=="/assistant" && <StudioChat key={currentId||"library"} shootId={currentId} frameId={shootId?targetFrame||undefined:undefined}
+          shootName={shoots.find(s=>s.id===currentId)?.name} workspace={active}/>}
         <canvas ref={bridge} className="photo-bridge" hidden aria-hidden="true"/>
         {coverStatus && <div className="cover-feedback" role="status">{coverStatus}</div>}
         <span className="sr-only" role="status" data-testid="status-bar">
@@ -452,7 +470,9 @@ export function Shell() {
           </nav>
         </Modal>
         <Modal open={searchOpen} onOpenChange={setSearchOpen} title="Search library" testId="quick-open">
-          <QuickOpen close={()=>setSearchOpen(false)}/>
+          <QuickOpen shortcuts={()=>setShortcutsOpen(true)}
+            cinema={surface ? {enabled:cinema, toggle:()=>setCinema(value=>!value)} : undefined}
+            settingsState={location.pathname==="/settings"?location.state:settingsState} close={()=>setSearchOpen(false)}/>
         </Modal>
         <Modal open={shortcutsOpen} onOpenChange={setShortcutsOpen} title="Shortcuts" xl testId="shortcut-sheet">
           <ShortcutBrowser/>

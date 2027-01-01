@@ -306,6 +306,8 @@ def _set_curve(desc: ET.Element, name: str, points: list[str]) -> None:
 
 def _apply_sliders(desc: ET.Element, sliders: dict, process_version: str | None) -> None:
     """Write owned develop fields. Leave every other attribute and child."""
+    if "StudioLevelV1" in sliders:
+        _set_attr(desc, "aos", "StudioLevelV1", sliders["StudioLevelV1"])
     white_balance = sliders.get("WhiteBalance")
     if white_balance is None and ("Temperature" in sliders or "Tint" in sliders):
         white_balance = "Custom"
@@ -546,6 +548,9 @@ def apply_develop(
     _apply_cull(patch, cull or {}, preset_ref, prediction_id)
     children = {child.tag: child for child in patch}
     tags = list(patch.attrib) + list(children)
+    if ("StudioLevelV1" not in sliders
+            and any(field in sliders for field in (*CROP_EDGES, "CropAngle", "StraightenAngle"))):
+        tags.append(_q("aos", "StudioLevelV1"))
     if patch.get(_q("crs", "WhiteBalance")) == "As Shot":
         tags.extend([_q("crs", "Temperature"), _q("crs", "Tint")])
     for tag in tags:
@@ -754,7 +759,79 @@ def write_native_finish(text, rows, intensity):
     return _serialize(root)
 
 
+def same_personal_crop(text, prediction_id, angle, margins):
+    """Recognize the exact geometry just emitted by this prediction, never authorize a write."""
+    if not prediction_id or set(margins) != set(CROP_EDGES):
+        return False
+    properties = _properties(text)
+    return (
+        properties.get(("aos", "PredictionId")) == prediction_id
+        and properties.get(("crs", "HasCrop")) == "True"
+        and all(properties.get(("crs", key)) == format_crs(key, value)
+                for key, value in {"CropAngle": angle, **margins}.items())
+    )
+
+
+def level_fields(width, height, orientation, recipe, fractions):
+    """Encode only new full-frame straightens. Custom and older crops keep their basis."""
+    from .geometry import level_diagonal
+
+    if (not recipe.get("constrain") or type(recipe.get("xmp_level")) is not int
+            or recipe["xmp_level"] != 1 or recipe.get("aspect") != "original"
+            or any(recipe.get(k) for k in ("crop", "rotation", "flip_h", "flip_v", "spots"))):
+        return {}
+    # Use the exact signed angle that will reach Camera Raw, including rounding.
+    angle = _round_places(fractions["CropAngle"], 2)
+    fields = level_diagonal(width, height, orientation, angle)
+    if fields:
+        fields["StudioLevelV1"] = f"{width}x{height}@{orientation}"
+    return fields
+
+
+def _level_recipe(attrs, sliders, source_orientation, source_size):
+    """Recognize our level only while all the Adobe fields still agree."""
+    from .geometry import level_diagonal, normalize_recipe
+
+    marker = attrs.get(("aos", "StudioLevelV1"), "")
+    match = re.fullmatch(r"([0-9]{2,6})x([0-9]{2,6})@([1368])", marker)
+    if not match or attrs.get(("crs", "HasCrop"), "").lower() != "true":
+        return None
+    w, h, orientation = map(int, match.groups())
+    angle = sliders.get("CropAngle")
+    if (source_size is not None and source_size != (w, h)
+            or source_orientation not in (None, orientation)
+            or attrs.get(("tiff", "Orientation"), "1") != str(orientation)
+            or angle is None or sliders.get("StraightenAngle") != angle):
+        return None
+    expected = level_diagonal(w, h, orientation, angle)
+    if not expected or any(sliders.get(k) != _round_places(v, 6) for k, v in expected.items()):
+        return None
+    return normalize_recipe({
+        "angle": angle, "lightroom_angle": True, "constrain": True,
+        "xmp_level": 1, "user": True,
+    })
+
+
+def clear_staged_level(text: str) -> str:
+    """Remove only an intact Studio level after reset on an owned staging copy."""
+    attrs = _properties(text, structures=set())
+    if ("aos", "StudioLevelV1") not in attrs:
+        return text
+    fields = (*CROP_EDGES, "CropAngle", "StraightenAngle")
+    sliders = {k: float(attrs["crs", k]) for k in fields}
+    if not _level_recipe(attrs, sliders, None, None):
+        raise ValueError("The staged crop changed.")
+    root = ET.fromstring(text)
+    for node in _descriptions(root):
+        for key in [_q("crs", k) for k in (*fields, "HasCrop")] + [_q("aos", "StudioLevelV1")]:
+            node.attrib.pop(key, None)
+            for child in node.findall(key):
+                node.remove(child)
+    return _serialize(root)
+
+
 def read_lightroom_sidecar(path: Path, *, source_orientation: int | None = None,
+                           source_size: tuple[int, int] | None = None,
                            review_fields: set[str] | None = None, include_detail: bool = False) -> dict | None:
     """Develop sliders, crop, rating, label, and pick from a sidecar beside a raw.
 
@@ -826,7 +903,8 @@ def read_lightroom_sidecar(path: Path, *, source_orientation: int | None = None,
         **({"metadata_only": True} if include_detail and NAMESPACES["crs"] not in text else {}),
         "sliders": {name: value for name, value in sliders.items() if name not in {"CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle"}},
         "crop_sliders": {name: sliders[name] for name in ("CropTop", "CropLeft", "CropBottom", "CropRight", "CropAngle", "StraightenAngle") if name in sliders},
-        "recipe": recipe_from_lightroom(sliders, relative_orientation(source_orientation, orientation)),
+        "recipe": _level_recipe(attrs, sliders, source_orientation, source_size)
+                  or recipe_from_lightroom(sliders, relative_orientation(source_orientation, orientation)),
         **({"orientation_basis": "display"} if source_orientation is not None else {}),
         "rating": rating,
         "label": label,

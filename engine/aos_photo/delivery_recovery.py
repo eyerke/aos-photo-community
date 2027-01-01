@@ -32,10 +32,12 @@ def validate_saved(result):
 class PublishedFiles:
     """Bind the receipt to the staged inode, never a later occupant of its name."""
 
-    def __init__(self, previous, journal):
+    def __init__(self, previous, journal, check=None):
+        self.check = check
         self.files = list(previous.get("files") or [])
         self.identities = list(previous.get("identities") or [])
         self.sizes = list(previous.get("sizes") or [])
+        self.origins = list(previous.get("origins") or [None] * len(self.files))
         self.journal = journal
         self.candidate = None
 
@@ -43,17 +45,20 @@ class PublishedFiles:
         record = self.journal.before_link(key, paired, fingerprint) if self.journal else None
 
         def capture(temp, destination):
+            if self.check:
+                self.check(key[0])
             # A collision can call this repeatedly. Commit only the winning link.
             identity = record(temp, destination) if record else _identity(temp)
-            self.candidate = (destination, identity)
+            self.candidate = (destination, identity, key[0])
         return capture
 
     def append(self, path):
         if not self.candidate or self.candidate[0] != path:
             raise ValueError("Missing export identity.")
-        _, identity = self.candidate
+        _, identity, fid = self.candidate
         self.candidate = None
         self.files.append(str(path))
+        self.origins.append(fid)
         self.identities.append(identity[:3])
         self.sizes.append(identity[3])
 
@@ -61,12 +66,27 @@ class PublishedFiles:
 class Journal:
     def __init__(self, db, job, connection, previous=None):
         self.db, self.job = db, job
+        self.prior = previous
         # Preserve the earlier checkpoint even if a retry dies while queued.
         connection.execute("INSERT INTO delivery_runs(job, owner, plan) VALUES (?,?,?)",
                            (job, os.getpid(), json.dumps(previous) if previous else None))
 
     def start(self, plan):
         self.db.execute("UPDATE delivery_runs SET plan=? WHERE job=?", (json.dumps(plan), self.job))
+
+        # From here on the new delivery may have published files.
+        self.prior = None
+
+    def restore_queued_retry(self):
+        """A failed validation before start cannot have published any files."""
+        if not self.prior:
+            return False
+        with self.db.transaction() as conn:
+            cursor = conn.execute("""UPDATE jobs SET status='cancelled', step='recovered',
+                message='Export changed before it could resume. Review the original settings.',
+                result_json=? WHERE id=? AND result_json IS NULL AND status IN ('running','cancelled')""",
+                (json.dumps(self.prior), self.job))
+        return cursor.rowcount == 1
 
     def before_link(self, key, needs_sidecar=False, fingerprint=None):
         def record(temp, destination):
@@ -102,6 +122,7 @@ def _replay(conn, job, plan):
             continue
         if (fid, pid) not in pending:
             continue
+        plan.setdefault("origins", [None] * len(plan["files"])).append(fid)
         plan["files"].append(name)
         if "gallery_frames" in plan:
             plan["gallery_frames"].append(fid)

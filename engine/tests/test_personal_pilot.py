@@ -128,3 +128,42 @@ def test_blind_ballot_hides_arm_and_counts_delivery(tmp_path, monkeypatch):
     assert result["personal"] == result["deliver_personal"] == 1 and not result["default"]
     with pytest.raises(ValueError, match="changed"):
         pilot.tally(out, "other")
+
+
+def test_three_arm_gallery_times_are_observed_only(tmp_path):
+    import csv
+    held, out = tmp_path/"held", tmp_path/"out"
+    held.mkdir()
+    raw = held/"private.ARW"
+    raw.write_bytes(b"private")
+    name = content_hash(raw).split(":")[1]
+    arms = {}
+    for arm in ("default","first","scripted"):
+        (out/arm).mkdir(parents=True)
+        data = xmp.render_xmp(dict(Exposure2012=.2), {}, "saved@"+arm, arm).encode()
+        (out/arm/(name+".xmp")).write_bytes(data)
+        arms[arm] = {"hashes":{name:pilot._digest(data)}}
+    manifest = json.dumps({"arms":arms, "training_rows":0}).encode()
+    (out/"predictions.json").write_bytes(manifest)
+    receipt = pilot.blind(held,out,pilot._digest(manifest))
+    with pytest.raises(ValueError, match="gallery"):
+        pilot.tally(out,receipt)
+    def fill(file, rows):
+        path = out/"review"/file
+        header = path.read_text().splitlines()[0]
+        with path.open("w") as f:
+            f.write(header+"\n")
+            csv.writer(f).writerows(rows)
+    fill("choices.csv", [[name,"C","no","yes","yes","indoor","","cast"]])
+    galleries = [["A",7,"yes",3,3,0,"test",""],["B",3,"no",3,1,1,"test",""],["C",9,"yes",3,3,0,"test",""]]
+    fill("gallery.csv",galleries)
+    result = pilot.tally(out, receipt)
+    order = json.loads((out/"private-order.json").read_bytes())[name]
+    assert result[order[2]] == 1
+    assert result["gallery"][order[1]]["minutes_per_approved_gallery"] is None
+    assert result["gallery"][order[1]]["render_failures"] == 1
+    assert result["conditions"]["indoor / unknown"]["notes"] == ["cast"]
+    galleries[0][1] = "nan"
+    fill("gallery.csv",galleries)
+    with pytest.raises(ValueError, match="gallery"):
+        pilot.tally(out, receipt)

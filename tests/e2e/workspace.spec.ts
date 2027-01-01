@@ -30,7 +30,10 @@ test("library sorting, search, view preference and editing continuity", async ({
     await expect(t("shoot-row").first()).toBeVisible()
   }
   await page.getByRole("button", { name: "Grid view" }).click()
-  await page.locator("article").filter({ has: page.getByRole("link", { name: "Review" }) }).first().getByTestId("shoot-row").click()
+  await page.locator("article").filter({ has: page.getByRole("link", { name: "Cull", exact: true }) }).first().getByTestId("shoot-row").click()
+  await expect(t("proof-sheet")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.getByRole("link", { name: "Cull", exact: true }).click()
   await t("cull-tile").nth(1).click()
   await expect(t("loupe-image")).toBeVisible()
   const id = new URL(page.url()).pathname.split("/").pop()!

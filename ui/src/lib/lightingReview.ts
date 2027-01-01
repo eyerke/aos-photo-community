@@ -22,9 +22,16 @@ function median(values:number[]) {
 
 // These are recipe differences. They cannot establish that a face is dark or
 // a deliberate change of light is wrong. Compare only within a real sequence.
-export function lightingChecks(groups:LightingGroup[],outliers:Set<string>):Check[] {
+export function lightingChecks(groups:LightingGroup[],outliers:Set<string>,avoidReference=outliers):Check[] {
+  return lightingReport(groups,outliers,avoidReference).checks
+}
+
+export function lightingReport(groups:LightingGroup[],outliers:Set<string>,avoidReference=outliers) {
   const checks:Check[]=[]
+  const compared=new Set<string>()
+  let total=0
   for(const group of groups){
+    total+=group.count
     const frames=group.frames.filter(f=>fields.some(([k])=>Number.isFinite(f[k])))
     if(frames.length<2 || group.id==="ungrouped")continue
     const centers=fields.map(([k])=>median(frames.flatMap(f=>typeof f[k]==="number"?[f[k]]:[])))
@@ -34,13 +41,17 @@ export function lightingChecks(groups:LightingGroup[],outliers:Set<string>):Chec
         return value==null || center==null ? 0 : Math.abs(value-center)/step
       }))
       return {frame,distance}
-    }).sort((a,b)=>Number(outliers.has(a.frame.id))-Number(outliers.has(b.frame.id)) || a.distance-b.distance)
+    }).sort((a,b)=>Number(avoidReference.has(a.frame.id))-Number(avoidReference.has(b.frame.id)) || a.distance-b.distance)
     const reference=ranked[0].frame
     for(const {frame} of ranked.slice(1)){
       let priority=0, reason=""
       fields.forEach(([key,step,name,unit],i)=>{
         const value=frame[key], baseline=reference[key], center=centers[i]
         if(value==null || baseline==null || center==null)return
+        if(Number.isFinite(value) && Number.isFinite(baseline)){
+          compared.add(reference.id)
+          compared.add(frame.id)
+        }
         const diff=value-baseline
         const distance=Math.abs(value-(frames.length===2 ? baseline : center))/step
         if(distance<1 || distance<=priority || Math.abs(diff)<step)return
@@ -54,5 +65,5 @@ export function lightingChecks(groups:LightingGroup[],outliers:Set<string>):Chec
       if(reason)checks.push({group:group.id,frame:frame.id,reference:reference.id,reason,priority})
     }
   }
-  return checks.sort((a,b)=>b.priority-a.priority)
+  return {checks:checks.sort((a,b)=>b.priority-a.priority), compared:compared.size, total}
 }

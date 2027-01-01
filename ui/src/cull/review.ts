@@ -9,10 +9,10 @@ export const LABEL_COLOR: Record<string,string> = {
 
 export const FILTERS = [
   { label: "All", id: "all" },
-  { label: "Keeper", id: "keepers" },
-  { label: "Maybe", id: "maybe" },
+  { label: "Flagged", id: "keepers" },
+  { label: "Unflagged", id: "maybe" },
   { label: "Five stars", id: "heroes" },
-  { label: "Reject", id: "rejects" },
+  { label: "Rejected", id: "rejects" },
   { label: "Check eyes", id: "eyes" },
   { label: "Needs review", id: "review" },
 ] as const
@@ -33,7 +33,7 @@ export function filterSummary(refine?: Refinement) {
   if (!refine) return ""
   const {rating,exact,colors,issues} = refine
   const stars = rating === undefined ? "" : rating === 0 ? "Unrated" : rating+"★"+(exact || rating===5 ? "" : "+")
-  return [refine.noBurstPick ? "Bursts without a pick" : "",stars,colors?.map(color=>color==="None" ? "No label":color).join(" / "),issues?.join(" / ")].filter(Boolean).join(" · ")
+  return [refine.noBurstPick ? "Bursts without a flag" : "",stars,colors?.map(color=>color==="None" ? "No label":color).join(" / "),issues?.join(" / ")].filter(Boolean).join(" · ")
 }
 
 function matchesRefinement(frame:Frame, {rating,exact,colors,issues}:Refinement) {
@@ -54,12 +54,13 @@ export type ReviewState = {
   // An explicit Cull → Develop handoff freezes the visible IDs, even if an
   // individual rating changes while editing. Grid reopens the original filters.
   batch?: string[]
+  workflow?: "picks" | "remaining"
   refine?: Refinement
   shootId: string
   query: string
   filter: typeof FILTERS[number]["id"]
   v2Filter: "all" | V2CullState
-  columns: number
+  columns?: number
   infantMode: boolean
   autoAdvance: boolean
 }

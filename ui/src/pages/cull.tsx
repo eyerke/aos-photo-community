@@ -12,7 +12,10 @@ import {GroupRepair} from "../cull/GroupRepair.tsx"
 import {PreparePreviews} from "../cull/PreparePreviews.tsx"
 import {RenameOriginals} from "../cull/RenameOriginals.tsx"
 import {CameraSync} from "../cull/CameraSync.tsx"
-import {ShortlistReview, type Shortlist} from "../cull/ShortlistReview.tsx"
+import { CullLearning } from "../cull/CullLearning.tsx"
+import { ShortlistAlternatives } from "../cull/ShortlistAlternatives.tsx"
+import { burstReceipt } from "../lib/burstChoices.ts"
+import { PlanFirstCull, ShortlistSheet, type TargetGuide } from "../cull/ShortlistSheet.tsx"
 import { RevealOriginal } from "../components/AppleTools.tsx"
 import { Keywords } from "../components/Keywords.tsx"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
@@ -22,8 +25,9 @@ import {usePhotoDecision, useAutoAdvance, useDecisionSession, type DecisionResul
 import {filterSummary,type Refinement,FILTERS,checkEyes,useReviewState,matchingFrames,groupIndex,unpickedBursts} from "../cull/review.ts"
 import { PanelDivider } from "../components/PanelDivider.tsx"
 import { useLibraryPlace, readPreference, storePreference } from "../lib/library.ts"
-import { HardDriveDownload, GalleryVerticalEnd, ArrowLeftRight, Undo2, WandSparkles, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
+import { Camera, FileImage, HardDriveDownload, GalleryVerticalEnd, ArrowLeftRight, Undo2, WandSparkles, SquareCheck, ListFilter, ArrowRight, ChevronLeft, ChevronRight, PanelRight, X, Search, SlidersHorizontal, ScanEye, Info, LayoutGrid, Columns2, GalleryHorizontal, Maximize2 } from "lucide-react"
 import { createPortal } from "react-dom"
+import { GridPeek } from "../cull/GridPeek.tsx"
 import { CullScope } from "../cull/CullScope.tsx"
 import { CullViewSlot, FrameFocus } from "../status.ts"
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -41,7 +45,7 @@ import {
   ZoomStage,
   type OverlayBox,
 } from "../cull/board.tsx"
-import {mergeDecisions, decisionSummary, frameV2Meta, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
+import {mergeDecisions, decisionSummary, frameV2Meta, reviewLabel, useCullSelection, V2_STATE_META, type V2CullState} from "../cull/selection.ts"
 import { BurstSurvey } from "../cull/BurstSurvey.tsx"
 import { EyeZoomStrip } from "../cull/EyeZoomStrip.tsx"
 import { cullCommand, type CullCommand, type CullPlace } from "../cull/keys.ts"
@@ -58,6 +62,12 @@ function quantity(count: number, noun: string) {
 
 export function CullPage() {
   const { shootId = "" } = useParams()
+  // A Quick Open jump can keep this route mounted while changing shoots.
+  // Never pair the new shoot's commands with the previous shoot's photos.
+  return <CullWorkspace key={shootId} shootId={shootId}/>
+}
+
+function CullWorkspace({shootId}:{shootId:string}) {
   const navigate = useNavigate()
   const review = useReviewState(shootId)
   const [frames, setFrames] = useState<Frame[] | null>(null)
@@ -86,17 +96,13 @@ export function CullPage() {
   },[toast])
   const [shootName, setShootName] = useState("This shoot")
   const [importedAt, setImportedAt] = useState<string | null>(null)
+  const [learningOpen, showLearning] = useState(false)
+  const [alternativesOpen, showAlternatives] = useState(false)
+  const [targetGuide, setTargetGuide] = useState<TargetGuide>()
+  const [firstTarget,setFirstTarget] = useState<{count:number;percent:boolean}>()
   const [targetsOpen, setTargetsOpen] = useState(false)
-  const [exactMode, setExactMode] = useState<"number" | "percent">("number")
-  const [exactValue, setExactValue] = useState(10)
-  const shortlistEscape=useRef<(()=>boolean)|null>(null)
   const [shortlistUndo,setShortlistUndo] = useState<string|null>(null)
-  const [overrides,setOverrides]=useState<Record<string,"pin"|"exclude">>({})
-  const pinned=Object.keys(overrides).filter(id=>overrides[id]==="pin")
-  const excluded=Object.keys(overrides).filter(id=>overrides[id]==="exclude")
-  const [avoidBlinks,setAvoidBlinks] = useState(false)
-  const [exact, setExact] = useState(false)
-  const [preview, setPreview] = useState<{ key: string; source: Frame[] | null; plan?: Shortlist; error?: string } | null>(null)
+  const [shortlistSettings, setShortlistSettings] = useState({exact:true, avoidBlinks:false,spread:false})
   const [applying, setApplying] = useState(false)
   const [topNote, setTopNote] = useState<string | null>(null)
   const slot=useContext(CullViewSlot)
@@ -109,7 +115,7 @@ export function CullPage() {
     return ()=>media.removeEventListener("change",update)
   },[])
   const search = useRef<HTMLInputElement>(null)
-  const gridSize = useRef({columns:1,pageRows:1})
+  const gridSize = useRef({columns:1,pageRows:1,rowsAbove:1})
   const [query, setQuery] = useState(review?.query ?? "")
   const [refine,setRefine] = useState<Refinement>(review?.refine ?? {})
   const [filtersOpen,setFiltersOpen] = useState(false)
@@ -140,15 +146,19 @@ export function CullPage() {
       window.innerWidth<640 ? 2 : Math.max(3,Math.min(7,Math.round(window.innerWidth/290))))
   })
   // Window size determines the initial density until the photographer changes it.
+  const [automaticDensity,setAutomaticDensity]=useState(()=>!readPreference("studio-grid-columns"))
   const previousColumns=useRef(columns)
   useEffect(()=>{
-    if(previousColumns.current!==columns)storePreference("studio-grid-columns",String(columns))
+    if(previousColumns.current!==columns){
+      setAutomaticDensity(false)
+      storePreference("studio-grid-columns",String(columns))
+    }
     previousColumns.current=columns
   },[columns])
   const [stacking, setStacking] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selectedIds, setSelectedIds] = useCullSelection(shootId)
-  const [selectionMode,setSelectionMode] = useState(!!review?.batch)
+  const [selectionMode,setSelectionMode] = useState(!!review?.batch && !review.workflow)
   const [focusId, setFocusId] = useState(() => new URLSearchParams(window.location.search).get("focus"))
   const shareFocus = useContext(FrameFocus)
   const [view, setView] = useState<"grid" | "survey" | "compare">("grid")
@@ -160,7 +170,7 @@ export function CullPage() {
   const [customZoom, setCustomZoom] = useState({ scale: 1, x: .5, y: .5 })
   const [zoomToken, setZoomToken] = useState(0)
   const [nudge, setNudge] = useState<{ factor: number; id: number } | null>(null)
-  const [compareNote, setCompareNote] = useState<string | null>(null)
+  const [compareHint, setCompareHint] = useState<"batch" | "grid" | null>(null)
   const [blinkNote, setBlinkNote] = useState<string | null>(null)
   const [blinkfixOn, setBlinkfixOn] = useState(false)
   const [preparation, setPreparation] = useState<{photos:Frame[];scope:string}>()
@@ -178,10 +188,11 @@ export function CullPage() {
   }, [shootId])
 
   const load = useCallback((signal?: AbortSignal) => {
-    return api<{ frames: Frame[]; shortlist_undo?:string|null }>(`/shoots/${shootId}/frames?review=true`, {signal}).then(payload => {
+    return api<{ frames: Frame[]; shortlist_undo?:string|null; shortlist_target?:TargetGuide }>(`/shoots/${shootId}/frames?review=true`, {signal}).then(payload => {
       if (!signal?.aborted) {
         setFrames(payload.frames)
         setShortlistUndo(payload.shortlist_undo??null)
+        setTargetGuide(payload.shortlist_target)
       }
     })
   }, [shootId])
@@ -191,6 +202,12 @@ export function CullPage() {
     void load(controller.signal).catch((err: Error) => !controller.signal.aborted && setError(err.message))
     return () => controller.abort()
   }, [load])
+
+  useEffect(()=>{
+    const refresh=(event:Event)=>{if((event as CustomEvent).detail?.shoot===shootId)void load().catch((err:Error)=>setError(err.message))}
+    window.addEventListener("studio:flags",refresh)
+    return ()=>window.removeEventListener("studio:flags",refresh)
+  },[load,shootId])
 
   async function runCull() {
     if(decisionBusy || undoOpen || undoPending.current || job) return
@@ -204,8 +221,9 @@ export function CullPage() {
       })
       const done = await waitJob(created.job_id, setJob)
       const result = done.result as { frames: number; keepers: number; rejects: number; review: number }
-      setToast(`Culled ${result.frames} photos: ${result.keepers} keepers, ${result.rejects} rejects, ${result.review} to review.`)
+      setToast(`${result.keepers} flagged · ${result.rejects} rejected · ${result.review} to review`)
       await load()
+      return true
     } catch (err) {
       const message = err instanceof Error ? err.message : copy["E-CUL-01"]
       if (message !== "Cancelled") setError(message)
@@ -223,12 +241,17 @@ export function CullPage() {
   const counts = useMemo(() => {
     const keep = frames?.filter(frame=>frame.pick===1).length ?? 0
     const v2: Record<V2CullState, number> = { picked: 0, extra: 0, mine: 0, look: 0, not: 0, rej: 0 }
+    let picks=0, rejects=0, five=0, eyes=0
     for (const frame of pool) {
+      if (frame.pick===1) picks++
+      if (frame.pick===-1) rejects++
+      if (frame.rating===5) five++
+      if (checkEyes(frame)) eyes++
       const g = groupLookup.get(frame.group_id || frame.id) || [frame]
       const st = frameV2Meta(frame, g, infantMode).state
       v2[st] += 1
     }
-    return { keep, v2, five:pool.filter(frame=>frame.rating===5).length, eyes: pool.filter(checkEyes).length }
+    return { keep, v2, picks, rejects, five, eyes }
   }, [frames, pool, groupLookup, infantMode])
 
   const cameras = useMemo(() => {
@@ -304,6 +327,10 @@ export function CullPage() {
   const pair = useComparePair(view==="compare",visible,selected,setSelectedIds,setFocusId)
   const selecting = view==="grid" && selectionMode
   const chosenIds = useMemo(()=>visible.filter(f=>selected.has(f.id)).map(f=>f.id),[visible,selected])
+  const comparisonReady = chosenIds.length>=2 && chosenIds.length<=4
+  const compareNote = compareHint==="batch" ? "Select 2 to 4 visible photos to compare." :
+    compareHint==="grid" ? "Select 2 to 4 photos with ⌘-click or Shift-click, then press C." : null
+  if (compareHint && (comparisonReady || selecting!==(compareHint==="batch"))) setCompareHint(null)
   const hiddenCount = Math.max(0,selected.size-chosenIds.length)
   const stacked = view==="grid" && stacking && !selecting
   const gridItems = useMemo(()=>burstItems(visible,expanded,stacked),[visible,expanded,stacked])
@@ -330,6 +357,16 @@ export function CullPage() {
   const editTarget = selecting && chosenIds.length && (!activeId || !selected.has(activeId)) ? chosenIds[0] : activeId
   const editReview = useMemo(()=>selecting ? {...criteriaState,batch:chosenIds} : criteriaState,
     [selecting,chosenIds,criteriaState])
+  // Use only visible, editable picks. Preserve the source filters for Back to Cull.
+  const pickBatch = useMemo(()=>filtered.filter(f=>f.pick===1 && !f.preview_only).map(f=>f.id),[filtered])
+  const editingPicks = view==="grid" && filter==="keepers"
+  function editPicks() {
+    if (!pickBatch.length || decisionBusy || job || applying) return
+    const target = activeId && pickBatch.includes(activeId) ? activeId : pickBatch[0]
+    navigate(`/shoots/${shootId}/edit/${target}`,{state:{
+      review:{...criteriaState,workflow:"picks",batch:pickBatch},
+    }})
+  }
   function editSelection() {
     if (!editTarget || (selecting && (!chosenIds.length || job || decisionBusy))) return
     const targetReview = view==="survey" ? {...criteriaState,batch:[editTarget]} : editReview
@@ -399,8 +436,8 @@ export function CullPage() {
           && (event.target===document.body || (event.target instanceof Element && event.target.closest('[role="grid"]')))) {
         const whole=event.ctrlKey || event.metaKey
         if (!whole || event.key==="Home" || event.key==="End") {
-          const {columns,pageRows}=gridSize.current
-          const index=gridTarget(event.key,activeIndex,navigation.length,columns,pageRows,whole)
+          const {columns,pageRows,rowsAbove}=gridSize.current
+          const index=gridTarget(event.key,activeIndex,navigation.length,columns,event.key==="PageUp" ? rowsAbove : pageRows,whole)
           if(index!==null) {
             event.preventDefault()
             setFocusId(navigation[index].id)
@@ -450,7 +487,7 @@ export function CullPage() {
         setZoomMode("fit")
         return
       }
-      if (event.repeat && ["pick","reject","unflag","rate","label","pin"].includes(command.type)) return
+      if (event.repeat && ["pick","reject","unflag","rate","label","pin","swap"].includes(command.type)) return
       runCommand(command)
     }
     window.addEventListener("aos-shortcut", onShortcut)
@@ -520,7 +557,7 @@ export function CullPage() {
           method:"POST",body:JSON.stringify({frame_id:id,review_session:session,...body})
         })
         setFrames(current=>current && mergeDecisions(current,[frame]))
-        const action = body.undo ? "Restored" : body.pick===1 ? "Picked" : body.pick===-1 ? "Rejected" :
+        const action = body.undo ? "Restored" : body.pick===1 ? "Flagged" : body.pick===-1 ? "Rejected" :
           body.pick===0 ? "Unflagged" : body.rating ? body.rating+" ★" : body.rating===0 ? "Rating cleared" : body.label || "Label cleared"
         const message = success || action+" · "+frame.filename
         setLastDecision(token ? {id,token,message} : next_undo ? {...next_undo,message} : undefined)
@@ -548,6 +585,8 @@ export function CullPage() {
   }
 
   function runCommand(command: CullCommand) {
+    if (!frames && (command.type === "compare" || command.type === "survey")) return
+    if (command.type === "swap") return pair.swap()
     if (command.type === "pin") {
       if(activeId) pair.toggle(activeId)
       return
@@ -565,7 +604,7 @@ export function CullPage() {
       if(view!=="survey" && chosen.length>=2 && !selected.has(focused?.id??"")) setFocusId(chosen[0].id)
       freezeReview(new Set(visible.map(f=>f.id)))
       setView((current) => (current === "survey" ? "grid" : "survey"))
-      setCompareNote(null)
+      setCompareHint(null)
       return
     }
     if (command.type === "compare") {
@@ -574,7 +613,7 @@ export function CullPage() {
         setView("grid")
         return
       }
-      if (chosen.length < 2 && focused) {
+      if (!selecting && chosen.length < 2 && focused) {
         const index = visible.findIndex((frame) => frame.id === focused.id)
         const pair = [focused, comparePartner(visible,index,eyeSwap.alternate)].filter(Boolean) as Frame[]
         if (pair.length >= 2) {
@@ -584,10 +623,10 @@ export function CullPage() {
         }
       }
       if (chosen.length < 2 || chosen.length > 4) {
-        setCompareNote("Select 2 to 4 photos with ⌘-click or Shift-click, then press C.")
+        setCompareHint(selecting ? "batch" : "grid")
         return
       }
-      setCompareNote(null)
+      setCompareHint(null)
       freezeReview(new Set(visible.map(f=>f.id)))
       if (!chosen.some(f=>f.id===activeId)) setFocusId(chosen[0].id)
       setView("compare")
@@ -641,41 +680,26 @@ export function CullPage() {
     }
   }
 
-  const total = frames?.length ?? 0
-  const target = exactMode === "percent" ? Math.max(1, Math.round(total * exactValue / 100)) : exactValue
-  const targetPath = `/shoots/${shootId}/select-top`
-  const validTarget = Number.isInteger(exactValue) && exactValue > 0 && exactValue <= (exactMode === "percent" ? 100 : total)
-
-  const key = JSON.stringify({ n: target, exact, avoid_blinks:avoidBlinks, pinned, excluded, preview: true })
-  const currentPlan = preview?.key === key && preview.source === frames ? preview : null
-  const plan = currentPlan?.plan
-  const exactNote = currentPlan?.error
-
-  function openTargets() {
-    setPreview(null)
-    setOverrides({})
+  async function openTargets() {
     setMoreOpen(false)
-    setExactMode("number")
-    setExactValue(Math.max(1, Math.min(counts.keep || total, 100)))
-    setTargetsOpen(true)
+    setFirstTarget(undefined)
+    // Manual decisions update individual tiles between loads. Refresh the
+    // guide too, so newly protected flags are included in its starting size.
+    try {
+      if(culled) await load()
+      setTargetsOpen(true)
+    } catch {
+      setToast("Couldn’t refresh this shoot. Try opening Shortlist again.")
+    }
   }
-
-  useEffect(() => {
-    if (!targetsOpen || !validTarget || !culled) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      void api<Shortlist>(targetPath, {
-        method: "POST", signal: controller.signal,
-        body: key,
-      }).then(result => {
-        if(!result.revision || !Array.isArray(result.selected_ids) || !Array.isArray(result.available_ids)) throw new Error("Restart Studio—Y Photo to update the culling engine.")
-        if (!controller.signal.aborted) setPreview({ key, source: frames, plan: result })
-      }).catch(err => {
-        if (!controller.signal.aborted) setPreview({ key, source: frames, error: err instanceof Error ? err.message : "Preview unavailable" })
-      })
-    }, 200)
-    return () => { window.clearTimeout(timer); controller.abort() }
-  }, [targetsOpen, targetPath, key, validTarget, culled, frames])
+  async function prepareShortlist(value?:{count:number;percent:boolean}){
+    setTargetsOpen(false)
+    setFirstTarget(value)
+    if(await runCull()){
+      setShortlistSettings({exact:true,avoidBlinks:false,spread:false})
+      setTargetsOpen(true)
+    }
+  }
 
   async function undoShortlist() {
     if(!shortlistUndo || applying || job || decisionBusy) return
@@ -699,33 +723,11 @@ export function CullPage() {
     }
   }
 
-  async function applyTarget() {
-    if (!plan || applying || decisionBusy || !validTarget) return
-    setApplying(true)
-    try {
-      const result = await api<Shortlist>(targetPath, {
-        method: "POST", body: JSON.stringify({ n: target, exact, avoid_blinks:avoidBlinks, pinned, excluded, revision:plan.revision }),
-      })
-      setLastDecision(undefined)
-      await load()
-      setTargetsOpen(false)
-      setTopNote(`${quantity(result.selected,"pick")} across ${quantity(result.scenes,"scene")} · ${quantity(result.locked,"locked pick")} preserved`)
-      clearFilters()
-      setFilter("keepers")
-      setStacking(false)
-      setView("grid")
-    } catch (err) {
-      setPreview({ key, source: frames, error: err instanceof Error ? err.message : "Selection failed" })
-    } finally {
-      setApplying(false)
-    }
-  }
-
   const modes = <div className="cull-modes" role="group" aria-label="Review view">
-    <button aria-label="Grid" title="Grid (G)" aria-keyshortcuts="G" aria-pressed={view === "grid"} onClick={()=>setView("grid")}><LayoutGrid/></button>
-    <button disabled={!focused} aria-label="Loupe" title="Loupe (E)" aria-keyshortcuts="E" onClick={()=>openLoupe(focused?.id)}><Maximize2/></button>
-    <button aria-label="Compare" title="Compare (C)" aria-keyshortcuts="C" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/></button>
-    <button aria-label="Survey" title="Survey (N)" aria-keyshortcuts="N" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/></button>
+    <button aria-label="Grid" title="Grid (G)" aria-keyshortcuts="G" aria-pressed={view === "grid"} onClick={()=>setView("grid")}><LayoutGrid/><span>Grid</span></button>
+    <button disabled={!focused} aria-label="Loupe" title="Loupe (E) · Hold Space for a quick preview" aria-keyshortcuts="E" onClick={()=>openLoupe(focused?.id)}><Maximize2/><span>Loupe</span></button>
+    <button disabled={!frames || (selecting && !comparisonReady)} aria-label="Compare" title={selecting && !comparisonReady ? "Select 2 to 4 visible photos to compare" : "Compare (C)"} aria-keyshortcuts="C" data-testid="compare-toggle" aria-pressed={view === "compare"} onClick={()=>runCommand({type:"compare"})}><Columns2/><span>Compare</span></button>
+    <button disabled={!frames} aria-label="Survey" title="Survey (N)" aria-keyshortcuts="N" data-testid="survey-toggle" aria-pressed={view === "survey"} onClick={()=>runCommand({type:"survey"})}><GalleryHorizontal/><span>Survey</span></button>
   </div>
 
   const display = view==="grid" && frames && !selecting && <div className="cull-layout" role="group" aria-label="Grid layout">
@@ -741,7 +743,7 @@ export function CullPage() {
   </div>
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="cull-workspace flex h-full min-h-0 flex-col overflow-hidden" data-view={view}>
       <div className="studio-cullbar cull-strip" role="group" aria-label="Culling tools" data-mode={view}>
         {slot && wide ? createPortal(<>{modes}{display}</>,slot) : modes}
         {view!=="compare" && frames && <div className="cull-browse">
@@ -752,7 +754,7 @@ export function CullPage() {
               setV2Filter(id)
               setFilter("all")
             }}/>
-          {!culled && <span className="manual-review" data-testid="cull-empty" title={copy["EM-CUL-01"]}>Manual review<span className="sr-only">{copy["EM-CUL-01"]}</span></span>}
+          {!culled && <span className={counts.keep ? "sr-only" : "manual-review"} data-testid="cull-empty" title={copy["EM-CUL-01"]}>Manual review<span className="sr-only">{copy["EM-CUL-01"]}</span></span>}
           <div className="cull-find">
             <Search size={14} />
             <input ref={search} type="search" aria-keyshortcuts="/" title="Find a photo (/)" aria-label="Find a photo" placeholder="Find a photo" value={query}
@@ -760,6 +762,7 @@ export function CullPage() {
               onChange={e=>setQuery(e.currentTarget.value)} />
             {query ? <button aria-label="Clear search" onClick={()=>{setQuery("");search.current?.focus()}}><X size={14}/></button> : <kbd aria-hidden="true">/</kbd>}
           </div>
+          {view==="grid" && <PhotoJump grid frames={navigation} position={activeIndex} visit={setFocusId}/>}
           <button ref={refineButton} className="cull-tool cull-filter" aria-label="Refine photos" aria-controls="review-refine"
             title={summary || "Filter by rating, color, warning or burst"} aria-expanded={filtersOpen} data-active={!!summary}
             onClick={()=>setFiltersOpen(open=>!open)}>
@@ -771,35 +774,36 @@ export function CullPage() {
               onClick={()=>{clearFilters();refineButton.current?.focus()}}><X size={14}/></button>}
           {!wide && display}
           {view==="grid" && !selecting && <button className="cull-tool cull-select" data-testid="select-photos" aria-label="Select photos"
-            title="Select photos to edit together"
+            title="Select photos to compare or edit together"
             onClick={()=>setSelectionMode(true)}><SquareCheck size={15}/><span>Select</span></button>}
         </div>}
-        {selecting ? <div className="selection-actions ml-auto" data-testid="selection-actions">
-          <output aria-live="polite">
-            <strong>{chosenIds.length} selected</strong>
-            {hiddenCount>0 && <span title="Hidden photos are excluded from editing">{hiddenCount} hidden</span>}
-          </output>
-          <button title="Select all visible photos (⌘A)" aria-label="Select all visible photos" disabled={!visible.length || chosenIds.length===visible.length}
-            onClick={()=>selectVisible(true)}>All</button>
-          <button title="Deselect visible photos (⌘D)" aria-label="Deselect visible photos" disabled={!chosenIds.length}
-            onClick={()=>selectVisible(false)}>Clear</button>
-          <button className="preview-launch" title="Prepare previews for offline review" aria-label="Prepare previews" disabled={!chosenIds.length || !!job || decisionBusy}
-            onClick={()=>setPreparation({photos:visible.filter(f=>selected.has(f.id)),scope:"Visible selection"})}>
-            <HardDriveDownload size={16}/><span>Previews</span>
-          </button>
-          <Keywords shoot={shootId} ids={chosenIds} hidden={hiddenCount} disabled={!!job||decisionBusy}/>
-          <button title="Leave selection mode (Esc)" onClick={()=>setSelectionMode(false)}>Done</button>
-          <Button size="sm" variant="primary" data-testid="edit-selection" disabled={!chosenIds.length || !!job || decisionBusy}
-            onClick={editSelection}>Edit {chosenIds.length}<ArrowRight size={14}/></Button>
-        </div> : <div className="cull-commands">
+        {view==="compare" && <div className="comparison-bar">
+          <CompareOrder pair={pair}/>
+          <div className="compare-scale" role="group" aria-label="Comparison zoom">
+            {(["fit","100","200"] as const).map(preset=><button type="button" key={preset}
+              aria-pressed={zoomMode===preset} onClick={()=>setZoomMode(preset)}>
+              {preset==="fit"?"Fit":preset+"%"}
+            </button>)}
+          </div>
+          <FaceNavigator focus={focus} compare/>
+        </div>}
+        {!selecting && <div className="cull-commands">
           <button className="cull-tool" title="Cull options" aria-label="Cull options" aria-haspopup="dialog"
             data-testid="cull-more" onClick={e=>{e.currentTarget.focus();setMoreOpen(true)}}><SlidersHorizontal size={16}/></button>
-          {culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>}
-          {focused && (view==="survey" || (frames && filtered.length<frames.length)) &&
+          {view!=="compare" && culled && <Button size="sm" variant="outline" data-testid="select-top-n" disabled={!!job || decisionBusy || applying} onClick={openTargets} title="Choose a count, a percentage or a suggested size">Shortlist…</Button>}
+          {view!=="compare" && !culled && <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy}
+            variant={view==="survey" || filtered.length!==frames?.length || pickBatch.length ? "outline" : "primary"}
+            onClick={()=>void runCull()}>Run cull <small aria-hidden="true" className="opacity-80">Beta</small></Button>}
+          {view!=="compare" && focused && (view==="survey" || (frames && filtered.length<frames.length)) &&
             <Button size="sm" variant="primary" data-testid="develop-current"
+              disabled={!!job || decisionBusy || applying || (editingPicks && !pickBatch.length)}
               title={view==="survey" ? "Edit only "+focused.filename : "Edit filtered photos"}
-              onClick={editSelection}>{view==="survey" ? "Edit photo" : "Edit "+filtered.length} <ArrowRight size={14}/></Button>}
-          {!culled && <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy} variant="primary" onClick={()=>void runCull()}>Run cull</Button>}
+              onClick={editingPicks ? editPicks : editSelection}>
+              {view==="survey" ? "Edit photo" : "Edit "+(editingPicks ? pickBatch.length : filtered.length)} <ArrowRight size={14}/>
+            </Button>}
+          {view==="grid" && !!pickBatch.length && filtered.length===frames?.length &&
+            <Button size="sm" variant="primary" data-testid="edit-picks" disabled={!!job || decisionBusy || applying}
+              aria-label={`Edit ${quantity(pickBatch.length,"flagged photo")}`} onClick={editPicks}>Edit {pickBatch.length} flagged <ArrowRight size={14}/></Button>}
         </div>}
       </div>
         <div className="eye-tools empty:hidden" data-testid="cull-summary">
@@ -821,7 +825,7 @@ export function CullPage() {
       <Modal open={moreOpen} onOpenChange={setMoreOpen} title="Cull options" testId="cull-more-popover"
         footer={<div className="flex flex-wrap items-center gap-2">
           <Button size="sm" data-testid="undo-cull" disabled={!allowUndo} onClick={requestUndo}>Undo cull</Button>
-          <Button size="sm" data-testid="cull-targets" disabled={!culled || !!job || decisionBusy || applying} onClick={openTargets}>Shortlist</Button>
+          <Button size="sm" data-testid="cull-targets" disabled={!!job || decisionBusy || applying} onClick={openTargets} title="Choose a count, a percentage or a suggested size">Shortlist…</Button>
           <Button className="ml-auto" size="sm" variant="primary" onClick={()=>setMoreOpen(false)}>Done</Button>
         </div>}>
           <div className="cull-settings">
@@ -871,7 +875,7 @@ export function CullPage() {
                 aria-pressed={scoringOpen} data-active={scoringOpen ? "true" : "false"}
                 onClick={() => setScoringOpen((current) => !current)}
               >
-                Why this pick
+                Why this photo
               </button>
             </div>
             </section>
@@ -885,11 +889,11 @@ export function CullPage() {
               </span>
             </label>
             <label className="mt-2 flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
-              Keepers per burst
+              Photos to flag per burst
               <input className="num w-12 rounded border border-[var(--line)] bg-transparent px-1 py-0.5" type="number" min={1} max={9} value={keepers} onChange={(event) => setKeepers(Number(event.target.value))} />
             </label>
               <div className="cull-grouping">
-            <p className="text-xs text-[var(--muted)]">Exposure brackets and manual picks stay together.</p>
+            <p className="text-xs text-[var(--muted)]">Exposure brackets and manual flags stay together.</p>
             {culled && <Button size="sm" data-testid="run-cull" disabled={!!job || decisionBusy}
               onClick={()=>{setMoreOpen(false);void runCull()}}>Re-cull</Button>}
               </div>
@@ -897,6 +901,8 @@ export function CullPage() {
             <section>
               <h3>Shoot tools</h3>
             <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={!!job||decisionBusy||applying} onClick={()=>{setMoreOpen(false);showLearning(true)}}>Learn from this cull…</Button>
+              {culled && <Button size="sm" disabled={!!job||decisionBusy||applying} onClick={()=>{setMoreOpen(false);showAlternatives(true)}}>Compare shortlist alternatives</Button>}
               <Button size="sm" disabled={!!job||decisionBusy} onClick={()=>{setMoreOpen(false);setClockOpen(true)}}>Sync camera clocks</Button>
               <Button size="sm" disabled={!visible.length || !!job || decisionBusy} onClick={()=>{
                 setMoreOpen(false)
@@ -920,7 +926,7 @@ export function CullPage() {
           <div>
             <span className="font-semibold text-[var(--warn)]">Infant shoot · review only</span>
             <span className="ml-2 text-[var(--ink)]">
-              Studio—Y Photo never auto-culls infant shoots. Nothing is picked, ranked or rejected for you. Every frame waits for your call.
+              Studio—Y Photo never auto-culls infant shoots. Nothing is flagged, ranked or rejected for you. Every frame waits for your call.
             </span>
           </div>
           <span className="num text-[11px] text-[var(--warn)]">{frames?.length || 0} to review</span>
@@ -932,7 +938,7 @@ export function CullPage() {
           <div className="flex flex-wrap items-center gap-3">
             <span className="font-semibold text-[var(--ink)]">{focused.filename}</span>
             <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-tint)]">
-              {V2_STATE_META[focusedV2.state].label} · {focusedV2.reasonChip}
+              {[...new Set([reviewLabel(focusedV2),focusedV2.reasonChip])].join(" · ")}
             </span>
             <span className="text-[var(--muted)]">
               Group rank <span className="num text-[var(--ink)]">{focusedV2.rankLabel}</span> · Eyes{" "}
@@ -976,7 +982,7 @@ export function CullPage() {
                   variant="primary"
                   data-testid={`choose-option-${idx === 0 ? "a" : "b"}`}
                   onClick={() => {
-                    void flagFrame(candidate.id, { pick: 1 }, false, `Kept ${candidate.filename} as your pick for this group.`)
+                    void flagFrame(candidate.id, { pick: 1 }, false, `Flagged ${candidate.filename}.`)
                     setAbCompareOpen(false)
                   }}
                 >
@@ -1019,6 +1025,7 @@ export function CullPage() {
       {topNote && (
         <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="top-n-note">
           {topNote}
+          {shortlistUndo && groups.length>0 && <button disabled={!!job||decisionBusy||applying} className="ml-3 underline" onClick={()=>showAlternatives(true)}>Compare alternatives</button>}
           {shortlistUndo && <button disabled={!!job||decisionBusy||applying} className="ml-3 underline" onClick={()=>void undoShortlist()}>Undo shortlist</button>}
           <button className="ml-3 underline" onClick={() => {setFilter("all");setV2Filter("all");setTopNote(null)}}>Show all</button>
           {reviewCount > 0 && <button className="ml-3 underline" onClick={() => {setFilter("review");setV2Filter("all")}}>Review flagged ({reviewCount})</button>}
@@ -1037,12 +1044,12 @@ export function CullPage() {
       {frames && (
         <>
           {compareNote && (
-            <p className="px-4 py-1 text-[12px] text-[var(--ink)]" data-testid="compare-note">
+            <p className="px-4 py-1 text-[12px] text-[var(--ink)]" role="status" data-testid="compare-note">
               {compareNote}
             </p>
           )}
           {visible.length === 0 && <div className="grid-empty">
-            <p>{refine.noBurstPick && !missingBursts.size ? (groups.length ? "Every burst has a pick." : "No bursts in this shoot.") : summary ? "No photos match these filters." : query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
+            <p>{refine.noBurstPick && !missingBursts.size ? (groups.length ? "Every burst has a flag." : "No bursts in this shoot.") : summary ? "No photos match these filters." : query.trim() ? "No matching filenames in this view." : copy["EM-CUL-02"]}</p>
             <Button size="sm" onClick={clearFilters}>Show all photos</Button>
           </div>}
           {focus.missing && !focus.anchor && (
@@ -1055,17 +1062,19 @@ export function CullPage() {
               {info && focused && <InfoOverlay frame={focused} />}
               <CullGrid
                 pictures={pictures}
+                picksOnly={filter==="keepers" || v2Filter==="mine" || v2Filter==="picked" || (pool.length>1 && counts.v2.picked===pool.length)}
                 selecting={selecting}
                 groupLookup={groupLookup}
                 items={gridItems}
                 frames={navigation}
-                columns={Math.min(columns, Math.max(1,visible.length))}
+                columns={columns}
+                automaticDensity={automaticDensity}
                 stacking={stacking && !selecting}
                 expanded={expanded}
                 selected={selected}
                 focusId={focused?.id || null}
                 infantMode={infantMode}
-                onGridSize={(columns,pageRows)=>{gridSize.current={columns,pageRows}}}
+                onGridSize={(columns,pageRows,rowsAbove)=>{gridSize.current={columns,pageRows,rowsAbove}}}
                 onDecision={(id,change)=>{setFocusId(id);flagFrame(id,change,false)}}
                 decisionBusy={decisionBusy || !!job}
                 onSelectFocus={setFocusId}
@@ -1080,7 +1089,6 @@ export function CullPage() {
           {visible.length > 0 && view === "compare" && (
             <CompareView
               faceSource={focus.anchor?.frame}
-              controls={<FaceNavigator focus={focus} compare/>}
               activeId={activeId} onFocus={setFocusId}
               frames={pair.frames} pair={pair}
               candidateNav={<CandidateNav pair={pair} frames={visible}/>}
@@ -1108,6 +1116,30 @@ export function CullPage() {
               />
             </div>
           )}
+          {selecting && <div className="selection-dock">
+            <div className="selection-actions" data-testid="selection-actions" role="group" aria-label="Selected photos">
+              <button className="end-selection" aria-label="Done" title="Leave selection mode (Esc)"
+                onClick={()=>setSelectionMode(false)}><X size={15}/></button>
+              <output aria-live="polite">
+                <strong>{chosenIds.length ? chosenIds.length+" selected" : "Select photos"}</strong>
+                {hiddenCount>0 && <span title="Hidden photos are excluded from editing">{hiddenCount} hidden</span>}
+              </output>
+              <button title="Select all visible photos (⌘A)" aria-label="Select all visible photos" disabled={!visible.length || chosenIds.length===visible.length}
+                onClick={()=>selectVisible(true)}>Select all</button>
+              <button title="Deselect visible photos (⌘D)" aria-label="Deselect visible photos" disabled={!chosenIds.length}
+                onClick={()=>selectVisible(false)}>Clear</button>
+              <button className="compare-selection" disabled={!comparisonReady}
+                title={comparisonReady ? "Compare selected photos (C)" : "Select 2 to 4 visible photos to compare"} aria-label="Compare selected photos"
+                onClick={()=>runCommand({type:"compare"})}><Columns2 size={16}/><span>Compare</span></button>
+              <button className="preview-launch" title="Prepare previews for offline review" aria-label="Prepare previews" disabled={!chosenIds.length || !!job || decisionBusy}
+                onClick={()=>setPreparation({photos:visible.filter(f=>selected.has(f.id)),scope:"Visible selection"})}>
+                <HardDriveDownload size={16}/><span>Previews</span>
+              </button>
+              <Keywords shoot={shootId} ids={chosenIds} hidden={hiddenCount} disabled={!!job||decisionBusy}/>
+              <Button size="sm" variant="primary" data-testid="edit-selection" disabled={!chosenIds.length || !!job || decisionBusy}
+                onClick={editSelection}>Edit{chosenIds.length>0 && " "+chosenIds.length}<ArrowRight size={14}/></Button>
+            </div>
+          </div>}
           {focused && (view==="compare" || (view==="grid" && !selecting && activeItem?.kind!=="stack")) && (
             <div className="grid-decisions">
               <ReviewDock frame={focused} auto={autoAdvance} toggleAuto={()=>setAutoAdvance(v=>!v)}
@@ -1117,6 +1149,8 @@ export function CullPage() {
                 navigation={view==="grid" ? {index:activeIndex,count:navigation.length,move:moveFocus} : undefined}/>
             </div>
           )}
+          {focused && view==="grid" && !selecting && activeItem?.kind!=="stack" &&
+            <GridPeek frame={focused} position={activeIndex+1} total={navigation.length} open={openLoupe}/>}
           {eyeZoomOn && focused && view === "grid" && (
             <div className="border-t border-[var(--line)] p-2">
               <EyeZoomStrip frameId={focused.id} compact capture={!!focused.blink_patch} />
@@ -1135,66 +1169,37 @@ export function CullPage() {
         </>
       )}
 
-      <Modal xl open={targetsOpen} onOpenChange={open => { if (!applying) setTargetsOpen(open) }} title="Shortlist" testId="cull-targets-sheet"
-        onEscapeKeyDown={event=>{if(shortlistEscape.current?.())event.preventDefault()}}
-        footer={<div className="flex items-center justify-end gap-2">
-          <Button disabled={applying} onClick={() => setTargetsOpen(false)}>Cancel</Button>
-          <Button variant="primary" disabled={applying || decisionBusy || !plan || !validTarget || !!exactNote || !plan.selected}
-            data-testid="apply-exact" onClick={() => void applyTarget()}>
-            {applying ? "Applying…" : plan ? `Keep ${quantity(plan.selected,"photo")}` : "Apply"}
-          </Button>
-        </div>}>
-        <fieldset disabled={applying} className="short-plan">
-          <div className="space-y-4 short-controls">
-          <div className="grid grid-cols-2 gap-2">
-            {[false, true].map(mode => <button key={String(mode)} type="button" aria-pressed={exact === mode}
-              className={`rounded-lg border p-3 text-left ${exact === mode ? "border-[var(--ink)] bg-[var(--hover)]" : "border-[var(--line)]"}`}
-              onClick={() => setExact(mode)}>
-              <strong className="block text-sm text-[var(--ink)]">{mode ? "Exact count" : "Variety"}</strong>
-              <span className="text-xs">{mode ? "Highest scores first" : "Spread picks across scenes"}</span>
-            </button>)}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="mr-auto text-[var(--ink)]" htmlFor="shortlist-count">{exact ? "Keep" : "Keep up to"}</label>
-            <input id="shortlist-count" data-testid="exact-keep" className="num w-20 rounded-md border border-[var(--line)] bg-transparent px-2 py-1.5 text-[var(--ink)]"
-              type="number" min={1} max={exactMode === "percent" ? 100 : total}
-              value={exactValue || ""} onChange={e => setExactValue(Number(e.target.value))}/>
-            <select aria-label="Target unit" className="rounded-md bg-[var(--hover)] px-2 py-1.5 text-[var(--ink)]" value={exactMode}
-              onChange={e => { const percent = e.target.value === "percent"
-                setExactValue(percent ? Math.max(1, Math.min(100, Math.round(target * 100 / total))) : Math.min(total, target))
-                setExactMode(percent ? "percent" : "number") }}>
-              <option value="number">Photos</option><option value="percent">Percent</option>
-            </select>
-          </div>
-          <label className="flex items-start gap-2 text-[var(--ink)]">
-            <input type="checkbox" className="mt-1" checked={avoidBlinks} onChange={e=>setAvoidBlinks(e.target.checked)}/>
-            Skip closed or partial eye warnings
-          </label>
-          <div className="rounded-lg bg-[var(--hover)] p-4" role="status" data-testid="cull-target-result">
-            {!validTarget ? `Enter a whole number from 1 to ${exactMode === "percent" ? 100 : total}.` : exactNote || (plan ? <>
-              <div className="num text-xl text-[var(--ink)]">{counts.keep} → {quantity(plan.selected, "pick")}</div>
-              <p className="mt-1">{quantity(plan.scenes,"scene")} represented</p>
-              {plan.missing_scenes>0 && <p className="mt-2">{quantity(plan.missing_scenes,"scene")} without a pick</p>}
-              {!exact && plan.selected < target && <p className="mt-2">Fewer eligible, distinct photos than requested.</p>}
-            </> : "Checking the selection…")}
-          </div>
-          {(pinned.length+excluded.length)>0 && <div className="short-changes">
-            <span>{pinned.length} pinned · {excluded.length} left out</span>
-            <button className="underline" type="button" onClick={()=>setOverrides({})}>Clear changes</button>
-          </div>}
-          <p>Open a photo and press F to inspect faces. Eye warnings include everyone detected. Pins and locked picks take priority. Ratings stay unchanged.</p>
-          {shortlistUndo && <button className="underline" disabled={decisionBusy||!!job} onClick={()=>void undoShortlist()}>Undo last shortlist</button>}
-          {exactNote && <button className="block underline" onClick={()=>void load().catch(()=>setError("Couldn’t refresh photos."))}>Refresh shortlist</button>}
-          </div>
-          {plan && frames && <ShortlistReview escapeRef={shortlistEscape} key={plan.revision} plan={plan} frames={frames} overrides={overrides}
-            change={(id,choice)=>setOverrides(prev=>{
-              const next={...prev}
-              if(choice) next[id]=choice
-              else delete next[id]
-              return next
-            })}/>}
-        </fieldset>
-      </Modal>
+      {learningOpen && <CullLearning key={shootId} sid={shootId} shoot={shootName} close={()=>showLearning(false)}/>}
+      {alternativesOpen && <ShortlistAlternatives key={shootId} sid={shootId} name={shootName}
+        close={()=>showAlternatives(false)}
+        applied={result=>{
+          showAlternatives(false)
+          setShortlistUndo(result.undo)
+          setLastDecision(undefined)
+          setTopNote(burstReceipt(result))
+          void load().catch(()=>setError("Flags saved. Refresh the shoot to see them."))
+        }}/>}
+      {targetsOpen && frames && !culled && <PlanFirstCull
+        total={frames.length} shootName={shootName} close={()=>setTargetsOpen(false)}
+        start={value=>void prepareShortlist(value)}/>}
+      {targetsOpen && frames && culled && <ShortlistSheet
+        key={shootId} shootId={shootId} shootName={shootName} frames={frames}
+        guide={targetGuide} initial={{count: targetGuide?.suggested ?? counts.keep, ...shortlistSettings, ...firstTarget}}
+        remember={setShortlistSettings} busy={setApplying} blocked={decisionBusy || !!job || applying}
+        undoShortlist={shortlistUndo ? undoShortlist : undefined} reload={load}
+        close={() => setTargetsOpen(false)}
+        applied={(result) => {
+          setShortlistUndo(result.undo ?? shortlistUndo)
+          setLastDecision(undefined)
+          setTargetsOpen(false)
+          setTopNote(`${quantity(result.selected,"flagged photo")} across ${quantity(result.scenes,"scene")} · ${quantity(result.locked,"locked flag")} preserved`)
+          clearFilters()
+          setFilter("keepers")
+          setStacking(false)
+          setView("grid")
+          void load().catch(()=>setError("Flags saved. Refresh the shoot to see them."))
+        }}
+      />}
       <Modal open={undoOpen} onOpenChange={open=>{if(!undoPending.current)setUndoOpen(open)}} title={copy["C-CUL-01"]}>
         <p>{copy["C-CUL-01b"].replace("{shoot}", shootName)}</p>
         {undoError && <p className="mt-3 text-[var(--warn)]" role="alert">{undoError}</p>}
@@ -1209,8 +1214,14 @@ export function CullPage() {
   )
 }
 
-// Keep explicit selections and filters intact. A single warning can open
-// straight onto the matching open-eye photo, even across a long burst.
+function CompareOrder({pair}:{pair:ComparePair}) {
+  if(pair.frames.length!==2) return <span className="compare-count">{pair.frames.length} photos</span>
+  return <button type="button" className="compare-swap" aria-label="Swap sides" aria-keyshortcuts="S"
+    title="Swap sides (S)" onClick={pair.swap}>
+    <ArrowLeftRight size={15}/><span>Swap sides</span>
+  </button>
+}
+
 function CandidateNav({pair,frames}:{pair:ComparePair;frames:Frame[]}) {
   return <>
     <button aria-label="Previous candidate" title="Previous candidate (←) · Previous burst (⌥←)" disabled={!pair.previous} onClick={()=>pair.move(-1)}><ChevronLeft/></button>
@@ -1574,6 +1585,10 @@ function ReviewSession() {
         else backToGrid()
         return
       }
+      if (command.type === "swap") {
+        if(!event.repeat) pair.swap()
+        return
+      }
       if (command.type === "pin") {
         if(!event.repeat) pair.toggle(frame.id)
         return
@@ -1751,11 +1766,11 @@ function ReviewSession() {
       </header>
       {issue && <div role="alert" className="px-4 py-2 text-xs text-[var(--warn)]">{issue}<button className="ml-3 underline" onClick={()=>setIssue("")}>Dismiss</button></div>}
       <div className={view==="compare" ? "compare-tools" : "contents"}>
-        {view==="compare" && <FaceNavigator focus={focus} compare/>}
+        {view==="compare" && <><CompareOrder pair={pair}/><FaceNavigator focus={focus} compare/></>}
         <BlinkControls reviewProof={view==="loupe" ? preview : undefined} frame={frame} eyeSwap={eyeSwap} shootId={shootId} enabled={blinkfixOn} onEnabled={()=>setBlinkfixOn(true)} onPatch={(id,patch)=>setFrames(current=>mergePatch(current,id,patch))} onNote={setBlinkNote}/>
       </div>
       {compareNote && (
-        <p className="px-4 py-1 text-[12px]" data-testid="compare-note">
+        <p className="px-4 py-1 text-[12px]" role="status" data-testid="compare-note">
           {compareNote}
         </p>
       )}
@@ -1769,6 +1784,7 @@ function ReviewSession() {
           {blinkNote}
         </p>
       )}
+      <div className="loupe-content">
       {view === "compare" && compared.length >= 2 ? (
         <CompareView frames={pair.frames} pair={pair} activeId={frame.id} onFocus={showPhoto} {...stage}
           faceSource={focus.anchor?.frame} faceBox={focus.anchor?.box ?? faceBox}/>
@@ -1832,15 +1848,15 @@ function ReviewSession() {
             </> : frame.blink_patch ? <>
               <div className="review-summary">
                 <span>Original photo</span>
-                <span title={decisionSummary(frame)}>{stMeta.label}</span>
+                <span title={decisionSummary(frame)}>{reviewLabel(v2)}</span>
               </div>
               <p data-testid="eye-badge">{[frame.eyes && eyeLabel(frame),frameDetail].filter(Boolean).join(" · ")}</p>
             </> : <>
             <div className="review-summary">
-              <span data-testid="loupe-state-pill" style={{color:stMeta.textColor}}>{stMeta.label}</span>
+              <span data-testid="loupe-state-pill" style={{color:stMeta.textColor}}>{reviewLabel(v2)}</span>
               <span>{v2.groupSize > 1 ? v2.rankLabel : null}</span>
             </div>
-            <p data-testid="loupe-reason">{decisionSummary(frame).replace(/ · Eyes: can't tell/g,"").replace(/^Kept: best available frame in B[0-9]+/, v2.groupSize > 1 ? "Highest ranked in this burst" : "Selected by AI")}</p>
+            <p data-testid="loupe-reason">{decisionSummary(frame).replace(/ · Eyes: can't tell/g,"").replace(/^Kept: best available frame in B[0-9]+/, v2.groupSize > 1 ? "Highest ranked in this burst" : "AI suggestion")}</p>
             <div className="review-tags">
               {frame.eyes && frame.eyes!=="no_faces" && (focus.faces.length!==1 || eyeLabel(frame)!=="Eyes open") && <span data-testid="eye-badge" onMouseEnter={()=>setEyeHot(true)} onMouseLeave={()=>setEyeHot(false)}>{eyeLabel(frame)}</span>}
               {frameDetail && <span title="Overall frame assessment. Inspect individual faces below.">{frameDetail}</span>}
@@ -1854,7 +1870,12 @@ function ReviewSession() {
               <ScanEye size={16}/>Compare expressions<kbd>V</kbd>
             </button>}
             <section className="review-meta" aria-label="Photo information">
-              {frame.camera && <strong data-testid="loupe-camera">{friendlyCamera(frame.camera)}</strong>}
+              <div className="review-file">
+                {frame.camera ? <Camera size={17} aria-hidden/> : <FileImage size={17} aria-hidden/>}
+                <strong data-testid={frame.camera?"loupe-camera":undefined}>
+                  {frame.camera ? friendlyCamera(frame.camera) : frame.filename}
+                </strong>
+              </div>
               {frame.lens && <span>{frame.lens}</span>}
               {exposureInfo && <span className="capture-settings">{exposureInfo}</span>}
               {fileInfo && <span>{fileInfo}</span>}
@@ -1906,6 +1927,7 @@ function ReviewSession() {
             {zoomMode==="face" && <option value="face">Face</option>}
           </select>
         </div>}
+      </div>
       </div>
     </div>
   )

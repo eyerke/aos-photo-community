@@ -25,8 +25,8 @@ def main() -> None:
         fail("identifier must stay app.aos.photo")
     if config.get("productName") != "Studio—Y Photo":
         fail("productName must stay Studio—Y Photo")
-    if config.get("version") != "1.5.7":
-        fail("version must stay 1.5.7")
+    if config.get("version") != "1.5.8":
+        fail("version must stay 1.5.8")
     targets = config.get("bundle", {}).get("targets")
     if targets != ["app", "dmg"]:
         fail(f"bundle targets must be app and dmg, got {targets}")
@@ -58,6 +58,9 @@ def main() -> None:
     icons = config.get("bundle", {}).get("icon", [])
     if "icons/icon.png" not in icons or "icons/icon.icns" in icons:
         fail("tauri.conf.json icons must include icon.png and omit icon.icns")
+    drawing = ROOT / "src-tauri" / "icons" / "studio-y.svg"
+    if drawing.read_bytes() != (ROOT / "ui" / "public" / "favicon.svg").read_bytes():
+        fail("The Dock and About artwork differ. Update both SVGs together.")
     overlay_icons = overlay.get("bundle", {}).get("icon", [])
     for name in ("icons/icon.icns", "icons/128x128@2x.png", "icons/icon.png"):
         if name not in overlay_icons:
@@ -72,6 +75,8 @@ def main() -> None:
     if "allow-photos-delivery" not in capabilities.get("permissions", []):
         fail("main window needs the confirmed Photos delivery capability")
     info = plistlib.loads((ROOT / "src-tauri" / "Info.plist").read_bytes())
+    if "Photoshop" not in info.get("NSAppleEventsUsageDescription", ""):
+        fail("Explain the optional Photoshop proof before requesting Automation")
     purpose = info.get("NSPhotoLibraryAddUsageDescription")
     if not isinstance(purpose, str) or not purpose.strip():
         fail("Photos add-only purpose string is missing")
@@ -80,7 +85,10 @@ def main() -> None:
 
     entitlements = ROOT / "src-tauri" / "entitlements.plist"
     with entitlements.open("rb") as stream:
-        if plistlib.load(stream).get("com.apple.security.personal-information.photos-library") is not True:
+        grants = plistlib.load(stream)
+        if grants.get("com.apple.security.automation.apple-events") is not True:
+            fail("Hardened runtime must allow a user-requested Photoshop proof")
+        if grants.get("com.apple.security.personal-information.photos-library") is not True:
             fail("Hardened runtime must allow the PhotoKit add-only request")
     tree = ET.parse(entitlements)
     if tree.getroot().tag != "plist":
@@ -129,6 +137,8 @@ def main() -> None:
         fail("freeze-engine.sh must require the 1.227.0 head and DINOv2")
     if "face_detection_yunet_2023mar.onnx" not in freeze:
         fail("freeze-engine.sh must require the YuNet face detector")
+    if "build-mac-icon.sh" not in build_script or "CFBundleIconFile" not in build_script:
+        fail("The Mac build must generate and verify the Dock icon")
     if 'APPLE_SIGNING_IDENTITY="-"' not in build_script:
         fail("build-macos.sh must ad-hoc sign when no identity is set")
     if 'tauri.resources.json' not in build_script or "--config" not in build_script:

@@ -708,3 +708,48 @@ def test_motion_evidence_does_not_cross_bursts_or_empty_frames():
         keys = [[f["person_key"] for f in row["faces"]] for row in group]
         assert keys[0] == keys[1]
         assert not set(keys[0]) & set(keys[-1])
+
+
+def test_expression_preview_same_track_review_and_undo(client, data_root, monkeypatch):
+    from aos_engine import faces
+    from aos_engine.studio_expression import blend
+    e=client.app.state.engine
+    _seed_pair(e,data_root)
+    e.db.execute("UPDATE frames SET eyes='open',preview_only=0,path=preview_path")
+    e.db.execute("UPDATE faces SET eye_open=.95")
+    def api(action,**kw):
+        return client.post("/studio/sht/expression",headers=AUTH,json=dict(action=action,frame="hero",**kw))
+    people=api('choices').json()["people"]
+    assert len(people)==1 and people[0]["choices"][0]["id"]=="donor"
+    assert not e.blink_choices("sht","hero")
+    assert api('preview',person="B0007:p1",source="unknown").status_code==409
+    base=np.full((320,320,3),.31,dtype=np.float32)
+    other=base.copy()
+    other[184:190,143:177]=.09
+    face=faces_from_boxes(np.zeros_like(base,dtype=np.uint8),[(80,64,160,192)])[0]
+    face.extra["eyes_unmeasured"]=False
+    face.eye_open_score=.97
+    changed=blend(base,other,face,face)[0]
+    np.testing.assert_array_equal(changed[:50],base[:50])
+    assert changed[187,160,0]<.2
+    monkeypatch.setattr(faces,"detect_faces",lambda x:[face])
+    monkeypatch.setattr(e,"_linear_for_blink",lambda f:base if f["id"]=="hero" else other)
+    original=Path(e.get_frame("hero")["path"]).read_bytes()
+    def preview():
+        answer=api("preview",person="B0007:p1",source="donor")
+        assert answer.is_success,answer.text
+        data=answer.json()
+        assert data["before"]!=data["after"]
+        assert not e.db.query("SELECT * FROM blink_patches")
+        return data["token"]
+    token=preview()
+    assert api("apply",token=token).status_code==409
+    e.db.execute("UPDATE faces SET roll=1 WHERE frame_id='hero'")
+    assert api("apply",token=token,confirm=True).status_code==409
+    token=preview()
+    result=api("apply",token=token,confirm=True).json()
+    assert result["ok"] and e.get_frame("hero")["blink_patch"]
+    assert api("apply",token=token,confirm=True).status_code==409
+    assert client.delete("/blink-patches/"+result["patch_id"],headers=AUTH).is_success
+    assert not e.get_frame("hero").get("blink_patch")
+    assert Path(e.get_frame("hero")["path"]).read_bytes()==original

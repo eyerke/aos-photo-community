@@ -113,8 +113,12 @@ export function SceneFeedback({path,review,exported,lock,saved}:Props){
         {!report.offers.length?<p>No recurring change passed the test on separate scenes. Nothing was added to your profile.</p>:
           report.offers.map((l,i)=><div key={i} className="sc-trial">
             <strong>{describe({[l.field]:l.change})}</strong>
-            <p>{l.camera} · {l.scene}. Based on {l.trained} scenes. Average error on {l.held} other scenes fell from {l.before} to {l.after}.</p>
-            <button className="pr-btn" disabled={busy||trials.includes(i)} onClick={()=>save(i)}>
+            <p>{l.camera} · {l.scene} · {report.input}</p>
+            <p>Based on {l.trained} scenes. {l.improved===undefined?"Rescan to verify this suggestion.":`${l.improved} of ${l.held} other scenes were closer to your settings.`}</p>
+            <details className="sc-evidence"><summary>How it was checked</summary>
+              <p>Average slider error fell from {l.before} to {l.after} on the other scenes in this shoot. This checks one control at a time. Saving only adds a preview option.</p>
+            </details>
+            <button className="pr-btn" disabled={busy||l.improved===undefined||trials.includes(i)} onClick={()=>save(i)}>
               {trials.includes(i)?"Available in Edit one":"Save to try in Edit one"}</button>
           </div>)}
       </aside>

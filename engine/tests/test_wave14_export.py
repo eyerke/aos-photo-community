@@ -350,6 +350,8 @@ def test_delivery_routes_presets_preview_and_job(data_root, tmp_path: Path, monk
 
 
 def test_studio_grading_proof_and_delivery(data_root, tmp_path, monkeypatch):
+    # This check specifically exercises the native decoder and its grade.
+    monkeypatch.setenv("AOS_ADOBE_PREVIEWS", "0")
     from aos_photo import export_presets
     from aos_photo.color_grading import default_settings, save_sidecar, parse_color_xmp
     from aos_photo.proof import proof_sheet
@@ -786,12 +788,13 @@ def test_client_favorites_survive_failed_first_frame_and_same_name_in_new_delive
     engine, sid, frames = _ready_shoot(data_root, tmp_path, ["a7iii-dsc0009.ARW", "a7iii-dsc0010.ARW"])
     first, second = [f["id"] for f in frames]
     # Simulate a temporarily missing first original. The second is published first.
-    def render(_, frame):
+    def render(_, frame, **kwargs):
         if not online and frame["id"] == first:
             raise OSError("offline")
         return np.ones((24, 32, 3), dtype=np.float32)
 
     online = False
+    monkeypatch.setattr("aos_engine.adobe_develop.print_pixels", render)
     monkeypatch.setattr(export_presets, "_render_developed", render)
     plan = {"gallery": True, "preset_ids": ["web"], "template": "Garden-{seq:04d}"}
 
@@ -831,3 +834,54 @@ def test_client_favorites_survive_failed_first_frame_and_same_name_in_new_delive
         with pytest.raises(ValueError):
             match_favorites(engine.db, sid, value)
     assert [f["rating"] for f in engine.list_frames(sid)] == [4, 4]
+
+
+def test_print_master_never_supplies_archive_tiff(data_root, tmp_path, monkeypatch):
+    from aos_photo import export_presets
+
+    engine, sid, _ = _ready_shoot(data_root, tmp_path)
+    calls = []
+    def master(kind):
+        calls.append(kind)
+        return np.full((50, 75, 3), .62, dtype=np.float32)
+    monkeypatch.setattr("aos_engine.adobe_proxy.converter", lambda: "converter")
+    monkeypatch.setattr("aos_engine.adobe_develop.print_pixels", lambda e, f, **kw: master("adobe"))
+    monkeypatch.setattr(export_presets, "_render_developed", lambda e, f: master("native"))
+    result = run_delivery(engine, sid, {"preset_ids":["print", "web", "archive"]})
+    assert not result["skipped"] and calls == ["adobe", "native"]
+    assert any(name.endswith(".tif") for name in result["files"])
+
+
+@pytest.mark.parametrize("start_adobe", [False, True])
+def test_resumed_jpegs_cannot_silently_switch_developer(data_root, tmp_path, monkeypatch, start_adobe):
+    from aos_engine import adobe_develop as ad
+    from aos_photo import export_presets as delivery
+
+    monkeypatch.setattr(ad.proxy, "converter", lambda: None)
+    engine, sid, _ = _ready_shoot(data_root, tmp_path)
+    available = start_adobe
+    monkeypatch.setattr(ad.proxy, "converter", lambda: "converter" if available else None)
+    monkeypatch.setattr(ad, "_transient", lambda *a, **kw: np.full((30, 45, 3), .8, dtype=np.float32))
+    monkeypatch.setattr(delivery, "_render_developed", lambda *a: np.full((30, 45, 3), .2, dtype=np.float32))
+    job = engine.create_job("export", sid)
+    with monkeypatch.context() as patch:
+        room = iter([10 * delivery.EXPORT_RESERVE, 100])
+        patch.setattr(delivery, "delivery_storage", lambda root: {"free_bytes": next(room)})
+        first = run_delivery(engine, sid, {"preset_ids": ["web", "print"]})
+    assert first["low_space"] and first["file_count"] == 1
+    engine.finish_job(job["id"], first)
+    available = not start_adobe
+    result = run_delivery(engine, sid, {"resume_job": job["id"]})
+    if start_adobe:
+        assert result["files"] == first["files"]
+        assert "Adobe DNG Converter" in result["skipped"][0]["error"]
+        available = True
+        retry = engine.create_job("export", sid)
+        engine.finish_job(retry["id"], result)
+        result = run_delivery(engine, sid, {"resume_job": retry["id"]})
+    assert result["file_count"] == 2 and not result["skipped"]
+    colors = []
+    for path in result["files"]:
+        with Image.open(path) as im:
+            colors.append(im.getpixel((10, 10)))
+    assert colors[0] == colors[1]

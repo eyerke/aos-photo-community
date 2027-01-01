@@ -1,11 +1,13 @@
 """A paused edit should match the saved preview without touching the library."""
 
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
 
 from aos_engine.pipeline import SLIDER_ORDER
+from aos_engine.studio_proofs import _baseline
 from aos_photo.color_grading import default_settings, save_sidecar
 from aos_photo.curves import preset_curves
 from aos_photo.routes_pro import save_curves
@@ -44,6 +46,25 @@ def test_adjustment_proof(client, data_root, monkeypatch):
         assert proof("Tint", 5).status_code == 204
     with engine._preview_lock:
         assert proof("Tint", 5).status_code == 204
+    # An explicit follow-up can outlast a concurrent meter reading. Live
+    # slider proofs made during either operation continue to drop immediately.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with engine._preview_lock:
+            future = pool.submit(engine.adjustment_proof, fid, "studio_current", 0, studio_sample=True)
+            for _ in range(50):
+                if engine._proof_lock.locked():
+                    break
+                time.sleep(.005)
+            assert engine._proof_lock.locked()
+            assert engine.adjustment_proof(fid, "Tint", 5) is None
+            assert not future.done()
+        assert future.result(timeout=10) == Path(engine.prediction(fid)["after_path"]).read_bytes()
+    # A neutral grade can force a different JPEG sampling mode, creating a
+    # spurious color warning. Compare the actual sheet baseline to the catalog.
+    sheet = SimpleNamespace(_proof=engine.adjustment_proof)
+    before = files()
+    assert _baseline(sheet, fid) == Path(engine.prediction(fid)["after_path"]).read_bytes()
+    assert files() == before
     edits = {"Exposure2012": .73, "Contrast2012": 16, "Highlights2012": -65,
              "Shadows2012": 38, "Blacks2012": -20, "Whites2012": 17, "Temperature": 5500,
              "Tint": 13, "Saturation": -23, "Vibrance": 25, "Texture": -36, "Clarity2012": 22}
@@ -78,6 +99,7 @@ def test_adjustment_proof(client, data_root, monkeypatch):
     clean = after.with_name(f"{fid}-ungraded.jpg")
     assert clean.is_file() and clean.read_bytes() != after.read_bytes()
     before = files()
+    assert _baseline(sheet, fid) == after.read_bytes()
     response = proof("Exposure2012", -.35)
     assert response.status_code == 200
     assert files() == before

@@ -89,7 +89,7 @@ test("survey links pixel inspection and hands just the focused frame to Develop"
   const filename=await photos.last().locator("img").getAttribute("alt")
   await t("develop-current").click()
   await expect(t("filmstrip-frame")).toHaveCount(1)
-  await expect(t("selection-count")).toHaveText(filename!)
+  await expect(t("review-filename")).toHaveText(filename!)
   await t("open-proof").click()
   await expect(t("proof-sheet").getByRole("checkbox")).toHaveCount(1)
 })

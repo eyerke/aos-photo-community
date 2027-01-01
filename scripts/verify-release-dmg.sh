@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-EXPECTED_VERSION="1.5.7"
+EXPECTED_VERSION="1.5.8"
 EXPECTED_BUNDLE_ID="app.aos.photo"
 APP_NAME="Studio—Y Photo.app"
 DMG_NAME="Studio-Y-Photo-macOS-arm64.dmg"
@@ -44,7 +44,7 @@ Verify a Studio—Y Photo Apple Silicon disk image.
   --help                   Show this help
 
 On macOS the script mounts the image read-only, checks Studio—Y Photo.app,
-CFBundleShortVersionString 1.5.7, the frozen aos-engine sidecar, DINOv2
+CFBundleShortVersionString 1.5.8, the frozen aos-engine sidecar, DINOv2
 and YuNet. Requires arm64 binaries and a valid code signature. Reports spctl.
 On Linux, or with --self-test, only the syntax and checksum self-test run.
 EOF
@@ -244,6 +244,8 @@ verify_macos_dmg() {
     "$python" "$scripts/verify-mac-delivery.py" "$app"
     "$python" "$scripts/verify-mac-rebuild.py" "$app"
     "$python" "$scripts/verify-export-restart.py" "$app/Contents/Resources"
+    "$python" "$scripts/verify-mcp-restart.py" --resources "$app/Contents/Resources"
+    "$python" "$scripts/verify-mcp-restart.py" --resources "$app/Contents/Resources" --slider
     verify_checksum "$dmg" "$CHECKSUMS_PATH"
   fi
   echo "macOS disk image checks finished"

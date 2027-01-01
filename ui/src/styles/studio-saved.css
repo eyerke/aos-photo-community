@@ -1,0 +1,149 @@
+.sy-chat :is(.nb-past, .sy-reply) button.sy-saved-link {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  background: var(--bubble);
+  color: var(--ink);
+  text-align: left;
+  width: 100%;
+  border-radius: 14px;
+  padding: 10px 11px;
+  gap: 13px;
+  margin: 10px 0 0;
+}
+.sy-chat :is(.nb-past, .sy-reply) button.sy-saved-link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 9%, var(--paper));
+}
+.sy-chat button.sy-saved-link > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sy-chat button.sy-saved-link > span:first-of-type[aria-hidden] {
+  display: flex;
+  gap: 0;
+}
+.sy-chat .sy-saved-link span img {
+  width: 37px;
+  height: 46px;
+  object-fit: contain;
+  border-radius: 7px;
+  background: var(--panel, var(--paper));
+  outline: 2px solid var(--bubble);
+  box-shadow: 0 1px 5px #0002;
+}
+.sy-saved-link img + img {
+  margin-left: -10px;
+}
+.sy-saved-link strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.sy-saved-link > svg {
+  margin-left: auto;
+  color: var(--quiet);
+}
+.sy-chat .sy-saved-controls {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.sy-saved-controls > div {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px;
+  margin: -4px 0;
+}
+.sy-chat .sy-saved-controls button {
+  font-size: 12px;
+  flex: none;
+  position: relative;
+  padding: 4px 12px;
+  background: var(--bubble);
+  border-radius: 10px;
+}
+.sy-chat .sy-saved-controls button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.sy-chat .sy-saved-controls [role="group"] button:has(img) {
+  padding: 3px;
+  width: 51px;
+  height: 46px;
+}
+.sy-saved-controls button img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 7px;
+}
+.sy-saved-controls button span {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  color: white;
+  background: #131313c9;
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 10px;
+}
+.sy-saved-controls small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sy-saved-controls small:first-letter {
+  text-transform: uppercase;
+}
+.sy-scenes .sy-saved-controls small svg {
+  width: 13px;
+  height: 13px;
+}
+.sy-chat .sy-saved-controls .sy-saved-direct {
+  justify-content: space-between;
+  text-align: left;
+  min-height: 36px;
+}
+.sy-chat .sy-saved-controls .sy-saved-direct img {
+  width: 32px;
+  height: 36px;
+}
+.sy-chat .sy-saved-controls .sy-saved-direct svg {
+  margin-left: auto;
+  flex: none;
+}
+.sy-chat .sy-saved-controls .sy-saved-direct {
+  overflow-wrap: anywhere;
+}
+.sy-scenes[data-returning="true"] .sy-scene-head {
+  gap: 2px;
+}
+.sy-scenes[data-returning="true"] .sy-scene-grid[data-small="true"] button span {
+  width: 100%;
+  aspect-ratio: 0.82;
+}
+.sy-scenes[data-returning="true"] .sy-scene-grid {
+  max-height: clamp(102px, 100cqh - 300px, 330px);
+}
+@container scene-thread (max-height:460px) {
+  .sy-scenes[data-returning="true"] .sy-scene-grid button span {
+    max-height: 76px;
+  }
+}
+
+.sy-chat .sy-saved-earlier {
+  font-size: 13px;
+  color: var(--quiet);
+  margin-top: 12px;
+}
+.sy-chat .sy-saved-earlier summary {
+  cursor: pointer;
+  width: fit-content;
+  padding-block: 4px;
+}
+.sy-chat .sy-saved-earlier p {
+  margin-top: 8px;
+}
+.sy-chat .sy-saved-review .sy-scene-head button {
+  min-width: 32px;
+}

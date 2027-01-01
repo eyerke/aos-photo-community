@@ -44,11 +44,13 @@ def learn(samples):
                          2 if field == "Exposure2012" else 0)
             before = sum(map(abs, test))/len(test)
             after = sum(abs(v-move) for v in test)/len(test)
-            if (not move or after >= before*.9 or
-                    sum(abs(v-move) < abs(v) for v in test) <= len(test)/2):
+            improved = sum(abs(v-move) < abs(v)-1e-9 for v in test)
+            # Never let an average hide harm to a held lighting sequence.
+            if (not move or after >= before*.9 or improved <= len(test)/2
+                    or any(abs(v-move) > abs(v)+1e-9 for v in test)):
                 continue
             offers.append(dict(camera=camera, scene=scene, field=field, change=move,
-                               trained=len(train), held=len(test), before=round(before, 3),
+                               trained=len(train), held=len(test), improved=improved, before=round(before, 3),
                                after=round(after, 3)))
     return offers
 

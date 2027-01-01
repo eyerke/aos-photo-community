@@ -8,7 +8,7 @@ That directory is gitignored. Do not point this spec at private raws.
 
 import os
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 root = os.environ.get("AOS_REPO_ROOT")
 if not root:
@@ -30,6 +30,8 @@ datas = [
     (curves, os.path.join("aos_engine", "basecurves")),
     (models, "models"),
 ]
+# Carry package metadata and license files with the layered PSD writer.
+datas += copy_metadata("psd-tools") + copy_metadata("attrs")
 binaries = []
 hidden = [
     "scripts.portrait_session",

@@ -1,10 +1,12 @@
+import { contactSheet, quietFlags } from "./contactSheet.ts"
+import { loadStrip } from "../edit/stripLoad.ts"
 import { LABEL_COLOR, checkEyes } from "./review.ts"
 import "../styles/darkroom.css"
 import type {ComparePair} from "./useComparePair.ts"
 import { Bookmark, Check, Copy, Flag, X, ScanEye, Star, Pin } from "lucide-react"
-import { decisionSummary, frameV2Meta, V2_STATE_META } from "./selection.ts"
+import { decisionSummary, frameV2Meta, reviewLabel, V2_STATE_META } from "./selection.ts"
 import { Workspace, type PhotoPosition } from "../lib/photoWorkspace.ts"
-import { memo, useContext, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { memo, useContext, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { PreviewMap } from "../components/PreviewMap.tsx"
 import { PhotoThumb } from "../components/PhotoThumb.tsx"
@@ -12,7 +14,7 @@ import { friendlyCamera } from "../lib/camera.ts"
 import { previewUrl, type Frame } from "../lib/api.ts"
 import { readNaturalSize } from "../lib/image.ts"
 import { moveReview, reviewCenter, visibleCenter, reviewWheelFactor, fitScale, type ReviewZoom } from "./geometry.ts"
-import { boundedOffset, type BurstItem, containNormBox, eyeLabel, linkedBox, reviewFaces, sameBox, faceZoom, placedImage, virtualRange, zoomToward, type ZoomMode } from "./geometry.ts"
+import { boundedOffset, type BurstItem, containNormBox, eyeLabel, linkedBox, reviewFaces, sameBox, faceZoom, placedImage, zoomToward, type ZoomMode } from "./geometry.ts"
 import { prefetchUrls } from "./prefetch.ts"
 
 
@@ -415,9 +417,11 @@ type GridProps = {
   items: BurstItem<Frame>[]
   selecting: boolean
   pictures: boolean
+  picksOnly: boolean
   groupLookup: ReadonlyMap<string,Frame[]>
   frames: Frame[]
   columns: number
+  automaticDensity: boolean
   stacking: boolean
   expanded: ReadonlySet<string>
   selected: ReadonlySet<string>
@@ -427,7 +431,7 @@ type GridProps = {
   onDecision: (id:string,change:{pick:number}|{rating:number})=>void
   decisionBusy: boolean
   onSelectFocus?: (id: string) => void
-  onGridSize?: (columns: number, pageRows:number) => void
+  onGridSize?: (columns: number, pageRows:number, rowsAbove:number) => void
   onMeta: (id: string) => void
   onShift: (id: string) => void
   onToggleStack: (groupId: string) => void
@@ -442,10 +446,12 @@ function tileActions(cell: Element) {
 export function CullGrid({
   items,
   pictures,
+  picksOnly,
   selecting,
   groupLookup,
   frames,
   columns: preferredColumns,
+  automaticDensity,
   stacking,
   expanded,
   selected,
@@ -462,6 +468,7 @@ export function CullGrid({
   onColumns,
 }: GridProps) {
   const scroller = useRef<HTMLDivElement>(null)
+  const quiet=useMemo(()=>quietFlags(frames),[frames])
   const [viewport, setViewport] = useState(800)
   const [width, setWidth] = useState(960)
   const [scrollTop, setScrollTop] = useState(0)
@@ -488,21 +495,20 @@ export function CullGrid({
   },[])
   const ownsFocus = useRef(false)
   const activeIndex = frames.findIndex(frame=>frame.id===focusId)
-  const columns = Math.min(preferredColumns, Math.max(1, Math.floor((width - 12) / 152)))
-
-  const cell = Math.max(100, (width - 12 * (columns - 1) - 24) / columns)
-  // A fixed stride keeps offscreen keyboard navigation exact. Estimate the
-  // contact sheet orientation from metadata, never from late image loads.
-  const sample = items.slice(0, 24).map(item => item.kind === "stack" ? item.frames[0] : item.frame)
-  const vertical = sample.filter(f => f.width && f.height && f.height > f.width).length
-  const heightRatio = vertical > sample.length / 2 ? 1.12 : 2/3
   const reserve = pictures ? 16 : 54
-  const rowHeight = Math.round(Math.min(cell * heightRatio, Math.max(160,viewport - reserve - 18)) + reserve)
-  const pageRows = Math.max(1,Math.floor((viewport-12)/rowHeight))
-  useLayoutEffect(()=>onGridSize?.(columns,pageRows),[columns,pageRows,onGridSize])
+  const sheet = useMemo(()=>contactSheet(items.map(item=>{
+    const f = item.kind==="stack" ? item.frames[0] : item.frame
+    return f.width && f.height ? f.width/f.height : 1
+  }),preferredColumns,width,viewport,reserve,automaticDensity),
+    [items,preferredColumns,width,viewport,reserve,automaticDensity])
+  const {columns,count:rowCount,offsets}=sheet
   const activeRow = Math.floor(activeIndex/columns)
-  const rowCount = Math.ceil(items.length / columns)
-  const range = virtualRange(scrollTop, Math.max(viewport, 1), rowHeight, rowCount)
+  const activeTop = offsets[activeRow] ?? 0
+  const activeBottom = offsets[activeRow+1] ?? 0
+  const range = sheet.range(scrollTop)
+  const pageRows = Math.max(1,sheet.rowAt(activeTop+viewport-12)-activeRow)
+  const rowsAbove = Math.max(1,activeRow-sheet.rowAt(activeBottom-viewport+12))
+  useLayoutEffect(()=>onGridSize?.(columns,pageRows,rowsAbove),[columns,pageRows,rowsAbove,onGridSize])
 
   useEffect(() => {
     const node = scroller.current
@@ -532,16 +538,15 @@ export function CullGrid({
   useLayoutEffect(() => {
     const node=scroller.current
     if(!node || activeRow<0) return
-    const top=activeRow*rowHeight
-    if(top<node.scrollTop) node.scrollTop=top
-    else if(top+rowHeight+12>node.scrollTop+node.clientHeight)
-      node.scrollTop=top+rowHeight+12-node.clientHeight
+    if(activeTop<node.scrollTop) node.scrollTop=activeTop
+    else if(activeBottom+12>node.scrollTop+node.clientHeight)
+      node.scrollTop=activeBottom+12-node.clientHeight
     const target=node.querySelector<HTMLButtonElement>("[data-focused=true]")
     if(ownsFocus.current && target && !target.parentElement?.contains(document.activeElement)
         && (node.contains(document.activeElement) || document.activeElement===document.body)) {
       target.focus({preventScroll:true})
     }
-  },[activeRow,columns,focusId,rowHeight,items])
+  },[activeRow,activeTop,activeBottom,columns,focusId,viewport,items])
 
   useEffect(() => {
     const index = frames.findIndex((frame) => frame.id === focusId)
@@ -585,10 +590,12 @@ export function CullGrid({
       className="h-full min-h-0 flex-1 overflow-auto px-3 pb-4 pt-3"
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
-      <div style={{ height: range.total, position: "relative" }}>
-          {rows.map(rowIndex => (
-            <div key={rowIndex} role="row" aria-rowindex={rowIndex+1} className="absolute inset-x-0 grid gap-3"
-              style={{top:rowIndex*rowHeight,gridTemplateColumns:`repeat(${columns}, minmax(0, 1fr))`,height:rowHeight-12}}>
+      <div style={{ height: range.total, position: "relative", marginInline:sheet.inset,
+        marginTop:rowCount===1 && automaticDensity ? Math.max(0, Math.floor((viewport-range.total-32)*.44)) : 0 }}>
+          {rows.map(rowIndex => {
+            const rowHeight=offsets[rowIndex+1]-offsets[rowIndex]
+            return <div key={rowIndex} role="row" aria-rowindex={rowIndex+1} className="absolute inset-x-0 grid"
+              style={{top:offsets[rowIndex],gap:sheet.gap,gridTemplateColumns:sheet.template(rowIndex),height:rowHeight-12}}>
               {items.slice(rowIndex*columns,(rowIndex+1)*columns).map((item,column) => {
                 if (item.kind === "stack") {
                   const cover = item.frames[0]
@@ -616,7 +623,7 @@ export function CullGrid({
                 const frame = item.frame
                 const focused = frame.id === focusId
                 const eyeWarning = checkEyes(frame)
-                const isSelected = selected.has(frame.id)
+                const isSelected = selecting && selected.has(frame.id)
                 const groupFrames = groupLookup.get(frame.group_id || frame.id) || [frame]
                 const v2 = frameV2Meta(frame, groupFrames, infantMode)
                 const stMeta = V2_STATE_META[v2.state]
@@ -632,12 +639,13 @@ export function CullGrid({
                       if (!focused && !selecting && event.currentTarget.matches(":focus-visible")) onSelectFocus?.(frame.id)
                     }}
                     aria-pressed={selecting?isSelected:undefined}
-                    aria-keyshortcuts={selecting?undefined:"F2"}
+                    aria-keyshortcuts={selecting?undefined:"F2 Space"}
+                    aria-description={selecting?undefined:"Hold Space to preview. Use arrows to browse."}
                     tabIndex={focused ? 0 : -1}
                     data-focused={focused ? "true" : "false"}
                     className="min-w-0 text-left"
-                    aria-label={Array.from(new Set([`Frame ${frame.filename}`,unscored?"manual review":stMeta.label,!unscored && v2.reasonChip,
-                      frame.pick===1?"Picked":frame.pick===-1?"Rejected":null,
+                    aria-label={Array.from(new Set([`Frame ${frame.filename}`,unscored?"manual review":reviewLabel(v2),!unscored && v2.reasonChip,
+                      frame.pick===1 && v2.state!=="mine" && v2.state!=="extra" ? "Flagged" : frame.pick===-1 ? "Rejected" : null,
                       frame.rating ? `${frame.rating} ${frame.rating===1?"star":"stars"}`:null,
                       frame.label,eyeWarning && eyeLabel(frame)].filter(Boolean))).join(", ")}
                     onClick={(event) => {
@@ -658,10 +666,6 @@ export function CullGrid({
                     <span className="tile-stage" style={{height:rowHeight - reserve}}>
                       <GridPrint frame={frame} focused={focused} selected={isSelected}
                         showEyeWarning={pictures && !selecting && eyeWarning} opacity={selecting ? 1 : stMeta.opacity}/>
-                      {!selecting && !pictures && !unscored && v2.state !== "picked" && <span
-                        className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm"
-                        data-testid="cull-state-pill" title={stMeta.label}
-                      >{stMeta.label}</span>}
                       {!selecting && v2.groupSize > 1 && <span
                         className="num absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-[#A1A1AA] backdrop-blur-sm"
                         data-testid="cull-group-chip"
@@ -705,11 +709,17 @@ export function CullGrid({
                         </span>}
                         <span className="truncate" title={frame.filename} data-testid="cull-filename">{frame.filename}</span>
                       </span>
-                      {!selecting && !unscored && v2.state === "picked" && <span className="tile-flag"
-                        data-testid="cull-state-pill" title={stMeta.label}>
-                        <Flag size={12} fill="currentColor" aria-hidden="true"/><span className="sr-only">{stMeta.label}</span>
+                      {!selecting && !unscored && ((frame.pick===1 && !picksOnly) || v2.state==="rej") &&
+                        <span className="tile-flag" data-state={v2.state}
+                        data-subdued={quiet && frame.pick===1 && !frame.locked_manual && frame.user_pick==null}
+                        data-testid="cull-state-pill" title={reviewLabel(v2)}>
+                        {v2.state==="rej" ? <X size={13} aria-hidden="true"/> :
+                          <Flag size={12} fill={v2.state==="extra" ? "none" : "currentColor"} aria-hidden="true"/>}
+                        <span className="sr-only">{reviewLabel(v2)}</span>
                       </span>}
-                      {!unscored && (!v2.positiveReason || v2.groupSize > 1) && <span className="tile-reason" title={v2.reasonChip}
+                      {!selecting && !unscored && v2.state!=="mine" && !v2.positiveReason &&
+                        (eyeWarning || frame.blur || frame.duplicate_of || frame.misfire || frame.exposure_badge==="overexposed" || frame.exposure_badge==="underexposed") &&
+                        <span className="tile-reason" title={v2.reasonChip}
                         style={{color:eyeWarning ? "var(--warn)" : stMeta.textColor}} data-testid="cull-reason">
                         {eyeWarning && <ScanEye size={13}/>}<span>{v2.reasonChip}</span>
                       </span>}
@@ -723,7 +733,7 @@ export function CullGrid({
                         ?.querySelector<HTMLButtonElement>("[data-testid=cull-tile]")?.focus({preventScroll:true})
                     }}>
                     <button tabIndex={-1} aria-label={"Reject "+frame.filename} data-testid="tile-reject" disabled={decisionBusy}
-                      title="Reject · X" aria-pressed={frame.pick===-1}
+                      title={frame.pick===-1 ? "Unflag · U" : "Reject · X"} aria-pressed={frame.pick===-1}
                       onClick={()=>onDecision(frame.id,{pick:frame.pick===-1?0:-1})}><X/></button>
                     <div className="tile-rating">
                       {[1,2,3,4,5].map(n=><button key={n} tabIndex={-1} disabled={decisionBusy} data-testid={"tile-rate-"+n}
@@ -731,15 +741,15 @@ export function CullGrid({
                         title={frame.rating===n ? "Clear rating" : n+(n===1?" star":" stars")}
                         onClick={()=>onDecision(frame.id,{rating:frame.rating===n?0:n})}><Star/></button>)}
                     </div>
-                    <button tabIndex={-1} aria-label={"Pick "+frame.filename} data-testid="tile-pick" disabled={decisionBusy}
-                      title="Pick · P" aria-pressed={frame.pick===1}
-                      onClick={()=>onDecision(frame.id,{pick:frame.pick===1?0:1})}><Check/></button>
+                    <button tabIndex={-1} aria-label={"Flag "+frame.filename} data-testid="tile-pick" disabled={decisionBusy}
+                      title={frame.pick===1 ? "Unflag · U" : "Flag · P"} aria-pressed={frame.pick===1}
+                      onClick={()=>onDecision(frame.id,{pick:frame.pick===1?0:1})}><Flag/></button>
                   </div>}
                   </div>
                 )
               })}
             </div>
-          ))}
+          })}
       </div>
     </div>
   )
@@ -753,7 +763,7 @@ const StripSlot = memo(function StripSlot({item,index,active,selected,reference,
   item:Frame;index:number;active:boolean;selected:boolean;reference:boolean;multiple:boolean;editFrames?:boolean
   src:string;activate:(id:string,index:number,event:StripEvent)=>void
 }) {
-  const marks=[item.pick===1?"Picked":item.pick===-1?"Rejected":"",item.rating ? item.rating+(item.rating===1?" star":" stars"):"",item.label,
+  const marks=[item.pick===1?"Flagged":item.pick===-1?"Rejected":"",item.rating ? item.rating+(item.rating===1?" star":" stars"):"",item.label,
     selected?"Selected":"",reference?"Reference":"",item.is_retouched_copy?"Retouched copy":""].filter(Boolean)
   return (
     <button
@@ -768,10 +778,10 @@ const StripSlot = memo(function StripSlot({item,index,active,selected,reference,
       className="filmstrip-slot"
       onClick={event=>activate(item.id,index,event)}
     >
-      <PhotoThumb src={src} eager={active} />
+      <PhotoThumb src={src} eager={active} stripIndex={editFrames ? index : undefined} />
       {reference && <span className="strip-reference" aria-hidden="true"><Pin size={11} fill="currentColor"/></span>}
       <span className="strip-badges" aria-hidden="true">
-        {item.pick===1 ? <Flag className="strip-pick"/> : item.pick===-1 ? <X className="strip-reject"/> : null}
+        {item.pick===1 ? <Flag className="strip-pick" data-auto={!item.locked_manual && item.user_pick==null}/> : item.pick===-1 ? <X className="strip-reject"/> : null}
         {item.label && LABEL_COLOR[item.label] && <i className="strip-color" style={{background:LABEL_COLOR[item.label]}}/>}
         {!!item.rating && item.rating>0 && <span><Star/>{item.rating}</span>}
         {item.is_retouched_copy && <Copy data-testid="retouched-badge"/>}
@@ -788,6 +798,8 @@ export function Filmstrip({
   onOpen,
   onMeta,
   editFrames,
+  uniformSelection,
+  picksOnly,
   referenceId,
   srcFor,
 }: {
@@ -797,6 +809,8 @@ export function Filmstrip({
   onOpen: (id: string, index: number, event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void
   onMeta: (id: string) => void
   editFrames?: boolean
+  uniformSelection?: boolean
+  picksOnly?: boolean
   referenceId?: string
   srcFor?: (frame: Frame) => string
 }) {
@@ -811,9 +825,24 @@ export function Filmstrip({
   const restored=useRef(false)
   const [range, setWindow] = useState({start:0, end:60, stride:74})
   const activeIndex = frames.findIndex(f=>f.id===activeId)
+  const quiet=useMemo(()=>quietFlags(frames),[frames])
   const large = frames.length > 160
   const start = large ? Math.min(range.start, Math.max(0,frames.length-1)) : 0
   const end = large ? Math.min(frames.length,range.end) : frames.length
+  const shown=frames.slice(start,end)
+  const sources=shown.map(item=>srcFor ? srcFor(item) : previewUrl(item.id))
+  const revision=editFrames ? sources.join("\n") : ""
+  const travel=useRef({index:-1,direction:1})
+
+  useLayoutEffect(()=>{
+    if(!editFrames || !strip.current) return
+    const last=travel.current
+    if(activeIndex!==last.index) {
+      last.direction=activeIndex<last.index ? -1 : 1
+      last.index=activeIndex
+    }
+    return loadStrip(strip.current,activeIndex,last.direction)
+  },[editFrames,activeIndex,revision,start])
 
   useLayoutEffect(()=>{
     const node = strip.current
@@ -859,12 +888,13 @@ export function Filmstrip({
     return ()=>{observer.disconnect();node.removeEventListener("scroll",scroll);node.removeEventListener("wheel",wheel)}
   },[activeIndex,large,frames.length,range.stride,activeId,memory])
   return (
-    <div id="photo-filmstrip" ref={strip} className="filmstrip" aria-label="Photos" role="group" data-testid="filmstrip">
+    <div id="photo-filmstrip" ref={strip} className="filmstrip"
+      data-edit={editFrames} data-quiet={quiet} data-uniform={uniformSelection} data-picks={picksOnly} aria-label="Photos" role="group" data-testid="filmstrip">
       {start > 0 && <span aria-hidden="true" style={{flex:`0 0 ${start*range.stride-6}px`}}/>}
-      {frames.slice(start,end).map((item, offset) => (
+      {shown.map((item, offset) => (
         <StripSlot key={item.id} item={item} index={start+offset} active={item.id===activeId}
-          selected={selected.has(item.id)} reference={referenceId===item.id} multiple={selected.size>1} editFrames={editFrames}
-          src={srcFor ? srcFor(item) : previewUrl(item.id)} activate={activate}/>
+          selected={selected.has(item.id)} reference={referenceId===item.id} multiple={selected.size>1 || uniformSelection===false} editFrames={editFrames}
+          src={sources[offset]} activate={activate}/>
       ))}
       {end < frames.length && <span aria-hidden="true" style={{flex:`0 0 ${(frames.length-end)*range.stride-6}px`}}/>}
     </div>
@@ -883,12 +913,11 @@ type StageProps = {
   faceBox?: number[] | null
 }
 
-export function CompareView({ frames, pair, candidateNav, controls, faceSource, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceBox, activeId, onFocus }: StageProps & {pair:ComparePair;candidateNav?:React.ReactNode;controls?:React.ReactNode;faceSource?:Frame;activeId:string|null;onFocus:(id:string)=>void}) {
+export function CompareView({ frames, pair, candidateNav, faceSource, info, mode, custom, onCustom, onMode, zoomToken, nudge, faceBox, activeId, onFocus }: StageProps & {pair:ComparePair;candidateNav?:React.ReactNode;faceSource?:Frame;activeId:string|null;onFocus:(id:string)=>void}) {
   const peers=frames.map(frame=>frame.id)
   const source = faceSource ?? frames.find(f=>f.id===activeId)
   return (<>
-    {controls && <div className="compare-tools">{controls}</div>}
-    <div className={`compare-panes grid min-h-0 flex-1 ${frames.length > 2 ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`} data-testid="compare-view">
+    <div className={`compare-panes grid min-h-0 flex-1 ${frames.length > 2 ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2"}`} data-testid="compare-view" data-count={frames.length}>
       {frames.map((frame, index) => {
         const target = mode!=="face" || !source || !faceBox ? null :
           source.id===frame.id ? faceBox : linkedBox(source,faceBox,frame)
@@ -896,10 +925,11 @@ export function CompareView({ frames, pair, candidateNav, controls, faceSource, 
         const status = priority==null ? null : ["Eyes closed","Partial blink","Eyes uncertain","Eyes open"][priority]
         const pinned=frame.id===pair.referenceId
         const browsing=!!pair.referenceId && !pinned
-        return <div key={index} className="compare-tile" data-reference={pinned} data-active={activeId===frame.id} data-photo-stage=""
+        return <div key={pair.swapped ? 1-index : index} className="compare-tile" data-reference={pinned} data-active={activeId===frame.id}
           onPointerDownCapture={event=>{
             if(activeId!==frame.id && event.currentTarget.contains(event.target as Node) && !(event.target as Element).closest("button")) onFocus(frame.id)
           }}>
+          <div className="compare-photo" data-photo-stage="">
           <ZoomStage
             detailId={frame.id}
             peers={peers}
@@ -919,11 +949,13 @@ export function CompareView({ frames, pair, candidateNav, controls, faceSource, 
             faceBox={target}
           />
           {info && <InfoOverlay frame={frame} />}
+          </div>
           <div className="compare-caption">
-          <button className="compare-name" aria-pressed={activeId===frame.id} onClick={()=>onFocus(frame.id)}>
-            <span>{frame.filename}</span>
+          <button className="compare-name" aria-description={"Position "+String.fromCharCode(65+index)} aria-pressed={activeId===frame.id} onClick={()=>onFocus(frame.id)}>
+            <b aria-hidden="true">{String.fromCharCode(65+index)}</b>
+            <span title={frame.filename}>{frame.filename}</span>
             {!!frame.rating && <small className="compare-stars">{frame.rating} <Star size={11} fill="currentColor" aria-label="stars"/></small>}
-            {frame.pick===1 ? <Check size={15} aria-label="Pick"/> : frame.pick===-1 ? <X size={14} aria-label="Reject"/> : null}
+            {frame.pick===1 ? <Flag size={15} aria-label="Flagged"/> : frame.pick===-1 ? <X size={14} aria-label="Reject"/> : null}
           </button>
           {pair.canPin && <div className="compare-actions" role="group" aria-label={"Compare "+frame.filename}>
             {browsing && candidateNav}
@@ -931,7 +963,7 @@ export function CompareView({ frames, pair, candidateNav, controls, faceSource, 
               aria-keyshortcuts={activeId===frame.id ? "R" : undefined}
               title={pinned ? "Unpin reference" : "Pin this photo and browse the other with ← →"}
               onClick={()=>pair.toggle(frame.id)}>
-              <Pin fill={pinned?"currentColor":"none"}/>{pinned && <span>Reference</span>}
+              <Pin fill={pinned?"currentColor":"none"}/><span>{pinned?"Reference":"Pin"}</span>
             </button>
           </div>}
           </div>

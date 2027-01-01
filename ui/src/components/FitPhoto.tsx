@@ -1,3 +1,5 @@
+import {GpuLayer} from "../edit/GpuLayer.tsx"
+import type {GpuDraft} from "../edit/gpuPreview.ts"
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
 import type { FaceProjection } from "../edit/faceFraming.ts"
@@ -26,6 +28,7 @@ type Props = {
   imgClassName?: string
   imgFilter?: string
   proofSrc?: string
+  gpu?: {draft?:GpuDraft}
   overlay?: CSSProperties
   style?: CSSProperties
   onError?: () => void
@@ -44,7 +47,7 @@ export function FitPhoto(props: Props) {
   return <FittedImage key={inspecting ? "face" : props.src} {...props} />
 }
 
-function FittedImage({ projection, focus, src, alt, testId, className, imgClassName, imgFilter, overlay, proofSrc, style, onError, onPlacement, children }: Props) {
+function FittedImage({ projection, focus, src, alt, testId, className, imgClassName, imgFilter, overlay, proofSrc, gpu, style, onError, onPlacement, children }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const photo = useRef<HTMLImageElement>(null)
   const placementCb = useRef(onPlacement)
@@ -85,6 +88,13 @@ function FittedImage({ projection, focus, src, alt, testId, className, imgClassN
     transformOrigin:"0 0",
     transform:`scale(${placed.width/projection.width},${placed.height/projection.height}) matrix(${projection.matrix.join(",")})`,
   } : undefined
+  // The divider can move before ResizeObserver reports a new size. Anchor
+  // every layer to the live center so a fit never jumps by half a resize step.
+  const placement = placed && {
+    left: `calc(50% + ${placed.left-view.w/2}px)`,
+    top: `calc(50% + ${placed.top-view.h/2}px)`,
+    width: placed.width, height: placed.height,
+  }
   const image = <img
         ref={photo}
         src={src}
@@ -96,7 +106,7 @@ function FittedImage({ projection, focus, src, alt, testId, className, imgClassN
         className={cn("fit-photo-img", imgClassName, failed && "invisible")}
         style={
           original ?? (placed
-            ? { filter: imgFilter, left: placed.left, top: placed.top, width: placed.width, height: placed.height }
+            ? { filter: imgFilter, ...placement }
             : { filter: imgFilter, left: 0, top: 0, width: "100%", height: "100%",visibility:projection ? "hidden" : undefined })
         }
         onLoad={(event) => {
@@ -111,11 +121,11 @@ function FittedImage({ projection, focus, src, alt, testId, className, imgClassN
       />
   return (
     <div ref={box} className={cn("fit-photo", className)} style={style} data-photo-stage="">
-      {projection ? <div style={{overflow:"hidden",position:"absolute",left:placed?.left,top:placed?.top,
-        width:placed?.width,height:placed?.height}}>{image}</div> : image}
+      {projection ? <div style={{overflow:"hidden",position:"absolute",...placement}}>{image}</div> : image}
       {placed && (proofSrc || overlay) && !failed && <img src={proofSrc??src} alt="" aria-hidden="true" draggable={false}
         className="fit-photo-img" data-testid={proofSrc?"refined-after":"local-proof"} style={{pointerEvents:"none",
-          left:placed.left,top:placed.top,width:placed.width,height:placed.height,...(proofSrc ? {} : overlay)}}/>}
+          ...placement,...(proofSrc ? {} : overlay)}}/>}
+      {gpu && placed && !failed && <GpuLayer photo={photo} source={src} placement={placement!} draft={proofSrc || overlay ? undefined : gpu.draft}/> }
       {failed && (
         <span className="photo-missing" data-testid="photo-missing">
           Preview isn't available.

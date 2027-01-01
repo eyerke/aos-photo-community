@@ -36,7 +36,8 @@ function BatchCard({ batch }: { batch: Desk["batches"][number] }) {
   </Link>
 }
 
-function NewReview({ profile, close }: { profile: string; close: (started: boolean) => void }) {
+function NewReview({ profile: initial, extended, close }: { profile: string; extended: boolean; close: (started: boolean) => void }) {
+  const [profile, setProfile] = useState(initial)
   const [name, setName] = useState("")
   const [source, setSource] = useState("")
   const [busy, setBusy] = useState(false)
@@ -64,6 +65,10 @@ function NewReview({ profile, close }: { profile: string; close: (started: boole
   }
   return <Modal open onOpenChange={open => { if (!open && !busy) close(false) }} title="New review">
     <form className="pr-create" onSubmit={e => {e.preventDefault(); if (source && !busy) void submit()}}>
+      {extended && <label>Profile for this review<select className="studio-input" value={profile} onChange={event => setProfile(event.target.value)} disabled={busy}>
+        <option value={initial}>{initial} · default</option>
+        <option value="Portrait 205">Portrait 205 · extended Sony coverage</option></select></label>}
+      {profile === "Portrait 205" && <p>Uses transferred lens corrections for the α7 III with 85mm ƒ/1.8 and α7R II with 35mm ƒ/1.4 ZA. Check the results before delivery.</p>}
       <p>Apply <b>{profile}</b> to the Sony RAWs in one folder. New XMPs are saved separately on this Mac. Your originals and existing edits stay untouched.</p>
       <button type="button" className="pr-btn" disabled={busy} onClick={choose} title={source}>
         <FolderOpen size={17}/>{source ? source.split("/").slice(-2).join("/") : "Choose RAW folder…"}
@@ -136,7 +141,7 @@ function Manager() {
         <h2>Portrait profiles</h2>
         <p>Choose the version for your next review. Existing edits stay as they are.</p>
         <div role="group" aria-label="Profile for new reviews">
-          {desk.profiles.map(p => <button key={p.name} disabled={busy} aria-pressed={p.name === desk.current} onClick={() => select(p.name)}>
+          {desk.profiles.map(p => <button key={p.name} disabled={busy || p.name === "Portrait 205"} title={p.name === "Portrait 205" ? "Available per new review" : undefined} aria-pressed={p.name === desk.current} onClick={() => select(p.name)}>
             <span><strong>{p.name}</strong>
               <small>{p.untouched_fraction === null ? (p.name === desk.current ? "Selected" : p.name === desk.previous ? "Previous" : "No ratings yet") :
                 `${p.kept} of ${p.kept+p.adjusted} untouched · ${percent(p)}`}</small></span>
@@ -151,7 +156,7 @@ function Manager() {
         <span className="sr-only" role="status">{desk.current} selected for future reviews</span>
       </aside>
     </div>
-    {creating && desk.current && <NewReview profile={desk.current} close={started => { setCreating(false); if (started) reload() }}/>}
+    {creating && desk.current && <NewReview extended={desk.profiles.some(p => p.name === "Portrait 205")} profile={desk.current} close={started => { setCreating(false); if (started) reload() }}/>}
   </div>
 }
 

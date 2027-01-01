@@ -1,4 +1,5 @@
 """Small, reversible adjustments from individually corrected, delivered RAWs."""
+import hashlib
 import json
 import math
 from collections import defaultdict
@@ -41,24 +42,39 @@ def status(db, version):
 
 def _snapshot(conn, shoot, selected):
     items = conn.execute("""SELECT p.frame_id, p.prediction_id, p.model_version, p.sliders_json,
-                            f.camera, f.file_hash, f.path FROM predictions p JOIN frames f ON f.id=p.frame_id
+                            f.camera, f.file_hash, f.path, c.rowid, c.deltas FROM predictions p
+                            JOIN frames f ON f.id=p.frame_id AND f.shoot_id=p.shoot_id
+                            LEFT JOIN style_corrections c ON c.version=p.model_version AND c.identity=f.file_hash
                             WHERE p.shoot_id=? AND p.preset LIKE 'ey@%' AND p.intensity=1
                             AND p.model_version LIKE 'personal-%' AND f.file_hash IS NOT NULL
-                            AND f.camera IS NOT NULL AND f.inbound_json IS NULL""", (shoot,))
-    return {row[0]: tuple(row[:6]) for row in items if (selected is None or row[0] in selected)
+                            AND f.camera IS NOT NULL AND f.inbound_json IS NULL
+                            AND (c.origin IS NULL OR c.origin='delivery')
+                            AND instr(p.sliders_json,'individual_value') > 0""", (shoot,))
+    return {row[0]: tuple(row) for row in items if (selected is None or row[0] in selected)
             and Path(row[6] or "").suffix.lower() in RAW_SUFFIXES
             and row[4] != "JPEG" and row[5] and "manual-after" in row[3]}
 
 
-def begin(db, shoot, payload):
+def _revision(row):
+    return hashlib.sha256(json.dumps(row, ensure_ascii=False).encode()).digest()
+
+
+def capture_delivery(conn, shoot, payload):
+    """Bind consent and per-frame corrections to the job creation transaction."""
     if payload.get("resume_job"):
         return None
+    config = _config(conn)
+    if config.get("enabled") is not True:
+        return None
+    ids = payload.get("frame_ids")
+    rows = _snapshot(conn, shoot, set(ids) if ids is not None else None)
+    # Keep only the revision while the job waits. No retained slider packets.
+    return config, {fid: _revision(row) for fid, row in rows.items()}
+
+
+def begin(db, shoot, payload):
     with db.transaction() as conn:
-        config = _config(conn)
-        if not config["enabled"]:
-            return None
-        ids = payload.get("frame_ids")
-        return config, _snapshot(conn, shoot, set(ids) if ids is not None else None)
+        return capture_delivery(conn, shoot, payload)
 
 
 def _corrections(rows):
@@ -66,7 +82,8 @@ def _corrections(rows):
     for row in rows:
         name = row["name"]
         if (name not in LIMITS or row.get("locked") or row.get("source") != "manual-after"
-                or row.get("override") is None or row["value"] != row["override"]):
+                or row.get("override") is None or row["value"] != row["override"]
+                or row.get("individual_value") != row["value"]):
             continue
         # Include the offset already used, so later corrections do not train
         # against a moving baseline or repeatedly add the same adjustment.
@@ -80,21 +97,31 @@ def _corrections(rows):
 def complete(db, shoot, capture, result):
     if (not capture or not capture[1] or any(result.get(k) for k in
             ("remaining", "skipped", "low_space", "cancelled", "gallery_error"))
-            or not any(str(p).lower().endswith((".jpg", ".jpeg", ".tif", ".tiff"))
-                       for p in result.get("files", []))):
+            or not isinstance(result.get("files"), list)
+            or not isinstance(result.get("origins"), list)
+            or len(result["files"]) != len(result["origins"])):
+        return
+    delivered = {fid for path, fid in zip(result["files"], result["origins"])
+                 if isinstance(fid, str) and str(path).lower().endswith((".jpg", ".jpeg", ".tif", ".tiff"))}
+    if not delivered:
         return
     config, before = capture
     with db.transaction() as conn:
         if _config(conn) != config:
             return
         for fid, current in _snapshot(conn, shoot, before).items():
-            if current != before[fid]:
+            if fid not in delivered or _revision(current) != before[fid]:
                 continue
-            _, _, version, sliders, camera, identity = current
+            _, _, version, sliders, camera, identity = current[:6]
             values = _corrections(json.loads(sliders))
             if values:
-                conn.execute("""INSERT OR REPLACE INTO style_corrections
-                    (version,identity,camera,deltas) VALUES (?,?,?,?)""",
+                # An automatic vote must never replace an approved Lightroom
+                # return or a historical correction of unknown provenance.
+                conn.execute("""INSERT INTO style_corrections
+                    (version,identity,camera,deltas,origin) VALUES (?,?,?,?,'delivery')
+                    ON CONFLICT(version,identity) DO UPDATE SET
+                    camera=excluded.camera,deltas=excluded.deltas
+                    WHERE style_corrections.origin='delivery'""",
                     (version, identity, camera, json.dumps(values)))
 
 
@@ -118,7 +145,6 @@ def adjustments(db, version):
 
 def returned_xmp(db, body, *, approve=False):
     """Review a returned Studio Y sidecar, then approve its exact revision once."""
-    import hashlib
     from .raw_decode import content_hash, file_hash, file_identity
     from .training_edits import local_file, read_sidecar
     from .xmp import find_sidecar, format_crs
@@ -171,15 +197,15 @@ def returned_xmp(db, body, *, approve=False):
         if (not current or tuple(current) != snapshot or config != _config(conn)
                 or before != (file_identity(raw), file_identity(sidecar))):
             raise ValueError("Photo or learning settings changed. Review it again.")
-        existing = conn.execute("SELECT rowid FROM style_corrections WHERE version=? AND identity=?",
+        existing = conn.execute("SELECT rowid,origin,deltas FROM style_corrections WHERE version=? AND identity=?",
                                 (version, identity)).fetchone()
-        state = [ids, snapshot, config, before, digest, existing[0] if existing else None]
+        state = [ids, snapshot, config, before, digest, tuple(existing) if existing else None]
         revision = hashlib.sha256(json.dumps(state).encode()+data).hexdigest()
         if approve:
             if revision != body.get("revision"):
                 raise ValueError("Review the current XMP before approving it.")
             conn.execute("""INSERT OR REPLACE INTO style_corrections
-                         (version,identity,camera,deltas) VALUES (?,?,?,?)""",
+                         (version,identity,camera,deltas,origin) VALUES (?,?,?,?,'lightroom')""",
                          (version, identity, camera, json.dumps(corrections)))
     return {"approved": approve, "revision": revision, "corrections": corrections,
             "profile": version, "local_adjustments_excluded": edit.local_adjustments}

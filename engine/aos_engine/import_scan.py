@@ -96,7 +96,7 @@ def _metadata(paths: list[Path]) -> dict:
         return {}
 
 
-def _thumbnail(path: Path, orientation: int) -> str | None:
+def _thumbnail(path: Path, orientation: int, edge: int) -> str | None:
     """Use the embedded JPEG, with no RAW development or disk cache."""
     try:
         source = path
@@ -112,8 +112,8 @@ def _thumbnail(path: Path, orientation: int) -> str | None:
             embedded = image.getexif().get(274)
             if embedded and embedded != 1:
                 orientation = embedded
-            image.draft("RGB", (320, 320))
-            image.thumbnail((320, 320))
+            image.draft("RGB", (edge, edge))
+            image.thumbnail((edge, edge))
             rgb = orient_image(to_srgb_image(image), orientation)
             output = io.BytesIO()
             # Strip source metadata, including location, before passing pixels to the UI.
@@ -125,7 +125,7 @@ def _thumbnail(path: Path, orientation: int) -> str | None:
         return None
 
 
-def inspect_folder(root: Path, previews: bool = False) -> dict:
+def inspect_folder(root: Path, previews: bool = False, *, large_previews: bool = False) -> dict:
     if not root.is_dir():
         raise FileNotFoundError(str(root))
     report = inventory(root)
@@ -136,7 +136,10 @@ def inspect_folder(root: Path, previews: bool = False) -> dict:
     formats = Counter("JPEG" if p.suffix.lower() in JPEG_SUFFIXES else p.suffix[1:].upper() for p in files)
     pictures = []
     for path in sample:
-        thumb = _thumbnail(path, tags.get(path.absolute(), {}).get("Orientation", 1))
+        # Only the import contact sheet needs a Retina-sized lead image.
+        # Keep the passive scan and the original small preview contract cheap.
+        edge = (512 if pictures else 960) if large_previews else 320
+        thumb = _thumbnail(path, tags.get(path.absolute(), {}).get("Orientation", 1), edge)
         if thumb:
             pictures.append({"name": path.name, "jpeg": thumb})
     return {

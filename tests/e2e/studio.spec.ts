@@ -101,7 +101,7 @@ test("background processing survives navigation and opens an editable proof", as
   await expect(t("proof-sheet").getByRole("checkbox")).toHaveCount(3)
   await t("proof-sheet").getByRole("button", { name: "Close", exact: true }).first().click()
   await page.getByLabel("AI edit scope").selectOption("photo")
-  await expect(t("run-edit")).toHaveText("AI edit 1")
+  await expect(t("run-edit")).toHaveText("Edit this photo")
   await t("starter-preset").click()
   await page.getByRole("button", { name: "Crisp Monochrome" }).click()
   await t("run-edit").click()

@@ -1,4 +1,5 @@
 import { typingTarget } from "../shortcuts.tsx"
+import {topics} from "../lib/settingsTopics.ts"
 import { SettingsSearch } from "../components/SettingsSearch.tsx"
 import { StyleSurvey } from "../edit/StyleSurvey.tsx"
 import { Wipe } from "../components/Wipe.tsx"
@@ -198,7 +199,8 @@ function PresetGallery({cover,examples,choose,looks,compare}:{
 
 export function StylesPage({setup=false}:{setup?:boolean}) {
   const navigate = useNavigate()
-  const preferred = useLocation().state?.cover
+  const setupLocation=useLocation()
+  const preferred = setupLocation.state?.cover
   const [cover, setCover] = useState("")
   const [examples, setExamples] = useState<ExamplePhoto[]>([])
   const [survey,setSurvey]=useState(false)
@@ -450,6 +452,10 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
     <header className="style-heading">
       <h1>Set up your style</h1>
       <p>Learn from {profile?.min_frames??8} or more edits. Training stays on this Mac.</p>
+      <button className="portfolio-entry" onClick={()=>navigate("/assistant?tab=looks",{state:{onboarding:true,from:"/onboarding"+setupLocation.search}})}>
+        <span><strong>Start with your portfolio</strong><small>Paste a website and choose the photos that define your look.</small></span>
+        <span>Choose photos →</span>
+      </button>
     </header>
     {profileSummary}
     {error && <p role="alert">{error}</p>}
@@ -477,7 +483,7 @@ export function StylesPage({setup=false}:{setup?:boolean}) {
         <h2>Favorite edits <span data-testid="favorite-count">{profile?.favorites??0}</span></h2>
         <p>{profile?.favorites ?
           "Train on saved tone and color sliders across shoots." :
-          "Press H or click the heart in Edit to save examples of your style. Stars and picks stay separate."}</p>
+          "Press H or click the heart in Edit to save examples of your style. Stars and flags stay separate."}</p>
       </div>
       {profile && ((profile.favorites??0)>=profile.min_frames ?
         <Button disabled={busy||!!training} onClick={()=>void trainProfile({source:"favorites"})}>
@@ -706,7 +712,7 @@ export function StyleDetailPage() {
             <Input className="mt-1" value={dupName} onChange={(event) => setDupName(event.target.value)} />
           </label>
           <p className="mt-2 text-[12px] text-[var(--muted)]">Parent {preset.name} {preset.version}</p>
-          <p className="text-[12px] text-[var(--muted)]">Version 1.5.7</p>
+          <p className="text-[12px] text-[var(--muted)]">Version 1.5.8</p>
           <Button
             className="mt-3"
             variant="primary"
@@ -742,7 +748,15 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
 }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<"General" | "Storage" | "Privacy" | "Providers" | "About">("General")
+  const location=useLocation()
+  const requested=new URLSearchParams(location.search).get("section")
+  const initial=topics.find(([name])=>name===requested)?.[0] ?? "General"
+  // A second Quick Open from Settings replaces the same history entry.
+  return <SettingsPanel key={location.key} initial={initial}/>
+}
+
+function SettingsPanel({initial}:{initial:typeof topics[number][0]}) {
+  const [tab, setTab] = useState<typeof topics[number][0]>(initial)
   const [info, setInfo] = useState<{ data_location: string; preview_cache_bytes: number; free_bytes?: number; linear_cache_bytes?: number; working_limit_bytes?: number; app: string; engine: string; models: { id: string; version: string }[]; pairing_target: number; blinkfix_enabled?: boolean } | null>(null)
   const [confirm, setConfirm] = useState<"linear" | "all" | null>(null)
   const [clearing, setClearing] = useState(false)
@@ -769,7 +783,18 @@ export function SettingsPage() {
         <SettingsSearch select={item=>{setTab(item);if(!clearing)setConfirm(null)}}/>
       </div>
       <div className="prefs-grid">
-      <nav aria-label="Settings sections">
+      <nav aria-label="Settings sections" onKeyDown={event=>{
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        const buttons=Array.from(event.currentTarget.querySelectorAll("button"))
+        const index=buttons.indexOf(event.target as HTMLButtonElement)
+        const move=event.key==="ArrowDown"||event.key==="ArrowRight" ? 1 :
+          event.key==="ArrowUp"||event.key==="ArrowLeft" ? -1 : 0
+        if (index<0 || (!move && event.key!=="Home" && event.key!=="End")) return
+        event.preventDefault()
+        const target=buttons[event.key==="Home"?0:event.key==="End"?buttons.length-1:(index+move+buttons.length)%buttons.length]
+        target.focus()
+        target.click()
+      }}>
         {tabs.map(([item,Icon]) => (
           <button key={item} aria-pressed={tab===item} onClick={()=>{
             setTab(item)
@@ -870,18 +895,18 @@ export function SettingsPage() {
         </div>
       )}
       {tab === "Providers" && <ProvidersTab />}
-      {tab === "About" && info && (
+      {tab === "About" && info && <div className="prefs-about">
+        <header><img src="/favicon.svg" width="88" height="88" alt=""/>
+          <div><h2>Studio—Y Photo</h2><p data-testid="about-open-source">Studio—Y Photo is open source.</p></div>
+        </header>
         <dl className="mt-4 space-y-2 text-[13px]">
-          <p className="pb-2 text-[var(--ink)]" data-testid="about-open-source">Studio—Y Photo is open source.</p>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>Version</dt><dd className="num">{info.app}</dd></div>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>Engine</dt><dd className="num">{info.engine}</dd></div>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>License</dt><dd>MIT</dd></div>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>Platform</dt><dd>Mac, Apple Silicon</dd></div>
           <div className="flex justify-between border-b border-[var(--line)] py-2"><dt>Models</dt><dd className="num text-right">{info.models.map((model) => `${model.id} ${model.version}`).join(", ")}</dd></div>
-          <div className="flex justify-between py-2"><dt>Pairing</dt><dd className="text-right">Target {(info.pairing_target * 100).toFixed(0)}%</dd></div>
-
         </dl>
-      )}
+      </div>}
       </section>
       </div>
     </div>

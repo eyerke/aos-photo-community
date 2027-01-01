@@ -99,6 +99,9 @@
   :root .review-dock .review-flags button {min-width:25px;padding-inline:4px}
   :root .darkroom-filters {min-height:45px;padding-block:5px}
 }
+@media(max-width:389px) {
+  :root .review-dock .review-flags button {width:25px;padding-inline:0}
+}
 /* Put face evidence beside the image, with a separate, quiet decision summary. */
 .panel-divider.review {margin-right:-10px;background:var(--paper-soft)}
 :root[data-theme] .review-details {background:var(--paper-soft);padding:15px 13px 16px 18px;border:0}
@@ -184,11 +187,11 @@
 .look-workspace[data-compare=true] {display:grid;grid-template-columns:minmax(0,1fr) 232px;gap:18px;margin-top:9px}
 .look-workspace[data-compare=true] .look-choices {display:flex;flex-direction:column;overflow:auto;max-height:clamp(222px,54vh,590px);gap:5px;padding:1px 2px;scrollbar-width:thin}
 .look-workspace[data-compare=true] .look-option {
-  flex-direction:row;align-items:center;border-radius:15px;gap:9px;padding:8px;flex:none
+  flex-direction:row;align-items:center;border-radius:13px;gap:9px;padding:6px;flex:none
 }
 .look-workspace[data-compare=true] .look-option:hover {background:var(--tray)}
 .look-workspace[data-compare=true] .look-option[aria-pressed=true] {background:var(--tray);color:var(--ink)}
-.look-workspace[data-compare=true] .look-option .look-cover {width:68px;height:65px;flex:none;box-shadow:none;border-radius:10px}
+.look-workspace[data-compare=true] .look-option .look-cover {width:62px;height:clamp(44px,calc(9vh - 17px),68px);flex:none;box-shadow:none;border-radius:9px}
 .look-workspace[data-compare=true] .look-option>span:not(.photo-thumb) {white-space:normal;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
 .look-workspace[data-compare=true] .look-option>svg {width:16px;height:16px;position:static;flex:none;background:none;color:var(--ink);padding:0;box-shadow:none}
 .look-workspace figure {min-width:0}

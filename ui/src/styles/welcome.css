@@ -92,8 +92,8 @@
   .welcome-prints {animation:prints-in .52s cubic-bezier(.2,.8,.2,1)}
   .launch-progress::after {animation:launch-progress 1s ease-in-out infinite alternate}
   @keyframes launch-progress {to {transform:translateX(150%)}}
-  @keyframes welcome-in {from {opacity:0;transform:translateY(6px)}}
-  @keyframes prints-in {from {opacity:0;transform:translateY(-18px)}}
+  @keyframes welcome-in {from {transform:translateY(4px)}}
+  @keyframes prints-in {from {transform:translateY(-8px)}}
 }
 @media(max-height:690px) {
   .welcome-sheet {padding-block:12px;gap:8px}

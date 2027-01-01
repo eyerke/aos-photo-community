@@ -161,3 +161,17 @@ test("settings search finds controls by purpose and clears with Escape",async({p
   await expect(page.getByRole("region",{name:"Providers"})).toBeVisible()
   await fits(page)
 })
+
+test("ungrouped edits invite a manual comparison instead of giving a clean bill of health",async({page})=>{
+  const {shoots}=await (await page.request.get("/engine/shoots")).json()
+  const shoot=shoots.find((s:{status:string})=>s.status==="edited")
+  const path="/shoots/"+shoot.id+"/consistency"
+  const report=await (await page.request.get("/engine"+path)).json()
+  report.groups=[{...report.groups.find((g:{count:number})=>g.count>1),id:"ungrouped"}]
+  await page.route("**/engine"+path,r=>r.fulfill({json:report}))
+  await page.goto(path)
+  await expect(page.locator(".check-status")).toContainText("Compare manually")
+  await expect(page.getByTestId("lighting-group")).toContainText("Ungrouped photos")
+  await expect(page.getByTestId("d01-score")).not.toContainText("/100")
+  await fits(page)
+})

@@ -22,11 +22,9 @@
 :root[data-theme] .studio-head {padding-inline:clamp(10px,1.65vw,26px);background:var(--page)}
 :root[data-theme] .studio-head nav {
   gap:1px;height:36px;padding:3px;border-radius:22px;border:0;
-  background:var(--paper);box-shadow:var(--elevation),inset 0 0 0 1px var(--separator)
+  background:var(--tray);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 4%,transparent)
 }
 :root[data-theme] .studio-head nav a {height:30px;color:var(--surface-ink);font-weight:500;padding-inline:16px;font-size:13px}
-:root[data-theme] .studio-head nav a.current {background:var(--tint);box-shadow:none;color:var(--ink)}
-:root[data-theme=dark] .studio-head nav a.current {background:var(--selected)}
 :root[data-theme] .studio-head nav a:not(.current):hover {background:var(--tint)}
 :root .studio-head .studio-actions {gap:4px}
 :root .studio-head .studio-actions > * {
@@ -70,9 +68,8 @@
 .quick-open strong {font-weight:580}
 .quick-open small {color:var(--muted);font-size:12px}
 .quick-open [role=status]:not(:empty) {padding:18px;text-align:center}
-.quick-open footer {padding:10px 18px;justify-content:space-between;border-top:1px solid var(--line);font-size:12px}
+.quick-open footer {border-top:1px solid var(--line);font-size:12px}
 .quick-open footer button {color:var(--ink);gap:6px;padding-block:5px;font-weight:560}
-.quick-open footer button:hover {text-decoration:underline}
 @media(max-width:1140px) {
   :root[data-theme] .studio-head nav a {padding-inline:12px}
 }
@@ -235,6 +232,7 @@
 }
 @media(prefers-reduced-motion:no-preference) {
   .album-strip a,.studio-cover,.library-continue,.source-rows a,.studio-actions>*,.finder-grid a,.strip-controls button {transition:background-color .16s,box-shadow .18s,opacity .16s}
+  .studio-head .studio-actions>* {transition:box-shadow .18s,opacity .16s}
   .album-strip a:hover,.finder-grid a:hover .photo-thumb,.seed-photo:hover .photo-thumb {box-shadow:0 0 0 2px var(--page),0 0 0 3px var(--muted)}
   .adjustment-section svg {transition:transform .15s}
 }
@@ -431,6 +429,11 @@
 .studio-head nav {grid-column:2;justify-self:center}
 .studio-head .studio-actions {grid-column:3}
 .header-search {display:none}
+/* Keep the focused portal alive for the resize event. Hiding it with
+   display:none would blur the field before React can move its selection. */
+@media(width<1000px) {
+  .header-search:has(input:focus) {display:block;position:absolute;opacity:0;pointer-events:none}
+}
 @media(min-width:1000px) {
   :root[data-theme] .studio-head[data-workspace=library] {
     grid-template-columns:minmax(0,1fr) auto auto;gap:14px;border-bottom-color:transparent
@@ -472,8 +475,11 @@
 :root .library-window .library-sidebar .library-caption .sidebar-toggle:hover {background:var(--tint)}
 :root .library-window .library-sidebar .library-sections[aria-label] {gap:4px}
 :root .library-window .library-sidebar .library-sections[aria-label]>button {border-radius:22px;padding-inline:14px}
-:root .library-window .library-sidebar .photo-sets {gap:7px;padding:5px 2px 0}
-:root .library-window .library-sidebar .photo-sets button {border-radius:22px;box-shadow:none;border:1px solid var(--separator)}
+:root .library-window .library-sidebar .photo-sets {
+  gap:3px;padding:3px;margin:7px 1px 1px;background:color-mix(in srgb,var(--ink) 4%,transparent);
+  border:none;border-radius:14px
+}
+:root .library-window .library-sidebar .photo-sets button {border-radius:11px;justify-content:center;box-shadow:none;border:none;padding-inline:5px}
 :root .finder .finder-bar select {border-radius:24px;padding-inline:13px;background:var(--tray);border-color:transparent}
 :root .finder .finder-bar select:focus-visible {outline:2px solid var(--accent-tint);outline-offset:1px}
 :root .finder .finder-bar select:has(option:checked:not(:first-child)) {color:var(--on-primary);background:var(--primary)}
@@ -538,9 +544,7 @@
 :root .style-favorites>svg {box-sizing:content-box;background:var(--paper);box-shadow:var(--elevation);padding:11px;border-radius:15px}
 :root .setup-page .setup-columns h2 {font-size:20px}
 :root .prefs .prefs-body {font-size:14px}
-:root .prefs .prefs-grid nav button {font-size:14px;font-weight:510;border-radius:22px}
-:root .prefs .prefs-grid nav button[aria-pressed=true] {background:var(--primary);color:var(--on-primary);font-weight:590}
-:root .prefs .prefs-grid nav button[aria-pressed=true] svg {color:inherit}
+:root .prefs .prefs-grid nav button {font-size:14px;font-weight:510;border-radius:13px;letter-spacing:-.014em}
 .prefs .prefs-body .prefs-options {
   margin:20px 0;background:var(--paper-soft);border:1px solid var(--separator);
   border-radius:20px;overflow:hidden
@@ -564,7 +568,6 @@
 :root .prefs .appearance-picker button[aria-pressed=true] .mode-sample {outline:2px solid var(--ink);outline-offset:3px}
 :root .prefs .mode-sample {border-radius:11px;box-shadow:var(--elevation);width:116px}
 :root .prefs .mode-sample i::before {background:#f16a63;box-shadow:7px 0 #f2b64c,14px 0 #48b970}
-:root .prefs .mode-sample i::after {background:#55a194;width:34%;box-shadow:0 11px #dadade,0 21px #dadade}
 :root .prefs .appearance-picker [role=group] {min-width:0}
 @media(min-width:880px) {
   :root .prefs-grid nav {background:var(--paper-soft);border-radius:24px;padding:10px;align-self:start;position:sticky;top:0}
@@ -672,3 +675,49 @@
   content:"Original";position:absolute;left:12px;bottom:12px;pointer-events:none;
   font-size:12px;background:#121216b8;color:white;border-radius:18px;padding:4px 10px
 }
+
+/* Use the same inset selection in the workspace switcher, Settings and Quick Open. */
+:root[data-theme] .studio-head nav a.current,
+:root .prefs .prefs-grid nav button[aria-pressed=true] {
+  background:var(--paper);color:var(--ink);font-weight:600;
+  box-shadow:0 1px 4px #0002,inset 0 0 0 1px var(--separator)
+}
+:root[data-theme=dark] .studio-head nav a.current,
+:root[data-theme=dark] .prefs .prefs-grid nav button[aria-pressed=true] {background:#424245}
+:root .prefs .prefs-grid nav button[aria-pressed=true] svg {color:var(--accent-tint)}
+:root .prefs .prefs-grid nav button:focus-visible {outline:2px solid var(--accent-tint);outline-offset:-2px}
+.prefs-about header {display:flex;align-items:center;gap:12px;padding:14px 15px;background:var(--paper-soft);border-radius:22px}
+.prefs-about header h2 {letter-spacing:-.035em;font-weight:620;font-size:21px}
+.prefs-about header p {font-size:13px;color:var(--muted)}
+.prefs-about dd {min-width:0;overflow-wrap:anywhere;padding-left:12px}
+.prefs-about dl {padding-inline:14px}
+.quick-glyph {
+  width:38px;height:38px;border-radius:12px;background:var(--tray);
+  display:grid;place-items:center;color:var(--muted);flex:none
+}
+.quick-open [role=option][aria-selected=true] .quick-glyph {
+  color:var(--accent-tint);background:var(--paper);box-shadow:var(--elevation)
+}
+.quick-open footer {gap:4px;justify-content:flex-start;padding:9px 14px;flex-wrap:wrap}
+.quick-open footer button {border-radius:10px;padding-inline:9px;min-height:31px}
+.quick-open footer button:hover {text-decoration:none;background:var(--tray)}
+.quick-open footer button[aria-pressed=true] {background:var(--selected);color:var(--accent-tint)}
+.quick-open footer span {margin-left:auto;color:var(--muted)}
+.quick-open [data-tool=true] {min-height:52px}
+.quick-open [role=option][aria-selected=true]>svg:last-child {color:var(--accent-tint)}
+
+/* Show an actual photo workspace in each mode, keeping the print identical. */
+:root .prefs .mode-sample i {
+  --base:#f5f5f7;--rail:#fff;--hairline:#d5d5d9;
+  background:linear-gradient(var(--rail) 18%,var(--hairline) 18% 19%,transparent 19%),
+    linear-gradient(to right,var(--base) 73%,var(--hairline) 73% 74%,var(--rail) 74%)
+}
+:root .prefs .mode-sample i+i {filter:none;--base:#161618;--rail:#303032;--hairline:#49494b}
+:root .prefs .mode-sample i::before {width:4%;top:6.5%;left:5%;height:auto}
+:root .prefs .mode-sample i::after {
+  top:25%;left:5%;width:90%;height:68%;border-radius:3px;box-shadow:none;
+  background:url('/welcome/shore.webp') left center / 70% 100% no-repeat,
+    linear-gradient(#61ab9f,#61ab9f) right 10% / 17% 7% no-repeat,
+    repeating-linear-gradient(to bottom,var(--hairline) 0 6%,transparent 6% 24%) right bottom / 17% 70% no-repeat;
+}
+:root .prefs .appearance-picker button[aria-pressed=true] .mode-sample {outline-color:var(--accent-tint)}

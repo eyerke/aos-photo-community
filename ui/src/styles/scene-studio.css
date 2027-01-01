@@ -25,7 +25,7 @@
 .sc-group span span,.sc-studio small{font-size:12px;color:var(--muted)}
 .sc-mosaic{display:grid;grid-template:repeat(2,minmax(0,1fr)) / minmax(0,1fr) minmax(0,1fr);gap:3px;aspect-ratio:1.48;border-radius:13px;overflow:hidden;transition:box-shadow .15s}
 .sc-group:hover .sc-mosaic{box-shadow:0 0 0 2px var(--page),0 0 0 4px var(--ink)}
-.sc-mosaic img,.sc-proof img,.sc-strip img,.sc-choices img,.sc-original img{height:100%;width:100%;min-height:0;min-width:0;object-fit:contain}
+.sc-mosaic img,.sc-proof img,.scene-filmstrip img,.sc-choices img,.sc-original img{height:100%;width:100%;min-height:0;min-width:0;object-fit:contain}
 .sc-mosaic img{background:var(--tray)}
 .sc-mosaic img:first-child,.sc-mosaic[data-size="2"] img{grid-row:1/3}
 .sc-mosaic[data-size="1"] img{grid-column:1/3}
@@ -42,27 +42,27 @@
 .sc-proof figure,.sc-original{position:relative;flex:1;min-width:0;min-height:0;margin:0}
 .sc-proof img.sc-after{position:absolute;inset:0;background:var(--tray)}
 .sc-proof figcaption,.sc-original figcaption{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:#151515ab;border:1px solid #ffffff26;color:white;padding:5px 12px;border-radius:22px;font-size:11px;backdrop-filter:blur(14px);white-space:nowrap}
-.sc-strip{display:flex;gap:6px;overflow:auto;align-items:center;padding:14px 4px 16px;scrollbar-width:thin}
-.sc-strip button{position:relative;height:60px;flex:0 0 62px;border-radius:6px;overflow:hidden;background:var(--page)}
-.sc-strip button:first-child{margin-left:auto}
-.sc-strip button:last-child{margin-right:auto}
-.sc-strip button[aria-current=true]{outline:2px solid var(--ink);outline-offset:2px}
-.sc-strip svg{position:absolute;bottom:1px;right:1px;background:var(--paper)}
+.scene-filmstrip{display:flex;gap:6px;overflow:auto;align-items:center;padding:14px 4px 16px;scrollbar-width:thin}
+.scene-filmstrip button{position:relative;height:60px;flex:0 0 62px;border-radius:6px;overflow:hidden;background:var(--page)}
+.scene-filmstrip button:first-child{margin-left:auto}
+.scene-filmstrip button:last-child{margin-right:auto}
+.scene-filmstrip button[aria-current=true]{outline:2px solid var(--ink);outline-offset:2px}
+.scene-filmstrip svg{position:absolute;bottom:1px;right:1px;background:var(--paper)}
 .sc-faces{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:15px;align-content:start;overflow:auto;padding:5px}
 .sc-faces canvas{width:100%;border-radius:10px;margin-bottom:4px}
 .sc-faces button[aria-current=true] canvas,.sc-faces button:hover canvas{outline:2px solid var(--ink);outline-offset:2px}
 .sc-panel{min-height:0;min-width:0;padding:16px clamp(18px,1.9vw,28px) 8px;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
-.sc-sliders{overflow:auto;scrollbar-width:thin;padding:0 6px 12px;margin:0 -6px}
-.sc-sliders h3{margin:clamp(12px,2.45vh,28px) 0 10px;border-top:1px solid var(--separator);padding-top:clamp(10px,1.9vh,21px)}
-.sc-sliders label{display:block;margin-bottom:clamp(4px,1vh,13px);font-size:12px}
-.sc-sliders label span{display:flex;justify-content:space-between}
-.sc-sliders output{color:var(--muted)}
-.sc-sliders input[type=range]{display:block;width:100%;height:20px;margin:1px 0 4px}
-.sc-sliders input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(to right,var(--line) var(--sc-start),var(--ink) var(--sc-start) var(--sc-end),var(--line) var(--sc-end))}
-.sc-sliders input[type=range]::-webkit-slider-thumb{background:white;box-shadow:0 1px 4px #0004,0 0 0 1px #0002}
-.sc-sliders input:disabled{cursor:default}
-.sc-bottom{padding-top:12px;border-top:1px solid var(--separator);text-align:center;font-size:12px}
-.sc-bottom .pr-primary{display:flex;width:100%;margin-top:12px;min-height:41px}
+.scene-sliders{overflow:auto;scrollbar-width:thin;padding:0 6px 12px;margin:0 -6px}
+.scene-sliders h3{margin:clamp(12px,2.45vh,28px) 0 10px;border-top:1px solid var(--separator);padding-top:clamp(10px,1.9vh,21px)}
+.scene-sliders label{display:block;margin-bottom:clamp(4px,1vh,13px);font-size:12px}
+.scene-sliders label span{display:flex;justify-content:space-between}
+.scene-sliders output{color:var(--muted)}
+.scene-sliders input[type=range]{display:block;width:100%;height:20px;margin:1px 0 4px}
+.scene-sliders input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(to right,var(--line) var(--sc-start),var(--ink) var(--sc-start) var(--sc-end),var(--line) var(--sc-end))}
+.scene-sliders input[type=range]::-webkit-slider-thumb{background:white;box-shadow:0 1px 4px #0004,0 0 0 1px #0002}
+.scene-sliders input:disabled{cursor:default}
+.scene-actions{padding-top:12px;border-top:1px solid var(--separator);text-align:center;font-size:12px}
+.scene-actions .pr-primary{display:flex;width:100%;margin-top:12px;min-height:41px}
 .sc-check,.sc-feedback{display:flex;flex-direction:column;gap:20px;height:100%;padding:18px clamp(20px,3vw,50px) 8px}
 .sc-choices{display:grid;gap:22px 15px;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));align-content:start;overflow:auto;flex:1;padding:5px}
 .sc-choices button{display:flex;flex-direction:column;gap:4px}
@@ -88,10 +88,10 @@
 .sc-trial{margin:20px 0}
 .sc-trial p{margin:6px 0}
 @media(max-height:800px){
-  .sc-sliders label{margin-bottom:0}
-  .sc-sliders h3{margin:10px 0 8px;padding-top:9px}
-  .sc-sliders input[type=range]{margin:0}
-  .sc-strip button{height:48px}
+  .scene-sliders label{margin-bottom:0}
+  .scene-sliders h3{margin:10px 0 8px;padding-top:9px}
+  .scene-sliders input[type=range]{margin:0}
+  .scene-filmstrip button{height:48px}
 }
 @media(max-width:1080px){
   .sc-title{flex-wrap:wrap}
@@ -122,3 +122,27 @@
 .sc-original .sc-returned{position:absolute;inset:0;background:var(--tray);padding:12px}
 .sc-sim{display:grid;gap:9px;margin-top:16px}
 .sc-sim p{font-size:12px}
+
+.sc-suggestions{margin-top:14px;font-size:12px}
+.sc-suggestions summary,.sc-evidence summary{cursor:pointer;font-weight:550;line-height:2.3}
+.sc-suggestions summary span{float:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.sc-suggestions summary:focus-visible,.sc-evidence summary:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.sc-suggestion{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0}
+.sc-suggestion button{background:var(--tray);min-width:56px;min-height:30px;border-radius:16px;font-weight:550}
+.sc-suggestion button:enabled:hover{background:var(--tint)}
+.sc-suggestion p{font-size:11px;margin-top:2px}
+.sc-evidence{margin-bottom:10px;font-size:12px}
+/* WebKit can suspend running color transitions when appearance changes in a background window. */
+.sc-studio button{transition-property:opacity,transform}
+
+/* Keep the floating launcher off the filmstrip, preview and save buttons.
+   The scene header has space beside Back on either appearance. */
+@media(min-width:960px){
+  body:has(.sc-studio) .sy-chat:has(.sy-fab){
+    inset:8px 80px auto auto;
+  }
+  body:has(.sc-studio) .sy-chat .sy-fab{
+    height:36px;
+    padding-inline:13px;
+  }
+}

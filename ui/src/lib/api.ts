@@ -1,4 +1,8 @@
 export type Shoot = {
+  workflow?: "import" | "cull" | "edit" | "edit_only" | null
+  finished?: number
+  pick_count?: number
+  edited_count?: number
   covers?: string[]
   chosen_cover?: string | null
   cover_id?: string | null
@@ -69,6 +73,7 @@ export type Frame = {
 }
 
 export type SliderRow = {
+  individual_value?: number
   name: string
   predicted: number
   anchor: number

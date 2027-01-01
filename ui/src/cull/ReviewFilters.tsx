@@ -36,7 +36,7 @@ export function ReviewFilters({value,change,clear,close,count,total,missingBurst
       <button aria-pressed={!!value.noBurstPick}
         title="Counts bursts across the entire shoot, including photos hidden by other filters."
         onClick={()=>change({...value,noBurstPick:!value.noBurstPick})}>
-        Bursts without a pick · {missingBursts.toLocaleString()}
+        Bursts without a flag · {missingBursts.toLocaleString()}
       </button>
     )}
     <div className="filter-total">

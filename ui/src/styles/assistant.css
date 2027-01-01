@@ -1,0 +1,367 @@
+.assistant {
+  width: min(1120px, 100%);
+  margin-inline: auto;
+  padding: 30px var(--inset) 70px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.assistant header,
+.assistant .line,
+.assistant nav,
+.assistant .ask,
+.portfolio-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.assistant h1,
+.assistant h2,
+.assistant h3 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.assistant h1 {
+  font-size: 30px;
+  line-height: 1.2;
+  margin-right: auto;
+}
+.assistant h2 {
+  font-size: 22px;
+}
+.assistant h3 {
+  font-size: 16px;
+  margin-top: 12px;
+}
+.assistant p,
+.assistant small,
+.assistant span,
+.portfolio-entry small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.assistant p {
+  max-width: 78ch;
+  margin: 10px 0 18px;
+  overflow-wrap: anywhere;
+}
+.assistant section {
+  margin-top: 24px;
+}
+.assistant fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0;
+}
+.assistant .line {
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.assistant .line > :first-child:not(button) {
+  margin-right: auto;
+}
+.assistant .line h3 {
+  margin-top: 0;
+}
+.assistant .line span:last-child {
+  min-width: 92px;
+  text-align: right;
+}
+.assistant .line.ruled {
+  border-bottom: 1px solid var(--line);
+  padding: 11px 0;
+  margin: 0;
+}
+.assistant .line.actions {
+  gap: 20px;
+  margin-bottom: 26px;
+}
+.assistant :where(button, a, select, input:not([type="checkbox"], [type="range"])) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: inherit;
+  font-weight: 500;
+  border: 0;
+  background: var(--paper-soft);
+  border-radius: 11px;
+  min-height: 35px;
+  font-size: 13px;
+  padding: 8px 13px;
+  max-width: 100%;
+  min-width: 0;
+}
+.assistant :is(button, a, select, summary) {
+  cursor: pointer;
+}
+.assistant a:not(.primary) {
+  background: none;
+  padding: 5px 0;
+}
+.assistant button:hover:not(:disabled),
+.assistant a:hover {
+  color: var(--accent-tint);
+}
+.assistant .primary {
+  background: var(--ink);
+  color: var(--page);
+  border-radius: 24px;
+  padding: 10px 19px;
+}
+.assistant .primary:hover:not(:disabled) {
+  color: var(--page);
+  opacity: 0.82;
+}
+.assistant button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+.assistant label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.assistant input[type="number"] {
+  width: 72px;
+}
+.assistant input[type="range"] {
+  min-width: 130px;
+  flex: 1;
+  accent-color: var(--accent);
+}
+.assistant output {
+  min-width: 60px;
+  font-variant-numeric: tabular-nums;
+}
+.assistant .ask {
+  margin: 24px 0 14px;
+  background: var(--paper);
+  border: 1px solid var(--separator);
+  border-radius: 19px;
+  padding: 9px 10px 9px 18px;
+  box-shadow: var(--soft-shadow);
+}
+.assistant .ask input:not([type="checkbox"]) {
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  outline: none;
+  font-size: 16px;
+  background: none;
+  font-weight: 400;
+  flex: 1;
+}
+.assistant .ask:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.assistant .ask .primary {
+  padding: 0;
+  width: 36px;
+  height: 36px;
+}
+.assistant nav {
+  border-bottom: 1px solid var(--line);
+  gap: 24px;
+  overflow: auto;
+}
+.assistant nav button {
+  padding: 11px 0;
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--muted);
+  background: none;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.assistant nav button[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: currentColor;
+}
+.assistant .strip,
+.assistant .near,
+.assistant .tiles {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.assistant img {
+  display: block;
+  width: 100%;
+  object-fit: contain;
+  background: var(--mat);
+  border-radius: 9px;
+  height: 100%;
+}
+.assistant :is(.strip, .near, .tiles) > button,
+.assistant figure {
+  padding: 0;
+  position: relative;
+  display: block;
+  background: none;
+  min-width: 0;
+  margin: 0;
+}
+.assistant .strip img {
+  aspect-ratio: 0.88;
+  height: auto;
+}
+.assistant .tiles {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 18px 10px;
+  margin: 18px 0;
+}
+.assistant .tiles img {
+  aspect-ratio: 0.92;
+  height: auto;
+}
+.assistant .tiles small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.assistant .tiles [aria-pressed="true"] img {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.assistant .tiles :is(i, figure button) {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-height: 25px;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--ink);
+  color: var(--page);
+}
+.assistant .feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(216px, 28%);
+  gap: 26px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+.assistant .stage img,
+.assistant .comparison img {
+  height: clamp(250px, 43vh, 540px);
+  background: #141415;
+}
+.assistant .feature h3 {
+  margin: 10px 0;
+}
+.assistant .near {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.assistant .near img {
+  height: 74px;
+}
+.assistant .wide {
+  flex: 1;
+}
+.assistant .find {
+  width: min(360px, 100%);
+}
+.assistant .comparison {
+  display: flex;
+  gap: 8px;
+}
+.assistant .comparison figure {
+  flex: 1;
+  text-align: center;
+}
+.assistant figcaption {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.assistant details,
+.assistant .notice {
+  padding: 14px 0;
+  margin-top: 16px;
+  border-top: 1px solid var(--separator);
+}
+.assistant .notice {
+  color: var(--ink);
+  font-weight: 550;
+}
+.assistant pre {
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.assistant [role="alert"] {
+  border-left: 3px solid #c57341;
+  padding-left: 14px;
+}
+@media (max-width: 780px) {
+  .assistant nav {
+    gap: 14px;
+  }
+  .assistant .strip {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .assistant .feature {
+    gap: 12px;
+  }
+  .assistant .line {
+    gap: 7px;
+  }
+}
+
+.assistant .stage {
+  position: relative;
+}
+.assistant .stage button {
+  position: absolute;
+  top: calc(50% - 17px);
+  left: 12px;
+  border-radius: 50%;
+  background: #0007;
+  color: white;
+  font-size: 24px;
+  line-height: 18px;
+  width: 34px;
+  height: 34px;
+  opacity: 0.6;
+}
+.assistant .stage button:last-child {
+  right: 12px;
+  left: auto;
+}
+.assistant .stage button:hover:not(:disabled) {
+  opacity: 1;
+  color: white;
+}
+.assistant .stage button:disabled {
+  visibility: hidden;
+}
+.assistant select {
+  appearance: none;
+  padding-right: 31px;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) right 15px center/4px 4px no-repeat,
+    linear-gradient(135deg, currentColor 50%, transparent 50%) right 11px center/4px 4px no-repeat,
+    var(--paper-soft);
+}
+.assistant .ask .primary {
+  flex-shrink: 0;
+}
+.assistant :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.assistant :is(a, button).primary:hover {
+  color: var(--page);
+}

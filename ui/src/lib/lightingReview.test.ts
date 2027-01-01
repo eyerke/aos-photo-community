@@ -1,9 +1,15 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import {lightingChecks,type LightingPhoto} from "./lightingReview.ts"
+import {lightingChecks,lightingReport,type LightingPhoto} from "./lightingReview.ts"
 
 const photo=(id:string, exposure=0, temperature=4900, tint=7)=>({id,exposure,temperature,tint})
 const burst=(id:string,...frames:LightingPhoto[])=>({id,kind:"burst",frames,count:frames.length})
+
+test("a blink can disqualify a reference without implying a style mismatch",()=>{
+  const group=burst("one",photo("blink"),photo("clear"),photo("bright",1))
+  const checks=lightingChecks([group],new Set(),new Set(["blink"]))
+  assert.deepEqual(checks.map(c=>[c.frame,c.reference]),[["bright","clear"]])
+})
 
 test("different lighting between sequences never puts either sequence in review",()=>{
   const groups=[
@@ -38,4 +44,15 @@ test("avoid a flagged reference, tolerate missing data and leave the frame order
   assert.equal(checks[0].frame,"first")
   assert.match(checks[0].reason,/style range/)
   assert.deepEqual(group,copy)
+})
+
+test("a clean report requires two related photos with a shared setting",()=>{
+  const groups = [
+    burst("ungrouped",photo("a"),photo("b")),
+    burst("solo",photo("c")),
+    burst("partial",{id:"d",tint:1},{id:"e",temperature:6100}),
+  ]
+  assert.deepEqual(lightingReport(groups,new Set()),{checks:[],compared:0,total:5})
+  groups.push(burst("pair",photo("f"),photo("g"),photo("h"),{id:"waiting"}))
+  assert.deepEqual(lightingReport(groups,new Set()),{checks:[],compared:3,total:9})
 })

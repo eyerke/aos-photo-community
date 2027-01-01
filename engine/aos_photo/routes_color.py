@@ -72,8 +72,9 @@ def put_color_settings(
     _frame_in_shoot(engine, shoot_id, photo_id)
     payload = body or {}
     settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
-    saved = save_sidecar(engine.root, shoot_id, photo_id, settings)
-    engine._rerender(photo_id)
+    with engine._preview_lock:
+        saved = save_sidecar(engine.root, shoot_id, photo_id, settings)
+        engine._rerender(photo_id)
     return {"shoot_id": shoot_id, "photo_id": photo_id, "settings": saved}
 
 

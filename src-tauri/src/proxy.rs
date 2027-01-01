@@ -38,7 +38,7 @@ impl Proxy {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_server = Arc::clone(&server);
         let thread_stop = Arc::clone(&stop);
-        let thread = thread::spawn(move || accept_loop(thread_server, thread_stop, config));
+        let thread = thread::spawn(move || accept_loop(thread_server, thread_stop, config, port));
         Ok(Self {
             port,
             stop,
@@ -62,7 +62,9 @@ impl Drop for Proxy {
     }
 }
 
-fn accept_loop(server: Arc<Server>, stop: Arc<AtomicBool>, config: ProxyConfig) {
+fn accept_loop(server: Arc<Server>, stop: Arc<AtomicBool>, config: ProxyConfig, port: u16) {
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
     let agent = ureq::AgentBuilder::new()
         // The local engine expires idle HTTP connections while the photographer
         // reviews an image. Use a fresh loopback socket rather than replay a POST.
@@ -74,6 +76,16 @@ fn accept_loop(server: Arc<Server>, stop: Arc<AtomicBool>, config: ProxyConfig) 
     for request in server.incoming_requests() {
         if stop.load(Ordering::SeqCst) {
             break;
+        }
+        // Never forward an engine bearer on behalf of a different web origin.
+        // A top-level navigation may have no Origin header.
+        if header_value(&request, "host").as_deref() != Some(host.as_str())
+            || header_value(&request, "origin").is_some_and(|value| value != origin)
+            || header_value(&request, "sec-fetch-site")
+                .is_some_and(|value| value != "same-origin" && value != "none")
+        {
+            let _ = request.respond(text_response(StatusCode(403), "Open Studio—Y Photo."));
+            continue;
         }
         let agent = agent.clone();
         let token = config.token.clone();
@@ -437,7 +449,19 @@ mod tests {
         })
         .unwrap();
         let base = format!("http://127.0.0.1:{}", proxy.port());
+        for (header, value) in [
+            ("Origin", "https://example.org"),
+            ("Origin", "null"),
+            ("Sec-Fetch-Site", "cross-site"),
+            ("Host", "elsewhere.invalid"),
+        ] {
+            let response = ureq::post(&format!("{base}/engine/studio/agents"))
+                .set(header, value)
+                .send_string("{}");
+            assert!(matches!(response, Err(ureq::Error::Status(403, _))));
+        }
         let health = ureq::get(&format!("{base}/engine/health"))
+            .set("Origin", &base)
             .call()
             .unwrap()
             .into_string()

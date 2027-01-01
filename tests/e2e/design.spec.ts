@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 
-const ART = "/opt/cursor/artifacts/design"
+const ART = process.env.STUDIO_DESIGN_CAPTURE ?? "/opt/cursor/artifacts/design"
 
 test.describe.configure({ mode: "serial" })
 
@@ -12,7 +12,7 @@ test("screen 15 errors and empty states", async ({ page }) => {
   await expect(page.getByTestId("state-W-LR-01")).toContainText("I’ve quit it")
   await expect(page.getByTestId("state-EM-CUL-01")).toContainText("This shoot hasn’t been culled yet.")
   await expect(page.getByTestId("state-EM-CUL-02")).toContainText("No photos match this filter.")
-  await expect(page.getByTestId("state-E-CUL-01")).toContainText("Your previous picks are unchanged.")
+  await expect(page.getByTestId("state-E-CUL-01")).toContainText("Your flags are unchanged.")
   await expect(page.getByTestId("state-C-CUL-01")).toContainText("Undo cull")
   await expect(page.getByTestId("state-T-CUL-01")).toContainText("Nothing to undo since your last import.")
   await expect(page.getByTestId("state-TS-CUL-01")).toContainText("Cull changes undone.")

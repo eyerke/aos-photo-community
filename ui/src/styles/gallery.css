@@ -90,6 +90,9 @@ body { text-rendering: optimizeLegibility; }
 .resume-section .library-continue .photo-thumb {border-radius:8px}
 :root .library-window .studio-library {padding:32px var(--inset) 56px;scrollbar-gutter:stable}
 .library-toolbar {margin-bottom:26px;gap:12px}
+:root .library-window .studio-library:has(.shoot-flow) {padding-top:clamp(18px,3vh,32px)}
+:root .library-window .studio-library:has(.shoot-flow) h1 {font-size:clamp(23px,2vw,30px)}
+:root .library-window .studio-library:has(.shoot-flow) .library-toolbar {margin-bottom:clamp(18px,3vh,28px)}
 :root .library-window .studio-library h1 {font-size:clamp(26px,2.35vw,34px);letter-spacing:-.043em;font-weight:655}
 .library-title p {font-size:13px;line-height:1.5}
 .library-toolbar [data-control],.library-toolbar .studio-views {min-height:39px}
@@ -346,11 +349,6 @@ body { text-rendering: optimizeLegibility; }
   :root .studio-grid .library-meta .studio-resume {padding:7px 9px;border-radius:10px;background:var(--paper-soft);font-size:12px}
 }
 
-.selection-actions .preview-launch {display:flex;align-items:center;gap:6px}
-@media(max-width:1120px) {
-  .selection-actions .preview-launch span {display:none}
-}
-
 /* One lead photograph and up to two distinct moments from the shoot. */
 :root .studio-grid .studio-triptych .album-cover {
   display:grid;gap:3px;width:100%;overflow:hidden
@@ -404,3 +402,7 @@ body { text-rendering: optimizeLegibility; }
   }
 }
 :root .studio-grid .studio-triptych {flex:var(--cover-weight,2) 1 0;min-width:min(235px,100%)}
+
+.portfolio-entry{display:flex;align-items:center;justify-content:space-between;gap:24px;width:100%;margin:18px 0 0;background:var(--paper);box-shadow:var(--soft-shadow);padding:16px 20px;border:1px solid var(--separator);border-radius:16px;text-align:left;color:var(--ink);font-size:14px;cursor:pointer}
+.portfolio-entry small{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+.portfolio-entry span:last-child{font-weight:550;color:var(--accent-tint);white-space:nowrap}

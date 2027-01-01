@@ -9,6 +9,7 @@ dependencies = [
   "rawpy>=0.22",
   "numpy>=1.26",
   "pillow>=10",
+  "psd-tools==1.29.0",
   "tifffile>=2024.8.30",
   "opencv-python-headless>=4.10,<5",
   "onnx>=1.16",

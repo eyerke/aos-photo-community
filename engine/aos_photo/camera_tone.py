@@ -11,6 +11,7 @@ from PIL import Image
 
 from aos_engine.pipeline import apply_develop
 from aos_engine.raw_decode import RAW_SUFFIXES, _resize_linear, orient_image, render_camera
+from aos_engine.sony_white import render_values
 from aos_photo.color_grading import rgb_to_jpeg_bytes
 from aos_photo.curves import CURVE_NAMES, apply_tone_curves
 
@@ -79,7 +80,7 @@ def suggest(engine, frame, pred, curves):
     linear = engine.edit_linear(frame)
     if linear is None:
         return None
-    values = {v["name"]: v["value"] for v in pred["sliders"] if v["name"] not in CURVE_NAMES}
+    values = render_values(frame["id"], [v for v in pred["sliders"] if v["name"] not in CURVE_NAMES])
     base = apply_develop(_resize_linear(linear, 640), values, frame.get("as_shot_temp") or 5500,
                          frame.get("as_shot_tint") or 0, camera=render_camera(frame))
     outcome = fit_curve(base, reference, curves)

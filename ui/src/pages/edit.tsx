@@ -1,3 +1,4 @@
+import { useEffectEvent } from "react"
 import {beginCheck, checkPhoto, checkRest, currentCheck, type SpotCheck} from "../edit/spotCheck.ts"
 import {SpotCheckBar} from "../edit/SpotCheckBar.tsx"
 import {clearWarnings,toggleWarnings} from "../edit/meter.ts"
@@ -5,23 +6,27 @@ import {createLivePreview, type LivePreview} from "../edit/livePreview.ts"
 import {FinishCopy} from "../edit/FinishCopy.tsx"
 import { flushSync } from "react-dom"
 import { usePhotoInspector, useWorkspaceView } from "../lib/photoWorkspace.ts"
+import { appliedLook } from "../edit/appliedLook.ts"
+import { captureTime } from "../cull/timeline.ts"
 import { PhotoJump } from "../cull/PhotoJump.tsx"
 import {EditReview, ReviewDock} from "../cull/PhotoDecision.tsx"
 import {reviewKey, usePhotoDecision, useAutoAdvance, type Decision} from "../cull/usePhotoDecision.tsx"
 import { FitPhoto } from "../components/FitPhoto.tsx"
-import {filterSummary,groupIndex,matchingFrames,useReviewState} from "../cull/review.ts"
+import {filterSummary,groupIndex,matchingFrames,useReviewState,type ReviewState} from "../cull/review.ts"
 import { PanelDivider } from "../components/PanelDivider.tsx"
 import { useLibraryPlace, readPreference, storePreference } from "../lib/library.ts"
 import { FaceCompare, type FaceBox } from "../edit/FaceCompare.tsx"
 import { PhotoCritique } from "../components/PhotoCritique.tsx"
-import { LookPicker } from "../edit/LookPicker.tsx"
+import { Starter, type StarterScope } from "../edit/Starter.tsx"
+import { LookPicker, LookSamples, type LookPreview } from "../edit/LookPicker.tsx"
 import { useStripVisibility } from "../cull/useStripVisibility.tsx"
 import { ArrowLeftRight, Pin, X, ZoomIn, ZoomOut, ChartNoAxesColumn, SunMedium, Thermometer, Aperture, Heart, ChevronLeft, ChevronRight, Undo2, Redo2, ChevronDown, PanelRightClose, PanelRightOpen, Columns2, RotateCcw, SlidersHorizontal, Crop, Bandage, ScanFace, ChartSpline, Palette, Ellipsis, LayoutGrid, Download, Sparkles, History, SquareSplitHorizontal } from "lucide-react"
-import { ProofSheet } from "../edit/ProofSheet.tsx"
+import { ProofSheet, type ProofDraft, type ProofView } from "../edit/ProofSheet.tsx"
 import * as Slider from "@radix-ui/react-slider"
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Search, Settings2 } from "lucide-react"
 import { SampleGuide } from "../components/SampleGuide.tsx"
-import { useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom"
 
 import { ColorGradingPanel } from "../components/ColorGradingPanel.tsx"
 import { DevelopCanvas, type ViewMode } from "../edit/DevelopCanvas.tsx"
@@ -36,12 +41,12 @@ import { Modal } from "../components/ui/dialog.tsx"
 import { copy } from "../copy.ts"
 import { Filmstrip } from "../cull/board.tsx"
 import { api, cancelJob, previewUrl, renderUrl, waitJob, type Frame, type IntensityResult, type Job, type LocalAdjust, type LocalAdjustResult, type MatchLookResult, type Prediction, type PresetInfo, type SliderRow, type SmartCropResult, type StraightenResult } from "../lib/api.ts"
-import { formatSlider } from "../lib/format.ts"
+import { adjustmentDelta, adjustmentDigits, formatInt, formatSlider } from "../lib/format.ts"
 import { typingTarget } from "../shortcuts.tsx"
 import { ExportDialog } from "./export-dialog.tsx"
 import { GeometryPanel, StageImage } from "./geometry-tools.tsx"
 import { useFaceFraming } from "../edit/useFaceFraming.ts"
-import { emptyRecipe, recipeFrom, type CropRecipe } from "../edit/recipe.ts"
+import { emptyRecipe, recipeFrom, turn, type CropRecipe } from "../edit/recipe.ts"
 import { lookGroups, standardGroups } from "../edit/groups.ts"
 import { TransferHistory, type TransferResult } from "../edit/TransferHistory.tsx"
 import { PasteBar, SelectiveSyncModal, type Groups, type Transfer } from "../edit/SelectiveSync.tsx"
@@ -72,19 +77,41 @@ const GROUPS: [string, string[]][] = [
 
 const QUICK_DEFAULTS = ["Exposure2012","Contrast2012","Highlights2012","Shadows2012","Temperature","Vibrance"]
 const QUICK_PORTRAIT = ["Exposure2012","Temperature","Tint","Highlights2012","Texture","Clarity2012"]
+const adjustmentWords:Record<string,string> = {
+  Exposure2012:"ev brightness",Temperature:"warmth kelvin wb",Tint:"wb green magenta",
+  Vibrance:"color",Saturation:"color",Texture:"skin detail",Clarity2012:"skin detail",
+}
+
+// Subscribe only this readout to the same per-frame preview as the image.
+// Raw pointer events must not cause the workspace or filmstrip to render.
+function AdjustmentReadout({live,rows}:{live:LivePreview;rows:SliderRow[]}) {
+  const changes=useSyncExternalStore(live.subscribe,live.snapshot)
+  const last=Array.from(changes).at(-1)
+  if(!last || !LABELS[last[0]]) return null
+  const baseline=rows.find(row=>row.name===last[0])?.predicted
+  const delta=baseline===undefined ? 0 : adjustmentDelta(last[0],last[1],baseline)
+  return <div className="adjustment-readout" aria-hidden="true">
+    <span>{LABELS[last[0]]}</span><strong>{formatSlider(last[0],last[1])}</strong>
+    {delta!==0 && <small>{formatDelta(last[0],delta)}</small>}
+  </div>
+}
+
 function readQuick() {
   const saved = new Set(readPreference("studio-quick-sliders")?.split(","))
   const names = Array.from(saved).filter(name=>GROUPS.some(([,rows])=>rows.includes(name)))
   return names.length ? names : QUICK_DEFAULTS
 }
+function updateQuick(names:string[], save:(names:string[])=>void) {
+  if(!names.length) return
+  storePreference("studio-quick-sliders",names.join(","))
+  save(names)
+}
 
 function QuickSettings({selected,save}:{selected:string[];save:(names:string[])=>void}) {
   const [draft,setDraft]=useState<string[]|null>(null)
   return <>
-    <div className="quick-caption">
-      <strong>Quick adjustments</strong>
-      <button onClick={()=>setDraft(selected)} aria-label="Customize quick adjustments">Customize</button>
-    </div>
+    <button className="adjustment-search" onClick={()=>setDraft(selected)} aria-label="Customize quick adjustments"
+      title="Customize quick adjustments" aria-haspopup="dialog"><Settings2 size={16}/></button>
     <Modal testId="choose-sliders" title="Quick adjustments" open={draft!==null}
       onOpenChange={open=>{if(!open)setDraft(null)}} focusTitle
       footer={<div className="quick-footer">
@@ -92,15 +119,13 @@ function QuickSettings({selected,save}:{selected:string[];save:(names:string[])=
         <button onClick={()=>setDraft(null)}>Cancel</button>
         <button disabled={!draft?.length} onClick={()=>{
           if(draft?.length){
-            const names=draft
-            save(names)
-            storePreference("studio-quick-sliders",names.join(","))
+            updateQuick(draft,save)
             setDraft(null)
           }
         }}>Done</button>
       </div>}>
       <div className="slider-choices">
-        <p>Pick sliders in the order you use them. Changes stay on this Mac.</p>
+        <p>Choose sliders in the order you use them. Changes stay on this Mac.</p>
         <div className="quick-starters" role="group" aria-label="Starting sets">
           <button aria-pressed={draft?.join()===QUICK_DEFAULTS.join()} onClick={()=>setDraft(QUICK_DEFAULTS)}>Everyday</button>
           <button aria-pressed={draft?.join()===QUICK_PORTRAIT.join()} onClick={()=>setDraft(QUICK_PORTRAIT)}>Portrait</button>
@@ -135,7 +160,7 @@ const CORE = [
 ]
 
 const TONE = ["Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"]
-type Adjustment = {name: string; value: number | null}
+type Adjustment = {name: string; value: number | null; individual?: boolean}
 type Change = {before: Adjustment; after: Adjustment}
 type SliderHistory = { past: Change[]; future: Change[]; signature: string }
 
@@ -191,14 +216,29 @@ function EditWorkspace() {
   const [rev, setRev] = useState(0)
   const staging = useRef(false)
   const [exported, setExported] = useState<string | null>(null)
-  const review = useReviewState(shootId)
+  const [searchParams,setSearchParams] = useSearchParams()
+  const savedReview = useReviewState(shootId)
+  const requested = searchParams.get("scope")
+  // Freeze the handoff in this history entry. Completing an unedited batch
+  // must leave its results in the filmstrip, including after a reload.
+  const review = useMemo<ReviewState | undefined>(()=>{
+    if (savedReview || (requested!=="remaining" && requested!=="picks")) return savedReview
+    const batch = (frames ?? []).filter(f=>f.pick===1 && !f.preview_only &&
+      (requested==="picks" || f.has_edit===0)).map(f=>f.id)
+    return {shootId,workflow:requested,batch,filter:"keepers",v2Filter:"all",
+      query:"",infantMode:false,autoAdvance:false}
+  },[savedReview,requested,frames,shootId])
   const reviewPinKey = "aos-review-pin:"+shootId
   const [reviewPinned,setReviewPinned] = useState(()=>{
     try { return sessionStorage.getItem(reviewPinKey)==="1" } catch { return false }
   })
   const [advanceReview,setAdvanceReview] = useState(false)
   const batch = review?.batch
-  const [selection, setSelected] = useState<string[]>(() => batch ?? (frameId ? [frameId] : []))
+  const returnState = useLocation().state?.editorSelection
+  const restored = returnState?.shootId===shootId && Array.isArray(returnState.ids)
+  const [selectionOverride, setSelected] = useState<string[] | undefined>(()=>
+    restored ? returnState.ids : batch ? undefined : frameId ? [frameId] : [])
+  const selection = selectionOverride ?? batch
   const [applyOpen, setApplyOpen] = useState(false)
   const [applyMode, setApplyMode] = useState<"absolute" | "delta">("absolute")
   const [applyNote, setApplyNote] = useState<string | null>(null)
@@ -215,7 +255,6 @@ function EditWorkspace() {
   const [syncing, setSyncing] = useState(false)
   const [tool, setTool] = useState<"adjust" | "crop" | "heal" | "touchup" | "curves" | "color">("adjust")
   const [colorSrc, setColorSrc] = useState<string | null>(null)
-  const [searchParams,setSearchParams] = useSearchParams()
   const [recipe, setRecipe] = useState<CropRecipe>(emptyRecipe())
   const [healSize, setHealSize] = useState(0.04)
   const [healFeather, setHealFeather] = useState(0.45)
@@ -233,14 +272,24 @@ function EditWorkspace() {
     storePreference("studio-adjustment-view",isQuick?"quick":"all")
   }
   const [modifiedOnly, setModifiedOnly] = useState(false)
+  const [find,setFind] = useState<string | null>(null)
+  const findButton=useRef<HTMLButtonElement>(null)
+  const findInput=useRef<HTMLInputElement>(null)
   const [collapsed, setCollapsed] = useState<string[]>([])
+  const sliderQueues = useRef(new Map<string, {issued:number; saved:number}>())
   const writes = useRef(new Map<string, Promise<Prediction>>())
-  const savingGrade = decision.pending > 0 || savingColor || savingLocal || syncing || pendingWrites > 0
+  const [savingExposure,setSavingExposure] = useState(false)
+  const savingGrade = savingExposure || decision.pending > 0 || savingColor || savingLocal || syncing || pendingWrites > 0
   const [localRevisions, setLocalRevisions] = useState<Record<string, number>>({})
   const [presetName,setPresetName] = useState<string|null>(null)
   const [presetError,setPresetError] = useState("")
   const [savingPreset,setSavingPreset] = useState(false)
-  const [looksOpen, setLooksOpen] = useState<"browse"|"compare"|null>(null)
+  const [starter, setStarter] = useState<StarterScope>()
+  // Older engines have no batch-status endpoint. An explicit false still
+  // supports recovery and reset, without enabling comparison or training.
+  const [experimental,setExperimental] = useState<boolean>()
+  const [looksOpen, setLooksOpen] = useState<"browse"|"compare"|{trialId:string}|null>(null)
+  const [samplePreview, setSamplePreview] = useState<LookPreview>()
   const film=useStripVisibility("edit")
   const [finishId,setFinishId]=useState("")
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -249,8 +298,11 @@ function EditWorkspace() {
   const [selectedFace,setSelectedFace] = useState(0)
   const [compareFaces, setCompareFaces] = useState(false)
   const [reviewFrame, setReviewFrame] = useState("")
-  const [proofDraft, saveProofDraft] = useState<{ key: string; ids: Set<string> } | null>(null)
-  const [proofOpen, setProofOpen] = useState(() => searchParams.get("review") === "1")
+  const [proofDraft, saveProofDraft] = useState<ProofDraft | null>(() => {
+    const proof = restored && returnState.proof
+    return proof && Array.isArray(proof.ids) ? {...proof,ids:new Set<string>(proof.ids)} : null
+  })
+  const [proofOpen, setProofOpen] = useState(() => !!proofDraft?.view || searchParams.get("review") === "1")
   const [delivery, setDelivery] = useState<string[]>([])
   const [exportOpen, setExportOpen] = useState(false)
   const [styleIntensity, setStyleIntensity] = useState(100)
@@ -258,24 +310,52 @@ function EditWorkspace() {
   const [looks, setLooks] = useState<PresetInfo[]>([])
   const refinement = filterSummary(review?.refine)
   const filtered = !!review && (!!batch || !!refinement || review.filter!=="all" || review.v2Filter!=="all" || !!review.query.trim())
-  const [scope, setScope] = useState(batch ? "selection" : filtered ? "review" : "shoot")
+  const [scope, setScope] = useState<string>(restored ? returnState.proof?.scope ?? "selection" : review?.workflow ?? (batch ? "selection" : filtered ? "review" : "shoot"))
   const [wasFiltered,setWasFiltered] = useState(filtered)
   if(wasFiltered!==filtered) {
     setWasFiltered(filtered)
     setScope(filtered ? "review" : "photo")
     setSelected(frameId ? [frameId] : [])
   }
-  const queue = useMemo(()=>filtered && review && frames
-    ? matchingFrames(frames,groupIndex(frames),review) : frames ?? [],[filtered,review,frames])
+  const queue = useMemo(()=>{
+    if (!frames || !filtered || !review) return frames ?? []
+    if (batch) {
+      const ids = new Set(batch)
+      return frames.filter(frame=>ids.has(frame.id))
+    }
+    return matchingFrames(frames,groupIndex(frames),review)
+  },[batch,filtered,review,frames])
   // Only pass IDs from the loaded shoot to batch operations. Keep the
   // working set stable while inspecting individual photos in the filmstrip.
   const selected = useMemo(()=>{
-    if (!batch) return selection
+    if (!batch && !restored) return selection ?? []
     const ids = new Set(selection)
     return queue.filter(frame=>ids.has(frame.id)).map(frame=>frame.id)
-  },[batch,selection,queue])
+  },[batch,selection,queue,restored])
   const inspector = useRef<HTMLElement>(null)
-  const stylePanel = useRef<HTMLDivElement>(null)
+  const canFind = panelOpen && tool==="adjust" && !!prediction
+  useEffect(()=>{
+    if(!canFind) return
+    function shortcut(event: KeyboardEvent) {
+      if(event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+        event.metaKey===event.ctrlKey || event.key.toLowerCase()!=="f" ||
+        document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]') ||
+        inspector.current?.inert || !inspector.current?.getClientRects().length) return
+      event.preventDefault()
+      inspector.current.scrollTo(0,0)
+      if(findInput.current) findInput.current.select()
+      else setFind("")
+    }
+    window.addEventListener("keydown",shortcut)
+    return ()=>window.removeEventListener("keydown",shortcut)
+  },[canFind])
+  function closeFind() {
+    setFind(null)
+    requestAnimationFrame(()=>findButton.current?.focus({preventScroll:true}))
+  }
+  const [setupOpen, setSetupOpen] = useState(!!review?.workflow && !restored)
+  const [preExposure,setPreExposure] = useState<number>()
+  const [savedExposure,setSavedExposure] = useState<number>()
   const [editing, setEditing] = useState(false)
   const [profileOptions,setProfileOptions]=useState<{version:string;label:string}[]>([])
   const [profileVersion,setProfileVersion]=useState("")
@@ -306,7 +386,9 @@ function EditWorkspace() {
   const geometry = useRef(new Map<string, symbol>())
   const predGen = useRef(0)
   const healPast = useRef<CropRecipe["spots"][]>([])
-  const activeId = frameId || frames?.[0]?.id
+  const activeId = review?.workflow
+    ? queue.find(f=>f.id===frameId)?.id ?? queue[0]?.id
+    : frameId || frames?.[0]?.id
   // A comparison can span the whole shoot, even when the working set is filtered.
   // It never changes the selection, export queue or copied settings.
   const references=useMemo(()=>frames?.filter(f=>f.has_edit===1 && !f.preview_only) ?? [],[frames])
@@ -343,16 +425,20 @@ function EditWorkspace() {
     setWarmSrc(ready ? url : "")
   }
 
+  function toggleMember(id:string) {
+    setSelected((current=selected)=>current.includes(id) ? current.filter(item=>item!==id) : [...current,id])
+  }
   function visit(id:string) {
     if(id===activeId) return
     preparePreview(id)
-    if (!batch || !selected.length) setSelected([id])
+    if (!batch) setSelected([id])
     navigate(`/shoots/${shootId}/edit/${id}`,{state:{review},replace:true})
   }
   function showShoot() {
     setScope("photo")
+    setSetupOpen(false)
     setSelected(activeId ? [activeId] : [])
-    navigate(`/shoots/${shootId}/edit/${activeId}`,{replace:true,state:null})
+    navigate(`/shoots/${shootId}/edit${activeId ? "/"+activeId : ""}`,{replace:true,state:null})
   }
   const activeIndex = useMemo(() => frames?.findIndex(f => f.id === activeId) ?? -1, [frames, activeId])
   // A rating can remove the current frame from a filtered strip. Stay on
@@ -382,12 +468,12 @@ function EditWorkspace() {
     decision.save(frame,body,afterReview(()=>{
       if(!nextPhoto) return
       preparePreview(nextPhoto.id)
-      if(!batch) setSelected(current=>current.length===1 && current[0]===frame.id ? [nextPhoto.id] : current)
+      if(!batch) setSelected(current=>current?.length===1 && current[0]===frame.id ? [nextPhoto.id] : current)
       navigate(`/shoots/${shootId}/edit/${nextPhoto.id}`,{state:{review},replace:true})
     }))
   }
   useLibraryPlace(shootId, proofOpen ? undefined : activeId, "edit", activeIndex,review,
-    filtered ? position : -1,queue.length,review?.v2Filter==="picked")
+    filtered ? position : -1,queue.length,review?.v2Filter==="picked" || !!review?.workflow)
   const touch = usePortraitTouchUp(tool === "touchup" ? activeId : undefined)
   const sourceFrame = useMemo(()=>source && frames?.find(f=>f.id===source.id),[frames,source])
   const destinations = useMemo(()=>{
@@ -412,8 +498,8 @@ function EditWorkspace() {
   const stageTool: "adjust" | "crop" | "heal" = tool === "crop" || tool === "heal" ? tool : "adjust"
   const canZoom = stageTool==="adjust" && !inspecting && tool!=="touchup"
   // Only invalidate the edited photo when a local adjustment is committed.
-  function refreshPhoto(id: string) {
-    setLocalRevisions(prev => ({...prev, [id]:(prev[id] ?? 0)+1}))
+  function refreshPhoto(id: string, revisions=1) {
+    setLocalRevisions(prev => ({...prev, [id]:(prev[id] ?? 0)+revisions}))
   }
   const renderRevision = (id: string) => rev + (localRevisions[id] ?? 0)
   const afterSrc = tool === "color" && colorSrc ? colorSrc : activeId ? renderUrl(activeId, "after", renderRevision(activeId), tool !== "crop") : ""
@@ -421,7 +507,7 @@ function EditWorkspace() {
   async function loadFrames() {
     const payload = await api<{ frames: Frame[] }>(`/shoots/${shootId}/frames?review=true`)
     setFrames(payload.frames)
-    const id = frameId || payload.frames[0]?.id
+    const id = activeId ?? payload.frames[0]?.id
     if (id && id !== frameId) navigate(`/shoots/${shootId}/edit/${id}${searchParams.size ? "?"+searchParams.toString() : ""}`, { replace: true })
     if (id) await loadPrediction(id)
     else { setLoadedDetail(undefined); setPrediction(null) }
@@ -433,7 +519,7 @@ function EditWorkspace() {
     // Returning to a frame must read its last completed adjustment.
     await writes.current.get(id)
     if (gen !== predGen.current) return
-    const detail = await api<Frame & { prediction: Prediction | null; favorite_token?:string }>(`/frames/${id}`)
+    const detail = await api<Frame & { prediction: Prediction | null; favorite_token?:string; pre_sliders_json?:{Exposure2012?:number} }>(`/frames/${id}`)
     if (gen !== predGen.current || liveId.current !== id) return
     const repaired = (box:FaceBox) => detail.blink_patch?.sources?.some(s=>sameBox(box,s.bbox)) ?? false
     setFaceBoxes((detail.faces ?? []).flatMap(f => f.main && f.bbox?.length === 4 &&
@@ -447,6 +533,8 @@ function EditWorkspace() {
       next.delete(id)
       return next
     })
+    setPreExposure(detail.pre_sliders_json?.Exposure2012)
+    setSavedExposure(detail.pre_sliders_json?.Exposure2012)
     setFavorite({id,token:detail.favorite_token??null})
     setLoadedDetail({id, edited:!!detail.prediction})
     setPrediction(detail.prediction)
@@ -473,10 +561,10 @@ function EditWorkspace() {
   }, [shootId])
 
   useEffect(() => {
-    if (!frameId && activeId) {
-      navigate(`/shoots/${shootId}/edit/${activeId}${searchParams.size ? "?"+searchParams.toString() : ""}`, {replace:true})
+    if (activeId && (!frameId || (review?.workflow && (!savedReview || frameId!==activeId)))) {
+      navigate(`/shoots/${shootId}/edit/${activeId}${searchParams.size ? "?"+searchParams.toString() : ""}`, {replace:true,state:{review}})
     }
-  }, [shootId, activeId, frameId, navigate, searchParams])
+  }, [shootId, activeId, frameId, navigate, searchParams,review,savedReview])
 
   useEffect(() => {
     void api<{ preset_id?: string; preset_version?: string }>(`/shoots/${shootId}`)
@@ -498,8 +586,10 @@ function EditWorkspace() {
         setProfileVersion(choices.find(item=>item.key===data.active)?.version ?? "")
       })
       .catch(()=>undefined)
-    void api<{ presets: PresetInfo[] }>("/presets")
+    void api<{ presets: PresetInfo[]; experimental_first_edit?:boolean }>("/presets",{signal:request.signal})
       .then((payload) => {
+        if (request.signal.aborted) return
+        setExperimental(typeof payload.experimental_first_edit==="boolean" ? payload.experimental_first_edit : undefined)
         const active = payload.presets.filter((preset) => preset.status === "active")
         const unique = new Map<string, PresetInfo>()
         for (const preset of active) unique.set(preset.id, preset)
@@ -520,13 +610,14 @@ function EditWorkspace() {
     setFaceBoxes([])
     setSelectedFace(0)
     setScale(0)
-    setPendingLook(undefined)
+    if (!batch) setPendingLook(undefined)
+    setPreExposure(undefined)
     setPrediction(null)
     if (frameId && !batch && !selected.length) setSelected([frameId])
   }
 
   useEffect(() => {
-    if (!frameId) return
+    if (!frameId || frameId!==activeId) return
     healPast.current = []
     sessionStorage.setItem("aos-active-frame", frameId)
     let cancelled = false
@@ -534,7 +625,7 @@ function EditWorkspace() {
       if(!cancelled && liveId.current===frameId) setDetailFailed(true)
     })
     return ()=>{cancelled=true}
-  }, [frameId,detailAttempt])
+  }, [frameId,activeId,detailAttempt])
 
   const panel = searchParams.get("panel")
   const [lastPanel, setLastPanel] = useState<string | null>(null)
@@ -544,7 +635,7 @@ function EditWorkspace() {
     if (panel === "portrait") setTool("touchup")
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (activeId && geometry.current.has(activeId)) return
     setRecipe(recipeFrom(prediction?.crop))
   }, [activeId, prediction?.prediction_id, prediction?.crop])
@@ -597,14 +688,14 @@ function EditWorkspace() {
       const name = (event as CustomEvent<string>).detail
       if (pendingWrites && ["copy-edits","paste-edits","sync-edits","write","apply-scene","apply-selection"].includes(name)) return
       if (name === "run-edit") void runEdit()
-      if (name === "write") void exportXmp()
+      if (name === "write" && prediction && !editing && !savingGrade) openWritePlan(selected)
       if (name === "apply-scene") void applyScene()
       if (name === "apply-selection") setApplyOpen(true)
       // The next shortcut may arrive in this same turn. Sync and paste must
       // see the new working set, especially after clearing a large selection.
       if (name === "select-all" || name === "select-none") {
         flushSync(()=>{
-          if (name === "select-all") setScope("selection")
+          if (name === "select-all" || batch) setScope("selection")
           setSelected(name === "select-all" ? queue.map(frame=>frame.id) : [])
         })
         return
@@ -639,7 +730,6 @@ function EditWorkspace() {
         setTool((current) => (current === "heal" ? "adjust" : "heal"))
         setView("after")
       }
-      if (name === "crop-orient") swapOrientation()
     }
     window.addEventListener("aos-shortcut", onShortcut)
     return () => window.removeEventListener("aos-shortcut", onShortcut)
@@ -666,11 +756,28 @@ function EditWorkspace() {
     setTransfer({mode,source:origin,targets,groups})
   }
 
-  const picks = queue.filter(frame => frame.pick === 1).map(frame => frame.id)
+  const picks = queue.filter(frame => frame.pick === 1 && !frame.preview_only).map(frame => frame.id)
   const unedited = useMemo(()=>queue.filter(frame=>frame.has_edit===0).map(frame=>frame.id),[queue])
-  const editIds = scope === "unedited" ? unedited : scope === "review" ? queue.map(f=>f.id) : scope === "picks" ? picks : scope === "selection" ? selected :
+  const remaining = useMemo(()=>queue.filter(frame=>frame.pick===1 && frame.has_edit===0 && !frame.preview_only)
+    .map(frame=>frame.id),[queue])
+  const editIds = scope === "remaining" ? remaining : scope === "unedited" ? unedited : scope === "review" ? queue.map(f=>f.id) : scope === "picks" ? picks : scope === "selection" ? selected :
     scope === "photo" ? (activeId ? [activeId] : []) : undefined
   const editCount = editIds?.length ?? frames?.length ?? 0
+
+  function openStarter() {
+    if (!frames || !activeId || (filtered && !editIds)) return
+    setStarter({frames, focus:activeId, ids:editIds ?? frames.map(f=>f.id)})
+  }
+  const fromImport = experimental && searchParams.get("starter")==="1" && frameId && frames?.length && !filtered
+    ? {frames, focus:frameId, ids:frames.map(f=>f.id)} : undefined
+  function closeStarter(){
+    setStarter(undefined)
+    if (searchParams.has("starter")) {
+      const next=new URLSearchParams(searchParams)
+      next.delete("starter")
+      setSearchParams(next,{replace:true})
+    }
+  }
 
   const liked = !!favorite?.token && favorite.id===activeId
   async function toggleFavorite() {
@@ -695,7 +802,7 @@ function EditWorkspace() {
   }
 
   async function runEdit() {
-    if (runningEdit.current || !editCount || savingGrade) return
+    if (!activeId || !frames || runningEdit.current || !editCount || savingGrade || (filtered && !editIds)) return
     const controller = new AbortController()
     runningEdit.current = controller
     setEditing(true)
@@ -707,7 +814,7 @@ function EditWorkspace() {
         method: "POST",
         body: JSON.stringify({
           preset: lookId, version: lookVersion, frame_ids: editIds,
-          unedited_only: scope==="unedited" || undefined,
+          unedited_only: scope==="unedited" || scope==="remaining" || undefined,
           profile_version: profileOptions.length>1 ? profileVersion || undefined : undefined,
           intensity: styleIntensity / 100,
         }),
@@ -719,6 +826,8 @@ function EditWorkspace() {
       setPendingLook(undefined)
       if (!editIds) setShootLook(lookId + "@" + lookVersion)
       await loadFrames()
+      setSetupOpen(false)
+      inspector.current?.scrollTo(0,0)
       setRev((value) => value + 1)
       if (editIds?.length && activeId && !editIds.includes(activeId)) {
         visit(editIds[0])
@@ -773,6 +882,11 @@ function EditWorkspace() {
     return result
   }
 
+  // A following key can arrive while a history write is waiting on the engine.
+  // Show the requested value immediately so that key starts from the right step.
+  const [restoring,setRestoring]=useState<{id:string;edit:Adjustment}>()
+  const pendingHistory=restoring && restoring.id===activeId ? restoring.edit : undefined
+
   function undoEdit() {
     if (editing || savingGrade) return
     const change = previous
@@ -794,16 +908,25 @@ function EditWorkspace() {
     if (!id || !prediction || prediction.frame_id !== id) return
     const pending = writes.current.get(id)
     if (pending && action !== "set") return
+    if (action !== "set") setRestoring({id,edit})
     const {name, value} = edit
+    // Retain every history step. Only combine queued display updates for
+    // manual edits outside of sync and review workflows.
+    const queue = action==="set" && value!==null && !autoSync && !check
+      ? sliderQueues.current.get(id) ?? {issued:0,saved:0} : undefined
+    if(queue) sliderQueues.current.set(id,queue)
+    const ticket = queue ? ++queue.issued : 0
     const task = (pending ?? Promise.resolve(prediction)).then(async current => {
       const row = current.sliders.find(item => item.name === name)
       if (!row || row.locked) return current
+      const individual = action === "set" || edit.individual === true
       const wasAI = row.override == null && row.value === row.predicted
       if ((action === "set" || action === "restore") && (row.value === value || (value === null && wasAI))) return current
       try {
         const updated = await api<Prediction>(value === null ? `/frames/${id}/reset-slider` : `/shoots/${shootId}/overrides`, {
           method: "POST",
-          body: JSON.stringify(value === null ? {slider:name} : {frame_id:id, slider:name, value}),
+          body: JSON.stringify(value === null ? {slider:name} : {frame_id:id, slider:name, value, individual,
+            defer_preview:queue && ticket<queue.issued ? true : undefined}),
         })
         if(name==="Exposure2012" && check && currentCheck(check)===id)
           setCheckBaseline(previous=>previous??row.value)
@@ -818,7 +941,10 @@ function EditWorkspace() {
             if (future.at(-1)?.after !== edit) return cache
             past.push(future.pop()!)
           } else {
-            past.push({before: {name, value: wasAI ? null : row.value}, after: edit})
+            past.push({
+              before: {name, value: wasAI ? null : row.value, individual: row.individual_value === row.value},
+              after: {...edit, individual},
+            })
             if (past.length > 100) past.shift()
             future.length = 0
           }
@@ -829,7 +955,8 @@ function EditWorkspace() {
           if (next.size > 200) next.delete(next.keys().next().value!)
           return next
         })
-        refreshPhoto(id)
+        if(queue) queue.saved++
+        else refreshPhoto(id)
         if (liveId.current === id) {
           setPrediction(updated)
           setError(null)
@@ -849,7 +976,16 @@ function EditWorkspace() {
         return current
       }
     })
-    await trackWrite(id, task)
+    try {
+      await trackWrite(id, task)
+    } finally {
+      // A failed or no-op final key still reveals the last successful edit.
+      if(queue && ticket===queue.issued) {
+        sliderQueues.current.delete(id)
+        if(queue.saved) refreshPhoto(id,queue.saved)
+      }
+      if (action!=="set") setRestoring(current=>current?.edit===edit ? undefined : current)
+    }
   }
 
   // A write changes the toolbar immediately. Keep the other adjustment controls
@@ -1035,8 +1171,16 @@ function EditWorkspace() {
     }
   }
 
+  // The write plan has its own checkboxes. Going back restores the photo and
+  // working set that opened it, even when the proof sheet sent fewer photos.
+  function openWritePlan(ids:string[],beside=false,proof?:{key:string; view:ProofView}) {
+    if (!ids.length) return
+    const editor = {review, editorSelection:{shootId,ids:selected,proof:proof && {...proof,ids,scope}}}
+    navigate(`/shoots/${shootId}/write`,{state:{selection:ids,activeId,beside,editor}})
+  }
+
   async function exportXmp() {
-    if (staging.current || editing || savingGrade) return
+    if (!activeId || staging.current || editing || savingGrade || (filtered && !stageIds.length)) return
     staging.current = true
     try {
       await stageSidecars()
@@ -1054,9 +1198,9 @@ function EditWorkspace() {
         failures?: { error: string }[]
         clamped?: { frame_id: string }[]
         skipped_unedited?: number
-      }>("/write_xmp", {
+      }>(filtered ? `/shoots/${shootId}/write-xmp` : "/write_xmp", {
         method: "POST",
-        body: JSON.stringify({ shoot_id: shootId, beside: false }),
+        body: JSON.stringify({ shoot_id: shootId, beside: false,frame_ids: filtered ? stageIds : undefined }),
       })
       const failed = result.failures?.length ?? 0
       const file = result.files?.[0]
@@ -1086,17 +1230,20 @@ function EditWorkspace() {
   }
 
   async function setBefore(value: number) {
-    const id = frameId || frames?.[0]?.id
-    if (!id) return
+    const id = activeId
+    if (!id || editing || savingExposure || value===savedExposure) return
+    setSavingExposure(true)
     try {
       await api(`/shoots/${shootId}/overrides`, {
         method: "POST",
         body: JSON.stringify({ frame_id: id, slider: "Exposure2012", value, phase: "before" }),
       })
+      if(liveId.current===id) setSavedExposure(value)
       setError(null)
     } catch (err) {
+      if(liveId.current===id) setPreExposure(savedExposure)
       setError(err instanceof Error ? err.message : copy["E-EDT-01"])
-    }
+    } finally { setSavingExposure(false) }
   }
 
   async function applyStyleIntensity(pct: number) {
@@ -1197,6 +1344,20 @@ function EditWorkspace() {
   const localVersion = useRef(0)
   const liveId = useRef(activeId)
   useLayoutEffect(() => { liveId.current = activeId }, [activeId])
+  const assistantUpdated=useEffectEvent((event:Event)=>{
+    const {shoot,frames}=(event as CustomEvent<{shoot:string;frames:string[]}>).detail
+    if(shoot!==shootId)return
+    setLocalRevisions(previous => {
+      const next = {...previous}
+      for (const fid of frames) next[fid] = (previous[fid] ?? 0) + 1
+      return next
+    })
+    if(activeId&&frames.includes(activeId))void loadPrediction(activeId).catch(()=>setError("Reopen this photo to refresh the edit."))
+  })
+  useEffect(()=>{
+    window.addEventListener("studio:adjusted",assistantUpdated)
+    return ()=>window.removeEventListener("studio:adjusted",assistantUpdated)
+  },[])
   async function applyLocalAdjust(next: LocalAdjust) {
     const id = frameId || activeId
     if (!id || !prediction) {
@@ -1317,7 +1478,7 @@ function EditWorkspace() {
   function onFrameClick(event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }, id: string, index: number) {
     if (event.metaKey || event.ctrlKey || event.shiftKey) setScope("selection")
     if (event.metaKey || event.ctrlKey) {
-      setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
+      toggleMember(id)
       return
     }
     if (event.shiftKey) {
@@ -1393,8 +1554,31 @@ function EditWorkspace() {
   }
 
   const changed = new Set(prediction?.sliders.filter(row =>
-    GROUPS.some(([,names]) => names.includes(row.name)) && Math.abs(row.value - row.predicted) > 0.0001
+    GROUPS.some(([,names]) => names.includes(row.name)) && adjustmentDelta(row.name,row.value,row.predicted)!==0
   ).map(row => row.name))
+  const finding=canFind && find!==null
+  const quickView=quick && !modifiedOnly && !finding
+  // Quick puts secondary tools below the sliders. Reveal their contents on
+  // request without stealing focus or scrolling on every photo change.
+  useLayoutEffect(()=>{
+    if (!quickView || !setupOpen) return
+    inspector.current?.querySelector("#ai-edit-settings")?.scrollIntoView({block:"nearest"})
+  },[setupOpen,quickView])
+  useLayoutEffect(()=>{
+    if (!quickView || !showSteps) return
+    inspector.current?.querySelector("#recent-adjustments")?.scrollIntoView({block:"nearest"})
+  },[showSteps,quickView])
+  const query=find?.toLowerCase().trim().split(/\s+/) ?? []
+  const groups=GROUPS.map(([title,names])=>({
+    title,
+    rows:names.map(name=>prediction?.sliders.find(row=>row.name===name))
+      .filter((row):row is SliderRow=>{
+        if(!row)return false
+        if(!finding)return !modifiedOnly || changed.has(row.name)
+        const words=[title, LABELS[row.name], row.name, adjustmentWords[row.name]].join(" ").toLowerCase()
+        return query.every(word=>words.includes(word))
+      })
+  }))
   const clamped = (prediction?.sliders || []).filter((row) => row.clamped)
   const meterAfter = inspecting || (canZoom && view!=="before")
   const histogramSrc = activeId && !inspecting && view === "before" ? renderUrl(activeId, "before", rev) : afterSrc
@@ -1403,10 +1587,10 @@ function EditWorkspace() {
   const detailPending = !!activeId && !prediction && loadedDetail?.id !== activeId
   const warm = detailPending && tool==="adjust" && view==="after" && !!warmSrc && warmSrc===afterSrc
   const showStage = !!prediction || warm
+  const hasStripEdit = (frame:Frame) => frame.id===activeId && !detailPending ? !!prediction :
+    frame.has_edit ?? (prediction || loadedDetail?.edited || rev>0)
   const stripSource = (frame:Frame) => {
-    const edited = frame.id===activeId && !detailPending ? !!prediction :
-      frame.has_edit ?? (prediction || loadedDetail?.edited || rev>0)
-    return edited ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", 0)
+    return hasStripEdit(frame) ? renderUrl(frame.id, "after", renderRevision(frame.id)) : previewUrl(frame.id, "screen", 0)
   }
   const currentPhoto=frames?.[activeIndex]
   const repair = currentPhoto?.blink_patch
@@ -1471,12 +1655,82 @@ function EditWorkspace() {
     setCheck(undefined)
     setNotice("Exposure check ended because the visible photos changed.")
   }
-  const exportIds = selected.length ? selected : activeId ? [activeId] : []
+  const stageIds = useMemo(()=>batch ? selected.filter(id=>visibleEdits.has(id)) :
+    filtered ? [...visibleEdits] : [],[batch,selected,filtered,visibleEdits])
+  const exportIds = batch ? stageIds : selected.length ? selected : activeId ? [activeId] : []
   const exportTarget = exportIds.length===1 ? frames?.find(frame=>frame.id===exportIds[0])?.filename : undefined
+
+  // Keep the same adjustment under the keyboard as the filmstrip moves.
+  // Restore only on the intended frame and never take focus back from typing.
+  const followSlider = useRef<{id:string; name:string} | null>(null)
+  const availableSliders=useCallback(()=>{
+    const panel = inspector.current
+    if (!panel || panel.inert || !canFind) return []
+    return Array.from(panel.querySelectorAll<HTMLElement>('.studio-slider [role="slider"]:not([data-disabled])'))
+      .filter(item => item.getClientRects().length)
+  },[canFind])
+  function focusAdjustment(item: HTMLElement) {
+    item.focus({preventScroll:true})
+    item.scrollIntoView({block:"nearest"})
+  }
+  useLayoutEffect(()=>{
+    const follow=followSlider.current
+    if (!follow || activeId!==follow.id || detailPending) return
+    // Radix measures the new thumb before making it visible.
+    const raf=requestAnimationFrame(()=>{
+      if (followSlider.current!==follow) return
+      followSlider.current=null
+      if (document.activeElement!==document.body ||
+          document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return
+      const match=availableSliders().find(item=>item.closest<HTMLElement>("[data-slider]")?.dataset.slider===follow.name)
+      if (match) focusAdjustment(match)
+    })
+    return ()=>cancelAnimationFrame(raf)
+  },[activeId,detailPending,prediction,availableSliders])
+
+  function movePhoto(key:string, name?:string) {
+    if (inspecting) return stepFace(key==="ArrowRight" ? 1 : -1)
+    const next=key==="ArrowRight" ? nextPhoto : priorPhoto
+    if (!next) return
+    // Between frames the old thumb has unmounted. A second arrow still
+    // belongs to that adjustment until the user chooses a different control.
+    const follow=followSlider.current
+    const carry=follow && follow.id===activeId && document.activeElement===document.body ? follow.name : undefined
+    const sliderName=name ?? carry
+    followSlider.current=sliderName ? {id:next.id,name:sliderName} : null
+    visit(next.id)
+  }
 
   useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || document.querySelector('[role="dialog"]')) return
+      if (event.defaultPrevented || event.isComposing || document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return
+      const target=event.target instanceof HTMLElement ? event.target : null
+      const adjustment=target?.matches('.studio-slider [role="slider"]') && inspector.current?.contains(target)
+      if (event.key==="Escape") followSlider.current=null
+      if (adjustment && event.key==="Escape") {
+        event.preventDefault()
+        target?.blur()
+        return
+      }
+      if (!event.altKey && !event.shiftKey && event.metaKey!==event.ctrlKey &&
+          (event.key==="[" || event.key==="]") && (adjustment || !typingTarget(target))) {
+        event.preventDefault()
+        if (!event.repeat && prediction && !editing && !inspecting) {
+          commitGeometry({...recipe, rotation:turn(recipe.rotation,event.key==="[" ? 90 : -90)},false)
+        }
+        return
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+          (event.key==="," || event.key===".") && (adjustment || !typingTarget(target))) {
+        const items=availableSliders()
+        if (!items.length || inspecting) return
+        event.preventDefault()
+        const index=target ? items.indexOf(target) : -1
+        const forward=event.key==="."
+        focusAdjustment(items[index<0 ? (forward ? 0 : items.length-1) :
+          (index+(forward ? 1 : -1)+items.length)%items.length])
+        return
+      }
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (event.key === "Escape" && inspecting) {
         setCompareFaces(false)
@@ -1506,9 +1760,12 @@ function EditWorkspace() {
         return
       }
       const body = current && reviewKey(event,current)
-      if (current && body && !(tool==="crop" && body.pick===-1)) {
+      // One owner for X. A shell listener would swallow reject on some renders.
+      if (current && body) {
         event.preventDefault()
-        if (!event.repeat) flagCurrent(body)
+        if (event.repeat) return
+        if (tool==="crop" && body.pick===-1) swapOrientation()
+        else flagCurrent(body)
         return
       }
       if (faceReady && event.key.toLowerCase()==="f") {
@@ -1518,14 +1775,94 @@ function EditWorkspace() {
       }
       if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
         event.preventDefault()
-        if(inspecting) return stepFace(event.key==="ArrowRight" ? 1 : -1)
-        const next = event.key === "ArrowRight" ? nextPhoto : priorPhoto
-        if (next) visit(next.id)
+        movePhoto(event.key)
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   })
+
+  const firstEdit = !!activeId && !detailPending && !prediction
+  const basePreview = firstEdit && tool==="adjust" && panelOpen && !looksOpen && !proofOpen && !editing &&
+    samplePreview?.photo===activeId ? samplePreview : undefined
+  // Rating applies to the photo in view. The strip owns the working set,
+  // while the action names the photos the engine will actually receive.
+  const selectionCount = selected.length > 1 ? formatInt(selected.length)+" selected" : ""
+  const stripLabel = review?.workflow==="remaining" ? "Unedited" : review?.workflow ? "Flagged" :
+    batch ? "Selection" : refinement || (review?.filter==="keepers" ? "Flagged" : "Filtered")
+  const differentTarget = !!activeId && !!editIds?.length && !editIds.includes(activeId)
+  const otherPhoto = differentTarget && editIds?.length===1 ? frames?.find(f=>f.id===editIds[0]) : undefined
+  const scopeName = (id:string, name:string, size:number) => scope===id ? name : name+" ("+formatInt(size)+")"
+  const editLabel = !editCount ? "No photos to edit" : scope==="photo" ? "Edit this photo" :
+    "Edit "+formatInt(editCount)+(editCount===1 ? " photo" : " photos")
+  const applied=appliedLook(activeId,prediction,looks)
+  const chosenLook = looks.find(item=>item.id===lookId)
+  const editSetup = <section id="ai-edit-settings" className="edit-setup" data-testid="develop-tools" aria-label="AI edit settings">
+    {prediction && !setupOpen && <h3>AI edit</h3>}
+    {applied && setupOpen && <div className="edit-origin" data-testid="edit-origin">
+      <strong>On this photo</strong><span>{applied.detail}</span>
+    </div>}
+    {firstEdit && activeId && panelOpen && <LookSamples key={activeId} photo={activeId} looks={looks} chosen={lookId}
+      portrait={!!currentPhoto?.width && !!currentPhoto.height && currentPhoto.height>currentPhoto.width}
+      preview={setSamplePreview}
+      open={trialId=>setLooksOpen({trialId})} disabled={editing || savingGrade}/>}
+    <div className="setup-fields">
+      {looks.length>0 && <div className="setup-field">
+        {applied ? "Next look" : "Look"}
+        <button type="button" data-testid="starter-preset" disabled={editing} aria-haspopup="dialog"
+          className="setup-look" title="Choose a look" onClick={()=>setLooksOpen("browse")}>
+          <strong>{chosenLook?.display_name || chosenLook?.name || lookId}</strong>
+          <LayoutGrid size={15}/>
+        </button>
+      </div>}
+      {looksOpen && looks.length>0 && activeId && <LookPicker key={activeId} shoot={shootId} photo={activeId} looks={looks}
+        chosen={lookId} trialId={typeof looksOpen==="object"?looksOpen.trialId:undefined}
+        compare={looksOpen!=="browse"} close={()=>setLooksOpen(null)}
+        select={look=>{setPendingLook(look.id+"@"+look.version);setLooksOpen(null);setSetupOpen(true)}}/>}
+      {profileOptions.length>1 && <label className="setup-field">
+        Profile
+        <select className="studio-input min-w-0 flex-1" aria-label="Editing profile" disabled={editing}
+          value={profileVersion} onChange={event=>{
+            setProfileVersion(event.target.value)
+            setScope("photo")
+            setNotice("Trying this profile on one photo. Choose a wider scope to edit a batch.")
+          }}>
+          {profileOptions.map(item=><option key={item.version} value={item.version}>{item.label}</option>)}
+        </select>
+      </label>}
+      <label className="setup-field">
+        Apply to
+        <select aria-label="AI edit scope" className="studio-input min-w-0 flex-1" value={scope}
+          disabled={editing} onChange={e => setScope(e.target.value)}>
+          {filtered && !review?.workflow && (!batch || selected.length!==queue.length || scope==="review") &&
+            <option value="review">{scopeName("review",batch ? "Original selection" : "Filtered photos",queue.length)}</option>}
+          {!filtered && <option value="shoot">{scopeName("shoot","Entire shoot",frames?.length ?? 0)}</option>}
+          <option value="photo">This photo</option>
+          {!review?.workflow && (unedited.length>0 || scope==="unedited") &&
+            <option value="unedited" disabled={!unedited.length}>{scopeName("unedited","Unedited",unedited.length)}</option>}
+          {(remaining.length>0 || scope==="remaining") &&
+            <option value="remaining" disabled={!remaining.length}>{scopeName("remaining","Flagged, unedited",remaining.length)}</option>}
+          {(picks.length>0 || scope==="picks") && <option value="picks" disabled={!picks.length}>{scopeName("picks","Flagged",picks.length)}</option>}
+          {(scope==="selection" || selected.length>1) && <option value="selection" disabled={!selected.length}>{scopeName("selection","Selected photos",selected.length)}</option>}
+        </select>
+      </label>
+    </div>
+    {(differentTarget || firstEdit || scope==="remaining") && <p id="edit-target"
+      data-testid={firstEdit ? "edit-empty" : undefined} className={differentTarget ? "other-target" : undefined}>
+      {otherPhoto ? <>Only <strong>{otherPhoto.filename}</strong> will be edited.</> :
+        differentTarget ? "The photo in view is outside this batch." :
+        scope==="remaining" ? "Photos you’ve already edited stay as they are." : "Your originals stay untouched."}
+    </p>}
+    {experimental && <Button data-testid="compare-starters" className="mt-3 w-full rounded-full" aria-haspopup="dialog"
+      disabled={!activeId || editing || !editCount || savingGrade || (filtered && !editIds)}
+      variant="outline" onClick={openStarter}>
+      <Columns2 size={15}/>Compare AI edits
+    </Button>}
+    <Button size="sm" data-testid="run-edit" disabled={!activeId || editing || !editCount || savingGrade}
+      aria-describedby={differentTarget ? "edit-target" : undefined} variant="primary" onClick={()=>void runEdit()}>
+      <Sparkles size={15}/>{editing ? "Editing…" : editLabel}
+    </Button>
+  </section>
 
   return (
     <div ref={workspaceRoot} className="editing-workspace relative flex h-full min-h-0 flex-col overflow-hidden">
@@ -1535,17 +1872,23 @@ function EditWorkspace() {
       <div className="develop-layout flex min-h-0 flex-1 flex-col lg:flex-row">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-black">
         <div className="studio-editbar cinema-hide">
-          <div className="studio-views" onClick={() => {setCompareFaces(false);if(tool==="touchup") setTool("adjust")}}>
-            <button aria-pressed={!inspecting && tool!=="touchup" && view === "after"} data-testid="view-after" onClick={()=>setView("after")}>After</button>
-            <button aria-pressed={!inspecting && tool!=="touchup" && view === "before"} data-testid="view-before" onClick={()=>setView("before")}>Before</button>
-            <button aria-label="Split" title="Split" aria-pressed={!inspecting && tool!=="touchup" && view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
-            <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && tool!=="touchup" && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
+          <div className="edit-view-controls">
+            {firstEdit ? <div className="original-actions">
+              <span>{basePreview ? "Base look" : "Original"}</span>
+              {panelOpen && looks.length>0 && tool==="adjust" && <button aria-haspopup="dialog" disabled={editing}
+                onClick={()=>setLooksOpen("compare")}><Columns2 size={15}/>Preview looks</button>}
+            </div> : <div className="studio-views" onClick={() => {setCompareFaces(false);if(tool==="touchup") setTool("adjust")}}>
+              <button aria-pressed={!inspecting && tool!=="touchup" && view === "after"} data-testid="view-after" onClick={()=>setView("after")}>After</button>
+              <button aria-pressed={!inspecting && tool!=="touchup" && view === "before"} data-testid="view-before" onClick={()=>setView("before")}>Before</button>
+              <button aria-label="Split" title="Split" aria-pressed={!inspecting && tool!=="touchup" && view === "split"} data-testid="view-split" onClick={()=>setView("split")}><SquareSplitHorizontal/></button>
+              <button aria-label="Side by side" title="Side by side" aria-pressed={!inspecting && tool!=="touchup" && view === "side"} data-testid="view-side" onClick={()=>setView("side")}><Columns2/></button>
+            </div>}
+            {!firstEdit && !!candidates.length && <PhotoJump reference frames={candidates}
+              position={pinnedIndex} visit={chooseReference}
+              disabled={savingGrade || editing || !prediction} srcFor={stripSource}/>}
+            {frames?.[activeIndex] && <EditReview pinned={reviewPinned} togglePin={togglePin} frame={frames[activeIndex]}
+              decision={decision} disabled={editing}/>}
           </div>
-          {!!candidates.length && <PhotoJump reference frames={candidates}
-            position={pinnedIndex} visit={chooseReference}
-            disabled={savingGrade || editing || !prediction} srcFor={stripSource}/>}
-          {frames?.[activeIndex] && <EditReview pinned={reviewPinned} togglePin={togglePin} frame={frames[activeIndex]} count={selected.length}
-            decision={decision} disabled={editing}/>}
           <div className="studio-actions">
             <button data-testid="favorite-edit" aria-label="Favorite edit for style training" aria-keyshortcuts="h" aria-pressed={liked}
               title={liked?"Remove from future style training (H)":prediction?"Save these sliders for local style training (H)":"Edit this photo to save a favorite"}
@@ -1557,12 +1900,22 @@ function EditWorkspace() {
               title={panelOpen ? "Hide editing panel" : "Show editing panel"} onClick={() => setPanelOpen(!panelOpen)}>
               {panelOpen ? <PanelRightClose size={17}/> : <PanelRightOpen size={17}/>}
             </button>
-            <button aria-label="More edit actions" disabled={savingGrade} title="More edit actions" onClick={()=>setActionsOpen(true)}><Ellipsis size={18}/></button>
+            <button aria-label="More edit actions" disabled={savingGrade || activeIndex < 0 || (detailPending && !detailFailed)} title="More edit actions" onClick={()=>setActionsOpen(true)}><Ellipsis size={18}/></button>
             <button aria-label="Proof sheet" title="Proof sheet" data-testid="open-proof" disabled={!frames?.length || savingGrade || editing} onClick={()=>setProofOpen(true)}><LayoutGrid size={15}/><span>Proof sheet</span></button>
           </div>
-          {prediction && <Button size="sm" variant="primary" data-testid="open-export" title={exportTarget ? "Export "+exportTarget : "Export "+exportIds.length+" photos"}
-            disabled={savingGrade || editing || !frames || !exportIds.length} onClick={event=>{event.currentTarget.focus({preventScroll:true});setDelivery(exportIds);setExportOpen(true)}}><Download size={14}/>Export{selected.length>1 && <span className="export-size">{selected.length}</span>}</Button>}
+          {firstEdit && !panelOpen && <Button size="sm" variant="primary" onClick={()=>{setTool("adjust");setPanelOpen(true)}}><Sparkles size={14}/>AI edit</Button>}
+          {/* Reserve the real button width while this edit loads. Inserting Export
+              late can put it directly under a pointer aimed at Proof sheet. */}
+          {(prediction || (detailPending && frames?.[activeIndex]?.has_edit)) &&
+            <Button size="sm" variant="outline" data-testid="open-export"
+              style={prediction ? undefined : {visibility:"hidden"}}
+              title={exportTarget ? "Export "+exportTarget : "Export "+exportIds.length+" photos"}
+              disabled={!prediction || savingGrade || editing || !frames || !exportIds.length}
+              onClick={event=>{event.currentTarget.focus({preventScroll:true});setDelivery(exportIds);setExportOpen(true)}}>
+              <Download size={14}/>Export{exportIds.length>1 && <span className="export-size">{exportIds.length}</span>}
+            </Button>}
         </div>
+        {canFind && prediction && !detailPending && !inspecting && showStage && <AdjustmentReadout live={livePreview} rows={prediction.sliders}/>}
         {check && <SpotCheckBar plan={check} activeId={activeId} busy={checkBusy}
           changed={corrected && !!target && !!check.neighbors.get(target)?.some(id=>!check.checked.has(id))}
           advance={advanceCheck} stop={()=>setCheck(undefined)}/>}
@@ -1632,9 +1985,9 @@ function EditWorkspace() {
             </section>
             <section aria-label="Sidecars">
               <h3>Sidecars</h3>
-              <button data-testid="lightroom-review" disabled={!prediction || savingGrade || editing}
-                onClick={()=>navigate(`/shoots/${shootId}/write`,{state:{selection:selected,activeId}})}>Review Lightroom sidecars… <kbd>⇧⌘W</kbd></button>
-              <button data-testid="export-xmp" disabled={!prediction || savingGrade || editing} onClick={()=>void exportXmp()}>Quick stage XMP · All edited photos</button>
+              <button data-testid="lightroom-review" disabled={!prediction || savingGrade || editing || !selected.length}
+                onClick={()=>openWritePlan(selected)}>Review Lightroom sidecars… <kbd>⇧⌘W</kbd></button>
+              <button data-testid="export-xmp" disabled={!prediction || savingGrade || editing || (filtered && !stageIds.length)} onClick={()=>void exportXmp()}>Quick stage XMP · {filtered ? stageIds.length+" in view" : "All edited photos"}</button>
               <button data-testid="read-xmp" disabled={!frames?.length} onClick={()=>void readSidecars()}>Read XMP</button>
             </section>
             <section aria-label="Current photo">
@@ -1676,7 +2029,8 @@ function EditWorkspace() {
           </p>
         )}
         {filtered && frames && position<0 && <div className="strip-outside" role="status">
-          This photo no longer matches the filter. <button onClick={showShoot}>Show entire shoot</button>
+          {review?.workflow && !queue.length ? (review.workflow==="remaining" ? "All flagged photos are edited." : "No flagged photos available.") :
+            "This photo no longer matches the filter."} <button onClick={showShoot}>Show entire shoot</button>
         </div>}
         {frames === null && !error && (
           <p className="mb-2 text-[12px] text-[var(--muted)]" data-testid="edit-loading">
@@ -1692,24 +2046,11 @@ function EditWorkspace() {
         </div>}
         {detailPending && !warm && frames?.length ? <div className="min-h-0 flex-1" aria-busy={!detailFailed} aria-label="Loading photo"/> : null}
         {frames !== null && frames.length > 0 && !detailPending && !prediction && activeId && (
-          <div className="relative min-h-0 flex-1">
-            <FitPhoto src={previewUrl(activeId, "full")} alt="Preview" testId="edit-preview" className="absolute inset-0" />
-            <div className="absolute left-3 top-3 z-10 max-w-sm rounded-lg border border-[var(--line)] bg-black/80 px-3 py-2">
-              <p data-testid="edit-empty">{copy["EM-EDT-01"]}</p>
-              <label className="mt-2 block text-[12px] text-[var(--muted)]">
-                Exposure
-                <input
-                  data-testid="before-exposure"
-                  className="mt-1 w-full"
-                  type="range"
-                  min={-1}
-                  max={2}
-                  step={0.05}
-                  defaultValue={0.4}
-                  onChange={(event) => void setBefore(Number(event.target.value))}
-                />
-              </label>
-            </div>
+          <div className="original-preview relative min-h-0 flex-1">
+            <FitPhoto imgFilter={preExposure ? `brightness(${2**(preExposure/2.2)})` : undefined}
+              proofSrc={basePreview?.src}
+              src={previewUrl(activeId, "full")} alt="Preview" testId="edit-preview" className="absolute inset-0" />
+            {basePreview && <span role="status" className="look-preview-label">Base look · {basePreview.label}</span>}
           </div>
         )}
         <div
@@ -1744,22 +2085,47 @@ function EditWorkspace() {
         </div>
       </section>
       {panelOpen && <PanelDivider side="editor"/>}
-      <aside ref={inspector} inert={detailPending} aria-busy={detailPending && !detailFailed} id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
+      <aside ref={inspector} onKeyDownCapture={event=>{
+        // Claim horizontal arrows before Radix turns them into value changes.
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+            !(event.target instanceof HTMLElement) || !event.target.matches('.studio-slider [role="slider"]') ||
+            document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return
+        if (event.key==="ArrowRight" || event.key==="ArrowLeft") {
+          event.preventDefault()
+          movePhoto(event.key,event.target.closest<HTMLElement>("[data-slider]")?.dataset.slider)
+        }
+      }} inert={detailPending} aria-busy={detailPending && !detailFailed} id="develop-inspector" hidden={!panelOpen} className="studio-inspector cinema-hide max-h-[42vh] overflow-auto border-t border-[var(--line)] p-3 lg:max-h-none lg:w-[332px] lg:shrink-0 lg:border-l lg:border-t-0" data-testid="edit-panel">
         <div className="meter-header">
           {panelOpen && showStage && activeId && (histogram || tool!=="adjust") && <Histogram key={previewAttempt + ":" + activeId} src={histogramSrc}
             preview={meterAfter ? livePreview : undefined} warnings={warnings} setWarnings={setWarnings}/>}
-          <div className="studio-tools" data-adjusting={tool==="adjust" && !!prediction} aria-label="Editing tools">
+          <div className="studio-tools" data-first-edit={firstEdit} data-adjusting={tool==="adjust" && !!prediction} aria-label="Editing tools">
             {([
               ["adjust","Adjust",SlidersHorizontal],["crop","Crop",Crop],["heal","Heal",Bandage],
               ["touchup","Portrait",ScanFace],["curves","Curves",ChartSpline],["color","Color",Palette],
-            ] as const).map(([id,label,Icon])=><button key={id} data-testid={id+"-tool"} aria-pressed={tool===id}
+            ] as const).filter(([id])=>!firstEdit || id==="adjust" || id==="touchup")
+              .map(([id,label,Icon])=><button key={id} data-testid={id+"-tool"} aria-pressed={tool===id}
               disabled={!activeId || (!prediction && id !== "adjust" && id !== "touchup")}
-              onClick={()=>{inspector.current?.scrollTo(0,0);setCompareFaces(false); setTool(id); if(view==="before" || id==="crop" || id==="heal") setView("after")}}>
-              <Icon size={17} strokeWidth={1.6}/>{label}
+              onClick={()=>{inspector.current?.scrollTo(0,0);setCompareFaces(false);setFind(null); setTool(id); if(view==="before" || id==="crop" || id==="heal") setView("after")}}>
+              {firstEdit && id==="adjust" ? <><Sparkles size={16}/>AI edit</> : <><Icon size={17} strokeWidth={1.6}/>{label}</>}
             </button>)}
           </div>
         </div>
-        {(tool!=="adjust" || !prediction) && <h2 className="mb-2 text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>}
+        {experimental!==undefined && <Starter shoot={shootId} scope={starter ?? fromImport} close={closeStarter}
+          disabled={editing || savingGrade || !!pendingWrites} visible={tool==="adjust" && !finding}
+          busy={setEditing} finish={ids=>openWritePlan(ids,true)}
+          changed={async(ids,undo)=>{
+            setStarter(undefined)
+            forgetSteps(ids)
+            setPendingLook(undefined)
+            setSetupOpen(false)
+            setView("after")
+            inspector.current?.scrollTo(0,0)
+            await loadFrames()
+            setRev(value=>value+1)
+            if (!undo && activeId && !ids.includes(activeId)) visit(ids[0])
+            setNotice(undo ? "Batch undone. Sidecars are unchanged." : "Ready to review. Every adjustment is editable.")
+          }}/>}
+        {tool!=="adjust" && <h2 className="mb-2 text-[13px] font-medium">{tool === "crop" ? "Crop & straighten" : tool === "heal" ? "Spot heal" : tool === "touchup" ? "Portrait Touch-Up" : tool === "curves" ? "Tone Curve" : tool === "color" ? "Color Grading" : "Adjustments"}</h2>}
         {tool === "touchup" && <TouchUpPanel state={touch} onSave={() => void saveRetouch()} />}
         {tool === "curves" && activeId && prediction && (
           <ToneCurveEditor key={activeId + ":" + (localRevisions[activeId] ?? 0)}
@@ -1793,11 +2159,65 @@ function EditWorkspace() {
             }}
           />
         )}
+        {tool==="adjust" && firstEdit && <>
+          {editSetup}
+          <details className="studio-disclosure pre-exposure" key={activeId}>
+            <summary><SunMedium size={15}/>Starting exposure</summary>
+            <label>
+              <span>This photo only</span>
+              <output>{preExposure===undefined ? "Auto" : formatSlider("Exposure2012",preExposure)}</output>
+              <input data-testid="before-exposure" type="range" aria-label="Starting exposure" min={-1} max={2} step={0.05}
+                value={preExposure ?? 0} disabled={editing || savingExposure}
+                onChange={e=>setPreExposure(e.currentTarget.valueAsNumber)}
+                onPointerCancel={()=>setPreExposure(savedExposure)}
+                onPointerUp={e=>{if(preExposure!==undefined)void setBefore(e.currentTarget.valueAsNumber)}}
+                onKeyUp={e=>{if (/^(Arrow|Page|Home|End)/.test(e.key)) void setBefore(e.currentTarget.valueAsNumber)}}/>
+            </label>
+          </details>
+        </>}
         {tool === "adjust" && prediction && <div className="adjustment-groups">
-          <div className="adjustment-toolbar">
-            <button className="look-jump" title="Go to AI look and batch settings"
-              onClick={()=>stylePanel.current?.scrollIntoView({block:"start"})}>
-              <Sparkles size={14}/>AI edit<ChevronDown size={13}/>
+          {finding ? <div className="find-adjustment">
+            <Search size={15} aria-hidden/>
+            <input autoFocus ref={findInput} type="search" aria-label="Find adjustment" placeholder="Find an adjustment"
+              value={find} onChange={event=>setFind(event.target.value)}
+              onKeyDown={event=>{
+                if(event.nativeEvent.isComposing)return
+                if(event.key==="Escape"){
+                  event.preventDefault()
+                  event.stopPropagation()
+                  closeFind()
+                } else if(event.key==="Enter" || event.key==="ArrowDown"){
+                  event.preventDefault()
+                  event.stopPropagation()
+                  inspector.current?.querySelector<HTMLInputElement>(".adjustment-panel .adjustment-value:enabled")?.focus()
+                }
+              }}/>
+            <button title="Close search (Esc)" aria-label="Close adjustment search" onClick={closeFind}><X size={15}/></button>
+          </div> : <div className="adjustment-picker">
+          <div className="slider-views" role="group" aria-label="Adjustment view">
+            <button aria-pressed={!modifiedOnly&&!quick} onClick={()=>changeView(false)}>All</button>
+            <button aria-pressed={!modifiedOnly&&quick} onClick={()=>changeView(true)}>Quick</button>
+            <button aria-pressed={modifiedOnly} onClick={()=>setModifiedOnly(!modifiedOnly)}
+              title="Show adjustments that differ from AI">Changed <span>{changed.size}</span></button>
+          </div>
+          {quickView && <QuickSettings selected={quickNames} save={setQuickNames}/>}
+          <button ref={findButton} className="adjustment-search" aria-label="Find adjustment" aria-keyshortcuts="Meta+F Control+F"
+            title="Find adjustment (⌘F)" onClick={()=>setFind("")}><Search size={15}/></button>
+          </div>}
+          {quickView && <div className="adjustment-panel quick-panel">
+            {quickNames.map(name=>{
+              const row=prediction.sliders.find(r=>r.name===name)
+              return row && <SliderField key={activeId + row.name} {...row} live={livePreview} showAdjustment={showAdjustment} onCommit={commitAdjustment} restoring={pendingHistory?.name===row.name ? pendingHistory.value : undefined}/>
+            })}
+            {!prediction.sliders.some(r=>quickNames.includes(r.name)) &&
+              <button className="adjustment-empty" onClick={()=>changeView(false)}>Unavailable for this photo · Show all</button>}
+          </div>}
+          <div className="adjustment-toolbar" hidden={finding}>
+            <button className="look-jump" title="Go to AI look and batch settings" data-testid="applied-look"
+              aria-label="AI edit settings" aria-description={applied?.detail}
+              aria-pressed={quickView ? undefined : setupOpen} aria-expanded={quickView ? setupOpen : undefined} aria-controls="ai-edit-settings"
+              onClick={()=>{setSetupOpen(open=>!open);if(!quickView)inspector.current?.scrollTo(0,0)}}>
+              <Sparkles size={14}/><span>{applied?.label ?? "AI edit"}</span><ChevronDown size={13}/>
             </button>
             {looks.length>0 && <button className="preview-looks" aria-label="Preview looks" title="Preview looks against the original"
               disabled={editing} aria-haspopup="dialog" onClick={()=>setLooksOpen("compare")}>
@@ -1813,13 +2233,8 @@ function EditWorkspace() {
             <button aria-label="Undo adjustment" title={adjustmentTitle("Undo", previous)} disabled={editing || savingGrade || !previous} onClick={() => void undoEdit()}><Undo2 size={15}/></button>
             <button aria-label="Redo adjustment" title={adjustmentTitle("Redo", nextStep)} disabled={editing || savingGrade || !nextStep} onClick={() => void redoEdit()}><Redo2 size={15}/></button>
           </div>
-          <div className="slider-views" role="group" aria-label="Adjustment view">
-            <button aria-pressed={!modifiedOnly&&!quick} onClick={()=>changeView(false)}>All</button>
-            <button aria-pressed={!modifiedOnly&&quick} onClick={()=>changeView(true)}>Quick</button>
-            <button aria-pressed={modifiedOnly} onClick={()=>setModifiedOnly(!modifiedOnly)}
-              title="Show adjustments that differ from AI">Changed <span>{changed.size}</span></button>
-          </div>
-          <section id="recent-adjustments" hidden={!showSteps} aria-label="Recent slider changes" className="slider-steps">
+          {setupOpen && !finding && editSetup}
+          <section id="recent-adjustments" hidden={!showSteps || finding} aria-label="Recent slider changes" className="slider-steps">
             <header>Recent adjustments <span>This photo</span></header>
             {!previous ? <p>{nextStep ? "All steps undone. Redo to bring them back." : "Slider changes appear here as you edit."}</p> :
               <div key={activeId}>
@@ -1837,24 +2252,19 @@ function EditWorkspace() {
               </div>}
             {previous && <p>Choose a step to restore its previous value.</p>}
           </section>
-          {modifiedOnly && !changed.size && <button className="adjustment-empty" onClick={() => changeView(false)}>No changes · Show all sliders</button>}
-          {quick && !modifiedOnly ? <div className="adjustment-panel quick-panel">
-            <QuickSettings selected={quickNames} save={setQuickNames}/>
-            {quickNames.map(name=>{
-              const row=prediction.sliders.find(r=>r.name===name)
-              return row && <SliderField key={activeId + row.name} {...row} live={livePreview} showAdjustment={showAdjustment} onCommit={commitAdjustment}/>
-            })}
-            {!prediction.sliders.some(r=>quickNames.includes(r.name)) &&
-              <button className="adjustment-empty" onClick={()=>changeView(false)}>Unavailable for this photo · Show all</button>}
-          </div> : GROUPS.map(([title, names]) => {
-            const rows = names.map(name => prediction.sliders.find(row => row.name === name))
-              .filter((row): row is SliderRow => !!row && (!modifiedOnly || changed.has(row.name)))
+          {finding && !groups.some(group=>group.rows.length) && <div role="status" className="adjustment-no-match">
+            No matching adjustments
+            <button onClick={()=>{setFind("");findInput.current?.focus()}}>Clear search</button>
+          </div>}
+          {!finding && modifiedOnly && !changed.size && <button className="adjustment-empty" onClick={() => changeView(false)}>No changes · Show all sliders</button>}
+          {!quickView && groups.map(({title,rows}) => {
             if (!rows.length) return null
             const SectionIcon = title==="Tone" ? SunMedium : title==="White balance" ? Thermometer : Aperture
-            const closed = collapsed.includes(title)
+            const closed = !finding && collapsed.includes(title)
             const count = rows.filter(row => changed.has(row.name)).length
             return (
               <section key={title} className="adjustment-panel">
+                {finding ? <h3 className="adjustment-section"><SectionIcon size={16} aria-hidden="true"/>{title}</h3> :
                 <button className="adjustment-section" aria-expanded={!closed}
                   title="Option-click to focus this section or restore all sections"
                   onClick={event => {
@@ -1865,59 +2275,21 @@ function EditWorkspace() {
                     }
                     setCollapsed(closed ? collapsed.filter(key => key !== title) : [...collapsed, title])
                   }}>
-                  <SectionIcon size={16} aria-hidden="true"/>{title}{count > 0 && <span>{count}</span>}<ChevronDown size={14}/>
-                </button>
+                  <SectionIcon size={16} aria-hidden="true"/>{title}{closed && count > 0 && <span>{count}</span>}<ChevronDown size={14}/>
+                </button>}
                 <div hidden={closed}>
                   {rows.map(row => (
-                    <SliderField key={activeId + row.name} {...row} live={livePreview} showAdjustment={showAdjustment} onCommit={commitAdjustment} />
+                    <SliderField key={activeId + row.name} {...row} live={livePreview} showAdjustment={showAdjustment} onCommit={commitAdjustment} restoring={pendingHistory?.name===row.name ? pendingHistory.value : undefined}
+                      quickAccess={finding ? {names:quickNames,save:setQuickNames} : undefined}/>
                   ))}
                 </div>
               </section>
             )
           })}
         </div>}
-        {tool === "adjust" && (
-          <div ref={stylePanel} className="look-settings mb-4 space-y-3" data-testid="develop-tools">
-            <h3><Sparkles size={14}/>AI look</h3>
-            {profileOptions.length>1 && <label className="flex items-center gap-2 text-xs text-[var(--muted)]">
-              Profile
-              <select className="studio-input min-w-0 flex-1" aria-label="Editing profile" disabled={editing}
-                value={profileVersion} onChange={event=>{
-                  setProfileVersion(event.target.value)
-                  setScope("photo")
-                  setNotice("Trying this profile on one photo. Choose a wider scope to edit a batch.")
-                }}>
-                {profileOptions.map(item=><option key={item.version} value={item.version}>{item.label}</option>)}
-              </select>
-            </label>}
-            <div className="flex items-end gap-2">
-            {looks.length > 0 && (
-              <button type="button" data-testid="starter-preset" disabled={editing} aria-haspopup="dialog" onClick={()=>setLooksOpen("browse")}
-                className="studio-input flex min-w-0 flex-1 items-center justify-between gap-2">
-                <span className="truncate">{looks.find(item=>item.id===lookId)?.display_name || lookId}</span>
-                <LayoutGrid size={14} className="shrink-0 text-[var(--muted)]"/>
-              </button>
-            )}
-            {looksOpen && looks.length>0 && activeId && <LookPicker key={activeId} shoot={shootId} photo={activeId} looks={looks}
-              chosen={lookId} compare={looksOpen==="compare"} close={()=>setLooksOpen(null)}
-              select={look=>{setPendingLook(look.id+"@"+look.version);setLooksOpen(null)}}/>}
-            </div>
-            <div className="flex items-center gap-2">
-              <select aria-label="AI edit scope" className="studio-input min-w-0 flex-1" value={scope}
-                disabled={editing} onChange={e => setScope(e.target.value)}>
-                {filtered && <option value="review">{batch ? "Original selection" : "Filtered"} ({queue.length})</option>}
-                <option value="shoot">Entire shoot ({frames?.length ?? 0})</option>
-                <option value="photo">This photo</option>
-                {(unedited.length>0 || scope==="unedited") &&
-                  <option value="unedited" disabled={!unedited.length}>Unedited ({unedited.length})</option>}
-                <option value="picks" disabled={!picks.length}>Picks ({picks.length})</option>
-                <option value="selection" disabled={!selected.length}>Selection ({selected.length})</option>
-              </select>
-              <Button size="sm" data-testid="run-edit" disabled={!activeId || editing || !editCount || savingGrade}
-                variant={prediction ? "outline" : "primary"} onClick={()=>void runEdit()}>
-                <Sparkles size={14}/>{editing ? "Editing…" : `AI edit ${editCount}`}
-              </Button>
-            </div>
+        {tool==="adjust" && prediction && !finding && <>
+          {!setupOpen && (!quickView || looksOpen || editing) && editSetup}
+          <div className="look-settings mb-4 space-y-3">
             {prediction && <label className="block text-[12px] tracking-normal text-[var(--muted)]">
               <span className="flex items-baseline justify-between gap-2">
                 <span>Style Intensity</span>
@@ -1992,8 +2364,8 @@ function EditWorkspace() {
               ))}
             </div></details>}
           </div>
-        )}
-        {tool === "adjust" && prediction && <details className="studio-disclosure"><summary>Sync & apply edits</summary>
+        </>}
+        {tool === "adjust" && prediction && !finding && <details className="studio-disclosure"><summary>Sync & apply edits</summary>
           {clamped.length>0 && <p className="text-xs text-[var(--warn)]">{clamped.length} adjustments at their limits</p>}
         {prediction?.guardrails?.includes("denoise-suggested") && (
           <p className="mt-3 text-[12px] text-[var(--warn)]" title="High ISO. Run Denoise in Lightroom.">
@@ -2036,9 +2408,10 @@ function EditWorkspace() {
           </p>
         )}
         </details>}
-        <details className="studio-disclosure"><summary data-testid="history-toggle"><History size={14}/> History & snapshots</summary>
+        <details hidden={finding} className="studio-disclosure"><summary data-testid="history-toggle"><History size={14}/> History & snapshots</summary>
         {activeId && (
           <SnapshotsPanel
+            key={activeId}
             shootId={shootId}
             frameId={activeId}
             onRestored={() => {
@@ -2089,8 +2462,8 @@ function EditWorkspace() {
         close={()=>setHistoryOpen(false)} restore={restoreTransfer}/>}
       {transfer && <SelectiveSyncModal plan={transfer} busy={savingGrade || editing} error={transferError}
         srcFor={stripSource} close={()=>setTransfer(undefined)} confirm={confirmSelective}/>}
-      {proofOpen && !!frames?.length && <ProofSheet draft={proofDraft} saveDraft={saveProofDraft} shootId={shootId} scope={filtered ? queue : undefined} explicit={!!batch || scope==="selection"} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}
-        sidecars={ids=>navigate(`/shoots/${shootId}/write`,{state:{selection:ids,activeId}})}
+      {proofOpen && !!frames?.length && <ProofSheet photos={frames} draft={proofDraft} saveDraft={saveProofDraft} shootId={shootId} scope={filtered ? queue : undefined} explicit={!!batch || scope==="selection"} rev={rev + Object.values(localRevisions).reduce((sum, n) => sum + n, 0)} selected={selected}
+        sidecars={(ids,key,view)=>openWritePlan(ids,false,{key,view})}
         close={() => setProofOpen(false)}
         edit={id => {
           setProofOpen(false)
@@ -2110,6 +2483,7 @@ function EditWorkspace() {
         open={exportOpen}
         shootId={shootId}
         frameIds={delivery}
+        onLightroom={()=>openWritePlan(delivery,true)}
         frames={frames ?? []}
         onOpenChange={setExportOpen}
         onExported={(file, skipped) => {
@@ -2136,11 +2510,16 @@ function EditWorkspace() {
             busy={savingGrade || editing} review={()=>openSelective("update")} paste={pasteEdits}
             clear={()=>setSource(undefined)}/>}
           <div className="strip-nav">
-            {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot" title={batch ? "Clear selection and show entire shoot" : refinement ? refinement+" · Show entire shoot" : "Show entire shoot"}><span>{batch ? "Selection" : refinement || "Filtered"}</span> ×</button>
-              : <span title={currentPhoto?.filename}>{currentPhoto?.filename ?? "Photos"}</span>}
+            {filtered ? <button className="strip-filter" onClick={showShoot} aria-label="Show entire shoot"
+              title={stripLabel+" · Show entire shoot"}>
+              <span data-testid={selectionCount ? "selection-count" : undefined}>{selectionCount || stripLabel}</span> ×
+            </button> : selectionCount ?
+              <span data-testid="selection-count">{selectionCount}</span> :
+              <span className="strip-name" title={currentPhoto?.filename}>{captureTime(currentPhoto?.captured_at)?.label ?? "All photos"}</span>}
             <div>
               <button aria-label="Previous photo" disabled={!priorPhoto} onClick={()=>visit(priorPhoto.id)}><ChevronLeft/></button>
-              <PhotoJump frames={queue} position={position} visit={visit} srcFor={stripSource}/>
+              <PhotoJump frames={queue} position={position} visit={visit} srcFor={stripSource}
+                beforeFor={frame=>hasStripEdit(frame) ? renderUrl(frame.id,"before",renderRevision(frame.id)) : undefined}/>
               <button aria-label="Next photo" disabled={!nextPhoto} onClick={()=>visit(nextPhoto.id)}><ChevronRight/></button>
             </div>
           </div>
@@ -2150,11 +2529,13 @@ function EditWorkspace() {
           frames={queue}
           activeId={activeId}
           selected={selectedSet}
+          uniformSelection={batch ? selected.length===queue.length : undefined}
+          picksOnly={!!review?.workflow || review?.filter==="keepers"}
           editFrames
           referenceId={pinned?.id}
           srcFor={stripSource}
           onOpen={(id, index, event) => onFrameClick(event, id, index)}
-          onMeta={id=>{setScope("selection");setSelected(current=>current.includes(id) ? current.filter(item=>item!==id) : [...current,id])}}
+          onMeta={id=>{setScope("selection");toggleMember(id)}}
         /> : <div className="film-rest"/>}
         {faceReady && <button className="face-jump" data-testid="face-jump" aria-pressed={inspecting}
           aria-label="Compare detected faces" title="Compare faces (F) · Left and right move between faces"
@@ -2175,7 +2556,9 @@ function EditWorkspace() {
 
 // Leave room to adjust both ways even when the model starts on a band edge.
 // Keep drag bounds fixed during a gesture. Numeric entry accepts the full legal range.
-const SliderField = memo(function SliderField({onCommit, live, showAdjustment, ...row}: SliderRow & {
+const SliderField = memo(function SliderField({onCommit, restoring, live, showAdjustment, quickAccess, ...row}: SliderRow & {
+  restoring?:number|null
+  quickAccess?:{names:string[];save:(names:string[])=>void}
   live: LivePreview
   showAdjustment: ()=>void
   onCommit: (edit: Adjustment) => Promise<void>
@@ -2185,7 +2568,8 @@ const SliderField = memo(function SliderField({onCommit, live, showAdjustment, .
   const sequence = useRef(0)
   const cancel = useRef(false)
   const label = LABELS[row.name] || row.name
-  const value = preview ?? row.value
+  const inQuick = !!quickAccess?.names.includes(row.name)
+  const value = preview ?? (restoring===null ? row.predicted : restoring ?? row.value)
   const exposure = row.name === "Exposure2012"
   const temp = row.name === "Temperature"
   const [low, high] = exposure ? [-5, 5] : temp ? [2000, 50000] : row.name === "Tint" ? [-150, 150] : [-100, 100]
@@ -2193,7 +2577,7 @@ const SliderField = memo(function SliderField({onCommit, live, showAdjustment, .
   const reach = exposure ? 1 : temp ? 1000 : 20
   const min = Math.max(low, Math.floor(Math.min(row.band_lo, row.value, row.predicted - reach) / step) * step)
   const max = Math.min(high, Math.ceil(Math.max(row.band_hi, row.value, row.predicted + reach) / step) * step)
-  const digits = exposure ? 2 : 0
+  const digits = adjustmentDigits(row.name)
   const display = (n: number) => formatSlider(row.name, Number(n.toFixed(digits)))
   const raw = String(Number(value.toFixed(digits)))
   const text = draft?.trim().replace("−", "-").replace(/\s*(?:EV|K)$/i, "") ?? ""
@@ -2201,7 +2585,7 @@ const SliderField = memo(function SliderField({onCommit, live, showAdjustment, .
   const parsed = /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(normalized) ? Number(normalized) : NaN
   const invalid = draft !== undefined && (!draft.trim() || !Number.isFinite(parsed) || parsed < low || parsed > high)
 
-  const pending = draft!==undefined && !invalid && parsed!==Number(raw) ? Number(parsed.toFixed(digits)) : preview
+  const pending = draft!==undefined && !invalid && parsed!==Number(raw) ? Number(parsed.toFixed(digits)) : preview ?? (restoring===null ? row.predicted : restoring)
   // Numeric entry can extend beyond the normal drag band. Keep the thumb,
   // baseline and accessible value in sync with the same rounded draft.
   const shown = pending ?? value
@@ -2210,7 +2594,7 @@ const SliderField = memo(function SliderField({onCommit, live, showAdjustment, .
   const radius = Math.max(Math.abs(min), Math.abs(max), Math.abs(shown))
   const sliderMin = temp ? Math.min(min, shown) : -radius
   const sliderMax = temp ? Math.max(max, shown) : radius
-  const delta = Number(shown.toFixed(digits)) - Number(row.predicted.toFixed(digits))
+  const delta = adjustmentDelta(row.name, shown, row.predicted)
   const position = (n:number) => 100 * Math.max(0, Math.min(1, (n - sliderMin) / (sliderMax - sliderMin || 1)))
   const marker = position(row.predicted)
   const zero = position(0)
@@ -2298,6 +2682,12 @@ const SliderField = memo(function SliderField({onCommit, live, showAdjustment, .
           onDoubleClick={() => { if (!row.locked) save(null) }}>
           {label}{row.locked ? " · Locked" : ""}
         </span>
+        {quickAccess && <button className="slider-pin" aria-pressed={inQuick} aria-label={label+" in Quick"}
+          title={inQuick ? quickAccess.names.length===1 ? "Keep at least one Quick adjustment" : "Remove from Quick" : "Add to Quick"}
+          disabled={inQuick && quickAccess.names.length===1}
+          onClick={()=>updateQuick(inQuick ? quickAccess.names.filter(name=>name!==row.name) : [...quickAccess.names,row.name],quickAccess.save)}>
+          <Pin size={13} fill={inQuick?"currentColor":"none"}/>
+        </button>}
         <span className="flex items-center gap-1">
           <input className="adjustment-value num" type="text" inputMode="decimal"
             aria-label={label + " value"} aria-invalid={invalid} disabled={row.locked}
@@ -2305,9 +2695,14 @@ const SliderField = memo(function SliderField({onCommit, live, showAdjustment, .
             value={draft ?? display(value)}
             onFocus={event => {
               cancel.current = false
-              setDraft(raw)
               const input = event.currentTarget
-              requestAnimationFrame(() => { if (document.activeElement === input) input.select() })
+              // WebKit can paste or type before the next paint. Swap the formatted
+              // value for its editable number and select it in the same event.
+              flushSync(() => setDraft(raw))
+              input.select()
+              requestAnimationFrame(() => {
+                if (document.activeElement === input && input.value === raw) input.select()
+              })
             }}
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
@@ -2340,6 +2735,17 @@ const SliderField = memo(function SliderField({onCommit, live, showAdjustment, .
       <Slider.Root className="relative flex items-center touch-none"
         min={sliderMin} max={sliderMax} step={step} value={[shown]} disabled={row.locked || sliderMin === sliderMax}
         data-testid={exposure ? "exposure-slider" : undefined}
+        onKeyDown={event=>{
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+          const direction = ["ArrowUp","+","="].includes(event.key) ? 1 :
+            ["ArrowDown","-","_"].includes(event.key) ? -1 : 0
+          if (!direction) return
+          event.preventDefault()
+          if (row.locked || dragging.current || scrubbing) return
+          const next=Number((shown+direction*step*(event.shiftKey ? 10 : 1)).toFixed(digits))
+          const bounded=Math.max(sliderMin,Math.min(sliderMax,next))
+          if (bounded!==shown) save(bounded)
+        }}
         onPointerDown={() => {dragging.current=true; sequence.current++}}
         onValueChange={next => setPreview(next[0])}
         onValueCommit={next => save(next[0])}

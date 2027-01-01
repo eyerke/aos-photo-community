@@ -965,9 +965,6 @@ main > .mx-auto {
   border-radius: 10px;
   padding: 15px;
   cursor: pointer;
-  transition:
-    background-color 0.15s,
-    border-color 0.15s;
 }
 .import-options svg {
   margin-bottom: 8px;
@@ -990,14 +987,6 @@ main > .mx-auto {
 .import-options label:has(:focus-visible) {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
-}
-.import-task {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 14px;
 }
 .import-meter {
   display: block;

@@ -1,0 +1,805 @@
+.sy-chat {
+  position: fixed;
+  bottom: 20px;
+  right: 22px;
+  z-index: 46;
+  color: var(--ink);
+  font:
+    14px/1.46 -apple-system,
+    BlinkMacSystemFont,
+    Inter,
+    sans-serif;
+  letter-spacing: -0.012em;
+  --bubble: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --quiet: color-mix(in srgb, var(--ink) 68%, var(--paper));
+  --sea: var(--accent-tint);
+  --thin: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.sy-chat[data-side="left"] {
+  left: 22px;
+  right: auto;
+}
+.sy-chat:has(.sy-fab):is([data-place="edit"], [data-place="cull"]) {
+  bottom: 89px;
+}
+.sy-chat[data-place="edit"]:has(.sy-fab):not([data-side="left"]) {
+  right: 328px;
+}
+.sy-chat button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: none;
+  cursor: pointer;
+  letter-spacing: inherit;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border-radius: 10px;
+  min-width: 28px;
+  min-height: 30px;
+  font:
+    500 13px/1.3 -apple-system,
+    BlinkMacSystemFont,
+    Inter,
+    sans-serif;
+  transition:
+    background-color 0.14s,
+    transform 0.16s;
+}
+.sy-chat button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.sy-chat button:hover:not(:disabled) {
+  background-color: var(--bubble);
+}
+.sy-chat button:focus-visible,
+.sy-chat input:focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+.sy-chat button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.sy-chat svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  stroke-width: 1.7;
+}
+.sy-chat small {
+  font-size: 12px;
+  color: var(--quiet);
+  font-weight: 400;
+  line-height: 1.4;
+}
+.sy-chat img {
+  display: block;
+  object-fit: contain;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+}
+.sy-chat .sy-fab,
+.sy-chat .sy-primary,
+.sy-chat .sy-brand {
+  background: var(--ink);
+  color: var(--page);
+  border-radius: 100px;
+}
+.sy-chat .sy-fab:hover:not(:disabled),
+.sy-chat .sy-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 85%, var(--page));
+}
+.sy-chat .sy-fab {
+  height: 50px;
+  width: 50px;
+  border: 1px solid color-mix(in srgb, var(--page) 36%, transparent);
+  box-shadow:
+    0 2px 4px #0002,
+    0 8px 25px #0003,
+    inset 0 1px 1px #fff3;
+}
+.sy-chat .sy-fab:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+.sy-chat .sy-fab svg {
+  width: 23px;
+  height: 23px;
+}
+.sy-chat .sy-fab i {
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: var(--accent);
+}
+.sy-window {
+  width: min(416px, calc(100vw - 44px));
+  height: min(690px, calc(100dvh - 90px));
+  position: relative;
+  overflow: hidden;
+  background: var(--paper);
+  border-radius: 25px;
+  box-shadow:
+    0 0 0 1px var(--thin),
+    0 22px 90px #0002,
+    0 4px 18px #0002;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  transform-origin: bottom right;
+}
+.sy-chat[data-wide="true"] .sy-window {
+  width: min(698px, calc(100vw - 44px));
+  height: calc(100dvh - 98px);
+}
+.sy-window > header,
+.sy-brand,
+.sy-controls,
+.sy-context,
+.sy-view > div,
+.sy-browser > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sy-window > header {
+  padding: 14px 15px 14px 21px;
+  border-bottom: 1px solid var(--thin);
+}
+.sy-window > header button,
+.sy-controls button {
+  color: var(--quiet);
+}
+.sy-brand {
+  justify-content: center;
+  width: 33px;
+  height: 33px;
+  margin-right: 5px;
+}
+.sy-title {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.sy-title strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.sy-title small,
+.sy-browser small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sy-menu,
+.sy-browser {
+  position: absolute;
+  z-index: 3;
+  inset: 55px 12px auto auto;
+  display: grid;
+  background: var(--paper);
+  padding: 6px;
+  border-radius: 16px;
+  box-shadow:
+    0 0 0 1px var(--thin),
+    0 8px 32px #0002,
+    0 2px 6px #0001;
+}
+.sy-menu button {
+  justify-content: flex-start;
+  padding: 9px 14px;
+}
+.sy-thread {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 6px 21px 18px;
+  scroll-padding: 18px;
+}
+.sy-start {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 20px 0 15px;
+}
+.sy-start h2 {
+  font-size: 24px;
+  line-height: 1.14;
+  letter-spacing: -0.042em;
+  font-weight: 610;
+  max-width: 315px;
+  margin: 0 0 17px;
+  text-wrap: balance;
+}
+.sy-start > button {
+  border-radius: 11px;
+  justify-content: flex-start;
+  font-size: 14px;
+  padding: 11px 7px;
+  gap: 11px;
+}
+.sy-start > button > svg:first-child {
+  color: var(--sea);
+}
+.sy-start > button > svg:last-child {
+  margin-left: auto;
+  color: var(--quiet);
+  width: 14px;
+}
+.sy-start .sy-story-lead {
+  display: block;
+  overflow: hidden;
+  padding: 0;
+  background: var(--bubble);
+  margin-bottom: 11px;
+  border-radius: 16px;
+}
+.sy-story-lead span {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+}
+.sy-story-lead img {
+  height: 112px;
+  background: var(--mat);
+}
+.sy-story-lead > div,
+.sy-story-lead small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sy-story-lead > div {
+  padding: 11px 13px;
+}
+.sy-user {
+  margin: 16px 0 0 auto;
+  background: var(--bubble);
+  border-radius: 18px 18px 5px 18px;
+  padding: 10px 15px;
+  max-width: 84%;
+  width: fit-content;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sy-reply {
+  margin: 15px 0 8px;
+  overflow-wrap: anywhere;
+}
+.sy-reply p {
+  margin: 0 0 9px;
+  white-space: pre-line;
+  line-height: 1.48;
+  text-wrap: pretty;
+}
+.sy-reply .sy-link {
+  padding: 6px 0;
+  color: var(--sea);
+}
+.sy-chat .sy-link svg {
+  width: 14px;
+}
+.sy-mosaic {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 11px 0 5px;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.sy-mosaic[data-size="1"] {
+  grid-template-columns: 1fr;
+}
+.sy-mosaic[data-size="2"] {
+  grid-template-columns: repeat(2, 1fr);
+}
+.sy-mosaic > button {
+  height: 133px;
+  position: relative;
+  border-radius: 0;
+  background: var(--mat);
+}
+.sy-mosaic[data-size="1"] > button {
+  height: 210px;
+}
+.sy-chat[data-wide="true"] .sy-mosaic > button {
+  height: 180px;
+}
+.sy-mosaic span {
+  position: absolute;
+  inset: 0;
+  background: #0007;
+  color: white;
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+}
+.sy-choices {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.sy-choices button {
+  padding: 8px 10px;
+}
+.sy-choices .sy-primary,
+.sy-view .sy-primary {
+  padding: 10px 15px;
+}
+.sy-pair {
+  margin: 11px 0 0;
+}
+.sy-wipe {
+  isolation: isolate;
+  position: relative;
+  background: #171719;
+  border-radius: 14px;
+  overflow: hidden;
+  height: clamp(185px, 29vh, 305px);
+}
+.sy-chat[data-wide="true"] .sy-wipe {
+  height: clamp(225px, 40vh, 430px);
+}
+.sy-wipe img,
+.sy-wipe input {
+  position: absolute;
+  inset: 0;
+}
+.sy-wipe input {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: ew-resize;
+  margin: 0;
+  touch-action: pan-y;
+}
+.sy-wipe:focus-within {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+.sy-wipe i {
+  position: absolute;
+  inset-block: 0;
+  width: 1.5px;
+  background: #fff;
+  box-shadow: 0 0 2px #0005;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sy-wipe i:before {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 9px #0002;
+}
+.sy-wipe svg {
+  width: 12px;
+  color: #171717;
+  position: relative;
+}
+.sy-pair figcaption,
+.sy-chart > div:first-child,
+.sy-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sy-pair figcaption {
+  font-size: 12px;
+  margin: 6px 0 1px;
+  font-variant-numeric: tabular-nums;
+}
+.sy-chart {
+  border: 1px solid var(--thin);
+  border-radius: 17px;
+  padding: 14px 15px;
+}
+.sy-chart > div:first-child > div {
+  background: var(--bubble);
+  border-radius: 8px;
+  padding: 2px;
+}
+.sy-chart button {
+  font-size: 11px;
+  padding: 3px 8px;
+  min-height: 24px;
+  color: var(--quiet);
+  border-radius: 7px;
+}
+.sy-chart button[aria-pressed="true"] {
+  box-shadow: 0 1px 4px #0002;
+  background: var(--paper);
+  color: var(--ink);
+}
+.sy-bar {
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+  margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.sy-bar meter {
+  width: 100%;
+  height: 6px;
+  border-radius: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+}
+.sy-bar meter::-webkit-meter-bar {
+  background: var(--bubble);
+  border: 0;
+  height: 6px;
+}
+.sy-bar meter::-webkit-meter-optimum-value {
+  background: var(--sea);
+  border-radius: 5px;
+}
+.sy-window footer {
+  padding: 7px 13px 13px;
+}
+.sy-window footer > small {
+  display: block;
+  margin-top: 6px;
+  text-align: center;
+}
+.sy-window form {
+  border: 1px solid var(--thin);
+  padding: 10px;
+  border-radius: 19px;
+  background: var(--page);
+  box-shadow: 0 1px 4px #00000009;
+}
+.sy-window form:focus-within {
+  border-color: color-mix(in srgb, var(--ink) 27%, transparent);
+}
+.sy-window textarea {
+  display: block;
+  field-sizing: content;
+  resize: none;
+  width: 100%;
+  max-height: 105px;
+  min-height: 43px;
+  line-height: 1.4;
+  border: none;
+  outline: none;
+  padding: 6px 4px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  box-shadow: none;
+}
+.sy-controls button {
+  font-size: 12px;
+  padding: 0 6px;
+}
+.sy-controls .sy-primary {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  color: var(--page);
+}
+.sy-controls .sy-primary svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.1;
+}
+.sy-context {
+  background: var(--paper);
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 10px;
+  padding: 3px;
+  border: 1px solid var(--thin);
+  margin-bottom: 2px;
+}
+.sy-context button {
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.sy-context img {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  background: var(--mat);
+}
+.sy-context svg {
+  width: 14px;
+}
+.sy-jump {
+  position: absolute;
+  bottom: 142px;
+  right: 20px;
+}
+.sy-chat .sy-jump {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--thin),
+    0 2px 8px #0002;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+}
+.sy-view {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.sy-view > div {
+  padding: 12px 16px;
+}
+.sy-view button {
+  padding: 5px 9px;
+}
+.sy-view span {
+  margin-right: auto;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.sy-view > img {
+  flex: 1;
+  min-height: 0;
+  background: #141415;
+}
+.sy-browser {
+  inset: 70px 10px auto;
+  max-height: 63%;
+  padding: 12px;
+  gap: 10px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.sy-browser > div:nth-child(2) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 9px;
+  overflow: auto;
+}
+.sy-browser input {
+  flex: 1;
+  border: 0;
+  border-radius: 9px;
+  background: var(--bubble);
+  padding: 8px;
+}
+.sy-browser button {
+  flex-direction: column;
+  gap: 4px;
+}
+.sy-browser img {
+  height: 85px;
+  background: var(--mat);
+  border-radius: 7px;
+}
+.sy-browser small {
+  max-width: 100%;
+  font-size: 11px;
+}
+.sy-wait {
+  font-size: 13px;
+  color: var(--quiet);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 14px 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sy-window {
+    animation: sy-arrive 0.2s cubic-bezier(0.22, 0.85, 0.25, 1);
+  }
+  .sy-user,
+  .sy-reply {
+    animation: sy-arrive 0.16s ease-out;
+  }
+  .sy-wait svg {
+    animation: sy-pulse 1.4s infinite alternate;
+  }
+  @keyframes sy-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.987);
+    }
+  }
+  @keyframes sy-pulse {
+    to {
+      opacity: 0.4;
+      transform: rotate(30deg);
+    }
+  }
+}
+.sy-chat .sy-window[hidden] {
+  display: none;
+}
+.sy-hist {
+  margin: 14px 0;
+  font-size: 13px;
+}
+.sy-hist > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sy-chat .sy-hist svg {
+  width: 100%;
+  height: 88px;
+  border-radius: 10px;
+  display: block;
+  background: #1c1e22;
+  margin: 8px 0;
+}
+.sy-hist figcaption {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+.sy-keys {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.sy-keys > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sy-keys small {
+  display: block;
+}
+.sy-keys kbd {
+  border: 1px solid var(--thin);
+  background: var(--bubble);
+  padding: 4px 7px;
+  white-space: nowrap;
+  border-radius: 7px;
+}
+.sy-chat[data-place="cull"] .sy-window {
+  height: min(680px, calc(100dvh - 164px));
+}
+.sy-chat[data-place="cull"]:has(.sy-window:not([hidden])) {
+  bottom: 72px;
+}
+.sy-chat .sy-thread:has(.sy-wipe) .sy-reply:last-child .sy-wipe {
+  height: clamp(155px, 25vh, 275px);
+}
+.sy-chat[data-wide="true"] .sy-thread:has(.sy-wipe) .sy-reply:last-child .sy-wipe {
+  height: clamp(174px, 35vh, 430px);
+}
+.sy-chat .sy-cover,
+.sy-chat .sy-cover:hover:not(:disabled) {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  z-index: 2;
+}
+.sy-chat .sy-thread:has(.sy-start) {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+.sy-chat .sy-start {
+  margin-block: 10px;
+}
+.sy-chat .sy-start > button:not(.sy-story-lead) {
+  min-height: 40px;
+}
+.sy-chat .sy-start > button.sy-story-lead {
+  min-height: 148px;
+}
+.sy-chat .sy-start .sy-story-lead {
+  background: var(--bubble);
+}
+.sy-chat .sy-window > header {
+  flex-shrink: 0;
+}
+@media (max-height: 790px) {
+  .sy-chat .sy-start h2 {
+    font-size: 21px;
+    margin-bottom: 10px;
+  }
+  .sy-chat .sy-start > button.sy-story-lead {
+    min-height: 106px;
+  }
+  .sy-chat .sy-story-lead img {
+    height: 72px;
+  }
+  .sy-chat .sy-start > button {
+    padding-block: 6px;
+  }
+  .sy-chat .sy-start > button:not(.sy-story-lead) {
+    min-height: 33px;
+  }
+}
+.sy-hist .sy-strength button {
+  min-width: 0;
+  padding-inline: 5px;
+}
+.sy-hist details {
+  margin: 6px 0;
+  line-height: 1.45;
+}
+.sy-hist summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.sy-hist details p {
+  margin: 6px 0;
+}
+.sy-hist [role="status"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-chat .sy-tone-preview {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr) auto;
+  gap: 13px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--thin);
+  border-radius: 15px;
+  text-align: left;
+}
+.sy-chat .sy-tone-preview img {
+  object-fit: contain;
+  height: 60px;
+  background: var(--bubble);
+  border-radius: 9px;
+}
+.sy-tone-preview strong {
+  font-weight: 600;
+  display: block;
+  margin-bottom: 4px;
+}
+.sy-chat .sy-tone-preview + .sy-choices {
+  gap: 4px;
+  margin-top: 5px;
+}
+.sy-tone-preview + .sy-choices button {
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.sy-menu { max-height: calc(100% - 74px); overflow-y: auto; }
+.sy-consent { max-width: 270px; padding: 8px 14px; color: var(--muted); line-height: 1.45; }
+.sy-tool { min-width: 0; max-width: 100%; }
+.sy-tool pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+
+/* Keep the editor's image and matte completely free of theme-dependent chrome.
+   Reserve the two 36px header actions and their gaps on the right. */
+@media (min-width: 760px) {
+  body:has(.editing-workspace) .sy-chat[data-place="edit"]:has(.sy-fab) {
+    inset: calc((var(--toolbar-height, 54px) - 36px) / 2) calc(clamp(10px, 1.65vw, 26px) + 84px) auto auto;
+  }
+  body:has(.editing-workspace) .sy-chat[data-place="edit"] .sy-fab {
+    height: 36px;
+    width: auto;
+    padding: 0 14px 0 12px;
+    font-size: 13px;
+    box-shadow: var(--elevation);
+  }
+  body:has(.editing-workspace) .sy-chat[data-place="edit"] .sy-fab svg {
+    width: 16px;
+    height: 16px;
+  }
+}

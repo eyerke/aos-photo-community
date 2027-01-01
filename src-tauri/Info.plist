@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>When you request a Camera Raw comparison, Studio—Y Photo asks Photoshop to render two temporary copies of the selected photo.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>Add the finished JPEGs you confirm to Apple Photos. Studio—Y Photo does not read your Photos library.</string>
 </dict>

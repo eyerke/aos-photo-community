@@ -109,8 +109,9 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
   [data-presentation=popover][data-state=open] { transform-origin: right top; animation: open-tools .13s ease-out; }
   [data-presentation=sheet][data-state=open] { animation: open-sheet .16s ease-out; }
   .studio-head nav a, .studio-actions > * { transition: background-color .13s, color .13s; }
-  @keyframes open-tools { from { opacity: 0; transform: scale(.96); } }
-  @keyframes open-sheet { from { opacity: 0; transform: translateY(5px); } }
+  /* WKWebView can suspend a covered window on the first frame. */
+  @keyframes open-tools { from { transform: scale(.985); } }
+  @keyframes open-sheet { from { transform: translateY(3px); } }
 }
 @media (max-width: 940px) {
   .studio-head { padding-inline: 10px; gap: 6px; }
@@ -326,6 +327,10 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
 /* Reserve space for the native window buttons without shifting the center group. */
 .cinema-titlebar { height: var(--toolbar-height); flex: none; background: var(--matte); }
 .exit-cinema { color: #dedee2; }
+.cinema-root:has(.cinema-titlebar) .exit-cinema {
+  top:calc((var(--toolbar-height) - 34px)/2);height:34px;bottom:auto;
+  display:flex;align-items:center;gap:8px;box-shadow:inset 0 0 0 1px #ffffff24
+}
 @media (prefers-contrast: more) {
   :root, :root[data-theme=light] { --line: var(--faint); --line-strong: var(--muted); }
   .studio-head nav a.current, [aria-pressed=true], [data-control=outline] {
@@ -333,3 +338,6 @@ button:not(:disabled):active, .studio-head a:active { filter: brightness(.87); }
   }
   button:focus-visible, a:focus-visible { outline: 3px solid var(--accent-tint); outline-offset: 2px; }
 }
+
+/* A sheet opens on its heading for VoiceOver. Only interactive stops need a ring. */
+[role=dialog][data-presentation=sheet]>h2[tabindex="-1"]:focus {outline:none}

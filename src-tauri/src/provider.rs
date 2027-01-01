@@ -49,6 +49,21 @@ fn saved_request(
     digest: Option<String>,
     consent: Option<bool>,
 ) -> Result<(String, Value), String> {
+    if action == "director" && consent == Some(true) {
+        let data = frame.as_deref().filter(|s| s.len() <= 1_600_000)
+            .ok_or("Check the assistant request.")?;
+        let request: Value = serde_json::from_str(data).map_err(|_| "Check the assistant request.")?;
+        if request.is_object() {
+            return Ok(("/studio/director".into(), json!({"consent":true, "request":request})));
+        }
+    }
+    if action == "plan" && consent == Some(true) {
+        if let Some(text) = frame.as_deref() {
+            if !text.trim().is_empty() && text.chars().count() <= 600 && !text.contains("sk-") {
+                return Ok(("/studio/plan".into(), json!({"consent":true,"prompt":text})));
+            }
+        }
+    }
     if action == "check" && consent == Some(true) {
         return Ok(("/providers/openai/check".into(), json!({"confirm":true})));
     }
@@ -146,6 +161,8 @@ pub async fn photo_key(
                 serde_json::from_reader(response.into_reader()).map_err(|_| failure)?;
             let field = if !ok {
                 "detail"
+            } else if action == "plan" || action == "director" {
+                "plan"
             } else if action == "check" {
                 "model"
             } else {
@@ -168,6 +185,13 @@ pub async fn photo_key(
 #[test]
 #[cfg(target_os = "macos")]
 fn saved_key_requires_consent_and_fixed_routes() {
+    assert!(saved_request("plan", Some("My story".into()), None, None).is_err());
+    assert_eq!(
+        saved_request("plan", Some("Make an album".into()), None, Some(true))
+            .unwrap()
+            .0,
+        "/studio/plan"
+    );
     let hash = Some("0".repeat(64));
     for id in ["frm_../bad", "frm_?x", "http://example.org", "frm_a/b"] {
         assert!(saved_request("send", Some(id.into()), hash.clone(), Some(true)).is_err());

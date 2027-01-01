@@ -592,3 +592,25 @@ test("scrub a label with fine control, cancel or save once and undo",async({page
   await expect.poll(value).toBeCloseTo(original)
   await expect.poll(()=>writes).toEqual(["Exposure2012","Exposure2012"])
 })
+
+test("Cinema in Quick Open preserves the photo and returns to the same edit",async({page})=>{
+  await openSample(page,1)
+  const url=page.url()
+  const field=page.getByRole("combobox",{name:"Search shoots and photos"})
+  for(const label of ["Cinema mode","Exit cinema"]){
+    await page.keyboard.press("Meta+k")
+    await field.fill("> cinema")
+    await expect(page.getByRole("option",{selected:true})).toContainText(label)
+    await field.press("Enter")
+    await expect(field).toBeHidden()
+    await expect(page.locator("[data-cinema]")).toHaveAttribute("data-cinema",String(label==="Cinema mode"))
+    await expect(page.getByTestId("after-image")).toBeVisible()
+    await expect(page).toHaveURL(url)
+  }
+  await page.keyboard.press("Meta+k")
+  await field.fill("> keys")
+  await field.press("Enter")
+  await expect(page.getByTestId("shortcut-sheet")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page).toHaveURL(url)
+})

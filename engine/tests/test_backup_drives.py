@@ -101,3 +101,39 @@ def test_plan_requires_new_review_if_drive_relationship_changes(tmp_path, monkey
     reviewed = backup.plan(**body)[0]
     monkeypatch.setattr(backup, "drive_check", lambda _: {"copies": "shared"})
     assert backup.plan(**body)[0]["token"] != reviewed["token"]
+
+
+@pytest.mark.parametrize("slow_call", [(), ("physical",)])
+def test_one_inventory_timeout_preserves_reviewed_drive_check(probe, monkeypatch, slow_call):
+    devices = ["disk3s1", "disk10s1"]
+    reviewed = probe(devices)
+    original = drives._inventory
+    calls = []
+
+    def transient(*args):
+        calls.append(args)
+        if args == slow_call and calls.count(args) == 1:
+            raise subprocess.TimeoutExpired("diskutil", .8)
+        return original(*args)
+
+    monkeypatch.setattr(drives, "_inventory", transient)
+    assert probe(devices) == reviewed
+    assert calls.count(slow_call) == 2
+
+
+def test_inventory_retry_does_not_accept_a_remapped_device(probe, monkeypatch):
+    devices = ["disk3s1", "disk10s1"]
+    names = iter([devices, ["disk3s1", "disk3s2"]])
+    monkeypatch.setattr(drives, "_device_names", lambda _: next(names))
+    original = drives._inventory
+    calls = []
+
+    def transient(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired("diskutil", .8)
+        return original(*args)
+
+    monkeypatch.setattr(drives, "_inventory", transient)
+    assert probe(devices)["copies"] == "unknown"
+    assert calls == [(), (), ("physical",)]

@@ -169,6 +169,7 @@ def _render(source, folder, record):
 class PortraitDesk:
     def __init__(self, root):
         self.archive = root/'Portrait Versions'
+        self.extension = root/'Portrait 205'
         self.reviews = root/'Portrait Reviews'
         self.research = root/'Research'
         self.cache = OrderedDict()
@@ -195,7 +196,16 @@ class PortraitDesk:
         if not self.archive.exists():
             return {}, dict(current=None, previous=None)
         profiles = versions.verify(_folder(self.archive))
-        return {digest(p): k for k, p in profiles.items()}, versions.select(self.archive)
+        known = {digest(p): k for k, p in profiles.items()}
+        if self.extension.exists() and 'Portrait 204' in profiles:
+            try:
+                child = versions.verify(_folder(self.extension))['Portrait 205']
+                parent = json.loads(child.read_bytes())['coverage']['sha256']
+                if known.get(parent) == 'Portrait 204':
+                    known[digest(child)] = 'Portrait 205'
+            except (KeyError, ValueError, TypeError, OSError):
+                pass  # An unavailable extension must never disable the original archive.
+        return known, versions.select(self.archive)
 
     def summary(self):
         known, state = self.profiles()

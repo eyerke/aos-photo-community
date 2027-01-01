@@ -26,9 +26,11 @@ Each confirmed request uses your OpenAI API account and may cost money. The app 
 
 On a Mac with a verified local portrait archive, use **View → Review & Profiles** to [review a batch and collect approved XMPs](docs/PORTRAIT_PROFILES.md#review-in-the-mac-app). The installer includes public sample images. Personal profiles and review batches stay private.
 
+Open **Ask Studio** to preview an edit in plain language. See the [assistant and MCP guide](docs/STUDIO_ASSISTANT.md#local-mcp-bridge) for sharing options, shoot switching and approvals.
+
 ## Download
 
-**[Download Studio—Y Photo 1.5.7 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.7/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.7/SHA256SUMS-notarized.txt)
+**[Download Studio—Y Photo 1.5.8 for Mac](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.8/Studio-Y-Photo-macOS-arm64-notarized.dmg)** · [SHA-256 checksum](https://github.com/eyerke/aos-photo-community/releases/download/v1.5.8/SHA256SUMS-notarized.txt)
 
 1. Save the disk image and checksum linked above in the same folder.
 2. To verify the download, run this command from that folder.

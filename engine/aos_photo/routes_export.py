@@ -18,7 +18,7 @@ from aos_engine import learning
 from aos_engine.exporting import delivery_metadata
 from aos_photo.gallery import match_favorites
 from aos_photo.delivery_recovery import Journal, validate_saved
-from aos_photo.export_presets import PresetStore, clear_progress, delivery_storage, get_progress, preview_name, run_delivery, set_progress
+from aos_photo.export_presets import PresetStore, clear_progress, delivery_storage, get_progress, preflight_delivery, preview_name, run_delivery, set_progress
 
 router = APIRouter(tags=["export-delivery"])
 _POOL = ThreadPoolExecutor(max_workers=2)
@@ -161,9 +161,14 @@ def start_delivery(
         raise HTTPException(404, detail={"code": "E-SHT", "message": "That shoot isn't in the library."})
     payload = body or {}
     resume = payload.get("resume_job")
+    queued_settings = None
     if not resume:
         try:
             delivery_metadata(payload)
+            if "studio_delivery" in payload:
+                from .studio_delivery import verify
+                verify(engine, shoot_id, payload)
+            payload, queued_settings = preflight_delivery(engine, shoot_id, payload)
         except ValueError as exc:
             raise HTTPException(400, detail={"code": "E-EXP", "message": str(exc)}) from exc
     if resume:
@@ -174,6 +179,16 @@ def start_delivery(
             raise HTTPException(409, detail={"code": "E-EXP", "message": "This export cannot be resumed."})
         try:
             validate_saved(result)
+            # Reject stale reviews before a new job can obscure the resumable one.
+            # The worker checks again after queueing in case a photo changed.
+            plan = result.get("plan") or {}
+            if "studio_delivery" in plan:
+                from .studio_delivery import verify
+
+                verify(engine, shoot_id, plan, result)
+        except OSError as exc:
+            raise HTTPException(409, detail={"code": "E-EXP", "message":
+                "Cannot check this export. Reconnect the drive and try again."}) from exc
         except ValueError as exc:
             raise HTTPException(409, detail={"code": "E-EXP", "message": str(exc)}) from exc
     with engine.db.transaction() as conn:
@@ -189,6 +204,11 @@ def start_delivery(
                                   (shoot_id,)).fetchone()
             if not latest or latest["id"] != resume:
                 raise HTTPException(409, detail={"code": "E-EXP", "message": "A newer export exists. Check its status."})
+        try:
+            capture = learning.capture_delivery(conn, shoot_id, payload)
+        except Exception:
+            engine.log("Style learning unavailable for this export.")
+            capture = None
         job = engine.create_job("export", shoot_id, connection=conn)
         journal = Journal(engine.db, job["id"], conn, result if resume else None)
 
@@ -197,12 +217,10 @@ def start_delivery(
 
     def work():
         try:
-            try:
-                capture = learning.begin(engine.db, shoot_id, payload)
-            except Exception:
-                engine.log("Style learning unavailable for this export.")
-                capture = None
-            result = run_delivery(engine, shoot_id, payload, job_id=job["id"], journal=journal)
+            result = run_delivery(
+                engine, shoot_id, payload, job_id=job["id"], journal=journal,
+                queued_settings=queued_settings,
+            )
             if result.get("cancelled") or engine.is_cancelled(job["id"]):
                 return
             engine.finish_job(job["id"], result)
@@ -212,6 +230,8 @@ def start_delivery(
                 except Exception:
                     engine.log("Delivered photos. Could not save style corrections.")
         except Exception as exc:
+            if journal.restore_queued_retry():
+                return
             if engine.is_cancelled(job["id"]):
                 set_progress(job["id"], status="cancelled")
                 return

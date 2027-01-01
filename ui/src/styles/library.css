@@ -1,4 +1,4 @@
-.studio-library {container-type:inline-size;scrollbar-gutter:stable both-edges}
+.studio-library {container:library / inline-size;scrollbar-gutter:stable both-edges}
 .library-toolbar {margin-bottom:22px}
 .library-controls {display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,224px) auto;align-items:center;gap:12px;margin-bottom:18px}
 .library-controls .studio-search {order:initial;width:100%;height:34px;border-color:var(--line)}
@@ -155,4 +155,36 @@
 @media(max-width:640px) {
   .library-preview .preview-looks-link {padding:0}
   .library-preview .preview-looks-link span {display:none}
+}
+
+/* The first gallery is a set of actual sample prints, in their own proportions. */
+:root .studio-library .studio-empty.welcome {
+  min-height:clamp(410px,76vh,830px);display:flex;align-items:center;justify-content:center;
+  gap:clamp(45px,7vw,110px);padding:clamp(38px,7vh,88px) 10px
+}
+.first-shoot {text-align:left;max-width:370px}
+.first-shoot p {font-size:15px;line-height:1.6;margin:14px 0 25px;text-wrap:pretty}
+.first-shoot>div {justify-content:flex-start}
+:root .studio-library .studio-empty.welcome .first-shoot h1 {font-size:clamp(31px,3.35vw,43px);letter-spacing:-.053em;line-height:1.1;text-wrap:balance}
+.first-prints {
+  display:grid;grid-template:100%/100%;place-items:center;position:relative;isolation:isolate;
+  height:clamp(165px,min(30vw,43vh),385px);aspect-ratio:1.32
+}
+.first-prints img {
+  grid-area:1/1;width:auto;height:100%;max-height:100%;min-height:0;object-fit:contain;
+  background:#fff;border:clamp(4px,.52vw,8px) solid white;border-radius:10px;
+  box-shadow:0 14px 28px -10px #13151845,0 2px 5px #13151818
+}
+.first-prints img:first-child {transform:translate(-51%,2%) rotate(-11deg) scale(.87)}
+.first-prints img:last-child {transform:translate(51%,2%) rotate(11deg) scale(.87)}
+.first-prints img:nth-child(2) {transform:translateY(-3%) rotate(-2deg);z-index:1}
+@media(max-width:889px) {
+  :root .studio-library .studio-empty.welcome {flex-direction:column;gap:28px;padding-inline:0}
+  .first-shoot {text-align:center}
+  .first-shoot>div {justify-content:center}
+  .first-prints {height:min(43vw,31vh,218px)}
+}
+@media(max-height:500px) and (max-width:889px) {
+  :root .studio-library .studio-empty.welcome {min-height:0;padding-block:20px}
+  .first-prints {display:none}
 }

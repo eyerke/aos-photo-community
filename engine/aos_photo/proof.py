@@ -1,6 +1,7 @@
 """Read-only delivery checks on rendered previews. No originals are decoded."""
 from collections import defaultdict
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from statistics import median
 
@@ -11,7 +12,11 @@ from PIL import Image
 @lru_cache(maxsize=8192)
 def _measure(path: Path, modified_ns: int, size: int):
     # mtime and size invalidate the cache after an edit. Only numbers are retained.
-    with Image.open(path) as im:
+    return _measure_image(path)
+
+
+def _measure_image(source):
+    with Image.open(source) as im:
         im.draft("RGB", (160, 160))
         im.thumbnail((320, 320))
         pixels = np.asarray(im.convert("RGB"), dtype=np.float32)
@@ -48,14 +53,19 @@ def proof_sheet(engine, shoot_id):
             issues.append("Check eyes")
         if frame.get("misfire"):
             issues.append("Possible misfire")
-        if not paths.get(fid):
-            if not row["blocked"]:
-                issues.append("No edited preview")
-            continue
         try:
-            path = Path(paths[fid])
-            stat = path.stat()
-            hi, lo, mid = _measure(path, stat.st_mtime_ns, stat.st_size)
+            if paths.get(fid):
+                path = Path(paths[fid])
+                stat = path.stat()
+                hi, lo, mid = _measure(path, stat.st_mtime_ns, stat.st_size)
+            elif row["blocked"]:
+                continue
+            else:
+                data = engine.pending_review_bytes(shoot_id, fid)
+                if not data:
+                    issues.append("No edited preview")
+                    continue
+                hi, lo, mid = _measure_image(BytesIO(data))
         except (OSError, ValueError, Image.DecompressionBombError):
             issues.append("Preview unavailable")
             continue

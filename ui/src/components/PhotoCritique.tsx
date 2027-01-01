@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { ArrowUpRight, Cloud, KeyRound, LoaderCircle } from "lucide-react"
 import { api } from "../lib/api.ts"
@@ -6,30 +6,7 @@ import { ResourceLink } from "./ResourceLink.tsx"
 import { Button } from "./ui/button.tsx"
 import { Modal } from "./ui/dialog.tsx"
 
-// A session secret is never persisted. A saved secret never comes back through IPC.
-let credential = ""
-let source: "session" | "saved" | "empty" | "unknown" = isTauri() ? "unknown" : "empty"
-const listeners = new Set<() => void>()
-function subscribe(fn: () => void) {
-  listeners.add(fn)
-  return () => { listeners.delete(fn) }
-}
-function change(next: typeof source, value = "") {
-  credential = value
-  source = next
-  listeners.forEach(fn => fn())
-}
-window.addEventListener("pagehide", () => change(isTauri() ? "unknown" : "empty"))
-function useKey() {
-  const state = useSyncExternalStore(subscribe, () => source)
-  useEffect(() => {
-    if (state !== "unknown") return
-    void invoke<boolean>("photo_key", { action: "status" })
-      .then(saved => { if (source === "unknown") change(saved ? "saved" : "empty") })
-      .catch(() => { if (source === "unknown") change("empty") })
-  }, [state])
-  return state
-}
+import { checkSession, sendSessionPhoto, useKey, change } from "../lib/providerSession.ts"
 
 export function SessionKey() {
   const state = useKey()
@@ -50,10 +27,7 @@ export function SessionKey() {
       } else if (action === "check") {
         const result = state === "saved"
           ? await invoke<{model:string}>("photo_key", { action, consent:true })
-          : await api<{model:string}>("/providers/openai/check", {
-            method:"POST", cache:"no-store", redirect:"error",
-            body:JSON.stringify({confirm:true, key:credential}),
-          })
+          : await checkSession()
         setChecked(result.model)
       } else {
         const value = input.current?.value.trim() || ""
@@ -99,8 +73,8 @@ export function ProvidersTab() {
     <section className="mt-6 max-w-xl space-y-4 text-[13px] leading-relaxed text-[var(--muted)]">
       <h2 className="text-base font-medium text-[var(--ink)]">Local by default</h2>
       <p>Import, culling, AI editing, portrait touch-up and export are free. No account or API key required.</p>
-      <h3 className="flex items-center gap-2 font-medium text-[var(--ink)]"><Cloud size={16}/> Optional photo critique</h3>
-      <p>In Edit, open More edit actions → Photo critique. Review one preview before sending it to OpenAI for feedback on color, light and composition. Your OpenAI account pays for each request.</p>
+      <h3 className="flex items-center gap-2 font-medium text-[var(--ink)]"><Cloud size={16}/> OpenAI for Studio chat and critique</h3>
+      <p>In Studio chat, choose Assistant options → Plan questions with OpenAI. Studio remembers text mode. You choose when to include a small preview or compare a proposed edit. Your OpenAI account pays for each request.</p>
       <SessionKey />
       <p className="text-xs">Switching from an older build? Previous provider keys were removed from active settings. Rotate any key you entered there, as older database copies may still contain it.</p>
     </section>
@@ -131,10 +105,7 @@ export function PhotoCritique({ id, close }: { id: string; close: () => void }) 
     try {
       const result = state === "saved"
         ? await invoke<{feedback:string}>("photo_key", { action:"send", consent:true, frame:id, digest:preview.digest })
-        : await api<{ feedback: string }>(route, {
-        method: "POST", redirect: "error", cache: "no-store",
-        body: JSON.stringify({ consent: true, key: credential, digest: preview.digest }),
-      })
+        : await sendSessionPhoto(id,preview.digest)
       setFeedback(result.feedback)
     } catch (err) {
       setError(typeof err === "string" ? err : err instanceof Error ? err.message : "Review unavailable. Check API usage before retrying.")

@@ -1,0 +1,257 @@
+.sy-takes {
+  margin-block: 10px 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  container-type: inline-size;
+}
+.sy-take-title,
+.sy-take-title label,
+.sy-take-controls > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sy-take-title {
+  justify-content: space-between;
+}
+.sy-take-title strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.sy-take-title strong span {
+  color: var(--quiet);
+  font-weight: 400;
+}
+.sy-chat .sy-take-title svg,
+.sy-chat .sy-take-controls svg {
+  width: 14px;
+  height: 14px;
+}
+.sy-take-title label {
+  color: var(--quiet);
+}
+.sy-take-title select {
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  border: none;
+  cursor: pointer;
+  min-height: 30px;
+}
+.sy-take-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(51px, 1fr));
+  gap: 8px;
+  margin: 5px 3px 10px;
+}
+.sy-chat .sy-take-strip button {
+  isolation: isolate;
+  position: relative;
+  height: clamp(58px, 20cqi, 90px);
+  overflow: hidden;
+  border-radius: 9px;
+  color: white;
+  background-color: #202023;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.sy-chat .sy-take-strip button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--sea);
+}
+.sy-chat .sy-take-strip button:focus-visible,
+.sy-take-controls summary:focus-visible,
+.sy-take-title select:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.sy-chat .sy-take-strip button:hover:not(:disabled) {
+  background: #353537;
+}
+.sy-chat .sy-take-strip img {
+  object-fit: contain;
+  object-position: center;
+}
+.sy-take-strip img + span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: end;
+  padding: 5px 8px;
+  background: linear-gradient(26deg, #0009, transparent 43%);
+  text-shadow: 0 1px 4px #0009;
+}
+.sy-take-controls {
+  border-block: 1px solid var(--thin);
+  margin-block: 10px;
+}
+.sy-take-controls summary {
+  cursor: pointer;
+  font-weight: 500;
+  padding: 10px 0;
+  color: var(--quiet);
+}
+.sy-take-controls > div {
+  padding-block: 3px;
+}
+.sy-take-controls > div span {
+  flex: 1;
+}
+.sy-take-controls span small {
+  margin-inline-start: 7px;
+}
+.sy-take-controls > small,
+.sy-takes > small {
+  display: block;
+  margin: 8px 0 12px;
+}
+.sy-chat .sy-take-controls button {
+  width: 32px;
+  border-radius: 50%;
+  background: var(--bubble);
+}
+.sy-chat .sy-take-controls button:hover:not(:disabled) {
+  color: var(--sea);
+  background: var(--thin);
+}
+.sy-chat .sy-take-earlier {
+  color: var(--quiet);
+  margin: 5px 0;
+  font-size: 13px;
+}
+.sy-take-earlier summary,
+.sy-take-controls summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  list-style: none;
+  cursor: pointer;
+}
+.sy-take-earlier summary::-webkit-details-marker,
+.sy-take-controls summary::-webkit-details-marker {
+  display: none;
+}
+.sy-take-earlier summary:focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.sy-take-earlier summary:hover,
+.sy-take-controls summary:hover {
+  color: var(--ink);
+}
+.sy-take-earlier summary span:first-child {
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--bubble);
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+}
+.sy-take-earlier summary span:nth-child(2) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sy-chat .sy-take-earlier summary svg,
+.sy-chat .sy-take-controls summary svg:last-child {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+}
+.sy-take-earlier[open] summary svg {
+  transform: rotate(90deg);
+}
+.sy-take-controls[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.sy-chat .sy-take-title label {
+  font-size: 12px;
+  gap: 4px;
+}
+.sy-chat .sy-take-title select {
+  margin-left: 2px;
+  color: var(--ink);
+  background: var(--bubble);
+  padding-inline: 6px;
+  border-radius: 8px;
+}
+.sy-chat .sy-choices[data-variation="true"] {
+  display: flex;
+  gap: 5px;
+  margin-top: 14px;
+  align-items: center;
+}
+.sy-chat .sy-choices[data-variation="true"] > button:last-child {
+  order: 1;
+  color: var(--quiet);
+  margin-right: auto;
+}
+.sy-chat .sy-choices[data-variation="true"] > button[title] {
+  width: 33px;
+  height: 33px;
+  padding: 0;
+  flex-shrink: 0;
+  color: var(--quiet);
+  order: 2;
+}
+.sy-chat .sy-choices[data-variation="true"] > button[title]:hover {
+  color: var(--ink);
+}
+.sy-chat .sy-choices[data-variation="true"] > button[title] span {
+  position: absolute;
+  height: 1px;
+  width: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sy-chat[data-wide="false"] .sy-window:has(.sy-takes) {
+  height: min(805px, calc(100dvh - 110px));
+}
+.sy-chat[data-wide="false"][data-place="cull"] .sy-window:has(.sy-takes) {
+  height: min(805px, calc(100dvh - 164px));
+}
+.sy-chat[data-wide="false"] .sy-thread:has(.sy-takes) .sy-reply:last-child .sy-wipe {
+  height: clamp(148px, calc(100dvh - 620px), 265px);
+}
+.sc-take-split {
+  position: absolute;
+  inset: 12px 12px auto;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.sc-take-split span {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: #fff;
+  background: #111317c9;
+  box-shadow: inset 0 0 0 1px #fff2;
+  backdrop-filter: blur(20px);
+}
+
+.sy-chat .sy-choices[data-variation="true"] {
+  container: preview-actions / inline-size;
+}
+@container preview-actions (max-width: 345px) {
+  .sy-chat .sy-choices[data-variation="true"] > button[title] {
+    width: 26px;
+    min-width: 26px;
+  }
+  .sy-chat .sy-choices[data-variation="true"] > .sy-primary {
+    padding-inline: 10px;
+  }
+  .sy-chat .sy-choices[data-variation="true"] > button:last-child {
+    padding-inline: 4px;
+  }
+}

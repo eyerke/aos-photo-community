@@ -167,12 +167,16 @@ def samples(values):
 
 
 def test_learning_requires_separate_scenes_and_improvement():
+    # A lower average across three validation scenes can mask a bad reversal.
+    assert not fb.learn(samples([.4]*11+[-.15]))
+    assert not fb.learn(samples([.4]*11+[0]))
     rows=samples([.4]*8)
     assert not fb.learn(rows[:6]*40)
     assert not fb.learn(samples([.4]*6+[-.4,.4]))
     assert not fb.learn(samples([.4,.4,0,.4,.4,0,.4,.4]))
     assert not fb.learn(rows[:6]+[dict(r,camera="B") for r in rows[-2:]])
     item,=fb.learn(rows+[rows[0]]*80)
+    assert item['improved']==2
     assert item['trained']==6 and item['held']==2 and 0<item['change']<.4 and item['after']<item['before']
 
 
@@ -205,7 +209,7 @@ def test_authenticated_endpoints_subset_replay_and_trial(scene,monkeypatch):
     rev['revision']=desk.open(key)['revision']
     receipt=run(scene)
     offer=fb.learn(samples([.3]*8))[0]
-    monkeypatch.setattr(fb,"scan",lambda *args:dict(receipt=receipt['id'],offers=[offer]))
+    monkeypatch.setattr(fb,"scan",lambda *args:dict(receipt=receipt['id'],offers=[offer],input='XMP'))
     job=post("feedback").json()['job_id']
     for _ in range(100):
         if client.get('/jobs/'+job).json()['status']=='done':
@@ -213,6 +217,7 @@ def test_authenticated_endpoints_subset_replay_and_trial(scene,monkeypatch):
         time.sleep(.02)
     assert post("trial",job=job,index=1).status_code==409
     saved=post("trial",job=job,index=0).json()
+    assert saved["input"]=="XMP"
     assert {k:saved[k] for k in offer}==offer
     assert client.get(base).json()['lessons']==[saved]
     assert desk.open(key)['revision']==rev['revision']

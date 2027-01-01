@@ -4,26 +4,15 @@
 .import-heading p {margin-top:7px;color:var(--muted);font-size:13px}
 .studio-import .studio-input {background:var(--panel);border-color:var(--line-strong)}
 .studio-import .studio-input:focus-visible {border-color:var(--accent-tint);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent-tint) 9%,transparent)}
-.studio-import .import-options label {min-width:0}
-.studio-import .import-options label:has(:checked) {border-color:var(--accent-tint);background:color-mix(in srgb,var(--accent-tint) 7%,var(--panel))}
-.studio-import .import-options label:focus-within:not(:has(:focus-visible)) {outline:none}
-.folder-report {width:100%;display:flex;align-items:center;gap:18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:12px;color:var(--muted);line-height:1.55}
 .folder-report>div:last-child {min-width:0;overflow-wrap:anywhere}
 .folder-report strong,.folder-check,.folder-problem,.folder-problem button,.import-receipt {display:flex;align-items:center;gap:7px}
-.folder-report strong {color:var(--ink);font-size:13px;font-weight:500;margin-bottom:3px}
 .folder-report strong svg,.folder-problem button,.import-receipt svg {color:var(--accent-tint)}
 .folder-report .folder-exclusions {margin-top:3px;color:var(--warn)}
 .folder-check {color:var(--muted)}
 .folder-problem {width:100%;justify-content:space-between;color:var(--warn)}
 .folder-problem button {padding:6px}
-.import-contact {display:flex;justify-content:center;gap:4px;min-width:0}
-.import-contact img {border-radius:4px;object-fit:contain;background:var(--matte);min-width:0}
-.folder-report .import-contact {flex:none}
-.folder-report .import-contact img {width:clamp(64px,11vw,90px);height:92px}
 .import-actions {position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:24px;border-top:1px solid var(--line);background:var(--base);padding:16px 0 clamp(18px,4vh,40px);z-index:1}
 .import-actions>span {margin-right:auto;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
-.import-running .import-contact {gap:7px}
-.import-running .import-contact img {flex:1;max-width:100%;height:clamp(116px,25vh,240px);border-radius:7px}
 .import-running .import-heading h1 {font-size:25px}
 .import-steps {display:flex;align-items:center;gap:15px;margin:24px 0 18px}
 .import-steps li {display:flex;align-items:center;gap:7px;color:var(--muted)}
@@ -41,29 +30,17 @@
   .studio-import {padding:18px 16px 0}
   .studio-import .import-heading {margin-bottom:18px}
   .studio-import .import-heading h1 {font-size:24px}
-  .studio-import fieldset>div {margin-bottom:14px}
-  .studio-import fieldset>div:last-child {margin-bottom:0}
-  .studio-import fieldset>.grid {gap:12px}
-  .folder-report {gap:10px;padding:9px;flex-wrap:wrap}
-  .folder-report .import-contact {width:100%}
-  .folder-report .import-contact img {flex:1;height:clamp(66px,19vw,100px)}
   .folder-report>div:last-child {width:100%;line-height:1.45}
-  .folder-report strong {margin-bottom:1px}
   .import-actions {padding:12px 0 16px;margin-top:14px}
   .import-actions>span {font-size:11px}
   .import-steps {gap:7px;font-size:12px}
-  .import-running .import-contact img {max-height:32vw}
 }
 @media(max-width:460px) {
-  .import-actions>span {font-size:0;gap:0}
-  .import-actions>span svg {width:16px;height:16px}
   .import-actions button {padding-inline:10px}
-  .studio-import .import-options label {padding:10px;gap:7px}
 }
 @media(max-height:520px) {
   .studio-import {padding-top:14px;scroll-padding-bottom:58px}
   .import-actions {padding:8px 0}
-  .import-running .import-contact img {height:90px}
   .import-running .import-heading {margin-bottom:10px}
   .import-steps {margin:12px 0}
 }
@@ -92,12 +69,8 @@
 .source-folder :is(strong,span) {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .source-folder strong {color:var(--ink);font-weight:570}
 .source-folder span {margin-left:auto;font-size:12px;max-width:40%}
-.folder-report strong {font-size:15px;font-weight:590;letter-spacing:-.015em}
-.folder-report .import-contact {align-items:center}
-.folder-report .import-contact img {width:auto;height:auto;max-height:84px;max-width:min(13vw,116px);background:none}
 @media(max-width:639px) {
   .source-folder>span {display:none}
-  .folder-report .import-contact img {max-width:31%;max-height:80px;flex:0 1 auto}
 }
 .folder-recovery {flex-wrap:wrap;gap:4px 12px;line-height:1.45}
 .folder-recovery button {color:var(--ink);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
@@ -122,3 +95,240 @@
 :root .studio-import .folder-source[data-empty=true]:is(:focus-within,[data-drag=true]) {border-color:var(--accent-tint)}
 .folder-source[data-drag=true] {background:var(--accent-soft)}
 .folder-available {font-variant-numeric:tabular-nums}
+
+/* Folder and setup share a baseline so changing the source never moves the workflow. */
+:root .studio-import.import-setup:not(.import-running) {
+  width:100%;max-width:1110px;padding:clamp(20px,5vh,60px) clamp(22px,4vw,48px) 0
+}
+.import-layout {
+  display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);
+  gap:clamp(28px,4vw,56px);align-items:start
+}
+.import-source,.import-settings,.import-fields label {min-width:0}
+.import-fields {display:grid;grid-template-columns:minmax(0,1fr);margin-bottom:20px}
+.import-fields .studio-input {text-overflow:ellipsis}
+:root .studio-import .import-source .folder-source[data-empty=true] .folder-choose {
+  height:clamp(200px,37vh,327px);gap:15px;padding:18px;color:var(--ink)
+}
+.folder-source[data-empty=true] .folder-choose svg {color:var(--accent-tint)}
+:root .studio-import.import-setup .folder-report {
+  display:grid;width:100%;gap:14px;grid-template-columns:minmax(0,1fr);background:none;
+  border:none;padding:0;color:var(--muted);line-height:1.55
+}
+.import-source .folder-feedback:not(:empty) {padding-top:16px}
+.folder-details {display:flex;align-items:baseline;gap:2px 12px;flex-wrap:wrap}
+.folder-details strong {font-size:14px;font-weight:590;letter-spacing:-.015em}
+.folder-details strong svg {align-self:center}
+.folder-details span {font-variant-numeric:tabular-nums}
+.folder-available {margin-top:2px}
+.folder-exclusions,.folder-available {font-weight:400}
+
+/* Use the same natural contact sheet geometry in preview and progress. */
+.studio-import .import-contact {
+  --sheet-height:clamp(218px,calc(100vh - 464px),390px);
+  --ratio:var(--print-aspect,1.78);
+  align-self:center;justify-self:center;margin-inline:auto;
+  width:min(100%,calc(var(--sheet-height)*var(--ratio)));
+  aspect-ratio:var(--ratio);display:grid;gap:5px;min-width:0;
+  border-radius:14px;overflow:hidden
+}
+.studio-import .import-contact img {
+  width:100%;height:100%;min-width:0;min-height:0;object-fit:contain
+}
+.import-contact[data-frames="3"][data-wide=false] >:first-child {grid-row:span 2}
+.import-contact[data-frames="3"][data-wide=true] >:first-child {grid-column:span 2}
+
+
+:root .studio-import fieldset .import-options {grid-template-columns:minmax(0,1fr);gap:4px}
+:root .studio-import fieldset .import-options label {
+  grid-template-columns:22px minmax(0,1fr) 18px;grid-template-rows:auto auto;
+  gap:2px 10px;align-items:center;align-content:center;padding:10px 14px;min-height:64px;
+  text-align:left;cursor:pointer;border:1px solid transparent;border-radius:13px;
+  background:transparent;color:var(--ink)
+}
+:root .studio-import fieldset .import-options label>svg:first-of-type {grid-area:1/1/3/2;color:var(--muted);margin:0}
+
+:root .studio-import fieldset .import-options label::after {display:none}
+:root .studio-import fieldset .import-options strong {grid-area:1/2;margin:0;font-size:14px;line-height:1.4}
+:root .studio-import fieldset .import-options span:not(.choice-mark) {grid-area:2/2;text-align:left;margin:0;line-height:1.4;font-size:13px;text-wrap:pretty}
+:root[data-theme] .studio-import fieldset .import-options label:has(:checked) {
+  background:color-mix(in srgb,var(--accent-tint) 7%,var(--paper));
+  border-color:color-mix(in srgb,var(--accent-tint) 36%,transparent);box-shadow:none
+}
+:root .studio-import fieldset .import-options label:has(:checked)>svg {color:var(--accent-tint)}
+:root .studio-import fieldset .import-options label:hover:not(:has(:checked)) {background:var(--tray)}
+:root .studio-import.import-setup .import-actions {
+  border-top:1px solid var(--separator);margin-top:22px;padding-top:16px;gap:10px
+}
+.import-setup .import-actions>span {font-size:13px;line-height:1.35;font-variant-numeric:tabular-nums}
+.import-setup .import-actions svg {flex:none}
+@media(max-width:829px) {
+  :root .studio-import.import-setup:not(.import-running) {max-width:660px;padding:16px 18px 0}
+  .import-layout {grid-template-columns:minmax(0,1fr);gap:18px}
+  .studio-import .import-contact {--sheet-height:clamp(125px,25vh,236px)}
+  :root .studio-import .import-source .folder-source[data-empty=true] .folder-choose {height:clamp(94px,18vh,164px)}
+  :root .studio-import fieldset .import-options label {padding:8px 10px;gap:2px 8px;min-height:56px}
+  :root .studio-import fieldset .import-options span:not(.choice-mark) {font-size:12px}
+  .import-fields {margin-bottom:16px}
+}
+@media(max-width:480px) {
+  :root .studio-import.import-setup .import-actions {gap:6px;padding-block:10px 14px}
+  .import-setup .import-actions>span {font-size:11px;gap:0}
+  .import-setup .import-actions>span svg {display:none}
+}
+@media(max-width:365px) {
+  .import-setup .import-actions {flex-wrap:wrap}
+  .import-setup .import-actions>span {width:100%;text-align:right;display:block}
+}
+@media(max-height:740px) {
+  :root .studio-import.import-setup:not(.import-running) {padding-top:12px}
+  :root .studio-import.import-setup .import-actions {margin-top:14px;padding-block:10px}
+  :root .studio-import fieldset .import-options label {min-height:56px;padding-block:7px}
+  .studio-import.import-setup .import-contact {--sheet-height:clamp(208px,calc(100vh - 435px),310px)}
+}
+
+/* Folder previews are read-only. Keep the whole frame in its original slot. */
+.import-contact>button {display:block;position:relative;cursor:zoom-in;min-width:0;min-height:0;overflow:hidden}
+.import-contact>button svg {
+  position:absolute;right:9px;bottom:9px;padding:7px;box-sizing:content-box;
+  border-radius:50%;background:#161619a6;color:white;backdrop-filter:blur(14px)
+}
+@media(hover:hover) {
+  .import-contact>button:not(:hover):not(:focus-visible) svg {opacity:0}
+}
+.import-contact>button:focus-visible {outline:3px solid var(--accent-tint);outline-offset:-3px}
+:root [data-testid=folder-viewer] {height:min(90dvh,840px);max-height:95dvh}
+[data-testid=folder-viewer] h2 {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.folder-viewer-photo {display:block;object-fit:contain;width:100%;height:100%;border-radius:12px;background:var(--mat)}
+.folder-viewer-controls,.folder-viewer-controls>div {display:flex;align-items:center;gap:8px}
+.folder-viewer-controls>div {background:var(--tray);border-radius:24px;padding:3px}
+.folder-viewer-controls>div button {width:34px;height:32px;display:grid;place-items:center;border-radius:50%}
+.folder-viewer-controls>div button:hover {background:var(--paper)}
+.folder-viewer-controls>button {margin-left:auto}
+.folder-viewer-controls span {font-size:13px;font-weight:530;font-variant-numeric:tabular-nums}
+
+:root .studio-import fieldset .import-contact>button {width:100%;height:100%;padding:0;align-self:stretch}
+:root .studio-import fieldset .import-contact>button img {display:block;height:100%;width:100%}
+:root .studio-import .folder-source .folder-choose strong {display:inline-flex;align-items:center;gap:8px}
+:root .studio-import .folder-source[data-empty=true] .folder-choose strong {
+  box-shadow:inset 0 0 0 1px var(--separator),0 2px 5px #00000009;background:var(--paper);
+  padding:10px 17px;border-radius:24px;font-size:14px
+}
+.folder-prints {display:block;position:relative;height:clamp(88px,15vh,134px);aspect-ratio:.75;margin-bottom:9px}
+.folder-prints span {
+  position:absolute;inset:0;background-position:center;background-repeat:no-repeat;background-size:contain;
+  border:4px solid #fff;border-radius:9px;background-color:white;box-shadow:0 1px 4px #0002,0 7px 14px #0002;
+  transform-origin:50% 85%
+}
+.folder-prints span:first-child {background-image:url(/welcome/mono.webp);transform:translateX(-55%) rotate(-15deg)}
+.folder-prints span:nth-child(2) {background-image:url(/welcome/moment.webp);transform:translateX(55%) rotate(15deg)}
+.folder-prints span:last-child {background-image:url(/welcome/after.webp);transform:translateY(-4%) rotate(-2deg)}
+@media(prefers-reduced-motion:no-preference) {
+  .folder-prints span {transition:transform .25s cubic-bezier(.2,.7,.3,1)}
+  .folder-source:is(:hover,[data-drag=true]) .folder-prints span:first-child {transform:translateX(-72%) rotate(-19deg)}
+  .folder-source:is(:hover,[data-drag=true]) .folder-prints span:nth-child(2) {transform:translateX(72%) rotate(19deg)}
+  .folder-source:is(:hover,[data-drag=true]) .folder-prints span:last-child {transform:translateY(-11%)}
+}
+@media(max-width:829px),(max-height:680px) {
+  .folder-prints {display:none}
+}
+:root [data-testid=folder-viewer]>h2:focus {outline:none}
+
+/* Keep source, scope, and primary action in a single reading order. */
+:root .studio-import fieldset .import-options .choice-mark {
+  grid-area:1/3/3/4;border:1.25px solid var(--line-strong);border-radius:50%;
+  width:17px;height:17px;display:grid;place-items:center;margin:0
+}
+:root .studio-import fieldset .import-options label:has(:checked) .choice-mark {
+  border-color:var(--accent-tint);background:var(--accent-tint)
+}
+.choice-mark::after {content:"";width:7px;height:7px;border-radius:50%;background:var(--paper);opacity:0}
+:checked ~ .choice-mark::after {opacity:1}
+:root .studio-import fieldset .import-options label:focus-within:not(:has(:focus-visible)) {outline:none}
+:root .studio-import fieldset .import-options label:has(:focus-visible) {outline-offset:1px}
+:root .studio-import .folder-report .import-contact {gap:4px;border-radius:15px}
+:root .studio-import .folder-report .import-contact img {border-radius:3px}
+.import-match {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;
+  margin-top:12px;padding:12px 16px;background:var(--tray);border-radius:15px;line-height:1.5
+}
+.import-match div {flex:1 1 180px;overflow-wrap:anywhere}
+.import-match strong,.job-info strong {font-weight:590;letter-spacing:-.015em;color:var(--ink)}
+.import-match span {display:block;color:var(--muted);font-size:12px}
+.import-match a,.job-tools a,.job-tools button {
+  display:inline-flex;align-items:center;gap:6px;min-height:32px;white-space:nowrap;
+  color:var(--accent-tint);font-weight:560;font-size:13px
+}
+.import-match a:hover,.job-tools :is(a,button):hover {color:var(--ink)}
+:root .studio-import.import-running {
+  max-width:1060px;display:grid;grid-template-columns:minmax(0,1.18fr) minmax(335px,1fr);
+  align-items:center;gap:clamp(28px,5vw,72px);padding:clamp(24px,4vw,52px)
+}
+:root .studio-import.import-running:not(:has(.import-contact)) {display:block;max-width:530px}
+.studio-import.import-running .import-contact {--sheet-height:min(61vh,460px)}
+.studio-import.import-running .import-heading h1 {font-size:clamp(27px,3.1vw,42px);letter-spacing:-.048em}
+.import-stage {min-width:0}
+.import-stage .import-steps {font-size:13px;font-weight:520;margin-bottom:26px}
+.import-stage .import-progress>div {font-size:14px;color:var(--ink)}
+.import-stage .import-progress span:last-child {font-weight:590;color:var(--accent-tint)}
+.import-stage progress::-webkit-progress-value,.library-job progress::-webkit-progress-value {background:var(--accent-tint)}
+:root .studio-import .import-stage .import-actions {
+  margin-top:25px;padding:0;border:0;position:static;flex-direction:column-reverse;
+  align-items:flex-start;gap:10px;background:transparent
+}
+.import-stage .import-actions>span {font-size:13px}
+.import-stage .import-actions>button {padding-inline:18px;min-height:40px}
+.import-stage details summary {font-size:14px}
+.library-job {
+  display:flex;align-items:center;gap:12px;padding:14px 18px;margin-bottom:18px;
+  background:var(--paper-soft);border-radius:17px;border:1px solid var(--separator)
+}
+.library-job>svg {flex:none;color:var(--accent-tint)}
+.library-job[data-running=false]>svg {color:var(--warn)}
+.library-job progress {position:absolute;bottom:0;left:0;width:100%;height:3px;appearance:none}
+.library-job progress::-webkit-progress-bar {background:var(--separator)}
+.library-job[data-running=true] {position:relative;overflow:hidden;padding-block:17px}
+.job-info {display:flex;flex:1;flex-wrap:wrap;gap:3px 12px;min-width:0;align-items:baseline;font-size:14px}
+.job-info>* {min-width:0;overflow-wrap:anywhere}
+.job-info span,.job-number {font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
+.job-number {color:var(--accent-tint);font-weight:580}
+.job-tools {display:flex;align-items:center;gap:14px}
+.job-tools button[aria-label] {height:32px;width:32px;border-radius:50%;justify-content:center;color:var(--muted);margin-right:-7px}
+.job-tools button[aria-label]:hover {background:var(--hover)}
+.receipt-title {display:block;overflow-wrap:anywhere;margin-bottom:8px}
+.import-skipped li {word-break:break-word}
+@media(max-width:829px) {
+  :root .studio-import.import-running {grid-template-columns:minmax(0,1fr);max-width:510px;padding:18px;gap:24px}
+  .studio-import.import-running .import-contact {--sheet-height:clamp(110px,33vh,300px)}
+}
+@media(max-width:560px) {
+  .library-job {flex-wrap:wrap;padding:12px 14px;gap:8px}
+  .job-tools {width:100%;justify-content:flex-end;flex-wrap:wrap}
+  .job-info {display:grid;gap:2px}
+}
+@media(forced-colors:active) {
+  :checked ~ .choice-mark::after {background:Highlight}
+}
+
+/* Inline rename has the same footprint as the title it replaces. */
+.studio-import .backup-heading {flex-wrap:nowrap}
+.shoot-title {
+  position:relative;display:flex;align-items:center;min-width:0;gap:13px;min-height:42px;
+  color:var(--muted);padding-right:6px
+}
+.shoot-title svg {flex:none}
+:root[data-theme] .studio-import .backup-heading .shoot-title h1,
+:root[data-theme] .studio-import .backup-heading .shoot-title input {
+  letter-spacing:-.048em;
+  font-size:clamp(27px,3vw,38px);line-height:1.2;font-weight:600;
+  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--ink)
+}
+.shoot-title input {
+  position:absolute;inset:-4px -6px;width:calc(100% + 12px);padding-inline:6px;
+  border-radius:10px;background:var(--paper);opacity:0;cursor:text
+}
+.shoot-title:hover {color:var(--accent-tint)}
+.shoot-title:focus-within {flex:1;margin-right:10px}
+.shoot-title:focus-within :is(h1,svg) {visibility:hidden}
+.shoot-title input:focus {opacity:1;outline:2px solid var(--accent-tint)}
+.studio-import .backup-heading>button {flex:none}

@@ -7,12 +7,17 @@ export const V2_STATE_META: Record<
   V2CullState,
   { label: string; dotColor: string; opacity: number; hollow: boolean; textColor: string }
 > = {
-  picked: { label: "Picked", dotColor: "#3E9B78", opacity: 1, hollow: false, textColor: "#58A8A8" },
-  extra: { label: "Extra", dotColor: "#A1A1AA", opacity: 1, hollow: true, textColor: "#A1A1AA" },
-  mine: { label: "Your pick", dotColor: "#58A8A8", opacity: 1, hollow: false, textColor: "#58A8A8" },
+  picked: { label: "Top in group", dotColor: "#3E9B78", opacity: 1, hollow: false, textColor: "#58A8A8" },
+  extra: { label: "Also flagged", dotColor: "#A1A1AA", opacity: 1, hollow: true, textColor: "#A1A1AA" },
+  mine: { label: "Flagged by you", dotColor: "#58A8A8", opacity: 1, hollow: false, textColor: "#58A8A8" },
   look: { label: "Needs a look", dotColor: "#D8A24A", opacity: 1, hollow: false, textColor: "#D8A24A" },
-  not: { label: "Not picked", dotColor: "#71717A", opacity: 0.55, hollow: false, textColor: "#A1A1AA" },
+  not: { label: "Set aside", dotColor: "#71717A", opacity: 0.55, hollow: false, textColor: "#A1A1AA" },
   rej: { label: "Rejected", dotColor: "#C85A53", opacity: 0.55, hollow: false, textColor: "#C85A53" },
+}
+
+// Ranking describes the group. A single photo has no runner-up.
+export function reviewLabel(meta: {state:V2CullState; groupSize:number}) {
+  return meta.state==="picked" && meta.groupSize===1 ? "Flagged" : V2_STATE_META[meta.state].label
 }
 
 // A rating or color also locks the frame. Only a flag changes pick attribution.
@@ -26,8 +31,9 @@ export function decisionSummary(frame: Frame) {
     if (frame.pick === 1 && /^(Rejected|Alternate)/.test(note)) return false
     return true
   })
-  if (manualPick(frame)) return frame.pick === 1 ? "Manual pick" : frame.pick === -1 ? "Manual rejection" : "Locked"
-  return notes.join(" · ") || (frame.pick === 1 ? "Selected" : frame.pick === -1 ? "Outside selection" : "Unrated")
+  if (manualPick(frame)) return frame.pick === 1 ? "Manual flag" : frame.pick === -1 ? "Manual rejection" : "Manual decision"
+  // Older catalogs keep the original wording in their AI explanations.
+  return notes.map(note=>note.replace(/^Your pick\./, "Flagged by you.")).join(" · ") || (frame.pick === 1 ? "Flagged" : frame.pick === -1 ? "Rejected" : "Unflagged")
 }
 
 // The group index is rebuilt when the shoot changes. Reuse one ranking per
@@ -81,9 +87,9 @@ export function frameV2Meta(
   else if (frame.pick === -1) state = "not"
   else state = "look"
 
-  let reasonChip = "Not selected"
+  let reasonChip = "Set aside"
   let positiveReason = frame.pick === 1
-  if (manualPick(frame)) reasonChip = frame.pick === 1 ? "Your pick" : frame.pick === -1 ? "Your rejection" : "Locked"
+  if (manualPick(frame)) reasonChip = frame.pick === 1 ? "Flagged by you" : frame.pick === -1 ? "Rejected by you" : "Locked"
   else if (frame.duplicate_of) reasonChip = "Duplicate"
   else if (frame.misfire) reasonChip = "Misfire"
   else if (frame.eyes === "closed") reasonChip = "Eyes closed"
@@ -95,7 +101,7 @@ export function frameV2Meta(
     reasonChip = eyeLabel(frame)
     positiveReason = reasonChip === "Eyes open"
   }
-  else if (frame.pick === 1) reasonChip = groupSize > 1 && idx === 0 ? "Top in burst" : "Selected"
+  else if (frame.pick === 1) reasonChip = groupSize > 1 && idx === 0 ? "Top in group" : "Flagged"
   else if (state === "look") reasonChip = groupSize > 1 ? "Alternate" : "Review"
   if (!manualPick(frame) && (frame.blur || hasEyeWarning(frame) ||
       frame.exposure_badge === "overexposed" || frame.exposure_badge === "underexposed")) positiveReason = false

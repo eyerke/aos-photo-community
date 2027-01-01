@@ -17,7 +17,7 @@ type Photo = {
   personal_keywords?:string[]; rating:number|null; pick:number|null; label:string|null; captured_at:string|null
 }
 type Results = {total:number;offset:number;items:Photo[]}
-const flags = {all:"All flags",picked:"Picked",rejected:"Rejected",unflagged:"Unflagged"}
+const flags = {all:"All flags",picked:"Flagged",rejected:"Rejected",unflagged:"Unflagged"}
 const labels = ["Red","Yellow","Green","Blue","Purple"]
 const storageKey = "aos-photo-searches-v1"
 const pageSize = 48
@@ -120,7 +120,7 @@ export function PhotoFinder({onSet,searchSlot}:{onSet:(set:PhotoSet)=>void;searc
   </div>
   const searchBox = <div className="finder-input">
     <Search size={16}/>
-    <input type="search" ref={search} maxLength={160} aria-label="Search photos" value={filters.text}
+    <input type="search" ref={search} data-library-query="" maxLength={160} aria-label="Search photos" value={filters.text}
       placeholder={searchSlot ? "Search photos" : "Filename, shoot, camera, lens, date or keyword"}
       title="Filename, shoot, camera, lens, date or keyword"
       onChange={e=>change({text:e.target.value})}
@@ -198,7 +198,7 @@ function PhotoResult({photo,eager,current,remember,preview}:{photo:Photo;preview
           <span>{photo.shoot}</span>
           {!!photo.personal_keywords?.length && <span className="finder-keywords">{photo.personal_keywords.join(" · ")}</span>}
           <div>
-            {!!photo.pick && <Flag size={12} fill="currentColor" aria-label={photo.pick===1?"Picked":"Rejected"} className={photo.pick===1?"picked":"rejected"}/>}
+            {!!photo.pick && <Flag size={12} fill="currentColor" aria-label={photo.pick===1?"Flagged":"Rejected"} className={photo.pick===1?"picked":"rejected"}/>}
             {!!photo.rating && <span aria-label={photo.rating+" stars"}>{"★".repeat(Math.max(0,Math.min(5,photo.rating)))}</span>}
             {photo.label && <span>{photo.label}</span>}
             <time>{photo.captured_at?.slice(0,10)}</time>

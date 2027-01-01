@@ -2,10 +2,6 @@ import { expect, test, type Page } from "@playwright/test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-const ART = process.env.CURSOR_AGENT_STORE
-  ? join(process.env.CURSOR_AGENT_STORE, "artifacts", "wave3-ui")
-  : "/opt/cursor/artifacts/wave3-ui"
-
 const VIEWPORTS = [
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
@@ -306,6 +302,9 @@ async function assertNoOverlap(page: Page, selector: string) {
 test.describe.configure({ mode: "serial" })
 
 test("pixel-perfect photographs across aspects and viewports", async ({ page }) => {
+  const ART = process.env.CURSOR_AGENT_STORE
+    ? join(process.env.CURSOR_AGENT_STORE, "artifacts", "wave3-ui")
+    : test.info().outputPath("wave3-ui")
   mkdirSync(ART, { recursive: true })
   const consoleErrors: string[] = []
   const pageErrors: string[] = []

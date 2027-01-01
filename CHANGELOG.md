@@ -4,6 +4,14 @@ All notable changes to AOS Photo are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Mac app version is the Tauri / Cargo version. The engine reports its own version on `GET /health`.
 
+## [1.5.8] - 2027-01-01
+
+### Studio chat and library access
+
+- Ask Studio to preview an edit in plain language, compare versions and review changes before applying them.
+- Use a compatible MCP client with one shoot temporarily or enable library access until you disconnect. List shoots and switch between them without restarting your client.
+- Review culling suggestions, then hand off editable XMP sidecars to Lightroom Classic. Culling remains in beta.
+
 ## [1.5.7] - 2026-12-29
 
 ### Added

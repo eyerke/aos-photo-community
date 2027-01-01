@@ -1,0 +1,280 @@
+.sg-tools,
+.sg-tabs,
+.sg-footer,
+.sg-meta,
+.sg-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.sg-tools,
+.sg-meta,
+.sg-footer {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sg-tools select,
+.sg-tools > button[aria-label="Check gallery again"] {
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 5px 11px;
+  font-weight: 550;
+  background: var(--paper-soft);
+}
+.sg-tools > button[aria-label="Check gallery again"] {
+  margin-left: auto;
+  padding: 8px;
+}
+.sg-tabs {
+  gap: 18px;
+  margin: 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+  overflow: auto;
+}
+.sg-tabs button {
+  font-weight: 550;
+  display: flex;
+  gap: 6px;
+  padding: 8px 2px;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.sg-tabs button[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--accent-tint);
+}
+.sg-tabs button[aria-pressed="true"] span {
+  color: var(--accent-tint);
+}
+.sg-tools > button[aria-label="Check gallery again"]:hover,
+.sg-tabs button:hover {
+  color: var(--accent-tint);
+}
+.sg-layout {
+  display: grid;
+  grid-template-columns: minmax(224px, 28%) minmax(0, 1fr);
+  gap: 20px;
+}
+.sg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  height: 0;
+  min-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sg-list button {
+  padding: 8px;
+  gap: 11px;
+  display: grid;
+  grid-template-columns: 54px 1fr 16px;
+  align-items: center;
+  text-align: left;
+  border-radius: 10px;
+}
+.sg-list button:hover {
+  background: var(--paper-soft);
+}
+.sg-list button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent-soft) 75%, var(--raised));
+  color: var(--accent-tint);
+}
+.sg-list button:focus-visible,
+.sg-tabs button:focus-visible {
+  outline: 2px solid var(--accent-tint);
+  outline-offset: -2px;
+}
+.sg-list img,
+.sg-list .sg-missing {
+  background: var(--mat);
+  width: 54px;
+  height: 54px;
+  border-radius: 5px;
+  object-fit: contain;
+}
+.sg-list button span {
+  min-width: 0;
+}
+.sg-list strong,
+.sg-list small,
+.sg-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.sg-list small {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.sg-list strong,
+.sg-meta strong,
+.sg-empty strong {
+  color: var(--ink);
+  font-weight: 590;
+}
+.sg-stage {
+  display: flex;
+  align-items: center;
+  background: var(--mat);
+  height: clamp(210px, 39vh, 405px);
+  border-radius: 10px;
+  overflow: hidden;
+  gap: 3px;
+}
+.sg-stage img,
+.sg-stage .sg-missing {
+  flex: 1;
+  min-width: 0;
+  object-fit: contain;
+  height: 100%;
+  width: 100%;
+}
+.sg-missing,
+.sg-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  align-items: center;
+  text-align: center;
+}
+.sg-empty {
+  min-height: 260px;
+}
+.sg-empty strong {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.sg-empty progress {
+  accent-color: var(--accent-tint);
+  width: min(260px, 85%);
+}
+.sg-meta {
+  justify-content: space-between;
+  margin-top: 10px;
+}
+.sg-meta strong {
+  font-size: 14px;
+  letter-spacing: -0.015em;
+}
+.sg-meta span {
+  flex-shrink: 0;
+}
+.sg-feature p {
+  margin-top: 4px;
+  min-height: 3.1em;
+  text-wrap: pretty;
+}
+.sg-actions {
+  margin-top: 10px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sg-footer {
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.sg-footer span {
+  margin-right: auto;
+}
+@media (max-width: 740px) {
+  .sg-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sg-list {
+    flex-direction: row;
+    height: auto;
+    min-height: 0;
+  }
+  .sg-list button {
+    flex: 0 0 215px;
+  }
+  .sg-stage {
+    height: 28vh;
+  }
+  .sg-footer {
+    flex-wrap: wrap;
+  }
+  .sg-footer span {
+    width: 100%;
+  }
+}
+.sg-tabs select {
+  margin-left: auto;
+  max-width: 190px;
+  align-self: center;
+  font-size: 12px;
+  border: none;
+  background: var(--paper-soft);
+  border-radius: 15px;
+  padding: 5px 10px;
+  color: var(--ink);
+}
+.sy-chat .sg-findings {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+}
+.sy-chat .sg-findings button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 5px;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 540;
+}
+.sy-chat .sg-findings button:hover,
+.sy-chat .sg-findings button:last-child {
+  color: var(--accent-tint);
+}
+.sy-chat .sg-findings b {
+  white-space: nowrap;
+  color: var(--muted);
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.sy-chat .sg-findings img,
+.sy-chat .sg-findings .sg-missing {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 34px;
+  background: var(--mat);
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.sg-tools {
+  flex-wrap: wrap;
+}
+.sg-method {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.sg-protect {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--ink);
+  cursor: pointer;
+  margin-left: auto;
+}
+.sg-protect input {
+  accent-color: var(--accent-tint);
+}
+.sg-method ~ button[aria-label="Check gallery again"] {
+  margin-left: 0;
+}

@@ -381,6 +381,16 @@ def test_export_cancel_and_write_error_leave_no_tmp(data_root, tmp_path: Path, m
     export_dir = Path(data_root) / "exports" / shoot_id
     assert _temps(export_dir) == []
 
+    def unverified(*args):
+        raise ValueError("render mismatch")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("aos_engine.adobe_develop.print_pixels", unverified)
+        skipped = engine.export_frames(shoot_id, [frame["id"]], "jpeg")
+        assert skipped["count"] == 0
+        assert "verification" in skipped["skipped"][0]["error"]
+        assert _temps(export_dir) == []
+
     def boom(encoded, path, quality=90):
         Path(path).write_bytes(b"partial")
         raise OSError("disk full")

@@ -81,3 +81,105 @@
 .catalog-values [role=row] > :nth-child(n+2) {text-align:right}
 .catalog-values [role=columnheader] {font-weight:600;color:var(--muted)}
 .catalog-values [role=cell] {font-weight:500;color:var(--ink)}
+
+:root .xmp-options label:has(:checked) {background:color-mix(in srgb,var(--accent-tint) 6%,var(--paper));border-color:var(--accent-tint);box-shadow:inset 0 0 0 .5px var(--accent-tint)}
+:root .xmp-page {padding-top:clamp(18px,4vh,42px)}
+:root .xmp-page h1 {font-size:clamp(25px,2.5vw,33px);letter-spacing:-.045em}
+:root .xmp-page>p {font-size:14px}
+:root .xmp-grid {margin-top:22px;padding-top:0;border-top:none;gap:clamp(18px,3.4vw,52px)}
+:root .xmp-grid aside {gap:12px;padding:20px;border-radius:22px;box-shadow:var(--elevation);background:var(--paper)}
+:root .xmp-grid h2 {font-size:16px;font-weight:590}
+:root .xmp-options label {border-radius:15px;padding:12px 14px}
+:root .xmp-options strong {font-size:14px}
+:root .xmp-search {border:0;background:var(--tray);border-radius:13px;font-size:14px;margin-bottom:8px}
+.xmp-search button {font-size:12px;color:var(--accent-tint)}
+.xmp-search input::-webkit-search-cancel-button {display:none}
+:root .xmp-grid aside .xmp-iptc {border-block:0;border-top:1px solid var(--separator);padding-block:10px 0}
+:root .xmp-grid aside .xmp-iptc:last-of-type {margin-bottom:4px}
+.xmp-context {display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;min-height:30px;margin-bottom:7px}
+.xmp-context>button {padding:5px 11px;border-radius:18px;background:var(--tray);color:var(--ink)}
+.xmp-context>button[aria-pressed=true] {background:var(--accent-soft);color:var(--accent-tint);font-weight:560}
+.xmp-context>button:disabled {opacity:.5}
+.xmp-reveal {color:var(--accent-tint);font-weight:540;padding:5px 0}
+.xmp-reveal:hover {text-decoration:underline;text-underline-offset:3px}
+.xmp-context span {font-variant-numeric:tabular-nums;color:var(--muted)}
+:root .xmp-list .photo-thumb {border-radius:8px;aspect-ratio:1.1;background:var(--tray)}
+:root .xmp-list label {border-radius:12px;padding:9px}
+:root .xmp-list label strong {font-size:14px;font-weight:550}
+:root .xmp-list label small {font-size:12px}
+:root .xmp-grid aside [data-control=primary] {min-height:42px;font-size:14px}
+@media(max-width:640px) {
+  :root .xmp-grid aside {padding:14px}
+  :root .xmp-list .photo-thumb {width:48px}
+}
+
+.xmp-browse,.xmp-view,.xmp-view button,.xmp-context .xmp-undo {display:flex;align-items:center}
+.xmp-browse {gap:10px;margin:10px 0 8px}
+:root .xmp-browse .xmp-search {min-width:0;flex:auto;margin:0}
+.xmp-view {border-radius:13px;background:var(--tray);padding:3px}
+.xmp-view button {width:36px;height:32px;justify-content:center;border-radius:10px}
+.xmp-view button:hover,.xmp-context>button:hover:enabled {color:var(--ink);background:var(--hover)}
+.xmp-view button[aria-pressed=true] {color:var(--ink);background:var(--paper);box-shadow:0 1px 4px #0002}
+.xmp-context span {margin-left:auto}
+.xmp-context .xmp-undo {padding-inline:8px;min-height:28px}
+.xmp-list[data-grid=true] {
+  --target:clamp(165px,21dvh,235px);--cap:clamp(200px,25dvh,290px);
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:start;
+  gap:14px 10px;scroll-padding:6px;
+}
+.xmp-list[data-grid=true] .xmp-entry {
+  flex:var(--frame-ratio) 1 calc(var(--frame-ratio) * var(--target) + 8px);
+  min-width:min(134px,100%);max-width:min(100%,calc(var(--frame-ratio) * var(--cap) + 8px));
+  border:0;
+}
+.xmp-list[data-grid=true]>button {flex-basis:100%}
+:root .xmp-list[data-grid=true] label {
+  display:grid;grid-template-columns:18px minmax(0,1fr) auto;
+  gap:9px;padding:4px 4px 8px;border-radius:14px;
+}
+:root .xmp-list[data-grid=true] .photo-thumb {
+  grid-row:1;grid-column:1/-1;width:100%;aspect-ratio:var(--frame-ratio);border-radius:11px;background:var(--mat);
+}
+:root .xmp-list[data-grid=true] label strong {font-size:13px}
+:root .xmp-list[data-grid=true] label small {font-size:11px;margin:0}
+.xmp-list[data-grid=true] input {margin-left:2px}
+.xmp-list[data-grid=true] label b {font-size:11px;font-weight:550}
+@media(min-width:781px){
+  .xmp-list[data-grid=true] {max-height:clamp(260px,calc(100dvh - 318px),800px)}
+}
+@media(max-width:520px){
+  .xmp-list[data-grid=true] {--target:155px;--cap:200px;gap:6px}
+}
+
+.xmp-list[data-grid=true] label[data-selected=true] .photo-thumb {outline:1.5px solid var(--accent-tint);outline-offset:2px}
+.xmp-list[data-grid=true] label:hover .photo-thumb {outline-color:var(--ink)}
+.xmp-list[data-grid=true] label:focus-within {outline-offset:1px}
+.xmp-stage[open] summary {margin-bottom:6px}
+.xmp-stage {border-top:1px solid var(--separator);padding-top:10px}
+.xmp-options label input[type=radio] {appearance:none;border-radius:50%;border:1px solid var(--muted);background:none}
+:root .xmp-options label input[type=radio]:checked {border:5px solid var(--accent-tint);background:var(--paper)}
+
+.xmp-color {border-block-start:1px solid var(--separator);padding-top:10px}
+.xmp-compare {display:flex;align-items:center;gap:12px;width:100%;padding:7px 5px;text-align:left;border-radius:13px;line-height:1.4}
+.xmp-compare:hover {background:var(--hover)}
+.xmp-compare>span:nth-child(2) {flex:1;min-width:0}
+.xmp-compare strong {display:block;font-size:13px;letter-spacing:-.012em;margin-bottom:2px;font-weight:580}
+.xmp-stack {display:flex;flex:none;padding-inline:2px;align-items:center}
+.xmp-stack .photo-thumb {height:42px;width:34px;flex:none;border-radius:6px;box-shadow:0 0 0 2px var(--paper);background:var(--tray)}
+.xmp-stack .photo-thumb+.photo-thumb {margin-left:-24px}
+.xmp-stack .photo-thumb:not(:last-child) {height:36px;opacity:.83}
+.xmp-stack .photo-thumb:first-child:nth-last-child(3) {height:30px;opacity:.64}
+.xmp-color-pages,.xmp-choice {display:flex;align-items:center;gap:8px;justify-content:space-between}
+.xmp-color-pages button,.xmp-choice button {padding:6px;border-radius:8px;color:var(--accent-tint);font-weight:540}
+.xmp-color-pages button:disabled {opacity:.35}
+.xmp-choice strong {font-size:13px}
+
+/* Keep the collapsed assistant in the handoff toolbar, clear of write and recovery actions. */
+body:has(.xmp-page) .sy-chat[data-place]:has(.sy-fab) {
+  inset: 9px 66px auto auto;
+  -webkit-app-region: no-drag;
+}
+body:has(.xmp-page) .sy-chat button.sy-fab {
+  height: 36px;
+  padding-inline: 12px;
+}

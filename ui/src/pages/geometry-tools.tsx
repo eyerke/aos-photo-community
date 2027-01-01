@@ -1,14 +1,10 @@
-import { ASPECTS, cropBoxOf, clamp, type CropBox, type CropRecipe } from "../edit/recipe.ts"
+import { ASPECTS, cropBoxOf, clamp, turn, type CropBox, type CropRecipe } from "../edit/recipe.ts"
 import { useLayoutEffect, useEffect, useRef, useState, type CSSProperties } from "react"
 
 import { Button } from "../components/ui/button.tsx"
 import { containBox } from "../cull/geometry.ts"
 
 import { readNaturalSize } from "../lib/image.ts"
-
-function turn(rotation: number, delta: number) {
-  return (((rotation + delta) % 360) + 360) % 360
-}
 
 export function GeometryPanel({
   mode,
@@ -121,7 +117,7 @@ export function GeometryPanel({
   return (
     <div className="space-y-4" data-testid="crop-panel">
       <p className="text-[12px] leading-relaxed text-[var(--muted)]">
-        Pick a ratio, then straighten. The rule-of-thirds grid stays up while you drag the angle. X swaps portrait and landscape. R leaves this tool.
+        Choose a ratio, then straighten. The rule-of-thirds grid stays up while you drag the angle. X swaps portrait and landscape. R leaves this tool.
       </p>
       <div className="flex flex-wrap gap-1.5">
         {ASPECTS.map((item) => (
@@ -159,10 +155,10 @@ export function GeometryPanel({
         />
       </label>
       <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" data-testid="rotate-ccw" onClick={() => onCommit({ ...recipe, rotation: turn(recipe.rotation, 90) })}>
+        <Button size="sm" data-testid="rotate-ccw" title="Rotate left · ⌘[" aria-keyshortcuts="Meta+[ Control+[" onClick={() => onCommit({ ...recipe, rotation: turn(recipe.rotation, 90) })}>
           90° CCW
         </Button>
-        <Button size="sm" data-testid="rotate-cw" onClick={() => onCommit({ ...recipe, rotation: turn(recipe.rotation, -90) })}>
+        <Button size="sm" data-testid="rotate-cw" title="Rotate right · ⌘]" aria-keyshortcuts="Meta+] Control+]" onClick={() => onCommit({ ...recipe, rotation: turn(recipe.rotation, -90) })}>
           90° CW
         </Button>
         <Button size="sm" data-testid="flip-h" variant={recipe.flip_h ? "primary" : "outline"} onClick={() => onCommit({ ...recipe, flip_h: !recipe.flip_h })}>

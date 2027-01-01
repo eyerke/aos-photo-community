@@ -9,6 +9,7 @@ type Props = {
   alt?: string
   className?: string
   eager?: boolean
+  stripIndex?: number
   onNatural?: (size: { w: number; h: number }) => void
 }
 
@@ -17,7 +18,7 @@ export function PhotoThumb(props: Props) {
   return <Thumbnail key={props.src} {...props} />
 }
 
-function Thumbnail({ src, fallbackSrc, alt = "", className, eager = false, onNatural }: Props) {
+function Thumbnail({ src, fallbackSrc, alt = "", className, eager = false, stripIndex, onNatural }: Props) {
   const [current, setCurrent] = useState(src)
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading")
 
@@ -28,7 +29,9 @@ function Thumbnail({ src, fallbackSrc, alt = "", className, eager = false, onNat
         <span className="photo-thumb-error">No preview</span>
       ) : (
         <img
-          src={current}
+          src={stripIndex===undefined ? current : undefined}
+          data-strip-src={stripIndex===undefined ? undefined : current}
+          data-strip-index={stripIndex}
           alt={alt}
           draggable={false}
           decoding="async"

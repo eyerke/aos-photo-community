@@ -25,7 +25,8 @@ function adjustment(base:SliderRow[], rows:SliderRow[], draft:Map<string,number>
   const sat=target.get("Saturation")===-100 && d.Saturation ? 0 :
     Math.max(0,1+(d.Saturation||0)*.0085+(d.Vibrance||0)*.0055)
   const curve=settings.jpeg ? null : /^(ilce-7rm2|a7r ?ii)$/i.test(settings.camera?.trim()??"") ? a7rii : a7iii
-  const response=ev ? exposureTable(ev,new Map(base.map(row=>[row.name,row.value])),curve) : null
+  const sony=/^(ilce-7rm2|ilce-7m3|a7r ?ii|a7 ?iii)$/i.test(settings.camera?.trim()??"")
+  const response=ev ? exposureTable(ev,new Map(base.map(row=>[row.name,row.value])),curve,sony) : null
   const temp=Math.max(-1,Math.min(1,d.Temperature||0))
   const tint=(d.Tint||0)/150
   const detail=(d.Texture||0)*.005
@@ -110,7 +111,7 @@ export function LiveAfter({warnings,src,rows,preview,settings,focus,onPlacement,
   const transfer=adjustment(base,styleRows(rows,settings),draft,settings)
   const {sat,detail,clarity,tone,tables}=transfer
   const local=localProof(settings,shown.src===src?settings.saved:shown.saved)
-  const proof=useAdjustmentProof(preview.frame,shown.src,shown.src!==src,rows,draft,settings)
+  const {url:proof,anchor,weight,control,response}=useAdjustmentProof(preview.frame,shown.src,shown.src!==src,rows,draft,settings)
   const clipped=warnings && (warnings.shadows || warnings.highlights)
   // Report the decoded base, including the interval after committing an edit
   // when its replacement is still loading. Never apply deltas twice.
@@ -139,6 +140,9 @@ export function LiveAfter({warnings,src,rows,preview,settings,focus,onPlacement,
     </svg>}
     {clipped && <ClippingFilter id={id+"-clip"} {...warnings}/>}
     <FitPhoto style={clipped ? {filter:"url(#"+id+"-clip)"} : undefined} src={shown.src} alt="After" testId="after-image" focus={focus}
+      gpu={{draft:!proof && tone && !local && !clarity && !detail && sat===1 && control &&
+        ["Temperature","Tint","Exposure2012","Highlights2012","Shadows2012"].includes(control)
+        ? {tables,anchor,weight,correction:response} : undefined}}
       proofSrc={proof} overlay={local?.style} imgFilter={filters.join(" ")} onPlacement={onPlacement} onError={onError}/>
   </>
 }

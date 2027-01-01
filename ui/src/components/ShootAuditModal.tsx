@@ -129,7 +129,7 @@ export function ShootAuditModal({
                 <span>Frames</span>
                 <strong>{report.total_frames}</strong>
                 <em>
-                  {report.picked} picked · {report.rejected} rejected · {report.unrated} unrated
+                  {report.picked} flagged · {report.rejected} rejected · {report.unrated} unrated
                 </em>
               </div>
               <div className="snap-metric" data-testid="audit-duplicates">

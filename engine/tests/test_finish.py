@@ -87,3 +87,62 @@ def test_restore_and_hide_preserve_visible_rgb_and_strip_hidden_pixels(monkeypat
     assert np.any((out[:,:,3]>0)&(out[:,:,3]<255))
     with pytest.raises(ValueError):
         finish.Recipe(strokes=recipe.strokes)
+
+
+def test_cleanup_and_layered_copy_review(client, photo):
+    from psd_tools import PSDImage
+    from psd_tools.constants import Resource
+    rev=request(client).json()["revision"]
+    params=dict(revision=rev,layered=True,noise=52,strokes=[dict(points=[[.5,.5]],radius=.055)])
+    proof=request(client,**params).json()
+    assert request(client,**params,save=True).status_code==409
+    assert request(client,**dict(params,noise=90),save=True,reviewed=proof['reviewed']).status_code==409
+    payload=request(client,**params,save=True,reviewed=proof['reviewed']).json()
+    psd=PSDImage.open(Path(payload['folder'])/payload['filename'])
+    assert psd.image_resources[Resource.ICC_PROFILE].data
+    assert [l.name for l in psd]==["Studio edit","Noise reduction 52%","Spot cleanup"]
+    merged=psd.topil(apply_icc=False)
+    expected=Image.open(io.BytesIO(base64.b64decode(proof["preview"])))
+    np.testing.assert_array_equal(merged,expected)
+    visible=psd[1].topil(apply_icc=False).convert("RGB")
+    layer=psd[2].topil(apply_icc=False)
+    visible.paste(layer,(psd[2].left,psd[2].top),layer)
+    np.testing.assert_array_equal(visible,expected)
+
+
+def test_noise_edge_preservation_and_dust():
+    from aos_photo.cleanup import denoise,dust_candidates
+    rng=np.random.default_rng(92)
+    rgb=rng.normal(70,8,(1100,600,3))
+    rgb[:,300:]+=110
+    rgb=rgb.astype(np.uint8)
+    clean=denoise(rgb,75)
+    assert clean[:,:280].std()<rgb[:,:280].std()*.7
+    assert clean[:,300].mean()-clean[:,299].mean()>100
+    np.testing.assert_array_equal(clean[506:518],denoise(rgb[456:564],75)[50:62])
+    assert not dust_candidates(np.full_like(clean,140))
+    field=np.full_like(clean,140)
+    finish.cv2.circle(field,(182,462),6,(90,90,90),-1)
+    field[:,410:]=72
+    spots=dust_candidates(field)
+    assert len(spots)==1 and abs(spots[0]["x"]-.304)<.005 and abs(spots[0]["y"]-.42)<.005
+
+
+def test_filter_mix_and_skin_are_scoped(monkeypatch):
+    from aos_photo.cleanup import filtered,soften
+    from aos_engine import local_masks
+    rgb=np.full((240,300,3),(182,143,100),np.uint8)
+    for name in ("matte","noir","amber","slate","punch"):
+        full=filtered(rgb,name,100)
+        assert not np.array_equal(full,rgb)
+        np.testing.assert_allclose(filtered(rgb,name,50),(full.astype(float)+rgb)/2,atol=1)
+    monkeypatch.setattr(local_masks,"detect_mask_faces",lambda _:[])
+    with pytest.raises(ValueError):
+        soften(rgb,50)
+    monkeypatch.setattr(local_masks,"detect_mask_faces",lambda _:[{"bbox":[.25,.2,.5,.6]}])
+    monkeypatch.setattr(local_masks,"skin_mask",lambda *a:np.ones((240,300),np.float32))
+    rgb[::2]+=8
+    out=soften(rgb,90)
+    np.testing.assert_array_equal(out[:45],rgb[:45])
+    np.testing.assert_array_equal(out[100,120],rgb[100,120])
+    assert not np.array_equal(out,rgb)

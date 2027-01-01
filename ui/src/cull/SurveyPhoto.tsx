@@ -5,8 +5,9 @@ import { boundedOffset, faceZoom, inspectionBox, fit, type SurveyFocus } from ".
 
 const unit = (n:number)=>Math.max(0,Math.min(1,n))
 
-export function SurveyPhoto({faces,frame,active,busy,focus,setFocus,onFocus,onReady}:{
-  faces:number[][]; frame:Frame; active:boolean; busy:boolean; focus:SurveyFocus
+export function SurveyPhoto({faces,faceLabel,frame,active,busy,focus,setFocus,onFocus,onReady,originalRevision}:{
+  faces:number[][]; frame:Pick<Frame,"id"|"filename">; active:boolean; busy:boolean; focus:SurveyFocus
+  originalRevision?:string; faceLabel?:string
   setFocus:(value:SurveyFocus)=>void; onFocus:()=>void; onReady:(loaded:boolean)=>void
 }) {
   const stage = useRef<HTMLButtonElement>(null)
@@ -35,8 +36,8 @@ export function SurveyPhoto({faces,frame,active,busy,focus,setFocus,onFocus,onRe
   }
   return <div className="survey-stage">
     <button ref={stage} className="burst-photo" data-photo-stage="" disabled={busy}
-      aria-label={"Focus "+frame.filename} aria-pressed={active} data-zoom={focus.scale}
-      title={focus.scale ? "Drag to pan all photos · Double-click to fit" : "Double-click a detail to zoom all photos"}
+      aria-label={(originalRevision?"Zoom ":"Focus ")+frame.filename} aria-pressed={originalRevision?!!(focus.scale||focus.faces):active} data-zoom={focus.scale}
+      title={originalRevision ? (focus.scale || focus.faces ? "Click to fit both photos" : "Click a detail to zoom both photos") : focus.scale ? "Drag to pan all photos · Double-click to fit" : "Double-click a detail to zoom all photos"}
       onPointerDown={e=>{
         if(!e.isPrimary || e.button!==0) return
         drag.current=null
@@ -54,18 +55,27 @@ export function SurveyPhoto({faces,frame,active,busy,focus,setFocus,onFocus,onRe
           x:box.width>w ? (w/2-boundedOffset(w,box.width,d.left+dx))/box.width : focus.x,
           y:box.height>h ? (h/2-boundedOffset(h,box.height,d.top+dy))/box.height : focus.y})
       }}
-      onClick={e=>{if(!e.detail || !drag.current?.moved) onFocus()}}
+      onClick={e=>{
+        if(!e.detail) return onFocus()
+        if(drag.current?.moved)return
+        if(!originalRevision)return onFocus()
+        if(e.detail>1 || !box.width)return
+        const r=e.currentTarget.getBoundingClientRect()
+        setFocus(focus.scale || focus.faces ? fit : {scale:1,x:unit((e.clientX-r.left-box.left)/box.width),y:unit((e.clientY-r.top-box.top)/box.height)})
+      }}
       onDoubleClick={e=>{
+        if(originalRevision)return
         if(drag.current?.moved || !box.width) return
         const r=e.currentTarget.getBoundingClientRect()
         setFocus(focus.scale ? fit : {scale:1,x:unit((e.clientX-r.left-box.left)/box.width),y:unit((e.clientY-r.top-box.top)/box.height)})
       }}>
-      <img draggable={false} data-photo-img="" alt={frame.filename} src={previewUrl(frame.id,"full")}
+      <img draggable={false} data-photo-img="" alt={frame.filename}
+        src={originalRevision ? previewUrl(frame.id,"original",originalRevision) : previewUrl(frame.id,"full")}
         onLoad={e=>{setImage({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight});onReady(true)}}
         onError={()=>onReady(false)}
         style={{left:box.left,top:box.top,width:box.width,height:box.height}}/>
     </button>
-    {focus.faces && (faces.length>1 ?
+    {focus.faces && (faceLabel ? <span className="survey-face">{faceLabel}</span> : faces.length>1 ?
       <div className="survey-face" role="group" aria-label={"Faces in "+frame.filename}>
         <button aria-label={"Previous face in "+frame.filename} onClick={()=>setIndex((current+faces.length-1)%faces.length)}><ChevronLeft/></button>
         <span aria-live="polite">Face {current+1} / {faces.length}</span>

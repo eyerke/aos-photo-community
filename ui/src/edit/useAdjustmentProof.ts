@@ -1,3 +1,4 @@
+import {bracket,correction,type Anchor} from "./gpuPreview.ts"
 import {useEffect,useState} from "react"
 import type {SliderRow} from "../lib/api.ts"
 import type {LiveSettings} from "./LiveAfter.tsx"
@@ -23,6 +24,7 @@ function adjustment(rows:SliderRow[],draft:Map<string,number>,settings:LiveSetti
 }
 
 export function useAdjustmentProof(frame:string|undefined,source:string,replacing:boolean,rows:SliderRow[],draft:Map<string,number>,settings:LiveSettings) {
+  const [sample,setSample]=useState<{source:string;frame:string;anchor:Anchor}>()
   const query=adjustment(rows,draft,settings)
   const [proof,setProof]=useState<{source:string;query:string;url:string}>()
   const requestQuery=settings.refine && !settings.saving && !replacing ? query : undefined
@@ -39,7 +41,7 @@ export function useAdjustmentProof(frame:string|undefined,source:string,replacin
     let url:string|undefined
     const timer=window.setTimeout(async()=>{
       try {
-        const response=await fetch(`/engine/frames/${encodeURIComponent(frame)}/adjustment-proof?${requestQuery}`,{signal,cache:"no-store"})
+        const response=await fetch(`/engine/frames/${encodeURIComponent(frame)}/adjustment-proof?${requestQuery}&display=editor`,{signal,cache:"no-store"})
         if(response.status!==200 || !response.headers.get("content-type")?.startsWith("image/jpeg")) return
         const bytes=await response.blob()
         if(signal.aborted) return
@@ -48,20 +50,30 @@ export function useAdjustmentProof(frame:string|undefined,source:string,replacin
         image.src=url
         await image.decode()
         if(!signal.aborted) {
+          const params=new URLSearchParams(requestQuery ?? "")
+          const control=params.get("control")!
+          setSample({source,frame,anchor:{control,value:Number(params.get("value")),image}})
           setProof({source,query:requestQuery,url})
           url=undefined // ownership passes to the displayed result
         }
       } catch {
         // An unavailable cache or a cancelled request leaves the live estimate.
       }
-    },350)
+    },160)
     return ()=>{
       clearTimeout(timer)
       request.abort()
       if(url) URL.revokeObjectURL(url)
     }
   },[frame,source,requestQuery])
-  return matches ? proof.url : undefined
+  const params=new URLSearchParams(requestQuery ?? "")
+  const control=params.get("control")
+  const base=rows.find(r=>r.name===control)
+  const anchor=sample && sample.source===source && sample.frame===frame ? sample.anchor : undefined
+  const weight=base ? bracket(base.name,base.value,Number(params.get("value")),anchor) : 0
+  const response=base && !weight && !settings.jpeg && !settings.saved
+    ? correction(settings.camera,base.name,base.value,Number(params.get("value"))) : undefined
+  return {url:matches ? proof.url : undefined,anchor,weight,control,response}
 }
 
 function committed(query:string,rows:SliderRow[],settings:LiveSettings) {

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 
-const shot = (name: string) => `/opt/cursor/artifacts/design/${name}.png`
+const shot = (name: string) => test.info().outputPath(name+".png")
 
 test.describe.configure({ mode: "serial" })
 
@@ -13,9 +13,15 @@ async function openSample(page: Page) {
     await page.getByTestId("use-sample").click()
     await page.getByTestId("start-import").click()
   } else {
-    await row.first().click()
+    const cover = row.first()
+    if ((await cover.getAttribute("href"))?.includes("/edit")) {
+      await cover.click()
+      await expect(page.getByTestId("proof-sheet")).toBeVisible()
+      await page.keyboard.press("Escape")
+      await page.getByRole("link",{name:"Cull",exact:true}).click()
+    } else await cover.click()
   }
-  await expect(page.getByTestId("cull-targets")).toBeVisible({ timeout: 300_000 })
+  await expect(page.getByTestId("cull-grid")).toBeVisible({ timeout: 120_000 })
 }
 
 test("splash tagline and app menu", async ({ page }) => {
@@ -34,15 +40,17 @@ test("splash tagline and app menu", async ({ page }) => {
 
 test("cull targets sheet uses live counts", async ({ page }) => {
   await openSample(page)
-  await page.getByTestId("cull-targets").click()
+  await page.getByTestId("cull-more").click()
+  const options = page.getByTestId("cull-more-popover")
+  await expect(options).toContainText("Photos to flag per burst")
+  await expect(options.getByTestId("scoring-toggle")).toHaveText("Why this photo")
+  await options.getByTestId("cull-targets").click()
   const sheet = page.getByTestId("cull-targets-sheet")
-  await expect(sheet.getByRole("heading", { name: "Cull targets" })).toBeVisible()
-  await expect(sheet).toContainText("Minimum per group")
-  await expect(sheet).toContainText("Number")
-  await expect(sheet).toContainText("Percentage")
-  await expect(sheet.getByTestId("cull-target-result")).toContainText("keepers")
-  await expect(sheet).toContainText("Why this pick")
-  await expect(sheet).toContainText("Gate counts from this shoot")
+  await expect(sheet.getByRole("heading", { name: "Shortlist" })).toBeVisible()
+  await expect(sheet.getByLabel("Target unit").locator("option")).toHaveText(["Photos","Percent"])
+  await sheet.getByTestId("exact-keep").fill("1")
+  await expect(sheet.getByTestId("cull-target-result")).toContainText("→ 1 flagged photo")
+  await expect(sheet.getByTestId("apply-exact")).toBeEnabled()
   await page.screenshot({ path: shot("06a-cull-targets"), fullPage: false })
   await page.keyboard.press("Escape")
 })

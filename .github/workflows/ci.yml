@@ -58,6 +58,9 @@ jobs:
       - name: WebKit studio
         if: ${{ !cancelled() && steps.studio_setup.outcome == 'success' }}
         run: python scripts/verify-studio.py --profile-fixtures -- --project=webkit --output=test-results/webkit
+      - name: Shoot workflow with isolated RAWs
+        if: ${{ !cancelled() && steps.studio_setup.outcome == 'success' }}
+        run: python scripts/verify-studio.py --library -- shoot-workflow.spec.ts --output=test-results/workflow
       - name: First launch in disposable catalogs
         run: python scripts/verify-studio.py --welcome -- welcome.spec.ts --output=test-results/welcome
       - name: Keep failure context from the disposable sample library

@@ -1,0 +1,268 @@
+.sy-cull-check {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.sy-cull-check [aria-label="Possible omissions"],
+.sy-cull-pages {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 8px;
+}
+.sy-cull-check [aria-label="Possible omissions"] button,
+.sy-cull-pages button,
+.sy-cull-check [role="alert"] button {
+  padding: 7px 9px;
+  border-radius: 20px;
+}
+.sy-cull-check [aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-tint);
+}
+.sy-cull-pages {
+  justify-content: center;
+  gap: 14px;
+}
+.sy-cull-check strong {
+  display: block;
+  font-size: 16px;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.sy-cull-grid,
+.sy-audit-swaps [role="group"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 7px;
+  margin: 12px 0;
+}
+.sy-chat .sy-cull-check .sy-audit-image {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  border-radius: 9px;
+}
+.sy-cull-check .photo-thumb {
+  aspect-ratio: 4/5;
+  width: 100%;
+  background: var(--base);
+}
+.sy-cull-grid label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  cursor: pointer;
+  font-size: 11px;
+  white-space: nowrap;
+  letter-spacing: -0.015em;
+}
+.sy-cull-grid input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.sy-cull-grid input:disabled {
+  cursor: default;
+}
+.sy-audit-number {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  padding: 1px 3px;
+}
+.sy-cull-grid label:hover .sy-audit-number,
+.sy-cull-grid input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sy-cull-grid label:has(:checked) {
+  color: var(--accent-tint);
+}
+.sy-cull-grid input:checked + span {
+  background: var(--accent-soft);
+  color: var(--accent-tint);
+  border-color: transparent;
+}
+.sy-cull-grid div:has(:checked) .sy-audit-image {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sy-cull-check small {
+  display: block;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin-top: 6px;
+}
+.sy-audit-swaps [role="group"] > small {
+  grid-column: 1/-1;
+  white-space: normal;
+  margin: 0;
+}
+.sy-audit-swaps [role="group"] > div > span {
+  display: block;
+  color: var(--ink);
+  font-weight: 500;
+  margin-bottom: 5px;
+}
+.sy-audit-swaps [role="group"] > div:first-child > span {
+  color: var(--accent-tint);
+}
+.sy-cull-check details {
+  margin-top: 10px;
+}
+.sy-cull-check summary {
+  cursor: pointer;
+  padding-block: 5px;
+}
+.sy-cull-check details div {
+  margin-block: 5px;
+}
+.sy-cull-check details button {
+  color: var(--accent-tint);
+  padding: 6px 0;
+}
+.sy-cull-check .sy-choices:empty {
+  display: none;
+}
+@container (width < 355px) {
+  .sy-cull-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width > 470px) {
+  .sy-cull-check .photo-thumb {
+    aspect-ratio: 6/5;
+  }
+}
+.sc-compare-host:empty,
+.sy-chat .sc .sc-compare-host:not(:empty) ~ * {
+  display: none;
+}
+.sc-compare-host:not(:empty) {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+}
+.sc-flag-swap {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 22px;
+  flex: 1;
+  padding: 18px;
+  min-width: 0;
+}
+.sc-flag-photos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.sc-flag-photos figure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  text-align: center;
+  margin: 0;
+}
+.sc-flag-photos figcaption {
+  font-size: 14px;
+  font-weight: 550;
+}
+.sc-flag-photos figure:first-child figcaption {
+  color: var(--aqua);
+}
+.sc-flag-photos small {
+  color: var(--dim);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sy-chat .sc-flag-photos button.sy-audit-image {
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: zoom-in;
+  aspect-ratio: 2/3;
+  width: 100%;
+  min-height: 0;
+}
+.sy-chat .sc-flag-photos .photo-thumb {
+  background: transparent;
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+.sc-flag-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.sy-chat .sc .sc-flag-nav button {
+  padding: 0;
+  width: 34px;
+  border-radius: 100%;
+  background: var(--bubble);
+}
+.sy-swap-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 7px;
+  margin: 14px 2px;
+}
+.sy-chat .sy-swap-strip button {
+  padding: 0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.sy-swap-strip button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.sy-swap-strip .photo-thumb {
+  aspect-ratio: 3/4;
+}
+.sc-flag-photos figure {
+  position: relative;
+  padding-bottom: 38px;
+}
+.sy-chat .sc-flag-photos .sc-keep-this {
+  position: absolute;
+  bottom: 0;
+  align-self: center;
+  aspect-ratio: auto;
+  width: auto;
+  padding: 6px 12px;
+  color: var(--aqua);
+  cursor: pointer;
+  min-height: 30px;
+}
+.sy-chat .sy-window > .sy-view ~ * {
+  display: none;
+}

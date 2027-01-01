@@ -22,6 +22,10 @@ export type CropRecipe = {
   user?: boolean
 }
 
+export function turn(rotation: number, delta: number) {
+  return (((rotation + delta) % 360) + 360) % 360
+}
+
 export const ASPECTS: { id: string; label: string; testId: string }[] = [
   { id: "original", label: "Original", testId: "aspect-original" },
   { id: "free", label: "Free", testId: "aspect-free" },

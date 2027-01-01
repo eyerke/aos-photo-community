@@ -26,7 +26,7 @@ from aos_photo.gallery import write_gallery
 from aos_engine import display_p3
 from aos_engine.activity import activity
 from aos_engine.exporting import delivery_metadata, export_image, publish_unique
-from aos_engine.export_presets import composite_stamp
+from aos_engine.export_presets import composite_stamp, selected_frames
 from aos_engine.geometry import apply_geometry, apply_geometry_pair, is_identity, normalize_recipe
 from aos_engine.framing import social_frame
 from aos_engine.pipeline import _atomic_image_path, apply_develop
@@ -555,7 +555,9 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
         else:
             linear = display_p3.render_jpeg(raw_path) if wide else render_full(raw_path)
         normalize_raf(linear, frame.get("raf_ev"))
-    values = engine._develop_values(frame["id"], pred)
+    from aos_engine.sony_white import render_values
+
+    values = render_values(frame["id"], pred.get("sliders"), engine._develop_values(frame["id"], pred))
     rendered = apply_develop(
         linear,
         values,
@@ -567,7 +569,7 @@ def _render_developed(engine, frame: dict, *, wide=False) -> np.ndarray | None:
     recipe = pred.get("crop") if isinstance(pred.get("crop"), dict) else None
     if excess is not None:
         display_p3.raw_chroma(excess, rendered, values, frame.get("as_shot_temp") or 5500,
-                              frame.get("as_shot_tint") or 0)
+                              frame.get("as_shot_tint") or 0, camera=render_camera(frame))
     del linear
     rendered = engine._apply_local(rendered, pred, frame)
     if excess is not None and not is_identity(recipe):
@@ -655,7 +657,38 @@ def _check_space(root: Path, staging_bytes: int = 0) -> None:
 
 
 @activity("Studio—Y Photo - Delivering photos")
-def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *, journal=None) -> dict:
+def requested_presets(root, body):
+    if "frame_ids" in body and body["frame_ids"] is None:
+        raise ValueError("Missing photo selection.")
+    keys = [key for key in ("preset_ids", "presets", "preset") if key in body]
+    if len(keys) > 1:
+        raise ValueError("Specify one set of export presets.")
+    ids = body[keys[0]] if keys else ["print"]
+    if isinstance(ids, str):
+        ids = [ids]
+    if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids):
+        raise ValueError("Choose an export preset.")
+    custom = PresetStore(root).load_custom()
+    try:
+        return [preset_by_id(item, custom) for item in dict.fromkeys(ids)]
+    except KeyError as exc:
+        raise ValueError("This export preset is unavailable. Choose another preset.") from exc
+
+
+def preflight_delivery(engine, shoot_id, body):
+    """Check before queueing so a bad request cannot supersede a resumable job."""
+    settings = requested_presets(engine.root, body)
+    frames = engine.db.query("SELECT id FROM frames WHERE shoot_id=? ORDER BY sort_index,filename,id", (shoot_id,))
+    if not frames:
+        raise ValueError("Choose photos to export.")
+    selected_frames(frames, body.get("frame_ids"))
+    if body.get("frame_ids") is None:
+        # Freeze the original scope even if more photos arrive before the worker runs.
+        body = {**body, "frame_ids": [f["id"] for f in frames]}
+    return body, settings
+
+
+def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *, journal=None, queued_settings=None) -> dict:
     """Export one or more presets. Each preset writes to its own folder."""
     previous = {}
     if body.get("resume_job"):
@@ -668,16 +701,9 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
             raise ValueError("No unfinished files to export.")
         validate_saved(previous)
         body = previous["plan"]
-    store = PresetStore(engine.root)
-    custom = store.load_custom()
-    preset_ids = body.get("preset_ids") or body.get("presets") or []
-    if isinstance(preset_ids, str):
-        preset_ids = [preset_ids]
-    if not preset_ids and body.get("preset"):
-        preset_ids = [body.get("preset")]
-    if not preset_ids:
-        preset_ids = ["print"]
-    presets = previous.get("settings") or [preset_by_id(str(item), custom) for item in dict.fromkeys(preset_ids)]
+    presets = previous.get("settings") or requested_presets(engine.root, body)
+    if queued_settings is not None and queued_settings != presets:
+        raise ValueError("An export preset changed. Review the settings before exporting.")
     metadata = delivery_metadata(body)
     if not metadata.include_source and any(p["format"] == "xmp" or p.get("xmp") for p in presets):
         raise ValueError("Remove XMP sidecars to omit source metadata.")
@@ -693,9 +719,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     if limit is not None and (type(limit) is not int or not 100000 <= limit <= 100000000):
         raise ValueError("JPEG limit must be between 0.1 and 100 MB.")
     frame_ids = body.get("frame_ids")
-    if frame_ids is not None:
-        wanted = set(frame_ids)
-        frames = [frame for frame in frames if frame["id"] in wanted]
+    frames = selected_frames(frames, frame_ids)
     shoot = engine.get_shoot(shoot_id) or {}
     date = str(shoot.get("shot_at") or "")[:10].replace("-", "") or "undated"
     template = str(body.get("template") or "{original}")
@@ -704,7 +728,18 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     resize_override = body.get("resize") if isinstance(body.get("resize"), dict) else None
     sharpen_override = body.get("sharpen")
     export_root = Path(engine.root) / "exports" / shoot_id
-    export_root.mkdir(parents=True, exist_ok=True)
+    studio_delivery = "studio_delivery" in body
+    if studio_delivery:
+        from .studio_delivery import publication_check, verify
+        expected = {}
+        export_root = verify(engine, shoot_id, body, previous, expected=expected)
+        if [f["id"] for f in frames] != frame_ids:
+            raise ValueError("Selection changed. Review the export again.")
+        if not previous:
+            export_root.mkdir(mode=0o700, parents=True, exist_ok=False)
+        output_mode = "plain" if len(presets) == 1 else "subfolder"
+    else:
+        export_root.mkdir(parents=True, exist_ok=True)
     framing = body.get("framing", "smart")
     overrides = body.get("framing_overrides", {})
     if not isinstance(overrides, dict) or any(m not in ("smart", "fit", "center") for m in overrides.values()):
@@ -717,7 +752,9 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
             raise ValueError("Choose one JPEG preset without sidecars for a gallery.")
         if not frames:
             raise ValueError("Choose photos for the gallery.")
-        if previous:
+        if studio_delivery:
+            folder = export_root
+        elif previous:
             folder = Path(previous["output_folder"])
             if folder.parent != export_root or folder.is_symlink() or not folder.is_dir():
                 raise ValueError("The original gallery folder is unavailable.")
@@ -747,7 +784,8 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
         raise ValueError("A photo in this export is no longer in the shoot.")
     total = max(1, len(order) * len(presets))
     completed = total - len(pending)
-    receipt = PublishedFiles(previous, journal)
+    check = publication_check(engine, shoot_id, expected, export_root) if studio_delivery else None
+    receipt = PublishedFiles(previous, journal, check)
     written = receipt.files
     # Record actual publication order. A retry may fill a gap in the middle of
     # a batch, so neither sequence numbers nor sorting can recover this later.
@@ -762,9 +800,16 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     low_space = False
 
     fingerprints = dict(previous.get("sidecar_fingerprints", {}))
+    # Keep eligible sRGB JPEGs on the same path across cancel, restart and retry.
+    # Files that need Studio-only edits still use the native developer.
+    use_adobe = previous.get("use_adobe")
+    if use_adobe is None:
+        from aos_engine.adobe_proxy import converter
+        use_adobe = any(p["format"] == "jpeg" and (p.get("icc") or "srgb") == "srgb"
+                        for p in presets) and converter() is not None
     if journal:
-        journal.start(dict(plan=body, repairs=repairs, **proof, sidecar_fingerprints=fingerprints, settings=presets, order=order, total=total,
-                           output_folder=str(export_root), files=written,
+        journal.start(dict(plan=body, repairs=repairs, use_adobe=use_adobe, **proof, sidecar_fingerprints=fingerprints, settings=presets, order=order, total=total,
+                           output_folder=str(export_root), files=written, origins=receipt.origins,
                            sizes=previous.get("sizes", []), identities=previous.get("identities", []),
                            remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()]))
 
@@ -811,7 +856,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
             key = (fid, preset["id"])
             if key not in pending:
                 continue
-            folder = export_root / safe_token(preset["id"]) if output_mode not in {"suffix", "gallery"} or len(presets) > 1 else export_root
+            folder = export_root / safe_token(preset["id"]) if output_mode not in {"suffix", "gallery", "plain"} or len(presets) > 1 else export_root
             filename = str(frame.get("filename") or frame["id"])
             if job_id and engine.is_cancelled(job_id):
                 cancelled = True
@@ -850,13 +895,19 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                         del pending[key]
                 else:
                     space = preset.get("icc") or "srgb"
-                    if master is None or space != master_space:
+                    # A JPEG working render must never feed a later 16-bit TIFF.
+                    output_kind = (space, preset.get("format") == "tiff")
+                    if master is None or output_kind != master_space:
                         # Keep one full-resolution render at a time. A failed
                         # decode must never reuse pixels from the other space.
                         master = None
-                        master = (_render_developed(engine, frame, wide=True)
-                                  if space == "display-p3" else _render_developed(engine, frame))
-                        master_space = space
+                        if use_adobe and output_kind == ("srgb", False):
+                            from aos_engine.adobe_develop import print_pixels
+                            master = print_pixels(engine, frame, require_converter=True)
+                        if master is None:
+                            master = (_render_developed(engine, frame, wide=True)
+                                      if space == "display-p3" else _render_developed(engine, frame))
+                        master_space = output_kind
                     rendered = master
                     if rendered is None:
                         skipped.append({"frame_id": frame["id"], "filename": filename, "preset": preset["id"], "error": "not edited"})
@@ -930,6 +981,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
     result = {
         "sizes": receipt.sizes,
         "identities": receipt.identities,
+        "origins": receipt.origins,
         "low_space": low_space,
         "cancelled": cancelled,
         "files": written,
@@ -953,7 +1005,7 @@ def run_delivery(engine, shoot_id: str, body: dict, job_id: str | None = None, *
                 result["gallery_error"] = str(exc)
             validate_saved(result)
     if pending:
-        result.update(plan=body, repairs=repairs, settings=presets, order=order, sidecar_fingerprints=fingerprints,
+        result.update(plan=body, repairs=repairs, use_adobe=use_adobe, settings=presets, order=order, sidecar_fingerprints=fingerprints,
                       remaining=[[fid, pid, stem] for (fid, pid), stem in pending.items()])
     if job_id:
         status = "cancelled" if cancelled else "done"

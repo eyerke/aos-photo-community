@@ -13,6 +13,10 @@ import sys
 
 def main() -> None:
     multiprocessing.freeze_support()
+    if sys.argv[1:] == ["--mcp"]:
+        from aos_engine.studio_mcp import run
+        run()
+        return
     if sys.argv[1:] == ["--check-portrait-runtime"]:
         # Probe the bundled imports without loading any user catalog or RAW.
         import numpy as np

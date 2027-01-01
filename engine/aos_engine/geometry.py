@@ -97,7 +97,16 @@ def normalize_recipe(raw: dict | None) -> dict[str, Any]:
     # Only opt in on a new straighten, never while reading a saved recipe.
     if raw.get("constrain") is True and abs(base["angle"]) >= .05:
         base["constrain"] = True
+        # The delivery convention belongs to the edit. Never silently reframe
+        # a previous proof when reopening its catalog or retrying an export.
+        if type(raw.get("xmp_level")) is int and raw["xmp_level"] == 1:
+            base["xmp_level"] = 1
     return base
+
+
+def constrain_level(recipe: dict) -> None:
+    """Opt a new straighten into centered leveling and its Adobe crop encoding."""
+    recipe.update(constrain=True, xmp_level=1)
 
 
 def straighten_scale(ratio: float, degrees: float) -> float:
@@ -180,7 +189,7 @@ def crop_box(width: int, height: int, recipe: dict) -> tuple[int, int, int, int]
 
 
 def crop_fractions(width: int, height: int, recipe: dict) -> dict[str, float | bool]:
-    """Lightroom crop edges on the oriented frame, plus the straighten angle."""
+    """Crop edges on the upright frame, plus the straighten angle."""
     recipe = normalize_recipe(recipe)
     ow, oh = oriented_size(width, height, recipe)
     cw, ch = _straightened_size(ow, oh, recipe["angle"]) if recipe.get("constrain") else (ow, oh)
@@ -196,6 +205,31 @@ def crop_fractions(width: int, height: int, recipe: dict) -> dict[str, float | b
         "CropAngle": recipe["angle"],
         "StraightenAngle": recipe["angle"],
         "HasCrop": True,
+    }
+
+
+def level_diagonal(width: int, height: int, orientation: int, angle: float) -> dict:
+    """Inverse of portrait_preview_size for a new, centered, constrained level.
+
+    Width and height in the catalog describe the upright photo. Adobe's two
+    corners describe a diagonal in the original sensor axes. Projecting in
+    display coordinates can produce the right aspect but the wrong zoom.
+    """
+    if (orientation not in (1, 3, 6, 8) or min(width, height) < 64
+            or max(width, height) > 200000 or not .05 <= abs(angle) <= 45):
+        return {}
+    w, h = (height, width) if orientation in (6, 8) else (width, height)
+    cw, ch = _straightened_size(w, h, angle)
+    radians = math.radians(angle)
+    c, s = math.cos(radians), math.sin(radians)
+    dx, dy = (cw*c - ch*s) / w, (cw*s + ch*c) / h
+    # Wide angles can reverse the two corners. Never clamp them to a
+    # different crop or emit a degenerate rectangle.
+    if not (.01 < dx <= 1 and .01 < dy <= 1):
+        return {}
+    return {
+        "CropLeft": (1-dx)/2, "CropTop": (1-dy)/2,
+        "CropRight": (1+dx)/2, "CropBottom": (1+dy)/2,
     }
 
 

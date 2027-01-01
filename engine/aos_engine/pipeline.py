@@ -731,7 +731,14 @@ def apply_develop(
 
 
 def _develop_strip(linear, sliders, as_shot_temp, as_shot_tint, camera, radius, retain_negative=False):
-    x = np.maximum(np.asarray(linear, dtype=np.float32), 0)
+    from . import sony_white
+
+    # Only a frame-bound starter recipe can supply this extra transform.
+    # Keep the shared linear cache unmodified, including overlapping strips.
+    source = np.asarray(linear, dtype=np.float32)
+    if sony_white.KEY in sliders:
+        source = sony_white.transform(source, sliders, camera)
+    x = np.maximum(source, 0)
     temp = _finite_slider(sliders, "Temperature", as_shot_temp)
     tint = _finite_slider(sliders, "Tint", as_shot_tint)
     gains = _wb_gains(float(as_shot_temp or 5500), temp, float(as_shot_tint or 0), tint)

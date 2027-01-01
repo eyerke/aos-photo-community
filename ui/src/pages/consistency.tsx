@@ -7,7 +7,7 @@ import { api, previewUrl, renderUrl, type Frame, type Prediction } from "../lib/
 import { formatSlider } from "../lib/format.ts"
 import { copy } from "../copy.ts"
 
-import {lightingChecks, type Check, type LightingGroup} from "../lib/lightingReview.ts"
+import {lightingReport, type Check, type LightingGroup} from "../lib/lightingReview.ts"
 import {FitPhoto} from "../components/FitPhoto.tsx"
 import {firstFaceBox, linkedBox} from "../cull/geometry.ts"
 import {faceProjection, projectedFaces, type FaceBox} from "../edit/faceFraming.ts"
@@ -32,7 +32,7 @@ type Consistency = {
 
 type Photo = LightingGroup["frames"][number]
 type Action = "match" | "smooth" | "undo"
-const title = (group: LightingGroup) => (group.kind === "burst" ? "Burst " : "Scene ") + group.id
+const title = (group: LightingGroup) => group.id==="ungrouped" ? "Ungrouped photos" : (group.kind === "burst" ? "Burst " : "Scene ") + group.id
 const count = (n: number) => n === 1 ? "1 photo" : n + " photos"
 
 export function ConsistencyPage() {
@@ -55,7 +55,7 @@ function Review({shootId}: {shootId:string}) {
   const [kept,keep] = useState<string[]>([])
   const [selected,inspect] = useState("")
   const outliers = useMemo(()=>new Set(report?.outliers),[report])
-  const checks = useMemo(()=>lightingChecks(report?.groups ?? [],outliers),[report,outliers])
+  const {checks,compared,total} = useMemo(()=>lightingReport(report?.groups ?? [],outliers),[report,outliers])
   const queue = checks.filter(c=>!kept.includes(c.frame))
   const checking = !groupId && !query.trim() && !outside
   const check = checking ? queue.find(c=>c.frame===selected) ?? queue[0] : undefined
@@ -123,8 +123,8 @@ function Review({shootId}: {shootId:string}) {
     <header>
       <h1>Consistency</h1>
       <div className="check-status">
-        <strong>{queue.length ? queue.length+" to review" : checks.length ? "Review complete" : "No lighting exceptions found"}</strong>
-        <span>{kept.length ? kept.length+" kept this session" : "Compared exposure, white balance and style settings"}</span>
+        <strong>{queue.length ? queue.length+" to review" : checks.length ? "Review complete" : compared ? "No large differences found" : "Compare manually"}</strong>
+        <span>{kept.length ? kept.length+" kept this session" : compared ? "Compared settings for "+compared+" of "+count(total) : "Automatic checks need related photos with shared settings."}</span>
       </div>
       {!checking && !!queue.length && <Button size="sm" onClick={()=>goTo(queue[0])}>Resume review</Button>}
       {!!kept.length && <button className="check-reset" disabled={disabled} onClick={()=>{keep([]);goTo()}}>Revisit kept</button>}
@@ -150,7 +150,7 @@ function Review({shootId}: {shootId:string}) {
           <div className="light-state">No lighting groups found.<Button onClick={()=>{search("");filter(false)}}>Clear filters</Button></div>}
         <details className="studio-disclosure mt-5"><summary>Detailed measurements</summary>
       <div className="light-stats">
-        <span data-testid="d01-score" title="D-01 · Similarity of tone and color settings within scenes">{groups.some(g=>g.count>1) && report.consistency_score != null ?
+        <span data-testid="d01-score" title="D-01 · Similarity of tone and color settings within scenes">{compared>0 && report.consistency_score != null ?
           <>Score <b>{report.consistency_score}/100</b></> : <>Groups <b>{groups.length}</b></>}<span className="sr-only">D-01</span></span>
         <span title="Share of slider values inside your style range">In range <b>{+report.band_compliance_pct.toFixed(1)}%</b></span>
         <span>Drift from style <b>{report.cross_shoot_drift.toFixed(2)} EV</b></span>

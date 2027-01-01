@@ -4,6 +4,7 @@ import hashlib
 import shutil
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 from benchmark import SAMPLE_SHOOT
 from mac_camera_check import engine
@@ -64,8 +65,64 @@ def verify(previous, current, root):
         assert request("/frames/" + fid)["favorite_token"] == saved["token"]
         assert request(f"/frames/{fid}/favorite", {"favorite": False, "token": saved["token"]})["count"] == 0
         assert snapshot(request, sid) == expected
-    assert hashes(samples) == before
+        assert hashes(samples) == before
+        verify_handoff(request, samples, sid, expected, fid)
+        final = snapshot(request, sid)
+        delivered = hashes(samples)
+    with engine(current, root) as request:
+        assert snapshot(request, sid) == final
+        items = request(f"/shoots/{sid}/write-plan", {})["items"]
+        assert {Path(i["beside"]).name for i in items if i["existing"]} == delivered.keys() - before.keys()
+    assert hashes(samples) == delivered
     print("Three edited RAWs survived upgrade and restart. Decisions, slider edits, favorite and hashes verified.")
+
+
+def verify_handoff(request, samples, sid, expected, fid):
+    """A plan reviewed after migration must not overwrite later work."""
+    route = f"/shoots/{sid}"
+    original = hashes(samples)
+    plan = {i["id"]: i for i in request(route + "/write-plan", {})["items"]}
+    assert plan.keys() == expected.keys()
+    for key, item in plan.items():
+        assert not item["existing"]
+        assert Path(item["beside"]) == (samples / expected[key]["filename"]).with_suffix(".xmp")
+
+    def write(key):
+        item = plan[key]
+        return request(route + "/write-xmp", dict(
+            beside=True, frame_ids=[key], revisions={key: item["revision"]},
+            edit_revisions={key: item["edit_revision"]}))
+
+    external, changed = sorted(plan.keys() - {fid})
+    side = Path(plan[external]["beside"])
+    side.write_bytes(b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+                     b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                     b'<rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"'
+                     b' crs:Exposure2012="-0.75"/></rdf:RDF></x:xmpmeta>')
+    original[side.name] = hashlib.sha256(side.read_bytes()).digest()
+    previous = next(s["value"] for s in expected[changed]["sliders"] if s["name"] == "Exposure2012")
+    request(route + "/overrides", dict(frame_id=changed, slider="Exposure2012",
+                                       value=.65 if previous <= 0 else -.65, individual=True))
+    assert [k for k, v in snapshot(request, sid).items() if v != expected[k]] == [changed]
+    for key in (external, changed):
+        try:
+            result = write(key)
+        except RuntimeError as error:
+            if not str(error).startswith(route + "/write-xmp returned 409"):
+                raise
+        else:
+            assert result["failures"] and not result["files"]
+        assert hashes(samples) == original
+
+    result = write(fid)
+    assert result["files"] == [plan[fid]["beside"]] and not result["failures"]
+    output = Path(plan[fid]["beside"])
+    field = "{http://ns.adobe.com/camera-raw-settings/1.0/}Exposure2012"
+    values = [float(node.attrib[field]) for node in ElementTree.parse(output).iter() if field in node.attrib]
+    assert values == [.37], values
+    original[output.name] = hashlib.sha256(output.read_bytes()).digest()
+    assert hashes(samples) == original
+    print("Late sidecar and stale adjustment refused. Only the reviewed photo received an XMP.")
 
 
 def verify_repair(previous, current, root, pair):

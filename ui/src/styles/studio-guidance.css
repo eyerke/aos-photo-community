@@ -1,0 +1,65 @@
+.sy-level {
+  display: grid;
+  gap: 10px;
+  max-width: 450px;
+  margin: 18px 0 26px;
+}
+.sy-level strong {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.sy-level > div {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+}
+.sy-level > div button {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px 6px;
+  line-height: 1.2;
+  flex: auto;
+  color: var(--ink);
+  border-radius: 11px;
+}
+.sy-level > div button[aria-pressed="true"] {
+  background: var(--paper);
+  box-shadow: 0 1px 4px #0002;
+}
+.sy-level p[role] {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 0;
+  color: var(--muted);
+}
+.sy-consider,
+.sy-taste {
+  padding: 14px 0 4px;
+  margin: 14px 0 6px;
+  border-top: 1px solid var(--thin);
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.sy-taste > div {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+.sy-taste button.sy-primary {
+  padding: 6px 14px;
+}
+.sy-taste label,
+.sy-taste select {
+  display: block;
+  margin: 8px 0;
+}
+.sy-taste select {
+  color: inherit;
+  background: var(--bubble);
+  border-radius: 8px;
+  padding: 7px;
+  width: 100%;
+}

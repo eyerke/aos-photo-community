@@ -2,13 +2,15 @@ import {useEffect, useMemo, useState} from "react"
 import {api, previewUrl, type Frame} from "../lib/api.ts"
 import {Modal} from "../components/ui/dialog.tsx"
 import {Button} from "../components/ui/button.tsx"
+import {CaptureTimeCheck} from "./CaptureTimeCheck.tsx"
 
 type Camera = {id:string;model:string;identified:boolean;count:number;ids:string[]}
 type Report = {revision:string;undo:boolean;cameras:Camera[];reference:string;other:string
-  matches?:number;end?:number|null;proposal:number|null;pairs:{reference:string;other:string}[]}
+  matches?:number;warnings?:{camera:string}[];end?:number|null;proposal:number|null;pairs:{reference:string;other:string}[]}
 
 export function CameraSync({shoot,frames,close,refresh}:{shoot:string;frames:Frame[];close:()=>void;refresh:()=>Promise<void>}) {
   const [report,setReport]=useState<Report>()
+  const [checking,check]=useState(false)
   const [pair,setPair]=useState(["",""])
   const [drift,setDrift]=useState(false)
   const [seconds,setSeconds]=useState("")
@@ -61,8 +63,14 @@ export function CameraSync({shoot,frames,close,refresh}:{shoot:string;frames:Fra
     {error && <p role="alert" className="text-[var(--warn)]">{error}</p>}
     {!report && !error && <p role="status">Matching moments on this Mac…</p>}
     {report && !ready && <p>Two distinct camera bodies are needed. If serial numbers are unavailable, photos are grouped by model.</p>}
+    {!!report?.warnings?.length && <div className="mb-3 space-y-2 text-sm">
+      <p role="status">Time jumps within a file sequence may split bursts. A whole-camera shift would leave those gaps in place.</p>
+      <Button size="sm" disabled={busy} onClick={()=>check(true)}>Inspect time jumps</Button>
+      {checking && <CaptureTimeCheck sid={shoot} close={()=>check(false)}/>}
+    </div>}
     {ready && <fieldset disabled={busy} className="clock-panel space-y-3 text-xs text-[var(--muted)]">
-      <p role="status">{report.proposal!==null ? "AI suggestion from "+(report.matches??report.pairs.length)+" matching moments. Review before syncing." :
+      <p role="status">{report.warnings?.length ? "No automatic correction suggested. Verify each camera before adjusting it." :
+        report.proposal!==null ? "AI suggestion from "+(report.matches??report.pairs.length)+" matching moments. Review before syncing." :
         report.pairs.length ? "Similar scenes found. Use the pair only if both cameras captured the same instant." :
         "No reliable match. Choose two photos from the same instant or enter a known correction."}</p>
       <div className="grid grid-cols-2 gap-3">

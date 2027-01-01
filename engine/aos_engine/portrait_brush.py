@@ -19,6 +19,18 @@ TAGS = ("MaskGroupBasedCorrections", "CircularGradientBasedCorrections",
 
 NAMES = ("Face", "Subject", "Background", "Clothing", "Sky", "Foliage")
 COLOR = ("LocalTemperature", "LocalTint", "LocalSaturation")
+# An individually approved Studio correction uses its own name and bounds.
+# Profile brushes keep their existing validation and combined exposure cap.
+RECOVERY = "Recovery"
+RECOVERY_STOPS = (0.68, 0.88, 1.12)
+
+
+def _recovery(brushes):
+    if len(brushes) != 1:
+        return False
+    name, points, radius, ev, *color = brushes[0]
+    return (name == RECOVERY and not color and len(points) == 3
+            and ev in RECOVERY_STOPS and all(_valid(x, y, radius, 0) for x, y in points))
 
 
 def _valid_color(values):
@@ -37,8 +49,11 @@ def write(text, brushes, orientation):
     seq = ET.SubElement(group, _q("rdf", "Seq"))
     if len(brushes) > 24 or orientation not in range(1, 9):
         raise ValueError("Invalid brush group")
+    recovery = _recovery(brushes)
+    if recovery:
+        _description(root).set(_q("aos", "StudioFaceFill"), "1")
     for i, (name, points, radius, ev, *color) in enumerate(brushes, 1):
-        if (name not in NAMES or not 1 <= len(points) <= 2500
+        if not recovery and (name not in NAMES or not 1 <= len(points) <= 2500
                 or not _valid_color(color) or not all(_valid(x,y,radius,ev) for x,y in points)):
             raise ValueError("Invalid exposure brush")
         li = ET.SubElement(seq, _q("rdf", "li"))
@@ -69,7 +84,8 @@ def _valid(x, y, radius, ev):
 
 def read(text, orientation):
     """Read only our bounded exposure corrections, never arbitrary paint paths."""
-    group = _description(ET.fromstring(text)).find(_q("crs", TAGS[0]))
+    description = _description(ET.fromstring(text))
+    group = description.find(_q("crs", TAGS[0]))
     if group is None:
         return []
     result = []
@@ -80,6 +96,8 @@ def read(text, orientation):
         if seq is not None:
             for li in seq.findall(_q("rdf", "li")):
                 yield from li.findall(_q("rdf", "Description"))
+    single_fill = (description.get(_q("aos", "StudioFaceFill")) == "1"
+                   and len(list(children(group))) == 1)
     for correction in children(group):
         if (not attr(correction, "CorrectionName").startswith(TITLE) or
                 attr(correction, "What") != "Correction" or
@@ -103,16 +121,19 @@ def read(text, orientation):
             if not 0 < amount <= 2 or not _valid_color(color):
                 continue
             name = attr(correction, "CorrectionName")[len(TITLE):].partition(" ")[0]
-            if name not in NAMES:
+            recovery = (single_fill and name == RECOVERY and amount == 1
+                        and not color and ev in RECOVERY_STOPS)
+            if not recovery and name not in NAMES:
                 continue
             points = []
             for point in dab.iter(_q("rdf", "li")):
                 op, x, y = (point.text or "").split()
                 u, v, _, _ = _orient((float(x), float(y), 0, 0), orientation)
-                if op != "M" or not _valid(u, v, radius, ev) or len(points) >= 2500:
+                if (op != "M" or not _valid(u, v, radius, 0 if recovery else ev)
+                        or len(points) >= (3 if recovery else 2500)):
                     raise ValueError("Invalid dab")
                 points.append((u, v))
-            if points:
+            if points and (not recovery or len(points) == 3):
                 result.append((name, points, radius, ev, *color))
         except ValueError:
             continue
@@ -148,7 +169,7 @@ def apply(image, brushes, skin_response=None):
                 np.maximum(local[:, :, 3], alpha, out=local[:, :, 3])
     if local is not None:
         np.clip(local, -25., 25., out=local)
-    gain = np.exp2(np.clip(field, -.6, .6)/2.2)
+    gain = np.exp2(np.clip(field, -.6, 1.12 if _recovery(brushes) else .6)/2.2)
     out = np.empty_like(image)
     for start in range(0, h, 96):
         strip = image[start:start+96]

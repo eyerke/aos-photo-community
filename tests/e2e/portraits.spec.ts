@@ -167,7 +167,7 @@ test("scene review protects votes, saves only the previewed subset and compares 
     exposure:0,temperature:5200,reasons:[]}))
   const edits={a:{Exposure2012:.05},b:{Exposure2012:.04}}
   let saved:unknown, votes=0
-  const offer={field:"Exposure2012",camera:"Sony",scene:"ambient",change:.15,trained:6,held:2,before:.3,after:.15}
+  const offer={field:"Exposure2012",camera:"Sony",scene:"ambient",change:.15,trained:6,held:2,improved:2,input:"XMP",before:.3,after:.15}
   const btn=(name:string)=>page.getByRole("button",{name,exact:true})
   await page.route("**/engine/jobs/return",r=>r.fulfill({json:{status:"done",result:{
     total:3,skipped:0,changed:[{raw:"a",values:{Exposure2012:.3}}],offers:[offer],input:"XMP"}}}))
@@ -196,7 +196,17 @@ test("scene review protects votes, saves only the previewed subset and compares 
   await btn("Save to try in Edit one").click()
   await expect(btn("Available in Edit one")).toBeVisible()
   await btn("Edit one").click()
-  await expect(btn("Try Exposure +0.15 EV")).toBeVisible()
+  const trial=btn("Try Exposure +0.15 EV")
+  await expect(trial).toBeHidden()
+  await page.getByText("From your Lightroom edits").click()
+  await expect(page.getByText("XMP · Closer in 2 of 2 scenes")).toBeVisible()
+  const exposure=page.getByRole("slider",{name:"Exposure",exact:true})
+  expect((await exposure.boundingBox())!.width).toBeGreaterThan(150)
+  await trial.click()
+  await expect(exposure).toHaveValue("0.15")
+  await btn("Undo Exposure +0.15 EV").click()
+  await expect(exposure).toHaveValue("0")
+  await expect(btn("Preview matches")).toBeDisabled()
   await page.keyboard.press("a")
   await page.keyboard.press("c")
   await expect(btn("Compare")).toHaveAttribute("aria-pressed","true")
@@ -206,7 +216,13 @@ test("scene review protects votes, saves only the previewed subset and compares 
   await btn("Preview matches").click()
   await expect(page.locator(".sc-choices button").last()).toBeDisabled()
   await btn("Only this photo").click()
-  await btn("Save 1 change").click()
+  // The floating assistant must leave the whole button clickable, including at minimum Mac width.
+  const save=btn("Save 1 change")
+  await expect(save).toBeEnabled()
+  const rect=(await save.boundingBox())!
+  const launcher=(await btn("Ask Studio").boundingBox())!
+  expect(launcher.y+launcher.height).toBeLessThan(rect.y)
+  await save.click({timeout:5000})
   await expect(page).toHaveURL(/review\/copy/)
   expect(saved).toEqual({token:"proposed",selected:["a"],revision:"rev"})
   await page.getByRole("link",{name:"Previous version"}).click()

@@ -1,0 +1,73 @@
+.sy-history {
+  margin: 12px 0 4px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sy-history small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.sy-history strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+}
+.sy-history p {
+  margin: 4px 0;
+}
+.sy-history ol {
+  list-style: none;
+  padding: 0 10px;
+  margin: 16px 0 0;
+  max-height: min(43vh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sy-history li {
+  padding: 0 0 18px 17px;
+  border-left: 1px solid var(--thin);
+  position: relative;
+}
+.sy-history li:last-child {
+  padding-bottom: 2px;
+  border-color: transparent;
+}
+.sy-history li::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.sy-history li:first-child::before {
+  background: var(--sea);
+}
+.sy-history button {
+  color: var(--sea);
+  font-weight: 550;
+  padding: 5px 0;
+  text-align: left;
+}
+.sy-history button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sy-history summary {
+  cursor: pointer;
+  color: var(--quiet);
+  font-size: 12px;
+  padding: 3px 0;
+}
+.sy-history img {
+  max-height: min(42vh, 350px);
+  max-width: 100%;
+  margin: 8px auto;
+  object-fit: contain;
+  border-radius: 8px;
+}

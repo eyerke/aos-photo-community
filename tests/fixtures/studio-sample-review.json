@@ -1,0 +1,21 @@
+{
+  "rows": [
+    { "photo": "minor", "currentGap": 11.9, "currentLight": {"gap": 6.9, "shift": 1, "faces": []}, "cameraGap": 45 },
+    { "photo": "portrait", "currentGap": 11, "currentLight": {"gap": 25, "shift": -20, "faces": [-30, 1]} },
+    { "photo": "sky", "currentGap": 3, "currentLight": {"gap": 19, "shift": 19, "faces": []} },
+    { "photo": "group", "currentGap": 15, "currentLight": {"gap": 6, "shift": -2, "faces": [3, 8, -3]} },
+    { "photo": "dress", "currentGap": 12, "currentLight": {"gap": 7, "shift": 7, "faces": []} },
+    { "photo": "cast", "currentGap": 19, "currentLight": {"gap": 4, "shift": -2, "faces": []} },
+    { "photo": "uncertain", "reason": "detector", "currentGap": 9, "currentLight": {"gap": 6, "shift": 6, "faces": [44]} },
+    { "photo": "empty", "reason": "detail" }
+  ],
+  "expected": {
+    "flagged": 7,
+    "first": [
+      {"photo": "uncertain", "reason": "unknown"},
+      {"photo": "portrait", "reason": "faces"},
+      {"photo": "sky", "reason": "light"}
+    ],
+    "lightMeasured": 7, "darker": 1, "brighter": 2, "facePhotosMeasured": 2, "incomplete": 2
+  }
+}

@@ -33,7 +33,14 @@ def main() -> None:
     if os.environ.get("AOS_PRINT_TOKEN") == "1":
         print(f"AOS engine token: {token}")
     print(f"Studio—Y Photo engine on http://127.0.0.1:{port}")
-    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="info")
+    app = create_app()
+    from .adobe_develop import ReviewAhead
+    ahead = ReviewAhead(app.state.engine)
+    app.state.engine.review_ahead = ahead
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+    finally:
+        ahead.close()
 
 
 if __name__ == "__main__":

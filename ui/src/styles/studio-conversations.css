@@ -1,0 +1,884 @@
+/* The history sheet shares the app's appearance and keeps the canvas in view. */
+[data-testid="studio-conversations"] {
+  padding: 25px 26px 15px;
+  border-radius: 24px;
+  color: var(--ink);
+  background: var(--paper);
+}
+[data-testid="studio-conversations"] > h2 {
+  font-size: 23px;
+  letter-spacing: -0.04em;
+  line-height: 1.25;
+}
+[data-testid="studio-conversations"] > h2 + div {
+  margin-top: 19px;
+}
+.nb-shell {
+  --soft: color-mix(in srgb, var(--ink) 5%, transparent);
+  --hair: color-mix(in srgb, var(--ink) 11%, transparent);
+  --sub: color-mix(in srgb, var(--ink) 67%, var(--paper));
+  --tint: var(--accent-tint);
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.nb-shell :is(p, small, time) {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.nb-shell svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.7;
+  flex-shrink: 0;
+}
+.nb-shell button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--sub);
+  min-height: 32px;
+  min-width: 32px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.nb-shell button:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--ink);
+}
+.nb-shell button:disabled {
+  cursor: default;
+}
+.nb-shell :is(select, input, textarea, button, summary):focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: -2px;
+}
+.nb-shell :is(input, textarea, select) {
+  min-width: 0;
+  line-height: 1.45;
+  display: block;
+  width: 100%;
+  border: none;
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: var(--soft);
+  font-size: 13px;
+  font-weight: 400;
+}
+.nb-shell input[hidden] {
+  display: none;
+}
+.nb-shell textarea {
+  resize: vertical;
+  min-height: 78px;
+}
+.nb-shell .nb-close {
+  position: absolute;
+  top: 22px;
+  right: 23px;
+  background: var(--soft);
+  border-radius: 50%;
+}
+.nb-shell .nb-tools,
+.nb-search,
+.nb-bottom,
+.nb-photos > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.nb-shell .nb-action {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+  min-height: 35px;
+  border-radius: 20px;
+  padding: 0 16px;
+  white-space: nowrap;
+}
+.nb-shell .nb-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
+  color: var(--paper);
+}
+.nb-shell .nb-action:disabled {
+  opacity: 0.4;
+}
+.nb-switch {
+  display: flex;
+  background: var(--soft);
+  padding: 3px;
+  gap: 1px;
+  border-radius: 12px;
+}
+.nb-switch button {
+  flex: 1;
+  padding: 0 15px;
+  min-height: 29px;
+  white-space: nowrap;
+}
+.nb-switch button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--raised);
+  box-shadow: 0 1px 4px #0002;
+  font-weight: 600;
+}
+.nb-search {
+  margin: 17px 0 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hair);
+  gap: 5px;
+}
+.nb-search label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  color: var(--sub);
+}
+.nb-search input {
+  background: none;
+  padding: 6px;
+}
+.nb-search button[aria-pressed="true"] {
+  color: var(--tint);
+  background: var(--soft);
+}
+.nb-search > button:first-child {
+  padding-inline: 8px;
+  max-width: 42%;
+  overflow-wrap: anywhere;
+}
+.nb-list {
+  height: min(40vh, 365px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.nb-zero {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.nb-zero svg {
+  width: 33px;
+  height: 33px;
+  stroke-width: 1.3;
+  color: var(--tint);
+  margin-bottom: 6px;
+}
+.nb-zero strong {
+  font-size: 16px;
+  letter-spacing: -0.03em;
+}
+.nb-zero p {
+  max-width: 310px;
+  font-size: 13px;
+}
+.nb-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 14px;
+}
+.nb-row:hover {
+  background: var(--soft);
+}
+.nb-row[data-current="true"] {
+  background: color-mix(in srgb, var(--tint) 8%, transparent);
+}
+.nb-row time {
+  margin: 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+.nb-row .nb-open {
+  gap: 13px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+  min-height: 56px;
+}
+.nb-row .nb-open:hover:not(:disabled) {
+  background: transparent;
+}
+.nb-row .nb-open > span:first-child,
+.nb-identity > span:first-child {
+  width: 45px;
+  height: 49px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: var(--soft);
+  overflow: hidden;
+  color: var(--tint);
+}
+.nb-open img {
+  width: 45px;
+  height: 49px;
+  object-fit: contain;
+}
+.nb-open > span:nth-child(2),
+.nb-identity > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.nb-open :is(strong, small),
+.nb-identity :is(strong, small),
+.sy-title.nb-title strong span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nb-open strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.nb-open strong svg {
+  display: inline;
+  margin-right: 4px;
+  width: 13px;
+  vertical-align: middle;
+  color: var(--tint);
+}
+[data-testid="studio-conversations"]:has(.nb-reviews) {
+  width: min(532px, calc(100vw - 32px));
+}
+.nb-reviews {
+  height: auto;
+  max-height: 56vh;
+}
+.nb-reviews .nb-zero {
+  padding: 16px 0 20px;
+}
+.nb-reviews .nb-row {
+  background: var(--soft);
+  margin-bottom: 6px;
+  padding: 9px 14px 9px 9px;
+}
+.nb-reviews .nb-row:is(:hover, :focus-within) {
+  background: var(--hair);
+}
+.nb-reviews .nb-row .nb-open > span:first-child,
+.nb-reviews .nb-open img {
+  width: clamp(60px, 12vw, 102px);
+  height: 68px;
+}
+.nb-reviews .nb-open span:nth-child(3) {
+  font-size: 13px;
+  color: var(--ink);
+}
+.nb-reviews .nb-open small {
+  white-space: normal;
+}
+.nb-reviews > p {
+  padding: 8px 4px;
+}
+.nb-bottom {
+  border-top: 1px solid var(--hair);
+  padding-top: 12px;
+  margin-top: 15px;
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+  z-index: 1;
+}
+.nb-bottom small {
+  margin-right: auto;
+}
+.nb-bottom button:not(.nb-action) {
+  padding: 0 9px;
+}
+.nb-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.nb-columns fieldset {
+  display: grid;
+  align-content: start;
+  gap: 13px;
+  min-width: 0;
+}
+.nb-fields label,
+.nb-photos strong {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.nb-fields option {
+  background: var(--paper);
+}
+.nb-understood {
+  margin-top: -6px;
+  font-size: 12px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.nb-understood summary {
+  cursor: pointer;
+  color: var(--tint);
+}
+.nb-understood p {
+  margin-top: 5px;
+}
+.nb-columns .nb-photos {
+  border-left: 1px solid var(--hair);
+  padding-left: 24px;
+  gap: 10px;
+}
+.nb-photos .nb-import {
+  border: 1px dashed var(--hair);
+  padding: 9px 0;
+}
+.nb-import:disabled,
+.nb-gallery button:disabled {
+  opacity: 0.5;
+}
+.nb-gallery {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 242px;
+  overflow: auto;
+}
+.nb-gallery :is(button, img) {
+  width: 100%;
+  object-fit: contain;
+  aspect-ratio: 1;
+  height: auto;
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.nb-gallery button[aria-pressed="true"] {
+  outline: 2px solid var(--tint);
+  outline-offset: -2px;
+}
+.nb-gallery svg {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 17px;
+  height: 17px;
+  padding: 3px;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 50%;
+  stroke-width: 2.3;
+}
+.nb-chosen {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.nb-shell [role="alert"],
+.nb-error {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 9px;
+  padding: 9px 12px;
+  background: var(--soft, var(--bubble));
+  border-radius: 10px;
+}
+.nb-shell [role="alert"] button,
+.sy-chat .nb-error button {
+  padding: 0 8px;
+  text-decoration: underline;
+}
+.sy-window .nb-history {
+  margin-right: 3px;
+}
+.sy-chat .sy-window .sy-title.nb-title {
+  align-items: flex-start;
+  text-align: left;
+  color: var(--ink);
+  padding: 4px 6px;
+  min-width: 0;
+  gap: 1px;
+}
+.sy-title.nb-title :is(strong, small) {
+  max-width: 100%;
+}
+.sy-title.nb-title strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sy-title.nb-title strong svg {
+  width: 12px;
+  height: 12px;
+  color: var(--quiet);
+}
+.nb-look {
+  padding: 9px 18px 11px;
+  border-bottom: 1px solid var(--thin);
+}
+.sy-chat .nb-identity {
+  width: 100%;
+  text-align: left;
+  gap: 10px;
+  padding: 4px;
+}
+.nb-identity > span:first-child {
+  border-radius: 50%;
+  color: var(--sea);
+  background: var(--bubble);
+  width: 31px;
+  height: 31px;
+}
+.nb-identity > span:nth-child(2) {
+  gap: 2px;
+}
+.nb-identity > svg {
+  color: var(--quiet);
+}
+.nb-look .nb-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 9px 4px 0;
+  overflow: auto;
+}
+.sy-chat .nb-strip button {
+  flex: none;
+  background: var(--bubble);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.sy-chat .nb-strip img {
+  height: 36px;
+  width: 36px;
+}
+.sy-chat .nb-strip .nb-preview {
+  height: 36px;
+  font-size: 12px;
+  padding: 0 12px;
+  border-radius: 18px;
+}
+.sy-chat .nb-strip button:hover:not(:disabled) {
+  color: var(--sea);
+  box-shadow: inset 0 0 0 1px var(--sea);
+}
+.nb-past .nb-reply {
+  margin: 15px 2px 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.nb-past > small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--quiet);
+  border-top: 1px solid var(--thin);
+  padding-top: 15px;
+}
+.sy-chat .nb-past button {
+  display: flex;
+  font-size: 12px;
+  padding: 4px 9px;
+  margin-top: 9px;
+  color: var(--sea);
+  background: var(--bubble);
+}
+.sy-chat .nb-past img {
+  width: 26px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+@media (max-width: 620px) {
+  .nb-columns {
+    grid-template-columns: 1fr;
+  }
+  .nb-columns .nb-photos {
+    border: 0;
+    padding: 0;
+  }
+  .nb-switch button {
+    padding-inline: 8px;
+  }
+  .nb-tools,
+  .nb-bottom {
+    flex-wrap: wrap;
+  }
+  .nb-row time {
+    display: none;
+  }
+}
+.nb-saved summary {
+  font-weight: 500;
+  cursor: pointer;
+}
+.nb-saved p {
+  font-size: 12px;
+  margin-top: 6px;
+  color: var(--quiet);
+  line-height: 1.65;
+}
+[data-testid="studio-conversations"] h2 {
+  font-size: 22px !important;
+  letter-spacing: -0.04em;
+}
+.nb-shell .nb-fields select {
+  appearance: none;
+  min-height: 36px;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 49%, var(--sub) 50%, var(--sub) 65%, transparent 66%),
+    linear-gradient(-45deg, transparent 49%, var(--sub) 50%, var(--sub) 65%, transparent 66%);
+  background-size: 5px 6px;
+  background-repeat: no-repeat;
+  background-position:
+    right 15px center,
+    right 11px center;
+  padding-right: 27px;
+}
+.nb-turn-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sy-chat .nb-past .nb-turn-tools button:last-child:has(svg:only-child):not(.nb-reuse) {
+  background: none;
+  color: var(--quiet);
+}
+.nb-fields .nb-reading {
+  display: grid;
+  gap: 5px;
+  margin-top: -6px;
+  line-height: 1.4;
+  font-size: 12px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.nb-reading:empty {
+  display: none;
+}
+.nb-shell .nb-keep,
+.sy-chat .nb-keep,
+.sy-chat .sy-parts small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.nb-reading .nb-keep {
+  font-weight: 550;
+  color: var(--ink);
+}
+.sy-chat .nb-keep {
+  margin: 5px 4px 1px;
+}
+.nb-shell .nb-keep svg,
+.sy-chat .nb-keep svg,
+.sy-chat .sy-parts small svg {
+  width: 13px;
+  height: 13px;
+}
+.nb-shell .nb-issue {
+  color: var(--ink);
+  padding: 8px 10px;
+  background: var(--soft);
+  border-radius: 9px;
+}
+.nb-shell .nb-cues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-block: 9px;
+}
+.nb-cues button {
+  padding: 0 9px;
+  min-height: 26px;
+  border-radius: 16px;
+  background: var(--soft);
+  font-size: 12px;
+}
+.nb-shell .nb-cues button:hover:not(:disabled) {
+  color: var(--tint);
+}
+.sy-chat .nb-clarify {
+  font-size: 12px;
+  color: var(--sea);
+  padding: 0 7px;
+}
+.sy-chat .sy-parts {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0;
+}
+.sy-parts [role="group"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sy-chat .sy-parts button {
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--quiet);
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--thin);
+  gap: 5px;
+  flex: 1;
+}
+.sy-chat .sy-parts button[aria-pressed="true"] {
+  background: var(--bubble);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: none;
+}
+.sy-chat .sy-parts button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The opening turn uses a contact sheet in place of generic starter prompts. */
+.sy-chat .sy-thread:has(.nb-start) {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+.sy-chat .nb-start {
+  padding-block: 20px;
+}
+.sy-chat .nb-start h2 {
+  font-size: 23px;
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+  font-weight: 620;
+  margin: 0;
+}
+.sy-chat .nb-start p {
+  margin: 9px 0 20px;
+  line-height: 1.52;
+  font-size: 14px;
+  color: var(--quiet);
+  text-wrap: pretty;
+}
+.sy-chat .nb-start .sy-parts {
+  margin: 0 0 15px;
+}
+.sy-chat .nb-start .sy-parts button {
+  min-height: 35px;
+}
+.nb-examples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  max-height: 40vh;
+  overflow: auto;
+  padding-block: 3px;
+  margin-bottom: 18px;
+}
+.nb-examples:has(> button:nth-child(2):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.nb-examples:has(> button:only-child) {
+  grid-template-columns: 1fr;
+}
+.sy-chat .nb-examples button {
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  padding-bottom: 5px;
+  min-width: 0;
+  color: var(--quiet);
+}
+.sy-chat .nb-examples button:focus-visible {
+  outline-offset: -2px;
+}
+.sy-chat .nb-examples img {
+  border-radius: 9px;
+  height: clamp(108px, 16vh, 168px);
+  width: 100%;
+  background: var(--bubble);
+  object-fit: contain;
+}
+.sy-chat .nb-examples button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.sy-chat .nb-examples button:hover:not(:disabled) img {
+  outline: 2px solid var(--sea);
+  outline-offset: -2px;
+}
+.sy-chat .nb-start :is(.nb-apply, .nb-add) {
+  width: 100%;
+  min-height: 40px;
+  font-size: 13px;
+  gap: 9px;
+  padding: 0 13px;
+  border-radius: 22px;
+}
+.sy-chat .nb-start .nb-apply {
+  background: var(--bubble);
+  min-height: 44px;
+}
+.sy-chat .nb-start .nb-apply strong {
+  font-weight: 550;
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sy-chat .nb-start .nb-add {
+  margin-top: 5px;
+  color: var(--quiet);
+}
+
+/* Keep the wipe and approval together on smaller displays. */
+.sy-chat[data-wide="false"] .sy-window:has(.sy-reply .sy-parts) {
+  height: min(815px, calc(100dvh - 105px));
+}
+.sy-chat[data-wide="false"][data-place="cull"] .sy-window:has(.sy-reply .sy-parts) {
+  height: min(815px, calc(100dvh - 164px));
+}
+.sy-chat[data-wide="false"] .sy-window:has(.sy-reply .sy-parts) .nb-strip {
+  display: none;
+}
+.sy-chat[data-wide="false"] .sy-thread:has(.sy-parts) .sy-reply:last-child .sy-wipe {
+  height: clamp(145px, calc(100dvh - 625px), 244px);
+}
+.sy-chat .nb-past button.nb-comparison {
+  width: 100%;
+  justify-content: flex-start;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 15px;
+  border: 1px solid var(--thin);
+  color: var(--ink);
+}
+.sy-chat .nb-past .nb-comparison img {
+  width: 55px;
+  height: 54px;
+  border-radius: 8px;
+  flex: none;
+  background: color-mix(in srgb,var(--ink) 5%, transparent);
+}
+.nb-comparison span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.nb-comparison strong {
+  font-weight: 575;
+  font-size: 13px;
+}
+.nb-comparison small {
+  color: var(--quiet);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.nb-comparison svg {
+  flex: none;
+  color: var(--sea);
+  width: 17px;
+  height: 17px;
+  margin: 0 7px 0 auto;
+}
+.sy-chat .nb-past .nb-comparison:is(:hover,:focus-visible) {
+  border-color: var(--sea);
+}
+.nb-run {
+  margin: 12px 0 20px;
+  background: var(--bubble);
+  border-radius: 16px;
+  border: 1px solid var(--thin);
+  padding-bottom: 5px;
+}
+.sy-chat .nb-past .nb-run button.nb-comparison {
+  margin: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.sy-chat .nb-past .nb-run .nb-comparison:is(:hover,:focus-visible) {
+  background: color-mix(in srgb,var(--sea) 8%, transparent);
+}
+.nb-step {
+  display: flex;
+  align-items: flex-start;
+  border-top: 1px solid var(--thin);
+  margin: 0 11px;
+  gap: 4px;
+}
+.nb-step details {
+  flex: 1;
+  min-width: 0;
+}
+.nb-step summary {
+  display:flex;
+  gap:10px;
+  align-items:center;
+  cursor:pointer;
+  font-size:12px;
+  line-height:1.45;
+  padding: 10px 0;
+  list-style:none;
+}
+.nb-step summary::-webkit-details-marker {display:none}
+.nb-step summary span:first-child {
+  display:grid;
+  place-content:center;
+  background:var(--paper);
+  width:20px;
+  height:20px;
+  flex:none;
+  font-size:11px;
+  font-weight:575;
+  border-radius:7px;
+}
+.nb-step summary span:nth-child(2) {
+  min-width: 0;
+  overflow-wrap:anywhere;
+  white-space: pre-wrap;
+}
+.nb-step summary > svg {
+  flex:none;
+  width:12px;
+  height:12px;
+  margin-left:auto;
+  color:var(--quiet);
+}
+.nb-step details[open] summary > svg {transform:rotate(90deg)}
+.nb-step summary span svg {width: 13px; height: 13px}
+.nb-step details p {
+  margin:0 0 4px 30px;
+  color:var(--sub);
+  font-size:12px;
+  line-height:1.55;
+}
+.sy-chat .nb-past .nb-step .nb-reuse {
+  padding: 5px 0;
+  margin: 2px 0 11px 30px;
+}
+.sy-chat .nb-past .nb-step .nb-fork {
+  color: var(--quiet);
+  margin: 5px 0;
+  background: transparent;
+  padding: 7px;
+  min-height: 30px;
+}
+.sy-chat .nb-past .nb-step .nb-fork:is(:hover,:focus-visible) {
+  color:var(--ink);
+  background:var(--paper);
+}
+@media (hover:hover) {
+  .nb-step:not(:hover):not(:focus-within) .nb-fork {opacity:0}
+}

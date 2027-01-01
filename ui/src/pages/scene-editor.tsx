@@ -5,6 +5,8 @@ import {api} from "../lib/api.ts"
 import {picture, type Photo} from "../lib/portraits.ts"
 import {clock, describe, pool, proof, protectedPhoto, send, signed, tile, title, tools,
   type Lesson, type Measure, type Moves, type Plan} from "../lib/scenes.ts"
+import {manualMoves, tryMove, type Trials} from "../lib/sceneTrials.ts"
+import {SceneTrials} from "./scene-trials.tsx"
 import {typingTarget} from "../shortcuts.tsx"
 
 type Props = {path:string;id:string;revision:string;group:Photo[];raw:string;lessons:Lesson[]
@@ -47,7 +49,7 @@ function Face({src,tileSrc,box}:{src:string;tileSrc:string;box:number[]}){
 export function SceneEditor({path,id,revision,group,raw,lessons,lock,mark,move}:Props){
   const nav=useNavigate()
   const photo=group.find(r=>r.raw===raw)!
-  const [moves,edit]=useState<Moves>({})
+  const [{moves,trials:history},edit]=useState<{moves:Moves;trials:Trials}>({moves:{},trials:{}})
   const [stats,measure]=useState<Record<string,Measure>>({})
   const [error,fail]=useState("")
   const [preview,setPreview]=useState<{moves:Moves;src:string}>()
@@ -68,9 +70,10 @@ export function SceneEditor({path,id,revision,group,raw,lessons,lock,mark,move}:
   const [light,contrast,warm,tint]=draft(moves)
   const trials=lessons.filter(l=>l.scene===photo.scene&&l.camera===photo.camera)
   const faces=group.flatMap(r=>(stats[r.raw]?.boxes??[]).filter(b=>b[2]>=.022&&b[3]>=.022).slice(0,4).map((box,i)=>({r,box,i})))
-  function change(next:Moves){
-    mark(Object.values(next).some(Boolean))
-    edit(next)
+  function change(next:Moves, field?:keyof Moves, trial?:Lesson){
+    const state=trial?tryMove(history,moves,trial):manualMoves(history,next,field)
+    mark(Object.values(state.moves).some(Boolean))
+    edit(state)
     fail("")
   }
   useEffect(()=>{
@@ -198,7 +201,7 @@ export function SceneEditor({path,id,revision,group,raw,lessons,lock,mark,move}:
           <figcaption role="status">{!loaded?"Loading…":peek||!changed?"Saved edit":verified?"Adjusted":"Preview · rendering…"}</figcaption>
         </figure>
       </div>}
-      {!focus&&<div className="sc-strip" ref={strip}>{group.map(r=>
+      {!focus&&<div className="scene-filmstrip" ref={strip}>{group.map(r=>
         <button key={r.raw} aria-current={r===photo} title={r.name} onClick={()=>{if(r!==photo)move(r.raw)}}>
           <img src={tile(path,r.raw)} alt={r.name}/>{protectedPhoto(r)&&<LockKeyhole size={11}/>}
         </button>)}</div>}
@@ -207,9 +210,8 @@ export function SceneEditor({path,id,revision,group,raw,lessons,lock,mark,move}:
       <div><div className="sc-row"><h2>{title(photo)}</h2><button title="Reset adjustments" aria-label="Reset adjustments"
         disabled={!changed||!!busy} onClick={()=>change({})}><RotateCcw size={15}/></button></div>
         <p>{clock(photo)} · {group.length} {group.length===1?"photo":"photos"}</p></div>
-      <div className="sc-sliders">
-        {trials.map(t=><button className="pr-btn" key={t.id} disabled={invalid||!!busy}
-          onClick={()=>change({...moves,[t.field]:t.change})}>Try {describe({[t.field]:t.change})}</button>)}
+      <div className="scene-sliders">
+        {trials.length>0&&<SceneTrials trials={trials} moves={moves} disabled={invalid||!!busy} history={history} toggle={t=>change(moves,t.field,t)}/>}
         {tools.map(([field,label,max,step],i)=>{
           const n=moves[field]||0
           return <div key={field}>
@@ -217,13 +219,13 @@ export function SceneEditor({path,id,revision,group,raw,lessons,lock,mark,move}:
             <label><span>{label}<output>{signed(field,n)}</output></span>
               <input type="range" aria-label={label} aria-valuetext={signed(field,n)} min={-max} max={max} step={step} value={n}
                 style={{"--sc-start":(50+Math.min(n/max*50,0))+"%","--sc-end":(50+Math.max(n/max*50,0))+"%"} as CSSProperties}
-                disabled={invalid||!!busy} onDoubleClick={()=>change({...moves,[field]:0})}
-                onChange={e=>change({...moves,[field]:Number(e.target.value)})}/>
+                disabled={invalid||!!busy} onDoubleClick={()=>change({...moves,[field]:0},field)}
+                onChange={e=>change({...moves,[field]:Number(e.target.value)},field)}/>
             </label>
           </div>
         })}
       </div>
-      <div className="sc-bottom">
+      <div className="scene-actions">
         {error?<button role="alert" onClick={()=>{fail("");again(x=>x+1)}}>{error} Retry</button>:
           <p>{invalid?"Approved and skipped photos are protected.":group.length<2?"Save this photo in a new review.":"Preview each match before saving."}</p>}
         <button className="pr-btn pr-primary" disabled={!loaded||!verified||invalid||!!busy} onClick={()=>request(false)}>

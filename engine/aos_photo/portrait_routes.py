@@ -84,7 +84,7 @@ def register_portraits(app, guard, spawn):
     def select(body: Selection):
         with change, checked('Profiles changed. Refresh before choosing a version.'):
             known, state = desk.profiles()
-            if body.current != state['current'] or body.name not in known.values():
+            if body.current != state['current'] or body.name == 'Portrait 205' or body.name not in known.values():
                 raise ValueError('Stale selection')
             return versions.select(desk.archive, body.name)
 
@@ -96,7 +96,10 @@ def register_portraits(app, guard, spawn):
             if job and engine.get_job(job)['status'] == 'running':
                 raise HTTPException(409, detail='A portrait batch is already running.')
             source = _folder(Path(body.source))
-            if not source.is_absolute() or versions.selected(desk.archive).stem != body.profile:
+            archive = desk.archive
+            if body.profile == 'Portrait 205' and body.profile in desk.profiles()[0].values():
+                archive = desk.extension
+            if not source.is_absolute() or versions.selected(archive).stem != body.profile:
                 raise ValueError('Invalid source or selection')
             name = body.name.strip() or datetime.now().strftime('Portraits %Y-%m-%d %H.%M.%S')
             if (len(name) > 90 or name.startswith('.') or any(ord(c) < 32 or c in '/:' for c in name)):
@@ -111,7 +114,7 @@ def register_portraits(app, guard, spawn):
                     engine.update_job(identifier, progress=value, message=message)
 
                 progress(.02, 'Checking originals')
-                result = run(desk.archive, source, output, profile_name=body.profile, progress=progress)
+                result = run(archive, source, output, profile_name=body.profile, progress=progress)
                 key = next(k for k, folder in desk.folders() if folder == output)
                 desk.connect(key, source)
                 return dict(batch=key, frames=result['frames'])

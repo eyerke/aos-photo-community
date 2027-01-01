@@ -137,6 +137,7 @@ def _stamp(text):
 
 
 def inspect_clocks(db, sid, reference=None, other=None):
+    from .clock_gaps import inspect_series
     with db.transaction() as conn:
         rows = _timeline(conn, sid)
         history = conn.execute("SELECT 1 FROM clock_edits WHERE shoot_id=?", (sid,)).fetchone()
@@ -149,11 +150,13 @@ def inspect_clocks(db, sid, reference=None, other=None):
                    for key, group in sorted(groups.items())]
         result = dict(cameras=cameras, revision=_revision(rows), undo=bool(history), proposal=None, pairs=[])
         if len(cameras) < 2:
+            result["warnings"] = inspect_series(conn, sid)
             return result
         reference = reference or cameras[0]["id"]
         other = other or next(c["id"] for c in cameras if c["id"] != reference)
         if reference not in groups or other not in groups or reference == other:
             raise ValueError("Choose two different camera bodies.")
+        result["warnings"] = inspect_series(conn, sid, {reference, other})
         # Sample before loading embedding JSON. Keep the full timeline for manual pairing.
         def sample(key):
             ids = next(cam["ids"] for cam in cameras if cam["id"] == key)
@@ -169,7 +172,9 @@ def inspect_clocks(db, sid, reference=None, other=None):
             return observations
         a, b = sample(reference), sample(other)
     result.update(reference=reference, other=other)
-    proposal = suggest_offset(a, b)
+    # One global shift cannot reconcile two time bases in the same file series.
+    # Keep manual pairing and undo available, with no prefilled correction.
+    proposal = None if result["warnings"] else suggest_offset(a, b)
     if proposal:
         pairs = proposal["pairs"]
         indices = np.linspace(0, len(pairs)-1, min(len(pairs),8), dtype=int)

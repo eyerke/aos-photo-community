@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 import numpy as np
 
-from aos_engine.geometry import normalize_recipe
+from aos_engine.geometry import constrain_level, normalize_recipe
 
 STRAIGHTEN_LIMIT = 7.0
 STRAIGHTEN_MIN_CONFIDENCE = 0.42
@@ -701,7 +701,7 @@ def recipe_with_straighten(recipe: dict | None, straighten: dict) -> dict[str, A
         direction = -1 if current.get("lightroom_angle") else 1
         current["angle"] = direction * float(straighten.get("angle") or 0)
         if not current["crop"] and not current["spots"]:
-            current["constrain"] = True
+            constrain_level(current)
         current["user"] = True
     return normalize_recipe(current)
 

@@ -1,0 +1,123 @@
+.sy-profiles {
+  display: grid;
+  gap: 10px;
+  padding: 3px 0;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.sy-profiles label,
+.sy-profiles > strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+}
+.sy-profiles label:not(.sy-amount) {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sy-profiles input,
+.sy-profiles select {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  accent-color: var(--sea);
+}
+.sy-profiles select,
+.sy-profiles input:not([type="range"]) {
+  border-radius: 10px;
+  border: 1px solid var(--thin);
+  padding: 9px;
+  background: var(--paper);
+}
+.sy-profiles .sy-choices {
+  margin: 0;
+}
+.sy-profiles label.sy-amount {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) 5ch;
+  overflow-wrap: normal;
+}
+.sy-profiles output {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sy-sources {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sy-sources button {
+  padding: 6px 9px;
+  font-size: 12px;
+  background: var(--bubble);
+}
+.sy-sources button[aria-pressed="true"],
+.sy-profiles > strong {
+  color: var(--sea);
+}
+.sy-sources button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--sea) 11%, transparent);
+}
+.sy-sources button:only-child {
+  display: none;
+}
+.sy-sources:not(:has(button:nth-child(2))) {
+  display: none;
+}
+
+.sy-chat .sy-examples {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.sy-chat .sy-examples > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  justify-content: space-between;
+}
+.sy-chat .sy-examples > div:last-child {
+  justify-content: flex-start;
+}
+.sy-chat .sy-examples > div:last-child button {
+  flex: 1;
+  min-width: 0;
+  max-width: 88px;
+  height: 66px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--bubble);
+}
+.sy-chat .sy-examples button[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--sea);
+}
+.sy-chat .sy-examples button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.sy-chat .sy-examples img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 7px;
+}
+
+.sy-chat .sy-refine {
+  margin-block: 12px;
+  border-inline-start: 2px solid var(--sea);
+  padding: 4px 0 4px 12px;
+}
+.sy-chat .sy-refine strong {
+  font-size: 13px;
+}
+.sy-chat .sy-refine .sy-choices {
+  margin: 6px 0 0;
+}

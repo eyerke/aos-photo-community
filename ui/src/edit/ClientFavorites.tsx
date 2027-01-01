@@ -77,7 +77,7 @@ export function ClientFavorites({ shootId, photos, scoped, close, apply }: {
           <button className="ml-auto underline underline-offset-2" onClick={()=>setMatches(undefined)}>Change list</button>
         </div>
         {issue ? <p role="alert">{issue}</p> :
-          <p>This replaces the proof selection. Your ratings, picks and training examples stay unchanged.</p>}
+          <p>This replaces the proof selection. Your ratings, flags and training examples stay unchanged.</p>}
         <ul>{matches.slice(0,60).map(({id,name})=>{
           const photo=lookup.get(id)
           return <li key={id}>

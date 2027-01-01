@@ -5,7 +5,7 @@ type Curve={baseline_ev:number;lut:number[];lut_x_log2_linear:number[]}
 const clamp=(x:number)=>Math.max(0,Math.min(1,x))
 const shoulder=(x:number,knee:number)=>x<=knee ? x : 1-(1-knee)*Math.exp(-(x-knee)/(1-knee))
 
-export function exposureTable(ev:number,base:Map<string,number>,curve:Curve|null) {
+export function exposureTable(ev:number,base:Map<string,number>,curve:Curve|null,sonyPreview=false) {
   const amount=(name:string)=>(base.get(name+"2012")??0)/100
   const shadows=amount("Shadows"),highlights=amount("Highlights")
   const whites=amount("Whites"),blacks=amount("Blacks"),contrast=amount("Contrast")
@@ -37,6 +37,13 @@ export function exposureTable(ev:number,base:Map<string,number>,curve:Curve|null
   }
   const gain=2**ev
   const roll=jpegShoulder || (base.get("Exposure2012")??0)+ev>0
+  // A rendered Sony preview has a softer highlight shoulder than the native
+  // inverse ramp. Blend in display odds for small lifts, tapering out for
+  // large corrections where compressed highlights carry little information.
+  const weight=sonyPreview && curve && ev>0
+    ? .8*clamp((1-ev)/.5)*clamp((2.25-(base.get("Exposure2012")??0))/.5)
+    : 0
+  const odds=2**(1.75*ev)
   const response:number[]=[]
   let index=0
   // Walk sorted samples once. Flat regions of a finished photograph cannot
@@ -56,7 +63,8 @@ export function exposureTable(ev:number,base:Map<string,number>,curve:Curve|null
     const value=!index ? y : high>=probe ? render(linear*gain,roll)+(y-probe)
       : (response[i-1]??0)+1/256
     const directed=ev>0 ? Math.max(y,value) : Math.min(y,value)
-    response.push(Math.max(response[i-1]??0,clamp(directed)))
+    const shoulderValue=y*odds/(1+y*(odds-1))
+    response.push(Math.max(response[i-1]??0,clamp(directed+weight*(shoulderValue-directed))))
   }
   return response
 }

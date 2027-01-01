@@ -331,7 +331,15 @@ def test_audit_after_remount_without_card(client, card, tmp_path):
     assert client.get(f"/backups/{changed['id']}/receipt", headers=AUTH).status_code == 404
     assert file.read_bytes() == b"x"*len(b"frame.jpg")
     file.unlink()
-    assert audit()["state"] == "paused" and not file.exists()
+    missing = audit()
+    assert missing["state"] == "paused" and not file.exists()
+    assert "Missing from the second backup · frame.jpg" in missing["message"]
+    assert "rebuild" in missing["message"]
+    assert client.get(f"/backups/{missing['id']}/receipt", headers=AUTH).status_code == 404
+    first = a / source.name / file.name
+    first.rename(file)
+    assert "Missing from the primary backup · frame.jpg" in audit()["message"]
+    file.rename(first)
     file.hardlink_to(a / source.name / file.name)
     assert "same file" in audit()["message"]
     file.unlink()
@@ -523,3 +531,58 @@ def test_drive_replaced_while_sealing_receipt(card, monkeypatch):
     monkeypatch.setattr(backup, "_snapshot", replace_primary)
     with pytest.raises(backup.BackupError, match="Destination changed"):
         run(card)
+
+
+def test_two_device_recovery_rehearsal(client, tmp_path):
+    """Opt in with a disposable destination parent on a second device."""
+    import os
+    import shutil
+    from tempfile import TemporaryDirectory
+
+    external = os.environ.get("AOS_REHEARSAL_VOLUME")
+    if not external:
+        pytest.skip("Set AOS_REHEARSAL_VOLUME to exercise a real second drive")
+    volume = Path(external).resolve(strict=True)
+    assert volume.is_mount() and volume.stat().st_dev != tmp_path.stat().st_dev
+    fixtures = Path(__file__).resolve().parents[2] / "tests/fixtures/raws/sample-shoot"
+    source = tmp_path / "Camera"
+    source.mkdir()
+    for raw in fixtures.glob("*.ARW"):
+        shutil.copyfile(raw, source / raw.name)
+        (source / raw.with_suffix(".xmp").name).write_text("<xmp>rehearsal</xmp>")
+
+    def hashes(folder):
+        return {p.name: sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()
+                if p.is_file() and not p.name.startswith(".")}
+
+    original = hashes(source)
+    assert len(original) >= 6
+    primary = tmp_path / "Primary"
+    replacement = tmp_path / "Replacement"
+    primary.mkdir()
+    replacement.mkdir()
+    with TemporaryDirectory(dir=volume, prefix=".studio-verify-") as scratch:
+        secondary = Path(scratch)
+        card = source, primary, secondary
+        cancel = threading.Event()
+
+        def pause(n, name, step):
+            if n == 2 and step == 1:
+                cancel.set()
+
+        with pytest.raises(backup.Paused):
+            run(card, cancel, pause)
+        assert not list(secondary.rglob("*.partial"))
+        engine = client.app.state.engine
+        manager = backup.BackupManager(engine)
+        plan = backup.plan(str(source), [str(primary), scratch])[0]
+        assert plan["outputs"][1]["existing"] > 0
+        job = manager.start(plan)
+        assert manager.lock.acquire(timeout=90)
+        manager.lock.release()
+        assert hashes(source) == hashes(primary / source.name) == hashes(secondary / source.name) == original
+        source.rename(tmp_path / "Card offline")
+        primary.rename(tmp_path / "Primary offline")
+        recovery = backup._rebuild_plan(engine.db, job, [scratch, str(replacement)])
+        backup._rebuild(*recovery, threading.Event(), lambda *_: None)
+        assert hashes(replacement / source.name) == hashes(secondary / source.name) == original

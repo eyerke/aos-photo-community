@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { ScanFace, Check, ChevronLeft, ChevronRight, Star, Undo2, X } from "lucide-react"
+import { ScanFace, Check, Flag, ChevronLeft, ChevronRight, Star, Undo2, X } from "lucide-react"
 import { Button } from "../components/ui/button.tsx"
 import { typingTarget } from "../shortcuts.tsx"
 import { SurveyPhoto } from "./SurveyPhoto.tsx"
@@ -117,7 +117,7 @@ export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onL
         const result = await api<{frames:Frame[];undo_token?:string}>(base+"/"+action,{method:"POST",body:JSON.stringify(body)})
         onFrames(result.frames)
         setPayload(prev=>prev?.key===key ? {...prev,data:{...prev.data,undo_token:result.undo_token}} : prev)
-        setNote(action==="undo"?"Restored previous flags and ratings.":"Kept "+tiles.find(f=>f.id===winner)?.filename+" · "+(tiles.length-1)+" rejected")
+        setNote(action==="undo"?"Restored previous flags and ratings.":"Flagged "+tiles.find(f=>f.id===winner)?.filename+" · "+(tiles.length-1)+" rejected")
       }
     } catch(err) {setProblem(err instanceof Error ? err.message : "Unable to save.")}
     finally {setBusy(false)}
@@ -140,10 +140,10 @@ export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onL
         <button aria-label="Next set" disabled={start+size>=pool.length || busy} onClick={()=>onFocus(pool[start+size].id)}><ChevronRight/></button>
       </div>}
       <div className="burst-buttons">
-        <Button size="sm" disabled={busy||!data?.undo_token} aria-label="Undo survey pick" data-testid="pick-best-undo" title="Undo the last survey pick in this shoot" onClick={()=>void save("undo")}><Undo2 size={14}/>Undo</Button>
+        <Button size="sm" disabled={busy||!data?.undo_token} aria-label="Undo burst decision" data-testid="pick-best-undo" title="Restore the previous flags and ratings" onClick={()=>void save("undo")}><Undo2 size={14}/>Undo</Button>
         <Button size="sm" variant="primary" data-testid="pick-best-reject" disabled={busy||!data||!ready||tiles.length<2}
-          title="Pick the marked photo with at least four stars and reject the others shown"
-          onClick={()=>void save("pick-best")}>{tiles.length<2?"One photo":"Keep 1 · Reject "+(tiles.length-1)}</Button>
+          title="Flag the chosen photo with at least four stars and reject the others shown"
+          onClick={()=>void save("pick-best")}>{tiles.length<2?"One photo":"Flag 1 · Reject "+(tiles.length-1)}</Button>
       </div>
     </div>
     {missing && <p role="alert">A preview failed. <button onClick={()=>{setPreviews({});retry(n=>n+1)}}>Retry previews</button></p>}
@@ -154,14 +154,14 @@ export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onL
         const row = data?.frames[i]
         const keep = frame.id===winner
         const eye = row?.blink?"Blink":row?.eyes==="open"?eyeLabel(frame):row?.eyes==="partial"?"Partial blink":row?.eyes==="no_faces"?"No face":"Eyes uncertain"
-        return <article key={frame.id} data-active={frame.id===activeId} data-testid="burst-survey-tile">
+        return <article key={frame.id} data-active={frame.id===activeId} data-chosen={keep} data-testid="burst-survey-tile">
           <SurveyPhoto faces={faces[i]} key={attempt} frame={frame} active={frame.id===activeId} busy={busy}
             focus={focus} setFocus={setFocus} onFocus={()=>onFocus(frame.id)}
             onReady={loaded=>setPreviews(prev=>({...prev,[frame.id]:loaded}))}/>
           <div className="burst-caption">
             <button className="burst-winner" data-testid="survey-winner" aria-pressed={keep} disabled={!row||busy}
               aria-label={"Keep "+frame.filename} onClick={()=>{setChoice({key,id:frame.id});onFocus(frame.id);setNote("")}}>
-              {keep && <Check size={14}/>} {keep?"Keeper":"Choose"}
+              {keep && <Check size={14}/>} {keep?"Chosen":"Choose"}
             </button>
             <span title={frame.filename}>{frame.filename}</span>
             {data?.best_id===frame.id && <small>Suggested</small>}
@@ -174,8 +174,8 @@ export function BurstSurvey({shootId, frames, activeId, selectedIds, layout, onL
               aria-label={"Rate "+frame.filename+" "+star+" stars"} data-lit={(frame.rating??0)>=star}
               onClick={()=>void save("flag",frame.id,{rating:frame.rating===star?0:star})}><Star/></button>)}</div>
             <div>{[1,-1].map(pick=><button key={pick} disabled={busy||!row} data-testid={pick===1?"survey-pick":"survey-reject"}
-              aria-label={(pick===1?"Pick ":"Reject ")+frame.filename} aria-pressed={frame.pick===pick}
-              onClick={()=>void save("flag",frame.id,{pick:frame.pick===pick?0:pick})}>{pick===1?<Check/>:<X/>}</button>)}</div>
+              aria-label={(pick===1?"Flag ":"Reject ")+frame.filename} aria-pressed={frame.pick===pick}
+              onClick={()=>void save("flag",frame.id,{pick:frame.pick===pick?0:pick})}>{pick===1?<Flag/>:<X/>}</button>)}</div>
           </div>
         </article>
       })}

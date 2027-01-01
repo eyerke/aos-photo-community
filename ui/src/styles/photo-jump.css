@@ -25,8 +25,6 @@
 .jump-results [role=option]>span:last-child {gap:4px;color:#ffda98;font-size:12px}
 .jump-preview {min-height:0;min-width:0;position:relative}
 .jump-preview .photo-thumb {height:100%;aspect-ratio:auto;border-radius:10px;background:#080809}
-.jump-preview button {position:absolute;bottom:12px;right:12px;color:white;background:#141417e8;border:1px solid #ffffff30;backdrop-filter:blur(10px)}
-.jump-preview button:hover {background:#173734;color:var(--accent-tint)}
 .jump-empty {display:grid;place-content:center;justify-items:center;gap:6px;position:absolute;inset:0}
 .jump-empty button {color:var(--accent-tint)}
 .jump-footer {padding:11px 20px;justify-content:space-between;font-size:11px;font-variant-numeric:tabular-nums}
@@ -76,15 +74,58 @@
 :root .photo-jump .jump-results small {font-size:12px;color:var(--muted)}
 :root .photo-jump .jump-results [role=option]>span:last-child {color:var(--warn)}
 :root .photo-jump .jump-preview>.photo-thumb {border-radius:17px;background:#101012}
-:root .photo-jump .jump-preview button {
-  background:#fff;color:#1a1a1a;height:37px;padding-inline:16px;border:none;box-shadow:0 2px 12px #0003;
-  font-weight:600;bottom:16px;right:16px
-}
-:root .photo-jump .jump-preview button:hover {background:#ededed}
 :root .photo-jump .jump-footer {font-size:12px;padding:1px 4px}
 @media(max-width:660px) {
   :root[data-theme] .photo-jump {padding:12px}
   :root .photo-jump .jump-main {grid-template-columns:minmax(0,1fr)}
   :root .photo-jump .jump-filters {gap:4px;flex-wrap:wrap}
   :root .photo-jump .jump-filters button {font-size:12px;padding-inline:7px}
+}
+
+/* Keep the timeline in the chooser so the contact sheet retains its full height. */
+:root[data-theme] .photo-jump:has(.jump-timeline) {height:min(760px,94dvh);width:min(1032px,96vw)}
+.jump-timeline,.jump-hours {display:flex;align-items:center;gap:7px;min-width:0}
+.jump-timeline {padding-block:3px;flex:none}
+.jump-hours {position:relative;flex:1;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;padding:3px}
+:root .photo-jump .jump-timeline>button {padding:0;flex:none;width:24px;background:var(--tray)}
+:root .photo-jump .jump-timeline>button:disabled {opacity:.35}
+:root .photo-jump .jump-hours button {
+  position:relative;flex:1;min-width:68px;max-width:124px;height:auto;padding:0;flex-direction:column;
+  font-size:12px;gap:6px;letter-spacing:.005em;border-radius:10px;line-height:1.25;font-weight:550
+}
+:root .photo-jump .jump-hours .photo-thumb {
+  height:clamp(46px,7.1dvh,64px);width:100%;background:var(--mat);border-radius:8px;aspect-ratio:auto
+}
+.jump-hours button small {display:block;color:var(--muted);margin-bottom:1px;font-size:11px}
+:root .photo-jump .jump-hours button:is(:hover,[data-preview=true],[aria-pressed=true]) {background:transparent;color:var(--ink)}
+:root .jump-hours button[data-preview=true] .photo-thumb {outline:1px solid var(--muted);outline-offset:1px}
+:root .jump-hours button:is(:hover,[aria-pressed=true]) .photo-thumb {outline:2px solid var(--accent-tint);outline-offset:1px}
+:root .photo-jump .jump-hours button[aria-pressed=true],:root .photo-jump button.jump-clear-time {color:var(--accent-tint);font-weight:620}
+:root .photo-jump button.jump-clear-time {background:var(--tint);gap:5px}
+.jump-results time {white-space:nowrap;font-size:11px;color:var(--muted)}
+.jump-caption {flex:1;text-align:center;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1230px) {
+  .cull-browse .grid-jump span {display:none}
+}
+@media(max-width:850px) {
+  .jump-results time,.jump-caption {display:none}
+}
+@media(max-height:570px) {
+  :root[data-theme] .photo-jump:has(.jump-timeline) {gap:6px;padding:10px}
+  .jump-timeline {padding:0}
+  :root .photo-jump .jump-hours .photo-thumb {height:32px}
+}
+:root .photo-jump .jump-footer {min-height:34px;gap:10px;white-space:nowrap}
+:root .photo-jump .jump-footer button {
+  background:var(--primary);color:var(--on-primary);height:34px;padding-inline:16px;font-weight:600
+}
+:root .photo-jump .jump-footer button:hover {opacity:.88}
+.jump-compare {display:flex;align-items:center;margin-left:auto;padding:3px;border-radius:24px;background:var(--tray)}
+:root .photo-jump .jump-compare button {height:28px;font-size:12px;background:transparent;min-width:62px}
+:root .photo-jump .jump-compare button[aria-pressed=true] {background:var(--paper);color:var(--ink);box-shadow:0 1px 4px #0001}
+:root .photo-jump .jump-filters {flex-wrap:wrap}
+@media(max-width:660px) {
+  .jump-compare {display:none}
+  :root .photo-jump .jump-footer {padding:0;font-size:11px}
+  :root .photo-jump .jump-footer button {padding-inline:10px;font-size:12px}
 }

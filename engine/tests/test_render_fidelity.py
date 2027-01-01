@@ -529,3 +529,73 @@ def test_detail_rejects_truncated_or_unsupported_previews(client, tmp_path, monk
     assert not engine.detail_cached(fid)
     engine.db.execute("UPDATE frames SET preview_only=1 WHERE id=?", (fid,))
     assert engine.prepare_detail("sht_r", fid)["state"] == "unsupported"
+
+
+def test_interrupted_slider_uses_working_pixels_without_raw_decode_or_agent_writes(data_root, tmp_path, monkeypatch):
+    from aos_photo.agent_session import catalog_preview, small_jpeg
+    from aos_photo.proof import proof_sheet
+
+    raw = tmp_path / "frame.ARW"
+    raw.write_bytes(b"not a RAW")
+    preview = tmp_path / "screen.jpg"
+    Image.new("RGB", (80, 60), "blue").save(preview)
+    engine = Engine(data_root)
+    fid = _seed_engine(engine, raw, preview)
+    frame = engine.get_frame(fid)
+    folder = data_root / "linear"
+    folder.mkdir(exist_ok=True)
+    cache = folder / f"{fid}-white2-sat15360-orient-rgbcam-f32.npy"
+    np.save(cache, np.full((96, 128, 3), .2, np.float32))
+    monkeypatch.setattr("aos_engine.service.render_linear", lambda *a, **kw: pytest.fail("Decoded source"))
+    assert engine._rerender(fid)
+    stale = Path(engine.prediction(fid)["after_path"])
+    old = stale.read_bytes()
+    engine.override(fid, "Exposure2012", 1., individual=True, defer_preview=True, shoot_id="sht_r")
+    assert engine.pending_review_bytes("other", fid) is None
+    assert not engine.prediction(fid)["after_path"]
+    first = catalog_preview(engine, frame, "catalog")
+    assert first["_images"] != [small_jpeg(old)]
+    proof = proof_sheet(engine, "sht_r")
+    assert proof["frames"][0]["rendered"]
+    assert stale.read_bytes() == old and not engine.prediction(fid)["after_path"]
+    renders = []
+    real = engine._render_review
+
+    def publish(key):
+        renders.append(key)
+        return real(key)
+
+    monkeypatch.setattr(engine, "_render_review", publish)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert set(pool.map(engine.screen_preview, [fid]*8)) == {str(stale)}
+    assert renders == [fid]
+    assert first["_images"] == [small_jpeg(stale.read_bytes())]
+    assert proof_sheet(engine, "sht_r") == proof
+    assert len(engine.db.query("SELECT * FROM overrides")) == 1
+    assert not raw.with_suffix(".xmp").exists()
+
+
+def test_pending_proof_refuses_missing_pixels_and_mid_render_changes(data_root, tmp_path, monkeypatch):
+    from aos_photo.agent_session import catalog_preview
+    from aos_photo.proof import proof_sheet
+
+    raw = tmp_path / "offline.ARW"
+    raw.write_bytes(b"placeholder")
+    preview = tmp_path / "original.jpg"
+    Image.new("RGB", (32, 32), "red").save(preview)
+    engine = Engine(data_root)
+    fid = _seed_engine(engine, raw, preview)
+    frame = engine.get_frame(fid)
+    monkeypatch.setattr("aos_engine.service.render_linear", lambda *a, **kw: pytest.fail("Decoded source"))
+    with pytest.raises(ValueError):
+        catalog_preview(engine, frame, "catalog")
+    assert "No edited preview" in proof_sheet(engine, "sht_r")["frames"][0]["issues"]
+
+    def change(key, control, amount):
+        assert control == "studio_current"
+        engine.override(fid, "Exposure2012", 1., individual=True, defer_preview=True, shoot_id="sht_r")
+        return preview.read_bytes()
+
+    monkeypatch.setattr(engine, "adjustment_proof", change)
+    assert engine.pending_review_bytes("sht_r", fid) is None
+    assert engine.prediction(fid)["after_path"] is None

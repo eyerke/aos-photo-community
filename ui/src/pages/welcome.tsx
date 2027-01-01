@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, ArrowRight, FolderOpen, Aperture, Check, CirclePlay, Cloud, Heart, Image, Images, LockKeyhole, ScanFace, UserRound } from "lucide-react"
+import { Guidance } from "../components/StudioGuidance.tsx"
 import { PhotoWordmark } from "../components/PhotoWordmark.tsx"
 import { SessionKey } from "../components/PhotoCritique.tsx"
 import { Feedback } from "../components/Feedback.tsx"
@@ -104,7 +105,7 @@ export function WelcomePage() {
           <small><LockKeyhole size={14}/>On your Mac. No account or API key needed.</small>
         </>}
         {step===1 && <>
-          <p>Pick a starting look. You can change it on every import.</p>
+          <p>Choose a starting look. You can change it on every import.</p>
           <div className="genre-list" role="group" aria-label="Photography workflow">
             {(Object.keys(workflows) as Genre[]).map(key=>{
               const Icon=symbols[key]
@@ -124,13 +125,13 @@ export function WelcomePage() {
             <button className="tour-secondary" onClick={()=>setConnect(true)}>Set up OpenAI</button></div>
         </>}
         {step===3 && <>
-          <p>Learn from your Lightroom Classic catalog, RAWs with XMP sidecars or finished edits.</p>
-          <div className="welcome-fact"><Aperture/><div><strong>Your style stays on this Mac</strong><p>Review eligible edits before training. You can also start later from Presets.</p></div></div>
+          <Guidance/>
+          <div className="welcome-fact"><Aperture/><div><strong>Your style stays on this Mac</strong><p>Start with a ready-made look or use photos you’ve already edited. You choose what Studio remembers.</p></div></div>
           <div className="welcome-choices"><button className="tour-primary" disabled={!!busy} onClick={()=>go(4)}>Start with a preset</button>
             <button className="tour-secondary" disabled={!!busy} onClick={()=>void enter("/onboarding?from=welcome")}>Set up your style</button></div>
         </>}
         {step===4 && <>
-          <p>Try the included photos or choose a folder of your own. You’ll review every pick before export.</p>
+          <p>Try the included photos or choose a folder of your own. Review your photos before exporting.</p>
           <button className="welcome-selection" onClick={()=>go(1)} disabled={!!busy}>
             <Aperture size={16}/><span>{genre ? workflows[genre][1] : "Starter Profile"}</span>Change
           </button>
@@ -151,7 +152,7 @@ export function WelcomePage() {
       {film && !offline ? <video src="https://studioy.co/images/photo/welcome.mp4" controls autoPlay muted playsInline
         className="w-full rounded-lg" aria-label="A silent tour with on-screen titles" onError={()=>setOffline(true)}/> :
         <p>Film unavailable. <ResourceLink resource="film">Open in browser</ResourceLink> or try the sample shoot offline.</p>}
-      <p className="mt-3">From import to delivery · Review picks, compare edits and export finished photos.</p>
+      <p className="mt-3">From import to delivery · Flag photos, compare edits and export finished photos.</p>
     </Modal>
     <Modal open={connect} onOpenChange={setConnect} title="Set up OpenAI" footer={<div className="flex justify-end"><button className="photo-resource" onClick={()=>setConnect(false)}>Done</button></div>}>
       <p className="mb-4">For optional critiques only. API billing is separate from ChatGPT. You can manage or remove your key in Settings → Providers.</p>

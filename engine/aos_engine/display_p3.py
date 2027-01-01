@@ -60,7 +60,8 @@ def raw_source(path: Path) -> np.ndarray:
     return _render_rawpy(path, half_size=False, retain_negative=True)
 
 
-def raw_chroma(scene: np.ndarray, developed: np.ndarray, sliders: dict, temp: float, tint: float) -> np.ndarray:
+def raw_chroma(scene: np.ndarray, developed: np.ndarray, sliders: dict, temp: float, tint: float,
+               *, camera: str | None = None) -> np.ndarray:
     """Reuse the decoded buffer for the fraction beyond each sRGB primary.
 
     A negative linear component is a real camera color outside sRGB. Store
@@ -68,12 +69,15 @@ def raw_chroma(scene: np.ndarray, developed: np.ndarray, sliders: dict, temp: fl
     This consumes scene in place and clips the developed buffer for masks.
     The positive, bounded result can follow the same crop and rotation.
     """
+    from aos_engine import sony_white
     from aos_engine.pipeline import _finite_slider, _wb_gains, srgb_to_linear
 
     gains = _wb_gains(temp, _finite_slider(sliders, "Temperature", temp),
                       tint, _finite_slider(sliders, "Tint", tint))
     for top in range(0, len(scene), 128):
         band = scene[top:top+128]
+        if sony_white.KEY in sliders:
+            band[:] = sony_white.transform(band, sliders, camera)
         if band.min() < 0:
             band *= gains
             peak = np.maximum(np.maximum(band[..., 0], band[..., 1]), band[..., 2])

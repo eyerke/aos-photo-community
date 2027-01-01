@@ -28,6 +28,16 @@ type SnapshotPayload = {
   can_redo: boolean
 }
 
+async function readSnapshots(frameId: string) {
+  const data = await api<SnapshotPayload>(`/frames/${frameId}/snapshots`)
+  if (!Array.isArray(data?.snapshots) || !Array.isArray(data.history) ||
+      data.snapshots.some(item => !item?.id || typeof item.name !== "string") ||
+      data.history.some(item => !item?.id || !Array.isArray(item.deltas))) {
+    throw new Error("Couldn’t load this photo’s history.")
+  }
+  return data
+}
+
 function stamp(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
@@ -49,12 +59,13 @@ export function SnapshotsPanel({
   const [payload, setPayload] = useState<SnapshotPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [auditOpen, setAuditOpen] = useState(false)
   const [renameId, setRenameId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState("")
 
   const load = useCallback(async () => {
-    const next = await api<SnapshotPayload>(`/frames/${frameId}/snapshots`)
+    const next = await readSnapshots(frameId)
     revealChanges.current = true
     setPayload(next)
   }, [frameId])
@@ -67,25 +78,33 @@ export function SnapshotsPanel({
 
   useEffect(() => {
     let live = true
-    api<SnapshotPayload>(`/frames/${frameId}/snapshots`)
-      .then((next) => {
+    // A same-turn remount should not issue a stale read ahead of the live one.
+    queueMicrotask(async () => {
+      if (!live) return
+      try {
+        const next = await readSnapshots(frameId)
         if (live) {setError(null); setPayload(next)}
-      })
-      .catch((err: Error) => {
-        if (live) setError(err.message)
-      })
+      } catch (err) {
+        if (live) setError(err instanceof Error ? err.message : "Couldn’t load this photo’s history.")
+      }
+    })
     return () => {
       live = false
     }
-  }, [frameId])
+  }, [frameId, attempt])
 
   async function run(work: () => Promise<unknown>, restored = false) {
     setBusy(true)
     setError(null)
     try {
       await work()
-      await load()
       if (restored) onRestored?.()
+      try {
+        await load()
+      } catch {
+        setPayload(null)
+        setError("Change saved. Reload this photo’s history to see it.")
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "That snapshot action did not finish.")
     } finally {
@@ -112,7 +131,7 @@ export function SnapshotsPanel({
         <button
           type="button"
           data-testid="snapshot-save"
-          disabled={busy || !name.trim()}
+          disabled={busy || !payload || !name.trim()}
           onClick={() =>
             void run(() =>
               api(`/frames/${frameId}/snapshots`, { method: "POST", body: JSON.stringify({ name: name.trim() }) }),
@@ -123,11 +142,15 @@ export function SnapshotsPanel({
         </button>
       </div>
       {error && (
-        <p className="snap-error" data-testid="snapshots-error">
+        <p className="snap-error" data-testid="snapshots-error" role="alert">
           {error}
+          {!payload && <button type="button" className="ml-2 underline" onClick={()=>{
+            setError(null)
+            setAttempt(value=>value+1)
+          }}>Retry</button>}
         </p>
       )}
-      {!payload?.snapshots.length && <p className="snap-empty">No named snapshots yet.</p>}
+      {payload && !payload.snapshots.length && <p className="snap-empty">No named snapshots yet.</p>}
       {!!payload?.snapshots.length && (
         <ul className="snap-list" data-testid="snapshot-list">
           {payload.snapshots.map((item) => (

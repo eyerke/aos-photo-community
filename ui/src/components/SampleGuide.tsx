@@ -9,7 +9,7 @@ export function SampleGuide({ ready, compare, close }: {
   const prompts = ["Your first edit is ready. See it beside the original.",
     "Original on the left. Check the light and color on the right.",
     "Drag Exposure to adjust the light. Press ⌘Z to undo.",
-    "Use the filmstrip to switch photos. Choose Cull to review picks or Export to save copies."]
+    "Use the filmstrip to switch photos. Choose Cull to flag photos or Export to save copies."]
   function advance() {
     if (step===3) return close()
     if (step<2) compare(step===0 ? "side":"after")

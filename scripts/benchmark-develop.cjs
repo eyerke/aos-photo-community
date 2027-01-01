@@ -5,9 +5,12 @@ const assert=require("node:assert/strict")
 async function benchmark(page,shoot) {
   const base="/shoots/"+shoot
   const {frames}=await (await page.request.get("/engine"+base+"/frames?review=true")).json()
-  assert(frames.length>=53,"Use at least 53 edited frames")
-  const ids=frames.slice(0,53).map(row=>row.id)
-  assert.equal(new Set(ids).size,53)
+  const presses=process.argv[3]==="--raw-burst"?4:process.argv[3]==="--raw-keys"?1:0
+  const required=presses?20:53
+  assert(frames.length>=required,`Use at least ${required} edited frames`)
+  const ids=frames.slice(0,required).map(row=>row.id)
+  assert.equal(new Set(ids).size,required)
+  if(presses) return rawKeys(page,base,ids,presses)
   if(process.argv[3]==="--paint-and-edit") return capture(page,base,ids)
   const image=page.getByTestId("after-image")
   const slider=page.getByTestId("exposure-slider")
@@ -106,7 +109,11 @@ async function capture(p,base,ids){
    let elapsed=performance.now()-t
    assert(!last.equals(snap))
    await slider.waitFor()
-   assert((await photo.getAttribute('src')).includes(ids[i]))
+   await p.waitForFunction(id=>{
+     const img=document.querySelector('[data-testid=after-image]')
+     return img?.src.includes("/"+id+"/") && img.complete && img.naturalWidth
+   },ids[i])
+   await photo.evaluate(img=>img.decode())
    const settled=await shot(center)
    if(!snap.equals(settled)){
      transitions++
@@ -138,12 +145,15 @@ async function capture(p,base,ids){
    const src=await photo.getAttribute("src")
    assert(await slider.evaluate(el=>el===document.activeElement))
    const t=performance.now()
-   await p.keyboard.press(i%2?'ArrowLeft':'ArrowRight')
+   const previous=Number(await slider.getAttribute("aria-valuenow"))
+   await p.keyboard.press(i%2?'ArrowDown':'ArrowUp')
    let snap
    do{snap=await shot(control)}while(prev.equals(snap)&&performance.now()-t<1000)
    const elapsed=performance.now()-t
    assert(!prev.equals(snap))
    await p.waitForFunction(src=>{const img=document.querySelector('[data-testid=after-image]');return img&&img.getAttribute('src')!==src&&img.complete&&img.naturalWidth},src)
+   assert((await photo.getAttribute("src")).includes("/"+ids[28]+"/"),"Adjustment changed photo")
+   assert.equal(Number(await slider.getAttribute("aria-valuenow")),Number((previous+(i%2?-.01:.01)).toFixed(2)))
    const rendered=await shot(center)
    const end=performance.now()-t
    assert(!rendered.equals(last))
@@ -155,6 +165,85 @@ async function capture(p,base,ids){
   show(thumb)
   console.log("Settled preview")
   show(renders)
+}
+
+// Keyboard-to-visible-pixel test on an isolated, edited RAW catalog. Never
+// count a different frame, a moving thumb or the readout as a photo update.
+async function rawKeys(page,base,ids,presses){
+  const image=page.getByTestId("after-image")
+  const slider=page.getByTestId("exposure-slider").getByRole("slider")
+  const results=[]
+  let target, expected=[], requests=0, deferred=0
+  const unexpected=[]
+  await page.route("**/shoots/*/overrides",route=>{
+    const edit=route.request().postDataJSON()
+    if(edit.frame_id!==target || edit.slider!=="Exposure2012" || edit.individual!==true ||
+       requests>=presses || edit.value!==expected[requests++]){
+      unexpected.push(edit)
+      return route.abort()
+    }
+    if(edit.defer_preview){
+      if(requests===presses){
+        unexpected.push(edit)
+        return route.abort()
+      }
+      deferred++
+    }
+    return route.continue()
+  })
+  page.setDefaultTimeout(30000)
+  for(const [i,id] of ids.slice(0,20).entries()){
+    const start=performance.now()
+    if(!i) await page.goto(base+"/edit/"+id)
+    else await page.keyboard.press("ArrowRight")
+    await page.waitForFunction(id=>{
+      const el=document.querySelector('[data-testid="after-image"]')
+      return el?.src.includes("/"+id+"/") && el.complete && el.naturalWidth
+    },id)
+    if(!i) await slider.focus()
+    await page.waitForFunction(()=>document.activeElement?.closest('[data-testid="exposure-slider"]'))
+    const nav=performance.now()-start
+    const src=await image.getAttribute("src")
+    const area=await image.boundingBox()
+    assert(area && area.width>=128 && area.height>=128)
+    const clip={x:Math.round(area.x+area.width/2-64),y:Math.round(area.y+area.height/2-64),width:128,height:128}
+    const shot=()=>page.screenshot({clip})
+    const initial=await shot()
+    const before=Number(await slider.getAttribute("aria-valuenow"))
+    const delta=before>0.5 ? -.1 : .1
+    target=id
+    expected=Array.from({length:presses},(_,n)=>Number((before+delta*(n+1)).toFixed(2)))
+    requests=0
+    deferred=0
+    const write=page.waitForResponse(r=>r.url().endsWith("/overrides") &&
+      r.request().postDataJSON().value===expected.at(-1))
+    const rev=Number(new URL(src,page.url()).searchParams.get("rev"))
+    const t=performance.now()
+    for(let n=0;n<presses;n++)await page.keyboard.press(delta>0?"Shift+ArrowUp":"Shift+ArrowDown")
+    let snap
+    do{snap=await shot()}while(snap.equals(initial) && performance.now()-t<5000)
+    const pixels=performance.now()-t
+    const response=await write
+    assert(response.ok() && requests===presses && !unexpected.length)
+    const saved=await response.json()
+    assert.equal(saved.frame_id,id)
+    assert.equal(saved.sliders.find(s=>s.name==="Exposure2012").value,expected.at(-1))
+    assert(!snap.equals(initial),"No visible change in center patch")
+    await page.waitForFunction(({revision,id})=>{
+      const el=document.querySelector('[data-testid="after-image"]')
+      return el?.src.includes("/"+id+"/") && el.complete && el.naturalWidth &&
+        Number(new URL(el.src).searchParams.get("rev"))===revision
+    },{revision:rev+presses,id})
+    const final=await shot()
+    assert(!final.equals(initial),"Saved patch did not change")
+    assert.equal(await slider.getAttribute("aria-valuenow"),String(expected.at(-1)))
+    results.push({frame:i+1,navigation:Math.round(nav),pixels:Math.round(pixels),saved:Math.round(performance.now()-t),deferred})
+    console.log(JSON.stringify(results.at(-1)))
+  }
+  for(const key of ["navigation","pixels","saved"]){
+    const values=results.map(row=>row[key]).sort((a,b)=>a-b)
+    console.log(key,{median:(values[9]+values[10])/2,p95:values[18],worst:values[19],under500:values.filter(t=>t<500).length})
+  }
 }
 
 async function main(){

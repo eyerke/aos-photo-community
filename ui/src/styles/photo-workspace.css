@@ -55,7 +55,7 @@
   :root .loupe-tools .review-dock fieldset {gap:4px}
   :root .loupe-tools .review-head {gap:4px}
   :root .photo-rail .inspection-zoom {width:auto}
-  :root .photo-rail .strip-nav {width:126px}
+  :root .photo-rail .strip-nav {width:136px;padding-inline:2px}
   :root .photo-rail .strip-nav>span {max-width:116px}
 }
 @media(max-width:760px) {
@@ -148,6 +148,10 @@
   position:static;width:auto;height:auto;max-height:100%;max-width:100%;border-radius:4px;
   box-shadow:0 1px 3px #0002;transition:box-shadow .14s ease;
 }
+/* Give the visibility observer a box before the image has intrinsic dimensions. */
+.filmstrip-slot .photo-thumb img[data-strip-src]:not([src]) {
+  width:100%;height:100%;visibility:hidden;
+}
 .filmstrip-slot:is(:hover,[data-selected=true]) .photo-thumb img {box-shadow:0 0 0 1.5px var(--muted)}
 .filmstrip-slot[data-selected=true] {background:var(--accent-soft)}
 .filmstrip-slot[data-active=true] {background:none}
@@ -171,4 +175,83 @@
   .panel-divider.film {display:none}
   .filmstrip {--height:60px;--tile-width:54px;padding-block:5px 1px}
   .strip-badges {gap:3px}
+}
+
+/* A batch already has a single count and scope. Mark only exceptions. */
+.filmstrip[data-uniform=true] .filmstrip-slot {background:none}
+.filmstrip[data-uniform=true] .strip-selected,
+.filmstrip[data-picks=true] .strip-pick {display:none}
+
+/* Keep the same selection control from proofs through the Lightroom handoff. */
+:root :is(.xmp-list,.proof-photos) label input.photo-choice {
+  appearance:none;flex:none;border-radius:50%;height:18px;width:18px;display:grid;place-items:center;
+  background:none;border:1.3px solid var(--muted);cursor:pointer
+}
+:root :is(.xmp-list,.proof-photos) label input.photo-choice:checked {
+  color:var(--paper);background:var(--accent-tint);border-color:transparent;
+}
+input.photo-choice:checked::after {
+  content:"";width:9px;height:5px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;
+  transform:translateY(-1px) rotate(-45deg)
+}
+input.photo-choice:disabled {cursor:default;opacity:.42}
+.filmstrip[data-quiet=true] .filmstrip-slot[data-active=false]:not(:hover,:focus-visible) .strip-pick[data-auto=true] {display:none}
+.filmstrip[data-quiet=true] .filmstrip-slot[data-active=false] .strip-badges span svg {color:var(--muted)}
+/* The editor already shows the active rating and flag above the photo.
+   Reveal the whole row together for comparison without moving the images.
+   Rejections, copy markers and batch checks stay visible. */
+@media (hover:hover) {
+  .filmstrip[data-edit=true]:not(:hover,:focus-within) .strip-badges > :is(span,.strip-pick,.strip-color) {
+    display:none;
+  }
+}
+/* Show the saved edit even when the next batch will use a different look. */
+.studio-inspector .look-jump span {max-width:64px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.edit-origin {display:grid;gap:3px;line-height:1.45;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.edit-origin strong {font-weight:570;color:var(--ink)}
+
+.edit-view-controls {display:contents}
+/* Share the window row at desktop widths. Leave the center navigation and
+   empty drag regions to the shell. Keep the controls mounted across resizes. */
+@media (min-width:1024px) {
+  :root .editing-workspace .studio-editbar {
+    --bar-edge:clamp(10px,1.65vw,26px);
+    --edit-start:var(--bar-edge);
+    position:fixed;inset:0 0 auto;height:var(--toolbar-height);min-height:0;
+    padding:0 calc(var(--bar-edge) + 188px) 0 var(--edit-start);
+    border:0;background:none;pointer-events:none;gap:6px;
+  }
+  :root:has(.studio-head[data-mac-window=true]) .editing-workspace .studio-editbar {
+    --edit-start:calc(var(--bar-edge) + 76px)
+  }
+  .studio-editbar :is(button,.edit-decisions,.original-actions) {pointer-events:auto}
+  .edit-view-controls {
+    display:flex;align-items:center;gap:6px;min-width:0;
+    max-width:calc(50vw - var(--edit-start) - 135px)
+  }
+  .edit-view-controls > :not(.edit-review) {flex:none}
+  :root .studio-editbar .edit-review {justify-content:flex-start}
+  :root .studio-editbar .review-trigger {padding-inline:8px;background:none}
+  :root .studio-editbar .review-trigger:is(:hover,[aria-expanded=true]) {background:var(--tray)}
+  :root .studio-editbar .reference-trigger span {display:none}
+  :root .studio-editbar .reference-trigger {width:30px;padding:0}
+  :root .studio-editbar .studio-actions {margin-left:auto;gap:2px}
+  :root .studio-editbar [data-testid=open-export] {height:34px;border-radius:18px}
+  :root .studio-editbar .studio-actions button {width:32px;min-width:32px;padding:0;justify-content:center}
+  :root .studio-editbar [data-testid=open-proof] span {display:none}
+  :root .studio-editbar .decision-bar.edit-decisions {left:min(35vw,435px);top:calc(100% - 5px)}
+}
+@media (min-width:1024px) and (max-width:1239px) {
+  :root .studio-editbar .studio-views button {min-width:28px;padding-inline:6px}
+  :root .studio-editbar .studio-actions button {width:28px;min-width:28px}
+  :root .studio-editbar [data-testid=open-export] {padding-inline:10px}
+  :root .studio-editbar [data-testid=open-export] svg {display:none}
+}
+
+@media (min-width:1024px) and (max-width:1099px) {
+  /* Leave space for the export count on large selections. */
+  :root .editing-workspace .studio-editbar {padding-right:calc(var(--bar-edge) + 136px)}
+  body:has(.editing-workspace) .sy-chat[data-place="edit"] button.sy-fab {width:36px;padding:0;justify-content:center}
+  body:has(.editing-workspace) .sy-chat[data-place="edit"] .sy-fab span {display:none}
+  :root .studio-editbar [data-testid=open-export] {gap:3px;padding-inline:7px}
 }

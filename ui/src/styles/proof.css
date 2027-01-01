@@ -24,12 +24,6 @@
 .proof-footer {flex-wrap:wrap}
 .proof-hidden {color:var(--accent-tint)}
 .proof-loading {justify-content:center;min-height:96px;flex-direction:column}
-.proof-photos[data-size="1"] {grid-template-columns:1fr}
-.proof-photos[data-size="2"] {grid-template-columns:repeat(2,minmax(0,1fr))}
-@media(min-width:800px) {
-  .proof-photos[data-size="3"] {grid-template-columns:repeat(3,minmax(0,1fr))}
-  .proof-photos:is([data-size="1"],[data-size="2"],[data-size="3"]) img {height:clamp(220px,calc(90dvh - 300px),620px)}
-}
 @media(max-width:800px) {
   [data-testid=proof-viewer] {padding:12px}
   .proof-navigation {display:flex}
@@ -44,7 +38,6 @@
   .proof-tools button {font-size:11px;padding-inline:6px;min-width:27px}
   .proof-tools,.proof-tools>div {gap:2px}
   .proof-repair span {display:none}
-  .proof-photos[data-size="1"] img {height:42dvh}
   .proof-controls button {padding-inline:7px}
 }
 @media(max-width:370px) {
@@ -69,3 +62,63 @@
 /* Keep the matching sheet visually separate from the proof grid beneath it. */
 .sheet-shade:has(+ [data-testid=client-favorites]) {z-index:51;background:rgb(0 0 0 / 34%)}
 [data-testid=client-favorites] {z-index:52}
+
+/* Keep proof selection in a stable caption, clear of the whole image. */
+:root [data-testid=proof-sheet] .proof-controls {background:var(--paper);padding-bottom:3px}
+:root [data-testid=proof-sheet] .proof-filters {border:0;background:var(--tray);padding:5px 8px;border-radius:18px;gap:6px}
+:root [data-testid=proof-sheet] .proof-search {background:var(--paper);border:1px solid var(--separator);border-radius:14px}
+:root [data-testid=proof-sheet] .proof-filters>div {gap:2px}
+:root [data-testid=proof-sheet] .proof-photos article>div {padding:10px 3px 2px}
+.proof-develop,.proof-develop img {border-radius:12px;background:var(--mat)}
+.proof-develop {overflow:hidden}
+.proof-photos article label {cursor:pointer;letter-spacing:-.01em}
+.proof-photos article[data-chosen=true] label {font-weight:550}
+.proof-photos article input {accent-color:var(--accent-tint)}
+.proof-photos .proof-expand {border-radius:50%}
+:root [data-testid=proof-sheet] .proof-footer {padding-top:12px;border-top:1px solid var(--separator)}
+@media(max-width:640px) {
+  :root [data-testid=proof-sheet] .proof-filters {padding:5px}
+  :root [data-testid=proof-sheet] .proof-photos article>div {padding-inline:0}
+}
+
+/* Justify each row from display dimensions. Fixed boxes keep a before/after
+   toggle or late image decode from moving the next checkbox. */
+.proof-density {display:grid;place-items:center;border-radius:50%;color:var(--muted);height:32px;width:32px}
+.proof-density:is(:hover,[aria-pressed=true]) {background:var(--paper);color:var(--ink)}
+.proof-photos {
+  --target:clamp(180px,26dvh,234px);--limit:360px;
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:start;gap:18px 14px;padding:5px 3px;
+}
+.proof-photos[data-large=true] {--target:clamp(280px,42dvh,410px);--limit:600px}
+.proof-photos article {
+  flex:var(--frame-ratio) 1 calc(var(--frame-ratio) * var(--target));
+  max-width:min(100%,calc(var(--frame-ratio) * var(--limit)));min-width:min(135px,100%);
+  color:var(--muted)
+}
+:root [data-testid=proof-sheet] .proof-photos img {
+  height:auto;aspect-ratio:var(--frame-ratio);max-height:clamp(170px,calc(90dvh - 300px),670px);
+  object-fit:contain;display:block
+}
+:root [data-testid=proof-sheet] .proof-photos article:focus-within {outline:0}
+.proof-photos article[data-chosen=true] .proof-develop {
+  outline:1.5px solid var(--accent-tint);outline-offset:2px
+}
+:root [data-testid=proof-sheet] .proof-photos article .proof-develop:focus-visible {outline:3px solid var(--ink);outline-offset:2px}
+:root [data-testid=proof-sheet] .proof-photos article label {padding:1px 0;min-height:23px}
+.proof-photos article .proof-expand {top:9px;right:9px}
+@media(max-width:640px){
+  .proof-photos {--target:150px;gap:12px 9px}
+  .proof-photos[data-large=true] article {flex-basis:100%}
+  :root [data-testid=proof-sheet] .proof-photos article>div {padding-top:6px}
+  .proof-footer [data-testid=proof-sidecars] svg {display:none}
+}
+
+/* Titles receive initial focus for safe keyboard dismissal. */
+:root [data-testid=proof-sheet]>h2:focus {outline:none}
+:root [data-testid=proof-sheet] .proof-filters [aria-keyshortcuts] {min-width:136px}
+@media(max-width:560px){
+  :root [data-testid=proof-sheet] .proof-filters [aria-keyshortcuts] {min-width:116px}
+  :root [data-testid=proof-sheet] .proof-footer>span {flex:1 0 100%;padding-bottom:4px}
+}
+.proof-exclude {margin-left:8px;padding:5px 11px;border-radius:18px;color:var(--ink);background:var(--tray);font-weight:500}
+.proof-exclude:hover {background:var(--hover)}

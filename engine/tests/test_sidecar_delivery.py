@@ -29,12 +29,14 @@ def test_delivery_selection_collisions_and_retry(client, tmp_path, monkeypatch):
         raw.write_bytes(b"original")
         frames.append({"id":key,"filename":raw.name,"path":str(raw)})
         predictions[key] = {"prediction_id":key,"sliders":[{"name":"Exposure2012","value":0.1}]}
+    frames[0].update(width=4000, height=6000)
     monkeypatch.setattr(engine,"list_frames",lambda _:frames)
     monkeypatch.setattr(engine,"predictions_for",lambda _:predictions)
     monkeypatch.setattr(engine,"get_shoot",lambda _:{"preset_id":"ey","preset_version":"1"})
     monkeypatch.setattr(engine,"_advance",lambda *_:None)
     base = "/shoots/sample/"
     plan = client.post(base+"write-plan",headers=TOKEN).json()
+    assert [(item["width"], item["height"]) for item in plan["items"]] == [(4000, 6000), (None, None), (None, None)]
     paths = [Path(item["staged"]) for item in plan["items"]]
     assert len(set(paths)) == 3
 
@@ -159,3 +161,33 @@ def test_staged_review_detects_file_and_source_changes_and_late_writes(client, t
     staged.symlink_to(raw.with_suffix(".xmp"))
     assert plan()["staged_revision"] is None
     assert send(offline)["files_updated"] == 0
+
+
+def test_export_clamp_preserves_newer_slider_edit(client, tmp_path, monkeypatch):
+    import json
+    from aos_engine import service
+
+    engine = client.app.state.engine
+    engine.db.execute("INSERT INTO shoots(id,name,path,status,created_at) VALUES('s','s',?,'edited','2026')",
+                      (str(tmp_path),))
+    for fid in ("stable", "changed"):
+        raw = tmp_path / f"{fid}.ARW"
+        raw.write_bytes(b"original")
+        engine.db.execute("INSERT INTO frames(id,shoot_id,filename,path) VALUES(?,'s',?,?)",
+                          (fid, raw.name, str(raw)))
+        engine.db.execute("INSERT INTO predictions(frame_id,shoot_id,prediction_id,sliders_json) VALUES(?,'s',?,?)",
+                          (fid, fid, json.dumps([{"name": "Temperature", "value": 1900}])))
+
+    newer = [{"name": "Temperature", "value": 5100}, {"name": "Tint", "value": 8}]
+
+    def interleave(raw, *args, **kwargs):
+        path = write_sidecar(raw, *args, **kwargs)
+        if raw.stem == "changed":
+            engine.db.execute("UPDATE predictions SET sliders_json=? WHERE frame_id='changed'", (json.dumps(newer),))
+        return path
+
+    monkeypatch.setattr(service, "write_sidecar", interleave)
+    result = engine.write_xmp("s", beside=False)
+    assert result["files_updated"] == 2
+    assert engine.prediction("stable")["sliders"][0]["value"] == 2000
+    assert engine.prediction("changed")["sliders"] == newer

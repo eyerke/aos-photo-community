@@ -305,7 +305,15 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
     #[cfg(target_os = "macos")]
     app.manage(DeliveryEngine(engine_port, token.clone()));
 
-    let (window_url, proxy) = if debug_build {
+    // An isolated local rehearsal can exercise the normal native proxy
+    // and built UI without a second dev server or an installed bundle.
+    let rehearsal = std::env::var("AOS_STUDIO_REHEARSAL").ok().filter(|id| {
+        debug_build
+            && id.starts_with("sht_")
+            && id.len() < 80
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    });
+    let (window_url, proxy) = if debug_build && rehearsal.is_none() {
         let url =
             std::env::var("AOS_DEV_URL").unwrap_or_else(|_| "http://127.0.0.1:43123".to_string());
         (url, None)
@@ -317,7 +325,13 @@ fn launch(app: &mut tauri::App) -> Result<(), Msg> {
             dist,
             shell_log: shell_log.clone(),
         })?;
-        let url = format!("http://127.0.0.1:{}/", started.port());
+        let url = match rehearsal {
+            Some(id) => format!(
+                "http://127.0.0.1:{}/shoots/{id}/cull?studio=chat",
+                started.port()
+            ),
+            None => format!("http://127.0.0.1:{}/", started.port()),
+        };
         (url, Some(started))
     };
     engine::append_log(&shell_log, &format!("window {window_url}"))?;
